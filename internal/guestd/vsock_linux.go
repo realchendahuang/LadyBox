@@ -64,6 +64,19 @@ func listenVsock(port uint32) (*vsockListener, error) {
 	return l, nil
 }
 
+var (
+	vsockAccept4Fn = unix.Accept4
+	vsockCloseFn   = unix.Close
+)
+
+func isAllowedVsockPeer(sa unix.Sockaddr) (uint32, uint32, bool) {
+	vmSA, ok := sa.(*unix.SockaddrVM)
+	if !ok || vmSA == nil {
+		return 0, 0, false
+	}
+	return vmSA.CID, vmSA.Port, vmSA.CID == unix.VMADDR_CID_HOST && isAllowedVsockPeerCID(vmSA.CID)
+}
+
 func (l *vsockListener) Accept() (net.Conn, error) {
 	l.mu.Lock()
 	if l.closed {
@@ -88,9 +101,18 @@ func (l *vsockListener) Accept() (net.Conn, error) {
 		{Fd: int32(wakeR), Events: unix.POLLIN},
 	}
 	for {
-		nfd, _, err := unix.Accept4(fd, unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK)
+		nfd, sa, err := vsockAccept4Fn(fd, unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK)
 		if err == nil {
-			return &vsockConn{f: os.NewFile(uintptr(nfd), "vsock-conn")}, nil
+			cid, port, allowed := isAllowedVsockPeer(sa)
+			if !allowed {
+				_ = vsockCloseFn(nfd)
+				fmt.Fprintf(os.Stderr, "ws-sessiond: rejected non-host AF_VSOCK peer cid=%d port=%d\n", cid, port)
+				continue
+			}
+			return &vsockConn{
+				f:          os.NewFile(uintptr(nfd), "vsock-conn"),
+				remoteAddr: vsockAddr(fmt.Sprintf("vsock://%d:%d", cid, port)),
+			}, nil
 		}
 		if err == unix.EINTR {
 			continue
@@ -186,7 +208,8 @@ func dialVsockHost(port uint32) (net.Conn, error) {
 }
 
 type vsockConn struct {
-	f *os.File
+	f          *os.File
+	remoteAddr vsockAddr
 }
 
 func (c *vsockConn) Read(p []byte) (int, error)  { return c.f.Read(p) }
@@ -205,8 +228,13 @@ func (c *vsockConn) CloseWrite() error {
 	}
 	return shutErr
 }
-func (c *vsockConn) LocalAddr() net.Addr                { return vsockAddr("vsock-local") }
-func (c *vsockConn) RemoteAddr() net.Addr               { return vsockAddr("vsock-remote") }
+func (c *vsockConn) LocalAddr() net.Addr { return vsockAddr("vsock-local") }
+func (c *vsockConn) RemoteAddr() net.Addr {
+	if c.remoteAddr != "" {
+		return c.remoteAddr
+	}
+	return vsockAddr("vsock-remote")
+}
 func (c *vsockConn) SetDeadline(t time.Time) error      { return c.f.SetDeadline(t) }
 func (c *vsockConn) SetReadDeadline(t time.Time) error  { return c.f.SetReadDeadline(t) }
 func (c *vsockConn) SetWriteDeadline(t time.Time) error { return c.f.SetWriteDeadline(t) }

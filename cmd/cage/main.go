@@ -38,6 +38,8 @@ import (
 
 const help = `LadyBox — local isolated Claude development
 
+Usage: cage <command> [args...]   (aliased as "ladybox" below)
+
 ladybox desktop       Open the unified LadyBox workbench (desktop launcher)
 ladybox serve         Run its private localhost control service
 ladybox init          Create a private profile (configure providers or proxy nodes in LadyBox settings)
@@ -83,6 +85,29 @@ func main() {
 	}
 	os.Exit(code)
 }
+
+var scrubbedHostEnvVars = []string{
+	"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY", "NO_PROXY",
+	"http_proxy", "https_proxy", "all_proxy", "ftp_proxy", "no_proxy",
+	"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
+}
+
+func scrubHostProxyAndCredentialEnv() {
+	for _, name := range scrubbedHostEnvVars {
+		os.Unsetenv(name)
+	}
+}
+
+func invokedCLIName() string {
+	if len(os.Args) > 0 {
+		base := strings.TrimSpace(filepath.Base(os.Args[0]))
+		if base == "cage" || base == "ladybox" {
+			return base
+		}
+	}
+	return "cage"
+}
+
 func run() int {
 	hostproxy.CaptureEnvironment()
 	// Apply this before desktop/serve dispatch: the control service and every
@@ -163,7 +188,7 @@ func run() int {
 			return failUsage(err)
 		}
 		if len(rest) != 3 || rest[1] != "--json" {
-			return failUsage(fmt.Errorf("usage: ladybox diagnostics --json [--connection ID] /absolute/path.zip"))
+			return failUsage(fmt.Errorf("usage: %s diagnostics --json [--connection ID] /absolute/path.zip", invokedCLIName()))
 		}
 		if err := workbench.ExportDiagnosticsForConnection(workbench.DesktopHelperConfig(path, connection), connection, rest[2]); err != nil {
 			diagnostics.Log("error", "command", err.Error())
@@ -198,7 +223,7 @@ func run() int {
 	}
 	if args[0] == "clipboard-files" {
 		if len(args) < 4 || args[1] != "--json" {
-			return failUsage(fmt.Errorf("usage: ladybox clipboard-files --json [--connection ID] send|receive|cache|release PATH..."))
+			return failUsage(fmt.Errorf("usage: %s clipboard-files --json [--connection ID] send|receive|cache|release PATH...", invokedCLIName()))
 		}
 		result, err := workbench.ClipboardFilesForConnection(workbench.DesktopHelperConfig(path, connectionID), connectionID, args[2], args[3:])
 		if err != nil {
@@ -210,7 +235,7 @@ func run() int {
 	}
 	if args[0] == "desktop-file" {
 		if len(args) != 3 || args[1] != "--json" {
-			return failUsage(fmt.Errorf("usage: ladybox desktop-file --json [--connection ID] REQUEST"))
+			return failUsage(fmt.Errorf("usage: %s desktop-file --json [--connection ID] REQUEST", invokedCLIName()))
 		}
 		result, err := workbench.DesktopFileForConnection(workbench.DesktopHelperConfig(path, connectionID), connectionID, args[2])
 		if err != nil {
@@ -222,7 +247,7 @@ func run() int {
 	}
 	if args[0] == "upload-files" {
 		if len(args) < 5 || args[1] != "--json" {
-			return failUsage(fmt.Errorf("usage: ladybox upload-files --json [--connection ID] browser|desktop|terminal ID PATH..."))
+			return failUsage(fmt.Errorf("usage: %s upload-files --json [--connection ID] browser|desktop|terminal ID PATH...", invokedCLIName()))
 		}
 		result, err := workbench.UploadHostFilesForConnection(workbench.DesktopHelperConfig(path, connectionID), connectionID, args[2], args[3], args[4:])
 		if err != nil {
@@ -235,7 +260,7 @@ func run() int {
 	}
 	if args[0] == "browser-file" {
 		if len(args) < 4 || len(args) > 5 || args[1] != "--json" {
-			return failUsage(fmt.Errorf("usage: ladybox browser-file --json [--connection ID] save|open|reveal ID [destination]"))
+			return failUsage(fmt.Errorf("usage: %s browser-file --json [--connection ID] save|open|reveal ID [destination]", invokedCLIName()))
 		}
 		destination := ""
 		if len(args) == 5 {
@@ -251,13 +276,15 @@ func run() int {
 		return 0
 	}
 	if args[0] == "serve-desktop" {
-		if err := workbench.ServeDesktop(path); err != nil {
+		scrubHostProxyAndCredentialEnv()
+		if err := serveDesktopWorkbenchFn(path); err != nil {
 			return fail(err)
 		}
 		return 0
 	}
 	if args[0] == "serve" {
-		if err := workbench.Serve(path); err != nil {
+		scrubHostProxyAndCredentialEnv()
+		if err := serveWorkbenchFn(path); err != nil {
 			return fail(err)
 		}
 		return 0
@@ -330,7 +357,7 @@ func run() int {
 	}
 	if args[0] == "init" {
 		if len(args) != 1 {
-			return failUsage(fmt.Errorf("usage: ladybox init"))
+			return failUsage(fmt.Errorf("usage: %s init", invokedCLIName()))
 		}
 		if err := initConfigFile(path); err != nil {
 			return fail(err)
@@ -351,7 +378,7 @@ func run() int {
 	switch args[0] {
 	case "proxy-start", "proxy-stop", "check", "up", "login", "update-tools", "access":
 		if len(args) != 1 {
-			return failUsage(fmt.Errorf("usage: ladybox %s", args[0]))
+			return failUsage(fmt.Errorf("usage: %s %s", invokedCLIName(), args[0]))
 		}
 	}
 	cfg, err := cage.Load(path)
@@ -387,9 +414,7 @@ func run() int {
 	os.Setenv("AGENT_VM_STATE_DIR", state)
 	os.Setenv("AGENT_VM_LIMA_HOME", filepath.Join(state, "lima"))
 	// Do not inherit host proxy settings or credentials into VM operations.
-	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "ftp_proxy", "no_proxy", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"} {
-		os.Unsetenv(name)
-	}
+	scrubHostProxyAndCredentialEnv()
 	// Host-side image downloader follows system proxy settings/TUN.
 	// Guest traffic keeps the isolated vz-hostagent hooks in vzengine.RunDaemon.
 	http.DefaultTransport = hostproxy.NewTransport()
@@ -517,7 +542,7 @@ func run() int {
 	}
 	allowed := map[string]bool{"setup": true, "run": true, "shell": true, "claude": true, "stop": true, "list": true, "status": true, "doctor": true, "info": true, "name": true}
 	if !allowed[args[0]] {
-		return fail(fmt.Errorf("unknown ladybox command %q; see ladybox help", args[0]))
+		return fail(fmt.Errorf("unknown ladybox command %q; see '%s help'", args[0], invokedCLIName()))
 	}
 	return cli.MainContext(ctx, args, cli.Stdio())
 }
@@ -544,10 +569,12 @@ func failUsage(err error) int {
 const verifiedExitProbeEnv = "LADYBOX_VERIFIED_EXIT_PROBE"
 
 var (
-	cliJobIDRe           = regexp.MustCompile(`^[a-f0-9]{12,64}$`)
-	cliMainContextFn     = cli.MainContext
-	startGuestServicesFn = workbench.StartGuestServices
-	vzEngineStartFn      = func(ctx context.Context, engine *vzengine.Engine, name string, log io.Writer) error {
+	cliJobIDRe              = regexp.MustCompile(`^[a-f0-9]{12,64}$`)
+	cliMainContextFn        = cli.MainContext
+	startGuestServicesFn    = workbench.StartGuestServices
+	serveWorkbenchFn        = workbench.Serve
+	serveDesktopWorkbenchFn = workbench.ServeDesktop
+	vzEngineStartFn         = func(ctx context.Context, engine *vzengine.Engine, name string, log io.Writer) error {
 		return engine.Start(ctx, name, log)
 	}
 )

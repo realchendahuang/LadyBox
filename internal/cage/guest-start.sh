@@ -525,30 +525,76 @@ bind_mask_ro() {
     return 1
   fi
 }
-protect_git_dir() {
-  local gitdir="$1" hooks cfg
-  [ ! -L "$gitdir" ] && [ -d "$gitdir" ] || return 0
-  sudo install -d -m 0555 "$WS_RO_EMPTY_DIR"
-  hooks="$gitdir/hooks"
+protect_git_meta_dir() {
+  local meta="$1" hooks cfg
+  if [ -L "$meta" ]; then
+    printf 'WS_GIT_PROTECT_ERR: refusing symlink at %s\n' "$meta" >&2
+    return 1
+  fi
+  [ -d "$meta" ] || return 0
+  sudo install -d -m 0555 "$WS_RO_EMPTY_DIR" || return 1
+  hooks="$meta/hooks"
   if [ -L "$hooks" ]; then
-    printf 'Warning: refusing symlink at %s.\n' "$hooks" >&2
-  elif [ -e "$hooks" ]; then
-    if [ -d "$hooks" ]; then
-      bind_mask_ro "$hooks" "$hooks" || true
+    printf 'WS_GIT_PROTECT_ERR: refusing symlink at %s\n' "$hooks" >&2
+    return 1
+  fi
+  if [ -e "$hooks" ]; then
+    if [ ! -d "$hooks" ]; then
+      printf 'WS_GIT_PROTECT_ERR: unexpected non-directory at %s\n' "$hooks" >&2
+      return 1
     fi
+    bind_mask_ro "$hooks" "$hooks" || return 1
   else
-    if sudo mkdir "$hooks" 2>/dev/null; then
-      if ! bind_mask_ro "$WS_RO_EMPTY_DIR" "$hooks"; then
-        sudo rmdir "$hooks" 2>/dev/null || true
-      fi
+    sudo mkdir "$hooks" || { printf 'WS_GIT_PROTECT_ERR: failed to create hooks mountpoint at %s\n' "$hooks" >&2; return 1; }
+    if ! bind_mask_ro "$WS_RO_EMPTY_DIR" "$hooks"; then
+      sudo rmdir "$hooks" 2>/dev/null || true
+      return 1
     fi
   fi
-  cfg="$gitdir/config"
-  if [ -L "$cfg" ]; then
-    printf 'Warning: refusing symlink at %s.\n' "$cfg" >&2
-  elif [ -e "$cfg" ]; then
-    bind_mask_ro "$cfg" "$cfg" || true
+  for cfg in "$meta/config" "$meta/config.worktree"; do
+    if [ -L "$cfg" ]; then
+      printf 'WS_GIT_PROTECT_ERR: refusing symlink at %s\n' "$cfg" >&2
+      return 1
+    fi
+    if [ -e "$cfg" ]; then
+      bind_mask_ro "$cfg" "$cfg" || return 1
+    fi
+  done
+}
+protect_git_subcontainer() {
+  local container="$1" depth="$2" child
+  [ -e "$container" ] || [ -L "$container" ] || return 0
+  if [ -L "$container" ]; then
+    printf 'WS_GIT_PROTECT_ERR: refusing symlink at %s\n' "$container" >&2
+    return 1
   fi
+  [ -d "$container" ] || return 0
+  [ "$depth" -le 8 ] || return 0
+  while IFS= read -r -d '' child; do
+    if [ -L "$child" ]; then
+      printf 'WS_GIT_PROTECT_ERR: refusing symlink at %s\n' "$child" >&2
+      return 1
+    fi
+    [ -d "$child" ] || continue
+    if [ -e "$child/HEAD" ] || [ -e "$child/config" ] || [ -L "$child/config" ] || [ -e "$child/hooks" ] || [ -L "$child/hooks" ] || [ -e "$child/commondir" ] || [ -e "$child/gitdir" ] || [ -d "$child/objects" ] || [ -d "$child/refs" ]; then
+      protect_git_meta_dir "$child" || return 1
+      protect_git_subcontainer "$child/modules" $((depth + 1)) || return 1
+      protect_git_subcontainer "$child/worktrees" $((depth + 1)) || return 1
+    else
+      protect_git_subcontainer "$child" $((depth + 1)) || return 1
+    fi
+  done < <(find "$container" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) -print0)
+}
+protect_git_dir() {
+  local gitdir="$1"
+  if [ -L "$gitdir" ]; then
+    printf 'WS_GIT_PROTECT_ERR: refusing symlink at %s\n' "$gitdir" >&2
+    return 1
+  fi
+  [ -d "$gitdir" ] || return 0
+  protect_git_meta_dir "$gitdir" || return 1
+  protect_git_subcontainer "$gitdir/modules" 0 || return 1
+  protect_git_subcontainer "$gitdir/worktrees" 0 || return 1
 }
 protect_git_paths() {
   local proj_dir="$1" gitdir
@@ -557,11 +603,13 @@ protect_git_paths() {
     sudo mount --make-private "$proj_dir" 2>/dev/null || true
   fi
   while IFS= read -r -d '' gitdir; do
-    protect_git_dir "$gitdir"
-  done < <(find "$proj_dir" -maxdepth 3 \( -name node_modules -o -name .venv -o -name __pycache__ -o -name target -o -name dist -o -name build -o -name .cache \) -prune -o -name .git -type d -print0 -prune 2>/dev/null)
+    protect_git_dir "$gitdir" || return 1
+  done < <(find "$proj_dir" -maxdepth 3 \( -name node_modules -o -name .venv -o -name __pycache__ -o -name target -o -name dist -o -name build -o -name .cache \) -prune -o -name .git \( -type d -o -type l \) -print0 -prune)
 }
 while IFS= read -r -d '' proj_dir; do
-  [ -n "$proj_dir" ] && protect_git_paths "$proj_dir"
+  if [ -n "$proj_dir" ]; then
+    protect_git_paths "$proj_dir" || exit 42
+  fi
 done < <(/usr/bin/python3 - "$HOME" <<'PY_ENUM_VFS'
 import json, os, re, subprocess, sys
 home = sys.argv[1].rstrip('/')
@@ -587,7 +635,7 @@ def is_system_or_git_mask(p):
     for sp in system_prefixes:
         if p == sp or p.startswith(sp + '/'):
             return True
-    if p.endswith('/.git/hooks') or p.endswith('/.git/config'):
+    if '/.git/' in p or p.endswith('/.git'):
         return True
     return False
 seen = set()
@@ -673,13 +721,14 @@ if ! dpkg-query -W -f='${Status}' chromium-l10n 2>/dev/null | grep -qx 'install 
 fi
   # Configure display geometry and Openbox window decoration according to LockStandardResolution.
   sudo install -d -m 0755 /etc/systemd/system/ws-display.service.d
-  cage_display_marker="$(mktemp)"
-  rm -f "$cage_display_marker"
+  cage_display_marker="$(sudo mktemp /run/ws-display-changed.XXXXXX)"
+  sudo chmod 0600 "$cage_display_marker"
   # KasmVNC 1.5.2 requires -DisableBasicAuth alongside -noWebsocket + VncAuth so
   # VNCSConnST::getPerms grants read/write permissions to authenticated VNC clients.
   # Upgrade existing VMs in place while preserving custom geometry, continuations, and -hw3d flags,
   # and derive the lock-standard-resolution drop-in from the unit so -hw3d is never stripped.
-  sudo env CAGE_LOCK_STANDARD_RESOLUTION="$lock_std" CAGE_DISPLAY_CHANGED_MARKER="$cage_display_marker" python3 - <<'PYDISPLAY_UPGRADE'
+  cage_display_rc=0
+  if ! sudo env CAGE_LOCK_STANDARD_RESOLUTION="$lock_std" CAGE_DISPLAY_CHANGED_MARKER="$cage_display_marker" python3 - <<'PYDISPLAY_UPGRADE'
 import os, shlex, tempfile
 from pathlib import Path
 
@@ -692,7 +741,12 @@ fallback_exec = "/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -geometry 1920x
 def mark_changed():
     if changed_marker:
         try:
-            Path(changed_marker).write_text("1\n", encoding="utf-8")
+            flags = os.O_WRONLY | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(changed_marker, flags)
+            try:
+                os.write(fd, b"1\n")
+            finally:
+                os.close(fd)
         except OSError:
             pass
 
@@ -875,9 +929,15 @@ if lock_std:
     if existing_dropin != desired_dropin:
         atomic_write(dropin_path, desired_dropin, 0o644)
 PYDISPLAY_UPGRADE
-  if [ -f "$cage_display_marker" ]; then
+  then
+    cage_display_rc=1
+  fi
+  if sudo test -s "$cage_display_marker"; then
     cage_start_units_changed=1
-    sudo rm -f "$cage_display_marker"
+  fi
+  sudo rm -f "$cage_display_marker"
+  if [ "$cage_display_rc" -ne 0 ]; then
+    exit "$cage_display_rc"
   fi
   if [ -f /etc/systemd/system/ws-audio.service ] && ! grep -q -- '/usr/local/bin/ws-log-run' /etc/systemd/system/ws-audio.service; then
     sudo sed -i 's|^ExecStart=/usr/bin/pulseaudio |ExecStart=/usr/local/bin/ws-log-run /usr/bin/pulseaudio |g' /etc/systemd/system/ws-audio.service

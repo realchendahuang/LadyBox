@@ -203,6 +203,7 @@ func TestHelpListsRealCommandsAndPlatformBinaries(t *testing.T) {
 		t.Fatalf("help failed: code=%d stderr=%q", code, stderr)
 	}
 	for _, want := range []string{
+		"Usage: cage <command>",
 		"ladybox list | status",
 		"ladybox name",
 		"ladybox info",
@@ -811,5 +812,54 @@ func TestUpAndLoginSkipRedundantSSHRunTrueWhenVsockReadyAndSanitizeProbeEnv(t *t
 	}
 	if len(cliCalls) != 1 || cliCalls[0][0] != "run" || cliCalls[0][1] != "--tty" || len(vzStarts) != 0 || svcCalls != 1 {
 		t.Fatalf("expected cage login to skip `run true` and only invoke `--tty` login, got cli=%v vz=%v svc=%d", cliCalls, vzStarts, svcCalls)
+	}
+}
+
+func TestServeAndServeDesktopScrubHostProxyAndCredentialEnv(t *testing.T) {
+	profileDir := filepath.Join(t.TempDir(), "profile")
+	cfgPath := filepath.Join(profileDir, "config.json")
+	if err := initConfigFile(cfgPath); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LADYBOX_CONFIG", cfgPath)
+
+	origArgs := os.Args
+	origServe := serveWorkbenchFn
+	origServeDesktop := serveDesktopWorkbenchFn
+	t.Cleanup(func() {
+		os.Args = origArgs
+		serveWorkbenchFn = origServe
+		serveDesktopWorkbenchFn = origServeDesktop
+	})
+
+	for _, subcmd := range []string{"serve", "serve-desktop"} {
+		t.Run(subcmd, func(t *testing.T) {
+			for _, name := range scrubbedHostEnvVars {
+				t.Setenv(name, "should-be-scrubbed-"+name)
+			}
+			var observed map[string]string
+			capture := func(_ string) error {
+				observed = make(map[string]string, len(scrubbedHostEnvVars))
+				for _, name := range scrubbedHostEnvVars {
+					if v, ok := os.LookupEnv(name); ok {
+						observed[name] = v
+					}
+				}
+				return nil
+			}
+			serveWorkbenchFn = capture
+			serveDesktopWorkbenchFn = capture
+
+			os.Args = []string{"cage", subcmd}
+			if code, _, stderr := captureRun(t, run); code != 0 {
+				t.Fatalf("cage %s failed: code=%d stderr=%q", subcmd, code, stderr)
+			}
+			if observed == nil {
+				t.Fatalf("serve handler was not invoked for %s", subcmd)
+			}
+			if len(observed) != 0 {
+				t.Fatalf("cage %s leaked host proxy/credential env vars: %v", subcmd, observed)
+			}
+		})
 	}
 }

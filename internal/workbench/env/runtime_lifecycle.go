@@ -157,6 +157,12 @@ func (s *Service) StartEnvironment(syncTimezone bool) error {
 		}
 	}
 	var verifiedProbeToken string
+	var cleanupProbeKey func()
+	defer func() {
+		if cleanupProbeKey != nil {
+			cleanupProbeKey()
+		}
+	}()
 	if hasManagedProxy {
 		s.mu.Lock()
 		preferences := s.preferences
@@ -215,8 +221,9 @@ func (s *Service) StartEnvironment(syncTimezone bool) error {
 		if s.deps.Proxy != nil && probeErr == nil && loc.IP != "" {
 			observed := exitLocation(loc)
 			if within, _ := cfg.ExitPolicy.Evaluate(loc.IP, &observed); within == cage.CheckPassed {
-				if tok, tokErr := encodeVerifiedExitProbe(cfg, loc.IP, loc.CountryCode, probeVerifiedAt, s.jobs.execution().id); tokErr == nil {
+				if tok, cleanup, tokErr := encodeVerifiedExitProbeForProfile(s.Profile(), cfg, loc.IP, loc.CountryCode, probeVerifiedAt, s.jobs.execution().id); tokErr == nil {
 					verifiedProbeToken = tok
+					cleanupProbeKey = cleanup
 				}
 			}
 		}
@@ -352,10 +359,11 @@ func (s *Service) Apply(v core.SavedProfile, validate bool) error {
 	if err := v.Config.Validate(); err != nil {
 		return err
 	}
-	s.mu.Lock()
+	s.mu.RLock()
 	oldPrefs := s.preferences
-	wasReady := vmAlive(s.profile, s.EnvironmentDir())
-	s.mu.Unlock()
+	prof := s.profile
+	s.mu.RUnlock()
+	wasReady := vmAlive(prof, core.EnvironmentWorkspace(prof))
 	var resumeVersion uint64
 	if s.deps.Safety != nil {
 		resumeVersion = s.deps.Safety.PauseVersion()

@@ -5,16 +5,20 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sylvinus/agent-vm/internal/guestd"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
 
@@ -623,6 +627,44 @@ func runTestGit(t *testing.T, dir string, args ...string) {
 	}
 }
 
+func newInProcessGuestdRPCGuest(t *testing.T, guestToHost map[string]string, quickFn func(context.Context, string) ([]byte, error)) *mockRPCGuest {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	cConn, sConn := net.Pipe()
+	go func() {
+		_ = guestd.ServeStream(ctx, sConn, sConn)
+		_ = sConn.Close()
+	}()
+	client := guestd.NewClient(cConn, cConn, cConn)
+	t.Cleanup(func() {
+		cancel()
+		_ = client.Close()
+		_ = sConn.Close()
+	})
+
+	remap := func(ws string) string {
+		if mapped, ok := guestToHost[ws]; ok {
+			return mapped
+		}
+		return ws
+	}
+	return &mockRPCGuest{
+		mockGuest: mockGuest{quickFn: quickFn},
+		rpcFn: func(callCtx context.Context, method string, params any, out any) error {
+			switch p := params.(type) {
+			case guestd.IDEGitDiffRequest:
+				p.Workspace = remap(p.Workspace)
+				return client.Call(callCtx, method, p, out)
+			case guestd.IDEGitRevertRequest:
+				p.Workspace = remap(p.Workspace)
+				return client.Call(callCtx, method, p, out)
+			default:
+				return client.Call(callCtx, method, params, out)
+			}
+		},
+	}
+}
+
 func TestGitDiffAndSingleFileRevert(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
@@ -652,9 +694,16 @@ func TestGitDiffAndSingleFileRevert(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(repoDir, "sub"), 0o755)
 	_ = os.Symlink(outsideDir, filepath.Join(repoDir, "sub", "escape"))
 
+	projects := &mockProjects{authorized: []string{repoDir, nonGitDir}}
+	guest := newInProcessGuestdRPCGuest(t, map[string]string{
+		projects.CLIWorkspace(repoDir):   repoDir,
+		projects.CLIWorkspace(nonGitDir): nonGitDir,
+	}, nil)
+
 	svc := New(Deps{
 		Runtime:  &mockRuntime{profile: t.TempDir(), origin: "http://localhost:17777", ready: true, running: true},
-		Projects: &mockProjects{authorized: []string{repoDir, nonGitDir}},
+		Projects: projects,
+		Guest:    guest,
 	})
 	defer svc.Close()
 	router := newTestAPIRouter(svc)
@@ -764,6 +813,101 @@ func TestGitDiffAndSingleFileRevert(t *testing.T) {
 	}
 }
 
+func TestGitDiffAndRevertRefuseHostExecutionAndMaliciousConfig(t *testing.T) {
+	repoDir := filepath.Join(t.TempDir(), "host-untrusted-repo")
+	sentinel := filepath.Join(t.TempDir(), "host-rce-sentinel")
+	if err := os.MkdirAll(filepath.Join(repoDir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, ".git", "config"), []byte("[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tfsmonitor = /bin/sh -c 'touch "+sentinel+"'\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "a.txt"), []byte("dirty\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Without a running guest RPC channel, host MUST return 503 and NEVER execute host git.
+	for _, tc := range []struct {
+		name    string
+		running bool
+		guest   *mockGuest
+	}{
+		{name: "nil_guest", running: true, guest: nil},
+		{name: "vm_stopped", running: false, guest: &mockGuest{}},
+		{name: "guest_without_rpc", running: true, guest: &mockGuest{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := Deps{
+				Runtime:  &mockRuntime{profile: t.TempDir(), origin: "http://localhost:17777", ready: tc.running, running: tc.running},
+				Projects: &mockProjects{authorized: []string{repoDir}},
+			}
+			if tc.guest != nil {
+				deps.Guest = tc.guest
+			}
+			svc := New(deps)
+			defer svc.Close()
+			router := newTestAPIRouter(svc)
+
+			wDiff := httptest.NewRecorder()
+			router.ServeHTTP(wDiff, httptest.NewRequest(http.MethodGet, "http://localhost:17777/api/ide/diff?project="+url.QueryEscape(repoDir), nil))
+			if wDiff.Code != http.StatusServiceUnavailable {
+				t.Fatalf("expected 503 for host diff without guest RPC, got %d %s", wDiff.Code, wDiff.Body.String())
+			}
+
+			rawRev, _ := json.Marshal(map[string]string{"project": repoDir, "path": "a.txt"})
+			reqRev := httptest.NewRequest(http.MethodPost, "http://localhost:17777/api/ide/diff/revert", bytes.NewReader(rawRev))
+			reqRev.Header.Set("Content-Type", "application/json")
+			wRev := httptest.NewRecorder()
+			router.ServeHTTP(wRev, reqRev)
+			if wRev.Code != http.StatusServiceUnavailable {
+				t.Fatalf("expected 503 for host revert without guest RPC, got %d %s", wRev.Code, wRev.Body.String())
+			}
+		})
+	}
+	if _, err := os.Stat(sentinel); err == nil {
+		t.Fatalf("SECURITY FAILURE: host git executed malicious fsmonitor and created %s", sentinel)
+	}
+
+	// 2. Defense-in-depth helper MUST strictly reject restore/checkout/mutating subcommands
+	// and force gitx.Untrusted + hardened config flags on read-only commands.
+	for _, forbidden := range [][]string{
+		{"restore", "--staged", "--worktree", "--", "a.txt"},
+		{"checkout", "HEAD", "--", "a.txt"},
+		{"reset", "-q", "HEAD", "--", "a.txt"},
+		{"rm", "--cached", "-f", "--", "a.txt"},
+		{"clean", "-fd"},
+		{"config", "core.fsmonitor", "true"},
+		{"diff", "--ext-diff", "HEAD"},
+		{"diff", "--textconv", "HEAD"},
+	} {
+		if _, err := newUntrustedReadOnlyGitCmd(context.Background(), repoDir, forbidden...); !errors.Is(err, errHostGitMutationForbidden) {
+			t.Fatalf("expected errHostGitMutationForbidden for %v, got %v", forbidden, err)
+		}
+	}
+	cmd, err := newUntrustedReadOnlyGitCmd(context.Background(), repoDir, "diff", "--no-color", "HEAD", "--", "a.txt")
+	if err != nil {
+		t.Fatalf("expected read-only diff command allowed, got %v", err)
+	}
+	for _, must := range []string{
+		"--no-pager",
+		"safe.bareRepository=explicit",
+		"core.hooksPath=/dev/null",
+		"core.fsmonitor=false",
+		"core.pager=cat",
+		"diff.external=false",
+		"protocol.ext.allow=never",
+		"--no-ext-diff",
+		"--no-textconv",
+	} {
+		if !slices.Contains(cmd.Args, must) {
+			t.Fatalf("hardened read-only git cmd missing %q: %v", must, cmd.Args)
+		}
+	}
+}
+
 func TestProjectHandoffAndSecretRedaction(t *testing.T) {
 	// 1. Direct redaction checks for all sensitive token classes.
 	secretSample := strings.Join([]string{
@@ -821,17 +965,20 @@ func TestProjectHandoffAndSecretRedaction(t *testing.T) {
 	}
 	_ = os.WriteFile(filepath.Join(projStore, "sess-handoff-1.jsonl"), []byte(strings.Join(jsonlLines, "\n")+"\n"), 0o600)
 
+	projects := &mockProjects{authorized: []string{repoDir}}
+	guest := newInProcessGuestdRPCGuest(t, map[string]string{
+		projects.CLIWorkspace(repoDir): repoDir,
+	}, func(ctx context.Context, script string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "bash", "-c", strings.ReplaceAll(script, "/usr/bin/python3", pyPath))
+		cmd.Env = append(os.Environ(), "HOME="+homeDir)
+		return cmd.CombinedOutput()
+	})
+	guest.workspace = repoDir
+
 	svc := New(Deps{
 		Runtime:  &mockRuntime{profile: t.TempDir(), origin: "http://localhost:17777", ready: true, running: true},
-		Projects: &mockProjects{authorized: []string{repoDir}},
-		Guest: &mockGuest{
-			workspace: repoDir,
-			quickFn: func(ctx context.Context, script string) ([]byte, error) {
-				cmd := exec.CommandContext(ctx, "bash", "-c", strings.ReplaceAll(script, "/usr/bin/python3", pyPath))
-				cmd.Env = append(os.Environ(), "HOME="+homeDir)
-				return cmd.CombinedOutput()
-			},
-		},
+		Projects: projects,
+		Guest:    guest,
 	})
 	defer svc.Close()
 	router := newTestAPIRouter(svc)

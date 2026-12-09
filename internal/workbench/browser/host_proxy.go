@@ -2,6 +2,7 @@ package browser
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/base64"
@@ -33,8 +34,9 @@ const (
 )
 
 var (
-	errProxyForbidden = errors.New("proxy destination forbidden")
-	proxyBufPool      = sync.Pool{
+	errProxyForbidden      = errors.New("proxy destination forbidden")
+	errProxyHeaderTooLarge = errors.New("proxy request headers exceed limit")
+	proxyBufPool           = sync.Pool{
 		New: func() any {
 			b := make([]byte, proxyRelayBufSize)
 			return &b
@@ -828,8 +830,37 @@ func writeHTTPError(conn net.Conn, status int, text, body string, extraHeaders .
 	_, _ = io.WriteString(conn, b.String())
 }
 
+func readBoundedHTTPHeaderBytes(br *bufio.Reader, maxBytes int) ([]byte, error) {
+	var buf []byte
+	for {
+		line, err := br.ReadSlice('\n')
+		if len(buf)+len(line) > maxBytes {
+			return nil, errProxyHeaderTooLarge
+		}
+		buf = append(buf, line...)
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if bytes.Equal(line, []byte("\r\n")) || bytes.Equal(line, []byte("\n")) {
+			return buf, nil
+		}
+	}
+}
+
 func (p *HostBrowserProxy) handleHTTP(client net.Conn, br *bufio.Reader) {
-	req, err := http.ReadRequest(br)
+	hdrBytes, hdrErr := readBoundedHTTPHeaderBytes(br, maxProxyHeaderBytes)
+	if hdrErr != nil {
+		if errors.Is(hdrErr, errProxyHeaderTooLarge) {
+			writeHTTPError(client, http.StatusRequestHeaderFieldsTooLarge, "Request Header Fields Too Large",
+				"LadyBox proxy request headers exceed limit")
+		}
+		return
+	}
+	reqReader := bufio.NewReaderSize(io.MultiReader(bytes.NewReader(hdrBytes), br), max(len(hdrBytes), 16))
+	req, err := http.ReadRequest(reqReader)
 	if err != nil {
 		return
 	}
@@ -883,6 +914,11 @@ func (p *HostBrowserProxy) handleHTTP(client net.Conn, br *bufio.Reader) {
 			return
 		}
 		_ = client.SetWriteDeadline(time.Time{})
+		if buffered := reqReader.Buffered(); buffered > 0 {
+			if _, err := io.CopyN(upstream, reqReader, int64(buffered)); err != nil {
+				return
+			}
+		}
 		if buffered := br.Buffered(); buffered > 0 {
 			if _, err := io.CopyN(upstream, br, int64(buffered)); err != nil {
 				return
@@ -950,6 +986,11 @@ func (p *HostBrowserProxy) handleHTTP(client net.Conn, br *bufio.Reader) {
 		return
 	}
 	if isUpgrade {
+		if buffered := reqReader.Buffered(); buffered > 0 {
+			if _, err := io.CopyN(upstream, reqReader, int64(buffered)); err != nil {
+				return
+			}
+		}
 		if buffered := br.Buffered(); buffered > 0 {
 			if _, err := io.CopyN(upstream, br, int64(buffered)); err != nil {
 				return

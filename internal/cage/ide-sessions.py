@@ -244,7 +244,7 @@ def pid_alive(pid):
 
 
 def load_cli_channel_states(config_dir):
-    root = Path.home() / ".local/share/workbench/cli-channel"
+    root = Path.home() / ".local/share/workbench/cli-channels"
     out = {}
     if not root.is_dir():
         return out

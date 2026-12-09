@@ -2,8 +2,12 @@ package env
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +30,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/exitpolicy"
 	"github.com/sylvinus/agent-vm/internal/guestd"
+	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/guestconn"
@@ -194,6 +199,8 @@ const (
 	maintenanceVsockExecTimeoutSec = 300
 	verifiedExitProbeEnv           = "LADYBOX_VERIFIED_EXIT_PROBE"
 	verifiedExitProbeMaxAge        = 45 * time.Second
+	verifiedExitProbeKeyFile       = ".verified-exit-probe.key"
+	verifiedExitProbeDomain        = "ladybox-verified-exit-probe-v1\x00"
 	instantResumeRPCTimeout        = 4 * time.Second
 )
 
@@ -205,9 +212,14 @@ var (
 	maintenanceSSHRunner      func(ctx context.Context, s *Service, maintenance bool, args ...string) *exec.Cmd
 	runOfflineGuestScriptFn   = runOfflineGuestScript
 	runMaintenanceSSHScriptFn = runMaintenanceSSHScript
+
+	processProbeKeyOnce sync.Once
+	processProbeKey     []byte
 )
 
 type verifiedExitProbe struct {
+	Version     int    `json:"v"`
+	Nonce       string `json:"nonce"`
 	ParentPID   int    `json:"ppid"`
 	JobID       string `json:"job_id,omitempty"`
 	VerifiedAt  int64  `json:"verified_at_ms"`
@@ -216,16 +228,55 @@ type verifiedExitProbe struct {
 	CountryCode string `json:"country_code"`
 }
 
-func encodeVerifiedExitProbe(cfg cage.Config, exitIP, countryCode string, verifiedAt time.Time, jobID string) (string, error) {
+type verifiedExitProbeKeyRecord struct {
+	Version int    `json:"v"`
+	PID     int    `json:"pid"`
+	JobID   string `json:"job_id,omitempty"`
+	Key     []byte `json:"key"`
+}
+
+func getProcessExitProbeKey() ([]byte, error) {
+	var initErr error
+	processProbeKeyOnce.Do(func() {
+		key := make([]byte, 32)
+		if _, err := rand.Read(key); err != nil {
+			initErr = err
+			return
+		}
+		processProbeKey = key
+	})
+	if initErr != nil || len(processProbeKey) != 32 {
+		if initErr == nil {
+			initErr = errors.New("exit probe HMAC key unavailable")
+		}
+		return nil, initErr
+	}
+	return processProbeKey, nil
+}
+
+func computeVerifiedExitProbeMAC(key []byte, payloadB64 string) []byte {
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(verifiedExitProbeDomain))
+	_, _ = mac.Write([]byte(payloadB64))
+	return mac.Sum(nil)
+}
+
+func signVerifiedExitProbeWithKey(key []byte, cfg cage.Config, exitIP, countryCode string, verifiedAt time.Time, jobID string) (string, error) {
 	exitIP = strings.TrimSpace(exitIP)
 	countryCode = strings.TrimSpace(countryCode)
-	if exitIP == "" || verifiedAt.IsZero() {
+	if len(key) != 32 || exitIP == "" || verifiedAt.IsZero() {
 		return "", errors.New("incomplete verified exit probe")
 	}
 	if state, _ := exitpolicy.CheckBasicPolicy(cfg.ExitPolicy, exitIP, countryCode); state != exitpolicy.Passed {
 		return "", errors.New("exit probe does not satisfy basic policy")
 	}
+	nonceBytes := make([]byte, 16)
+	if _, err := rand.Read(nonceBytes); err != nil {
+		return "", err
+	}
 	raw, err := json.Marshal(verifiedExitProbe{
+		Version:     1,
+		Nonce:       hex.EncodeToString(nonceBytes),
 		ParentPID:   os.Getpid(),
 		JobID:       strings.TrimSpace(jobID),
 		VerifiedAt:  verifiedAt.UnixMilli(),
@@ -236,20 +287,100 @@ func encodeVerifiedExitProbe(cfg cage.Config, exitIP, countryCode string, verifi
 	if err != nil {
 		return "", err
 	}
-	return base64.RawURLEncoding.EncodeToString(raw), nil
+	payloadB64 := base64.RawURLEncoding.EncodeToString(raw)
+	sigB64 := base64.RawURLEncoding.EncodeToString(computeVerifiedExitProbeMAC(key, payloadB64))
+	return payloadB64 + "." + sigB64, nil
 }
 
-func reusableVerifiedExitProbe(cfg cage.Config, now time.Time) (exitIP, countryCode string, ok bool) {
+func encodeVerifiedExitProbe(cfg cage.Config, exitIP, countryCode string, verifiedAt time.Time, jobID string) (string, error) {
+	key, err := getProcessExitProbeKey()
+	if err != nil {
+		return "", err
+	}
+	return signVerifiedExitProbeWithKey(key, cfg, exitIP, countryCode, verifiedAt, jobID)
+}
+
+// encodeVerifiedExitProbeForProfile creates a per-invocation HMAC-authenticated
+// verified exit probe token and persists its 0600 verification key inside profile
+// for the direct child process (`cage up`), returning a cleanup func that deletes
+// the key file as soon as the child exits.
+func encodeVerifiedExitProbeForProfile(profile string, cfg cage.Config, exitIP, countryCode string, verifiedAt time.Time, jobID string) (string, func(), error) {
+	if strings.TrimSpace(profile) == "" {
+		tok, err := encodeVerifiedExitProbe(cfg, exitIP, countryCode, verifiedAt, jobID)
+		return tok, func() {}, err
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return "", func() {}, err
+	}
+	tok, err := signVerifiedExitProbeWithKey(key, cfg, exitIP, countryCode, verifiedAt, jobID)
+	if err != nil {
+		clear(key)
+		return "", func() {}, err
+	}
+	keyPath := filepath.Join(profile, verifiedExitProbeKeyFile)
+	rec := verifiedExitProbeKeyRecord{
+		Version: 1,
+		PID:     os.Getpid(),
+		JobID:   strings.TrimSpace(jobID),
+		Key:     key,
+	}
+	if err := core.WritePrivate(keyPath, rec); err != nil {
+		clear(key)
+		return "", func() {}, err
+	}
+	clear(key)
+	cleanup := func() {
+		_ = os.Remove(keyPath)
+	}
+	return tok, cleanup, nil
+}
+
+func loadVerifiedExitProbeKeyRecord(profile string) (verifiedExitProbeKeyRecord, bool) {
+	if strings.TrimSpace(profile) == "" {
+		return verifiedExitProbeKeyRecord{}, false
+	}
+	keyPath := filepath.Join(profile, verifiedExitProbeKeyFile)
+	info, err := os.Lstat(keyPath)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 4096 {
+		return verifiedExitProbeKeyRecord{}, false
+	}
+	if err := host.CheckPrivateFile(keyPath); err != nil {
+		return verifiedExitProbeKeyRecord{}, false
+	}
+	raw, err := os.ReadFile(keyPath)
+	if err != nil {
+		return verifiedExitProbeKeyRecord{}, false
+	}
+	var rec verifiedExitProbeKeyRecord
+	if json.Unmarshal(raw, &rec) != nil || rec.Version != 1 || rec.PID <= 0 || len(rec.Key) != 32 {
+		return verifiedExitProbeKeyRecord{}, false
+	}
+	return rec, true
+}
+
+func reusableVerifiedExitProbe(profile string, cfg cage.Config, now time.Time) (exitIP, countryCode string, ok bool) {
 	encoded := strings.TrimSpace(os.Getenv(verifiedExitProbeEnv))
 	if encoded == "" {
 		return "", "", false
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	payloadB64, sigB64, hasSep := strings.Cut(encoded, ".")
+	if !hasSep || payloadB64 == "" || sigB64 == "" || strings.Contains(sigB64, ".") {
+		return "", "", false
+	}
+	gotMAC, err := base64.RawURLEncoding.DecodeString(sigB64)
+	if err != nil || len(gotMAC) != sha256.Size {
+		return "", "", false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(payloadB64)
 	if err != nil {
 		return "", "", false
 	}
 	var p verifiedExitProbe
 	if err := json.Unmarshal(raw, &p); err != nil {
+		return "", "", false
+	}
+	if p.Version != 1 || len(strings.TrimSpace(p.Nonce)) < 16 {
 		return "", "", false
 	}
 	// Accept only when invoked by a direct child of the controller process that
@@ -259,8 +390,34 @@ func reusableVerifiedExitProbe(cfg cage.Config, now time.Time) (exitIP, countryC
 	if !sameProc && !childProc {
 		return "", "", false
 	}
+
+	macValid := false
+	var keyRecJobID string
+	if rec, hasRec := loadVerifiedExitProbeKeyRecord(profile); hasRec && rec.PID == p.ParentPID {
+		expected := computeVerifiedExitProbeMAC(rec.Key, payloadB64)
+		clear(rec.Key)
+		if hmac.Equal(gotMAC, expected) {
+			macValid = true
+			keyRecJobID = strings.TrimSpace(rec.JobID)
+		}
+	}
+	if !macValid && sameProc {
+		if key, kerr := getProcessExitProbeKey(); kerr == nil {
+			expected := computeVerifiedExitProbeMAC(key, payloadB64)
+			if hmac.Equal(gotMAC, expected) {
+				macValid = true
+			}
+		}
+	}
+	if !macValid {
+		return "", "", false
+	}
+
+	envJob := strings.TrimSpace(os.Getenv(cage.JobEnv))
+	if keyRecJobID != "" && p.JobID != keyRecJobID {
+		return "", "", false
+	}
 	if p.JobID != "" {
-		envJob := strings.TrimSpace(os.Getenv(cage.JobEnv))
 		if childProc && envJob != p.JobID {
 			return "", "", false
 		}
@@ -430,7 +587,10 @@ protect_git_subcontainer() {
 
 protect_git_dir() {
   local gitdir="$1"
-  [ ! -L "$gitdir" ] && [ -d "$gitdir" ] || return 0
+  if [ -L "$gitdir" ]; then
+    return 1
+  fi
+  [ -d "$gitdir" ] || return 0
   protect_git_meta_dir "$gitdir" || return 1
   protect_git_subcontainer "$gitdir/modules" 0 || return 1
   protect_git_subcontainer "$gitdir/worktrees" 0 || return 1
@@ -444,7 +604,7 @@ protect_git_paths() {
   fi
   while IFS= read -r -d '' gitdir; do
     protect_git_dir "$gitdir" || exit 42
-  done < <(find "$proj_dir" -maxdepth 3 \( -name node_modules -o -name .venv -o -name __pycache__ -o -name target -o -name dist -o -name build -o -name .cache \) -prune -o -name .git -type d -print0 -prune 2>/dev/null)
+  done < <(find "$proj_dir" -maxdepth 3 \( -name node_modules -o -name .venv -o -name __pycache__ -o -name target -o -name dist -o -name build -o -name .cache \) -prune -o -name .git \( -type d -o -type l \) -print0 -prune 2>/dev/null)
 }
 
 unescape_mount_path() {
@@ -1012,7 +1172,7 @@ func runMaintenanceScriptWithConfig(ctx context.Context, configPath string, cfg 
 		}
 		return err
 	}
-	_, _, reused := reusableVerifiedExitProbe(cfg, maintenanceNowFn())
+	_, _, reused := reusableVerifiedExitProbe(profile, cfg, maintenanceNowFn())
 	if !reused {
 		probeCtx, cancelProbe := context.WithTimeout(ctx, 20*time.Second)
 		exitIP, traceLoc, probeErr := probeExitIPWithLocFn(probeCtx, cfg)

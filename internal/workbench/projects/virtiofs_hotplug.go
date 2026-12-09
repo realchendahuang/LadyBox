@@ -483,7 +483,11 @@ protect_git_subcontainer() {
 
 protect_git_dir() {
   local gitdir="$1"
-  [ ! -L "$gitdir" ] && [ -d "$gitdir" ] || return 0
+  if [ -L "$gitdir" ]; then
+    printf 'WS_GIT_PROTECT_ERR: refusing symlink at %s\n' "$gitdir" >&2
+    return 1
+  fi
+  [ -d "$gitdir" ] || return 0
   protect_git_meta_dir "$gitdir" || return 1
   protect_git_subcontainer "$gitdir/modules" 0 || return 1
   protect_git_subcontainer "$gitdir/worktrees" 0 || return 1
@@ -494,7 +498,7 @@ protect_git_tree() {
   [ -d "$root" ] || return 0
   while IFS= read -r -d '' gitdir; do
     protect_git_dir "$gitdir" || return 1
-  done < <(find "$root" -maxdepth 3 \( -name node_modules -o -name .venv -o -name __pycache__ -o -name target -o -name dist -o -name build -o -name .cache \) -prune -o -name .git -type d -print0 -prune)
+  done < <(find "$root" -maxdepth 3 \( -name node_modules -o -name .venv -o -name __pycache__ -o -name target -o -name dist -o -name build -o -name .cache \) -prune -o -name .git \( -type d -o -type l \) -print0 -prune)
 }
 `
 

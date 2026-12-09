@@ -842,3 +842,90 @@ func TestHostBrowserProxyStripsForwardingHeadersAltSvcAndIsolatesOAuthCallbackBy
 		t.Fatalf("expected 1 remaining active connection (acctB), got %d", remaining)
 	}
 }
+
+func TestHostBrowserProxyEnforcesMaxProxyHeaderBytes(t *testing.T) {
+	// Spin up an upstream echo server for verifying large POST bodies still succeed.
+	upstreamLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upstreamLn.Close()
+	upstreamPort := upstreamLn.Addr().(*net.TCPAddr).Port
+	upstreamSrv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprintf(w, "received=%d", len(body))
+		}),
+	}
+	go func() { _ = upstreamSrv.Serve(upstreamLn) }()
+	defer upstreamSrv.Close()
+
+	proxy, err := StartHostBrowserProxy(context.Background(), HostBrowserProxyConfig{
+		DialGuestLoopback: func(ctx context.Context, _ string, port int) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartHostBrowserProxy: %v", err)
+	}
+	defer proxy.Close()
+	if err := proxy.AllowPreviewPort(upstreamPort, time.Minute); err != nil {
+		t.Fatalf("AllowPreviewPort: %v", err)
+	}
+
+	sendRawAndReadStatus := func(rawReq string) int {
+		t.Helper()
+		c, err := net.DialTimeout("tcp4", proxy.Addr(), 2*time.Second)
+		if err != nil {
+			t.Fatalf("dial proxy: %v", err)
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+		_, _ = io.WriteString(c, rawReq)
+		resp, err := http.ReadResponse(bufio.NewReader(c), &http.Request{Method: http.MethodGet})
+		if err != nil {
+			t.Fatalf("read error response: %v", err)
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	// 1. Single oversized header line (> maxProxyHeaderBytes) -> 431 Request Header Fields Too Large.
+	hugeSingle := fmt.Sprintf("CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: %s\r\nX-Huge: %s\r\n\r\n",
+		basicProxyHeader("default", proxy.Token()), strings.Repeat("A", maxProxyHeaderBytes+1024))
+	if got := sendRawAndReadStatus(hugeSingle); got != http.StatusRequestHeaderFieldsTooLarge {
+		t.Fatalf("single oversized header status = %d, want 431", got)
+	}
+
+	// 2. Many small headers exceeding maxProxyHeaderBytes in aggregate -> 431 Request Header Fields Too Large.
+	var many strings.Builder
+	fmt.Fprintf(&many, "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: %s\r\n",
+		basicProxyHeader("default", proxy.Token()))
+	for i := 0; i < 600; i++ {
+		fmt.Fprintf(&many, "X-Pad-%04d: %s\r\n", i, strings.Repeat("B", 64))
+	}
+	many.WriteString("\r\n")
+	if got := sendRawAndReadStatus(many.String()); got != http.StatusRequestHeaderFieldsTooLarge {
+		t.Fatalf("aggregate oversized headers status = %d, want 431", got)
+	}
+
+	// 3. Normal headers with >32 KiB POST body (64 KiB) MUST still pass through completely intact!
+	proxyURL, _ := url.Parse(fmt.Sprintf("http://default:%s@%s", proxy.Token(), proxy.Addr()))
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			Proxy: http.ProxyURL(proxyURL),
+		},
+	}
+	bigBody := strings.Repeat("Z", 64<<10)
+	resp, err := client.Post(fmt.Sprintf("http://127.0.0.1:%d/upload", upstreamPort), "text/plain", strings.NewReader(bigBody))
+	if err != nil {
+		t.Fatalf("large POST through proxy failed: %v", err)
+	}
+	defer resp.Body.Close()
+	gotBody, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || string(gotBody) != fmt.Sprintf("received=%d", len(bigBody)) {
+		t.Fatalf("unexpected large POST response: status=%d body=%q", resp.StatusCode, string(gotBody))
+	}
+}

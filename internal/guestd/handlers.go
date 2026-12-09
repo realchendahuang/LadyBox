@@ -155,7 +155,7 @@ func dispatch(ctx context.Context, method string, params json.RawMessage) (any, 
 			Protocol:     ProtocolVersion,
 			Version:      version.Version,
 			PID:          os.Getpid(),
-			Capabilities: []string{CapExecV2, CapFileWriteAtomic, CapMaintBridge, CapBrowserOpenBridge},
+			Capabilities: []string{CapExecV2, CapFileWriteAtomic, CapMaintBridge, CapBrowserOpenBridge, CapIDEGit},
 		}, nil
 	case "exec":
 		var req ExecRequest
@@ -191,6 +191,22 @@ func dispatch(ctx context.Context, method string, params json.RawMessage) (any, 
 			}
 		}
 		return handleIDESessions(req), nil
+	case "ide.git_diff":
+		var req IDEGitDiffRequest
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &req); err != nil {
+				return nil, errors.New("invalid ide.git_diff request")
+			}
+		}
+		return handleIDEGitDiff(ctx, req)
+	case "ide.git_revert":
+		var req IDEGitRevertRequest
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &req); err != nil {
+				return nil, errors.New("invalid ide.git_revert request")
+			}
+		}
+		return handleIDEGitRevert(ctx, req)
 	case "clock.check":
 		return ClockCheckResult{
 			UnixTimeMs: time.Now().UnixMilli(),
@@ -369,48 +385,6 @@ func handleExec(ctx context.Context, req ExecRequest) (ExecResult, error) {
 		Stdout: stdout.buf.Bytes(),
 		Stderr: stderr.buf.Bytes(),
 	}, nil
-}
-
-var (
-	guestProfileJSONPath = "/etc/workbench/profile.json"
-	userdataHomesEnvPath = "/etc/workbench/userdata-homes.env"
-	currentOSUserFn      = user.Current
-	lookupOSUserFn       = user.Lookup
-)
-
-// resolveGuestWorkUser returns the actual guest workspace OS user rather than
-// root when ws-sessiond runs as a privileged system service (uid 0). It reads
-// guest-local configuration (/etc/workbench/profile.json, userdata-homes.env,
-// fallback "devuser") and resolves the real /etc/passwd entry via user.Lookup.
-func resolveGuestWorkUser() *user.User {
-	cur, err := currentOSUserFn()
-	if err == nil && cur != nil && cur.Uid != "0" && cur.Username != "root" {
-		return cur
-	}
-	var candidates []string
-	if raw, err := os.ReadFile(guestProfileJSONPath); err == nil {
-		var prof struct {
-			Username string `json:"username"`
-		}
-		if json.Unmarshal(raw, &prof) == nil {
-			if name := strings.TrimSpace(prof.Username); name != "" && name != "root" {
-				candidates = append(candidates, name)
-			}
-		}
-	}
-	if raw, err := os.ReadFile(userdataHomesEnvPath); err == nil {
-		envMap := parseWorkbenchEnv(raw)
-		if name := strings.TrimSpace(envMap["WORK_USER"]); name != "" && name != "root" {
-			candidates = append(candidates, name)
-		}
-	}
-	candidates = append(candidates, "devuser")
-	for _, name := range candidates {
-		if u, err := lookupOSUserFn(name); err == nil && u != nil && u.Username != "" && u.Username != "root" {
-			return u
-		}
-	}
-	return cur
 }
 
 func handleDeviceSystem() DeviceSystemResult {
@@ -910,11 +884,11 @@ func hasTruthyApprovals(raw any) bool {
 
 func loadCLIChannelStates(cfgDir string) map[string]cliChannelState {
 	out := map[string]cliChannelState{}
-	home, err := os.UserHomeDir()
+	_, home, err := resolveGuestWorkUserHome()
 	if err != nil || home == "" {
 		return out
 	}
-	root := filepath.Join(home, ".local", "share", "workbench", "cli-channel")
+	root := filepath.Join(home, ".local", "share", "workbench", "cli-channels")
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return out
@@ -1102,7 +1076,7 @@ func resolveClaudeConfigDir(requested string) string {
 			}
 		}
 	}
-	home, _ := os.UserHomeDir()
+	_, home, _ := resolveGuestWorkUserHome()
 	return filepath.Join(home, ".claude")
 }
 

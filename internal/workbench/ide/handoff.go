@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
+	"github.com/sylvinus/agent-vm/internal/guestd"
 )
 
 const (
@@ -420,18 +421,29 @@ func (s *Service) buildProjectHandoff(ctx context.Context, req IDEHandoffRequest
 		}
 	}
 
-	gitCtx, cancel := context.WithTimeout(ctx, gitCommandTimeout)
-	defer cancel()
-
 	var (
 		branch       string
 		statusItems  []gitStatusItem
 		changedFiles = []string{}
 	)
-	if gitIsWorkTree(gitCtx, ws) {
-		branch = gitBranchName(gitCtx, ws)
-		if statusOut, _, statusErr := runGitCommand(gitCtx, ws, true, maxGitMetaBytes, "status", "--porcelain=v1", "-uall", "-z"); statusErr == nil {
-			statusItems = parseGitStatusPorcelainZ(statusOut)
+	if rpc, rpcErr := s.requireGuestGitRPC(); rpcErr == nil {
+		gitCtx, cancel := context.WithTimeout(ctx, gitCommandTimeout)
+		var diffRes guestd.IDEGitDiffResult
+		if callErr := rpc.CallGuestRPC(gitCtx, "ide.git_diff", guestd.IDEGitDiffRequest{
+			Workspace:  guestFolder,
+			StatusOnly: true,
+		}, &diffRes); callErr == nil && diffRes.IsGitRepo {
+			branch = diffRes.Branch
+			statusItems = make([]gitStatusItem, 0, len(diffRes.Files))
+			for _, f := range diffRes.Files {
+				statusItems = append(statusItems, gitStatusItem{
+					Path:     f.Path,
+					OrigPath: f.OrigPath,
+					Status:   f.Status,
+					Code:     f.Code,
+					Staged:   f.Staged,
+				})
+			}
 			limit := len(statusItems)
 			if limit > handoffMaxChangedFiles {
 				limit = handoffMaxChangedFiles
@@ -441,6 +453,7 @@ func (s *Service) buildProjectHandoff(ctx context.Context, req IDEHandoffRequest
 				changedFiles = append(changedFiles, statusItems[i].Path)
 			}
 		}
+		cancel()
 	}
 
 	turnsReply := s.readGuestHandoffTurns(ctx, guestFolder, sid)

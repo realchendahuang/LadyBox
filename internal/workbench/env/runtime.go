@@ -88,7 +88,7 @@ type Service struct {
 	deps Deps
 
 	op                  sync.Mutex
-	mu                  sync.Mutex
+	mu                  sync.RWMutex
 	prefsWriteMu        sync.Mutex
 	safetyMu            sync.Mutex
 	log                 *slog.Logger
@@ -106,14 +106,14 @@ type Service struct {
 	preferences           core.Preferences
 	idleSuspendConfigured bool
 	jobs                  jobManager
-	ready                bool
-	closing              bool
-	guestManifest        *cage.GuestManifest
-	guestUpdateRequired  bool
-	guestUpdateError     string
-	storageRecoveryError string
-	clientWorkspace      string
-	credentials          core.GuestCredentials
+	ready                 bool
+	closing               bool
+	guestManifest         *cage.GuestManifest
+	guestUpdateRequired   bool
+	guestUpdateError      string
+	storageRecoveryError  string
+	clientWorkspace       string
+	credentials           core.GuestCredentials
 
 	localSecrets   localCredentials
 	controlSession guestSession
@@ -321,23 +321,47 @@ func (s *Service) RegisterRoutes(reg *openapi.Registry) {
 }
 
 // RuntimeContext implementation.
-func (s *Service) Profile() string             { return s.profile }
-func (s *Service) ConfigPath() string          { return s.configPath }
-func (s *Service) Exe() string                 { return s.exe }
-func (s *Service) Origin() string              { return s.origin }
-func (s *Service) InstanceID() string          { return s.instanceID }
-func (s *Service) IsDesktopEntry() bool        { return s.desktopEntry }
+func (s *Service) Profile() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.profile
+}
+func (s *Service) ConfigPath() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.configPath
+}
+func (s *Service) Exe() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.exe
+}
+func (s *Service) Origin() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.origin
+}
+func (s *Service) InstanceID() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.instanceID
+}
+func (s *Service) IsDesktopEntry() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.desktopEntry
+}
 func (s *Service) OpLocker() core.TryLocker    { return &s.op }
 func (s *Service) OpTryLock() bool             { return s.op.TryLock() }
 func (s *Service) OpUnlock()                   { s.op.Unlock() }
 func (s *Service) SafetyLocker() sync.Locker   { return &s.safetyMu }
-func (s *Service) DesktopKey() ([]byte, error) { return s.localSecrets.desktopKey(s.profile) }
+func (s *Service) DesktopKey() ([]byte, error) { return s.localSecrets.desktopKey(s.Profile()) }
 func (s *Service) Shutdown() {
 	if s.shutdown != nil {
 		s.shutdown()
 	}
 }
-func (s *Service) IsReady() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.ready }
+func (s *Service) IsReady() bool { s.mu.RLock(); defer s.mu.RUnlock(); return s.ready }
 func (s *Service) SetReady(ready bool) {
 	s.mu.Lock()
 	s.ready = ready
@@ -381,25 +405,25 @@ func (s *Service) LifeCancel() {
 		cancel()
 	}
 }
-func (s *Service) IsClosing() bool         { s.mu.Lock(); defer s.mu.Unlock(); return s.closing }
+func (s *Service) IsClosing() bool         { s.mu.RLock(); defer s.mu.RUnlock(); return s.closing }
 func (s *Service) SetClosing(closing bool) { s.mu.Lock(); s.closing = closing; s.mu.Unlock() }
 func (s *Service) IsGuestUpdateRequired() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.guestUpdateRequired
 }
 func (s *Service) GuestUpdateRequired() bool { return s.IsGuestUpdateRequired() }
 func (s *Service) GuestCredentials() core.GuestCredentials {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.credentials
 }
 func (s *Service) Credentials() core.GuestCredentials { return s.GuestCredentials() }
-func (s *Service) ToolsNetworkAllowed() bool          { s.mu.Lock(); defer s.mu.Unlock(); return !s.closing }
+func (s *Service) ToolsNetworkAllowed() bool          { s.mu.RLock(); defer s.mu.RUnlock(); return !s.closing }
 func (s *Service) StorageRecoveryRequired() bool      { return s.StorageRecoveryStatus().Required }
 func (s *Service) NetworkMonitorDone() <-chan struct{} {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.networkMonitorDone
 }
 func (s *Service) IncProjectOperationWaiters() {
@@ -508,14 +532,14 @@ func (s *Service) closeProxyGate(reason string) error {
 	return s.deps.Proxy.CloseProxyGate(reason)
 }
 
-func (s *Service) EnvironmentDir() string { return core.EnvironmentWorkspace(s.profile) }
+func (s *Service) EnvironmentDir() string { return core.EnvironmentWorkspace(s.Profile()) }
 
 func (s *Service) SSHTarget() string {
-	return "lima-" + cage.InstanceName(s.profile, s.EnvironmentDir())
+	return "lima-" + cage.InstanceName(s.Profile(), s.EnvironmentDir())
 }
 
 func (s *Service) environmentPrepared() bool {
-	_, err := os.Stat(filepath.Join(s.profile, "state", ".agent-vm-base-version"))
+	_, err := os.Stat(filepath.Join(s.Profile(), "state", ".agent-vm-base-version"))
 	return err == nil
 }
 
@@ -1228,16 +1252,19 @@ func (s *Service) runCage(args ...string) error {
 		ctx, cancel = context.WithTimeout(ctx, 30*time.Minute)
 		defer cancel()
 	}
-	cmd := exec.CommandContext(ctx, s.exe, args...)
+	profile := s.Profile()
+	configPath := s.ConfigPath()
+	exe := s.Exe()
+	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Dir = s.EnvironmentDir()
 	if cmd.Dir == "" {
-		cmd.Dir = s.profile
+		cmd.Dir = profile
 	} else if len(args) > 0 && args[0] == "stop" {
 		if info, err := os.Stat(cmd.Dir); err != nil || !info.IsDir() {
-			cmd.Dir = s.profile
+			cmd.Dir = profile
 		}
 	}
-	cmd.Env = append(os.Environ(), cage.ConfigEnv+"="+s.configPath)
+	cmd.Env = append(os.Environ(), cage.ConfigEnv+"="+configPath)
 	if _, explicit := os.LookupEnv("AGENT_VM_NOTIFY"); !explicit {
 		cmd.Env = append(cmd.Env, "AGENT_VM_NOTIFY=0")
 	}

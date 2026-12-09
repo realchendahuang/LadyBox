@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"al.essio.dev/pkg/shellescape"
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/guestd"
 	"github.com/sylvinus/agent-vm/internal/guestprofile"
@@ -741,6 +742,8 @@ func TestVerifiedExitProbeReuseAndSecurityGates(t *testing.T) {
 		t.Fatal("expected restricted country CN to be rejected by encodeVerifiedExitProbe")
 	}
 	badPolicyRaw, _ := json.Marshal(verifiedExitProbe{
+		Version:     1,
+		Nonce:       "0123456789abcdef0123456789abcdef",
 		ParentPID:   os.Getpid(),
 		VerifiedAt:  now.UnixMilli(),
 		Fingerprint: cfg.Fingerprint(),
@@ -754,6 +757,228 @@ func TestVerifiedExitProbeReuseAndSecurityGates(t *testing.T) {
 	}
 	if probeCalls.Load() != 1 {
 		t.Fatalf("expected country policy mismatch token to re-probe, got %d", probeCalls.Load())
+	}
+
+	// 6. Unsigned plaintext JSON token (even with matching PID, Fingerprint, and Policy) MUST be rejected.
+	unsignedRaw, _ := json.Marshal(verifiedExitProbe{
+		Version:     1,
+		Nonce:       "0123456789abcdef0123456789abcdef",
+		ParentPID:   os.Getpid(),
+		VerifiedAt:  now.UnixMilli(),
+		Fingerprint: cfg.Fingerprint(),
+		ExitIP:      "203.0.113.88",
+		CountryCode: "JP",
+	})
+	t.Setenv(verifiedExitProbeEnv, base64.RawURLEncoding.EncodeToString(unsignedRaw))
+	probeCalls.Store(0)
+	if err := StartGuestServices(context.Background(), cfgPath, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if probeCalls.Load() != 1 {
+		t.Fatalf("expected unsigned plaintext verifiedExitProbe to be rejected and re-probed, got %d", probeCalls.Load())
+	}
+
+	// 7. Wrong HMAC signature or tampered payload MUST be rejected.
+	payloadPart, sigPart, ok := strings.Cut(token, ".")
+	if !ok || payloadPart == "" || sigPart == "" {
+		t.Fatalf("expected signed token in payload.mac format, got %q", token)
+	}
+	badSig := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	t.Setenv(verifiedExitProbeEnv, payloadPart+"."+badSig)
+	probeCalls.Store(0)
+	if err := StartGuestServices(context.Background(), cfgPath, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if probeCalls.Load() != 1 {
+		t.Fatalf("expected wrong HMAC signature to be rejected and re-probed, got %d", probeCalls.Load())
+	}
+
+	// 8. Profile-bound per-invocation HMAC key file (0600) verifies token and cleans up cleanly.
+	profDir := filepath.Dir(cfgPath)
+	profToken, cleanupKey, err := encodeVerifiedExitProbeForProfile(profDir, cfg, "203.0.113.88", "JP", now.Add(-5*time.Second), "abcdef0123456789")
+	if err != nil {
+		t.Fatalf("encodeVerifiedExitProbeForProfile: %v", err)
+	}
+	keyPath := filepath.Join(profDir, verifiedExitProbeKeyFile)
+	st, err := os.Stat(keyPath)
+	if err != nil {
+		t.Fatalf("expected private key file at %s: %v", keyPath, err)
+	}
+	if st.Mode().Perm() != 0o600 {
+		t.Fatalf("expected key file perm 0600, got %o", st.Mode().Perm())
+	}
+	t.Setenv(cage.JobEnv, "abcdef0123456789")
+	t.Setenv(verifiedExitProbeEnv, profToken)
+	probeCalls.Store(0)
+	if err := StartGuestServices(context.Background(), cfgPath, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if probeCalls.Load() != 0 {
+		t.Fatalf("expected valid profile-key HMAC token to skip re-probe, got %d", probeCalls.Load())
+	}
+	// Wrong job ID env must reject the profile-bound token.
+	t.Setenv(cage.JobEnv, "ffffffffffffffff")
+	probeCalls.Store(0)
+	if err := StartGuestServices(context.Background(), cfgPath, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if probeCalls.Load() != 1 {
+		t.Fatalf("expected mismatched job ID to reject token and re-probe, got %d", probeCalls.Load())
+	}
+	cleanupKey()
+	if _, err := os.Stat(keyPath); !os.IsNotExist(err) {
+		t.Fatalf("expected cleanupKey to remove %s, err=%v", keyPath, err)
+	}
+}
+
+func TestGuestStartColdStartGitMaskingAndDisplayMarkerHardening(t *testing.T) {
+	script := cage.DefaultConfig().StartScript()
+
+	// 1. Display marker must NOT use mktemp+rm race; must create root-owned file under /run and use O_NOFOLLOW.
+	const pyStart = "<<'PYDISPLAY_UPGRADE'"
+	const pyEnd = "\nPYDISPLAY_UPGRADE\n"
+	sIdx := strings.Index(script, pyStart)
+	if sIdx < 0 {
+		t.Fatal("guest-start.sh missing PYDISPLAY_UPGRADE heredoc")
+	}
+	if strings.Contains(script[:sIdx], `rm -f "$cage_display_marker"`) {
+		t.Fatal("guest-start.sh still deletes mktemp display marker before root writes to it")
+	}
+	if !strings.Contains(script[:sIdx], `cage_display_marker="$(sudo mktemp /run/ws-display-changed.XXXXXX)"`) {
+		t.Fatal("guest-start.sh missing root-owned /run mktemp for cage_display_marker")
+	}
+	rest := script[sIdx:]
+	nl := strings.IndexByte(rest, '\n')
+	eIdx := strings.Index(rest[nl+1:], pyEnd)
+	if nl < 0 || eIdx < 0 {
+		t.Fatal("unterminated PYDISPLAY_UPGRADE heredoc")
+	}
+	pyDisplay := rest[nl+1 : nl+1+eIdx]
+	dir := t.TempDir()
+	unit := filepath.Join(dir, "ws-display.service")
+	_ = os.WriteFile(unit, []byte("[Service]\nExecStart=/usr/local/bin/ws-log-run /usr/bin/Xkasmvnc :77 -noWebsocket\n"), 0o644)
+	victim := filepath.Join(dir, "victim")
+	_ = os.WriteFile(victim, []byte("untouched"), 0o600)
+	symMarker := filepath.Join(dir, "marker-link")
+	if err := os.Symlink(victim, symMarker); err != nil {
+		t.Fatal(err)
+	}
+	pyCmd := exec.Command("python3", "-c", pyDisplay)
+	pyCmd.Env = append(os.Environ(), "CAGE_DISPLAY_UNIT="+unit, "CAGE_DISPLAY_CHANGED_MARKER="+symMarker)
+	if out, err := pyCmd.CombinedOutput(); err != nil {
+		t.Fatalf("PYDISPLAY_UPGRADE failed: %v\n%s", err, out)
+	}
+	if got, _ := os.ReadFile(victim); string(got) != "untouched" {
+		t.Fatalf("SECURITY FAILURE: PYDISPLAY_UPGRADE followed symlink marker and overwrote victim: %q", string(got))
+	}
+
+	// 2. Cold-start protect_git_paths must recursively mask config.worktree, modules/*, worktrees/* and fail hard on symlinks.
+	gitStart := strings.Index(script, "WS_RO_EMPTY_DIR=/run/ws-ro-empty")
+	gitEnd := strings.Index(script, "while IFS= read -r -d '' proj_dir;")
+	if gitStart < 0 || gitEnd <= gitStart {
+		t.Fatal("failed to locate cold-start git protection helpers in guest-start.sh")
+	}
+	gitHelpers := script[gitStart:gitEnd]
+
+	roEmpty := filepath.Join(t.TempDir(), "ro-empty")
+	stateFile := filepath.Join(t.TempDir(), "mounts.state")
+	_ = os.WriteFile(stateFile, nil, 0o600)
+	binDir := t.TempDir()
+	writeStub := func(name, body string) {
+		p := filepath.Join(binDir, name)
+		if err := os.WriteFile(p, []byte("#!/usr/bin/env bash\nset -euo pipefail\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeStub("sudo", `exec "$@"`)
+	writeStub("findmnt", `
+state="${TEST_MOUNT_STATE:?}"
+mp=""
+want_opts=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --mountpoint) mp="$2"; shift 2 ;;
+    -o) [ "$2" = "OPTIONS" ] && want_opts=1; shift 2 ;;
+    *) shift ;;
+  esac
+done
+line="$(awk -F'\t' -v p="$mp" '$1 == p { last=$0 } END { print last }' "$state")"
+[ -n "$line" ] || exit 1
+if [ "$want_opts" = 1 ]; then
+  printf '%s\n' "${line#*$'\t'}"
+else
+  printf '%s\n' "$mp"
+fi
+`)
+	writeStub("mount", `
+state="${TEST_MOUNT_STATE:?}"
+if [ "${1:-}" = "--make-private" ]; then exit 0; fi
+if [ "${1:-}" = "--bind" ]; then
+  printf '%s\trw,bind\n' "$3" >> "$state"
+  exit 0
+fi
+if [ "${1:-}" = "-o" ] && [ "${2:-}" = "remount,ro,bind" ]; then
+  printf '%s\tro,bind\n' "$3" >> "$state"
+  exit 0
+fi
+exit 1
+`)
+	writeStub("umount", `exit 0`)
+
+	runColdProtect := func(root string) ([]byte, error) {
+		patched := strings.ReplaceAll(gitHelpers, "WS_RO_EMPTY_DIR=/run/ws-ro-empty", "WS_RO_EMPTY_DIR="+shellescape.Quote(roEmpty))
+		cmd := exec.Command("bash", "-c", "set -euo pipefail\n"+patched+"\nprotect_git_paths \"$1\"\n", "_", root)
+		cmd.Env = append(os.Environ(), "PATH="+binDir+":"+os.Getenv("PATH"), "TEST_MOUNT_STATE="+stateFile)
+		return cmd.CombinedOutput()
+	}
+
+	repoRoot := t.TempDir()
+	for _, d := range []string{
+		filepath.Join(repoRoot, ".git", "hooks"),
+		filepath.Join(repoRoot, ".git", "modules", "sub-a", "hooks"),
+		filepath.Join(repoRoot, ".git", "worktrees", "wt-1", "hooks"),
+	} {
+		_ = os.MkdirAll(d, 0o700)
+	}
+	for _, f := range []string{
+		filepath.Join(repoRoot, ".git", "config"),
+		filepath.Join(repoRoot, ".git", "config.worktree"),
+		filepath.Join(repoRoot, ".git", "modules", "sub-a", "HEAD"),
+		filepath.Join(repoRoot, ".git", "modules", "sub-a", "config"),
+		filepath.Join(repoRoot, ".git", "worktrees", "wt-1", "HEAD"),
+		filepath.Join(repoRoot, ".git", "worktrees", "wt-1", "config"),
+		filepath.Join(repoRoot, ".git", "worktrees", "wt-1", "config.worktree"),
+	} {
+		_ = os.WriteFile(f, []byte("x\n"), 0o600)
+	}
+	if out, err := runColdProtect(repoRoot); err != nil {
+		t.Fatalf("cold-start protect_git_paths failed: %v\n%s", err, out)
+	}
+	stateRaw, _ := os.ReadFile(stateFile)
+	stateText := string(stateRaw)
+	for _, must := range []string{
+		filepath.Join(repoRoot, ".git", "hooks") + "\tro,bind",
+		filepath.Join(repoRoot, ".git", "config") + "\tro,bind",
+		filepath.Join(repoRoot, ".git", "config.worktree") + "\tro,bind",
+		filepath.Join(repoRoot, ".git", "modules", "sub-a", "hooks") + "\tro,bind",
+		filepath.Join(repoRoot, ".git", "modules", "sub-a", "config") + "\tro,bind",
+		filepath.Join(repoRoot, ".git", "worktrees", "wt-1", "hooks") + "\tro,bind",
+		filepath.Join(repoRoot, ".git", "worktrees", "wt-1", "config") + "\tro,bind",
+		filepath.Join(repoRoot, ".git", "worktrees", "wt-1", "config.worktree") + "\tro,bind",
+	} {
+		if !strings.Contains(stateText, must) {
+			t.Fatalf("cold-start git masking missing %q in:\n%s", must, stateText)
+		}
+	}
+
+	// Symlink in .git/config.worktree or .git/modules MUST fail hard (non-zero exit).
+	badRoot := t.TempDir()
+	outside := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(badRoot, ".git", "modules", "evil"), 0o700)
+	_ = os.WriteFile(filepath.Join(badRoot, ".git", "modules", "evil", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600)
+	_ = os.Symlink(outside, filepath.Join(badRoot, ".git", "modules", "evil", "hooks"))
+	if out, err := runColdProtect(badRoot); err == nil {
+		t.Fatalf("expected cold-start protect_git_paths to fail hard on symlink in .git/modules/evil/hooks, got nil err, out=%s", out)
 	}
 }
 

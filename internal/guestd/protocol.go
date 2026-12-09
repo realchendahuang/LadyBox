@@ -15,6 +15,7 @@ const (
 	CapFileWriteAtomic   = "file.write_atomic"
 	CapMaintBridge       = "maintbridge"
 	CapBrowserOpenBridge = "browseropenbridge"
+	CapIDEGit            = "ide.git"
 )
 
 // Request is one NDJSON RPC frame from host to guestd.
@@ -160,6 +161,42 @@ type IDESessionEntry struct {
 type IDESessionsResult struct {
 	ConfigDir string            `json:"config_dir"`
 	Sessions  []IDESessionEntry `json:"sessions"`
+}
+
+type IDEGitDiffRequest struct {
+	Workspace  string `json:"workspace"`
+	StatusOnly bool   `json:"status_only,omitempty"`
+}
+
+type IDEGitDiffFile struct {
+	Path       string `json:"path"`
+	OrigPath   string `json:"orig_path,omitempty"`
+	Status     string `json:"status"`
+	Code       string `json:"code,omitempty"`
+	Staged     bool   `json:"staged"`
+	Insertions int    `json:"insertions"`
+	Deletions  int    `json:"deletions"`
+	Binary     bool   `json:"binary"`
+	Diff       string `json:"diff"`
+}
+
+type IDEGitDiffResult struct {
+	Branch     string           `json:"branch"`
+	DirtyCount int              `json:"dirty_count"`
+	Insertions int              `json:"insertions"`
+	Deletions  int              `json:"deletions"`
+	IsGitRepo  bool             `json:"is_git_repo"`
+	Files      []IDEGitDiffFile `json:"files"`
+}
+
+type IDEGitRevertRequest struct {
+	Workspace string `json:"workspace"`
+	Path      string `json:"path"`
+}
+
+type IDEGitRevertResult struct {
+	OK   bool   `json:"ok"`
+	Path string `json:"path"`
 }
 
 type ClockCheckResult struct {

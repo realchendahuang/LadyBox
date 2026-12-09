@@ -95,7 +95,7 @@ func cliTransport85(data []byte) string {
 	return out.String()
 }
 
-func packCLIChannelAssets(assets core.EmbeddedAssets) ([32]byte, string, []byte) {
+func packCLIChannelAssets(assets core.EmbeddedAssets) ([32]byte, [32]byte, string, []byte) {
 	var helper strings.Builder
 	inTriple := false
 	for _, line := range strings.Split(assets.CLIChannelPy, "\n") {
@@ -126,9 +126,10 @@ func packCLIChannelAssets(assets core.EmbeddedAssets) ([32]byte, string, []byte)
 	writer, _ := gzip.NewWriterLevel(&compressed, gzip.BestCompression)
 	_, _ = writer.Write(bundle)
 	_ = writer.Close()
+	bundleSum := sha256.Sum256(bundle)
 	sum := sha256.Sum256([]byte(assets.CLIChannelPy + assets.CLIChannelResumeMD + assets.ClaudeAccountResumeMD))
 	gzBytes := append([]byte(nil), compressed.Bytes()...)
-	return sum, cliTransport85(gzBytes), gzBytes
+	return sum, bundleSum, cliTransport85(gzBytes), gzBytes
 }
 
 type terminalConversation struct {
@@ -165,7 +166,7 @@ func (s *Service) cliHelperCommand(mode, argument string) string {
 
 func (s *Service) ensureCLIChannelBundle() {
 	s.cliBundleOnce.Do(func() {
-		s.cliChannelSum, s.cliChannelPacked, s.cliChannelGzip = packCLIChannelAssets(s.deps.Assets)
+		s.cliChannelSum, s.cliChannelBundleSum, s.cliChannelPacked, s.cliChannelGzip = packCLIChannelAssets(s.deps.Assets)
 	})
 }
 
@@ -209,7 +210,7 @@ func (s *Service) runCLIChannel(ctx context.Context, mode string, input any, out
 	}
 	if rpc, ok := s.deps.Guest.(core.GuestRPCClient); ok {
 		s.ensureCLIChannelBundle()
-		hashHex := fmt.Sprintf("%x", s.cliChannelSum)
+		hashHex := fmt.Sprintf("%x", s.cliChannelBundleSum)
 		rpcParams := map[string]any{
 			"version_hash": hashHex,
 			"mode":         mode,

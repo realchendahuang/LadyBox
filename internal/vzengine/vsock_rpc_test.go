@@ -382,6 +382,9 @@ func TestBuildCIDataISOIncludesVsockPTYFlag(t *testing.T) {
 	if !strings.Contains(wsSessiondServiceUnit, "EnvironmentFile=-/etc/workbench/environment") || !strings.Contains(ud, "EnvironmentFile=-/etc/workbench/environment") {
 		t.Fatalf("expected EnvironmentFile=-/etc/workbench/environment in both wsSessiondServiceUnit and cidata user-data")
 	}
+	if !strings.Contains(wsSessiondServiceUnit, "EnvironmentFile=-/etc/workbench/userdata-homes.env") || !strings.Contains(ud, "EnvironmentFile=-/etc/workbench/userdata-homes.env") {
+		t.Fatalf("expected EnvironmentFile=-/etc/workbench/userdata-homes.env in both wsSessiondServiceUnit and cidata user-data")
+	}
 }
 
 func TestColdBootInitStripsLegacyLimaNetplanDNS(t *testing.T) {

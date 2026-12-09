@@ -1351,6 +1351,20 @@ fi
 		}
 	})
 
+	t.Run("rejects symlink at .git itself with exit 42", func(t *testing.T) {
+		binDir, _, _ := newStubEnv(t, false)
+		roEmpty := filepath.Join(t.TempDir(), "ro-empty")
+		root := t.TempDir()
+		outside := t.TempDir()
+		if err := os.Symlink(outside, filepath.Join(root, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runProtect(t, binDir, roEmpty, root)
+		if !isGitProtectFailure(out, err) {
+			t.Fatalf("expected exit 42 git protect failure for symlink .git, got err=%v out=%s", err, out)
+		}
+	})
+
 	t.Run("rolls back rw bind when remount ro fails", func(t *testing.T) {
 		binDir, stateFile, logFile := newStubEnv(t, true)
 		roEmpty := filepath.Join(t.TempDir(), "ro-empty")

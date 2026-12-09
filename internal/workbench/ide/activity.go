@@ -378,7 +378,7 @@ def inspect_jsonl_tail(path):
     return res
 
 def load_cli_approvals():
-    root = Path.home() / ".local/share/workbench/cli-channel"
+    root = Path.home() / ".local/share/workbench/cli-channels"
     approvals = {}
     if not root.is_dir():
         return approvals

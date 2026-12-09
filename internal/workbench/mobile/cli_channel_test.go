@@ -1,10 +1,14 @@
 package mobile
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -581,5 +585,26 @@ func TestSharedTerminalStartupBrowser(t *testing.T) {
 		t.Fatalf("startup browser: %v\n%s", err, output)
 	} else {
 		t.Log(string(output))
+	}
+}
+
+func TestPackCLIChannelAssetsBundleHashMatchesDecompressedGzip(t *testing.T) {
+	assets := loadEmbeddedAssetsForTest(t)
+	_, bundleSum, _, gzBytes := packCLIChannelAssets(assets)
+	zr, err := gzip.NewReader(bytes.NewReader(gzBytes))
+	if err != nil {
+		t.Fatalf("gzip.NewReader: %v", err)
+	}
+	defer zr.Close()
+	unpacked, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatalf("read unpacked bundle: %v", err)
+	}
+	want := sha256.Sum256(unpacked)
+	if bundleSum != want {
+		t.Fatalf("bundleSum=%s != sha256(unpacked)=%s", hex.EncodeToString(bundleSum[:]), hex.EncodeToString(want[:]))
+	}
+	if parts := strings.Split(string(unpacked), "\x00"); len(parts) != 3 {
+		t.Fatalf("expected 3 NUL-delimited bundle parts, got %d", len(parts))
 	}
 }

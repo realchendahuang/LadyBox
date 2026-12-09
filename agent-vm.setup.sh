@@ -134,11 +134,14 @@ export PATH="$HOME/.local/bin:$PATH"
 # and Debian's sudo does not read that file, so `sudo apt-get` would go out
 # without the proxy (#25). Checked with visudo before installation.
 if [[ "${CLAUDE_CAGE:-}" != 1 ]]; then
-  printf 'Defaults env_keep += "http_proxy https_proxy ftp_proxy no_proxy HTTP_PROXY HTTPS_PROXY FTP_PROXY NO_PROXY"\n' \
-    > /tmp/agent-vm-proxy.sudoers
-  sudo visudo -cqf /tmp/agent-vm-proxy.sudoers
-  sudo install -m 0440 -o root -g root /tmp/agent-vm-proxy.sudoers /etc/sudoers.d/10-agent-vm-proxy
-  rm -f /tmp/agent-vm-proxy.sudoers
+  (
+    proxy_sudoers="$(mktemp)"
+    trap 'rm -f "$proxy_sudoers"' EXIT
+    printf 'Defaults env_keep += "http_proxy https_proxy ftp_proxy no_proxy HTTP_PROXY HTTPS_PROXY FTP_PROXY NO_PROXY"\n' \
+      > "$proxy_sudoers"
+    sudo visudo -cqf "$proxy_sudoers"
+    sudo install -m 0440 -o root -g root "$proxy_sudoers" /etc/sudoers.d/10-agent-vm-proxy
+  )
 else
   # Cage routes packets transparently at the virtual gateway and must never
   # leave proxy sudoers or proxy environment variables inside the guest image.
@@ -260,7 +263,7 @@ if [[ "$INSTALL_RUST" == "1" ]]; then
   # Rustup is the canonical Rust installer. --no-modify-path keeps it from
   # editing ~/.profile/~/.bashrc: ~/.cargo/bin goes on zsh's PATH below.
   echo "Installing Rust..."
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
+  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
   # shellcheck disable=SC2016
   append_unique_line ~/.zshenv 'export PATH=$HOME/.cargo/bin:$PATH'
 fi
@@ -332,7 +335,7 @@ if has_prebaked_image && command -v mise >/dev/null; then
 elif [[ "${CLAUDE_CAGE:-}" == "1" ]]; then
   cage_install_tool mise
 else
-  curl -fsSL https://mise.run | sh
+  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://mise.run | sh
 fi
 # shellcheck disable=SC2016
 append_unique_line ~/.zshenv 'eval "$(~/.local/bin/mise activate zsh)"'
@@ -447,7 +450,7 @@ if [[ "$INSTALL_CLAUDE" == "1" ]]; then
       # npm retries interrupted package transfers and verifies registry integrity.
       cage_install_tool claude
     else
-      curl -fsSL https://claude.ai/install.sh | bash
+      curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://claude.ai/install.sh | bash
     fi
   fi
   # shellcheck disable=SC2016
@@ -483,7 +486,7 @@ fi
 
 if [[ "$INSTALL_OPENCODE" == "1" || "$INSTALL_CODE_OPENCODE" == "1" ]]; then
   echo "Installing OpenCode..."
-  curl -fsSL https://opencode.ai/install | bash
+  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://opencode.ai/install | bash
   # shellcheck disable=SC2016
   append_unique_line ~/.zshenv 'export PATH=$HOME/.opencode/bin:$PATH'
 fi
@@ -502,7 +505,7 @@ if [[ "$INSTALL_VIBE" == "1" ]]; then
   # PATH was already exported at the top of this script so the installer
   # doesn't abort on its own PATH check.
   echo "Installing Mistral Vibe..."
-  curl -LsSf https://mistral.ai/vibe/install.sh | bash
+  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -LsSf https://mistral.ai/vibe/install.sh | bash
 fi
 
 if [[ "$INSTALL_PI" == "1" ]]; then
@@ -611,7 +614,7 @@ code_server_schemas() {
       fetch+=(-o "$dir/$n.json" "${u/#https:\/\/json.schemastore.org\//https://www.schemastore.org/}")
     done
     # Each file checked below: one failed download fails curl as a whole.
-    [[ ${#fetch[@]} -eq 0 ]] || curl -fsSL --max-time 30 --parallel --parallel-max 8 "${fetch[@]}" </dev/null || true
+    [[ ${#fetch[@]} -eq 0 ]] || curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --max-time 30 --parallel --parallel-max 8 "${fetch[@]}" </dev/null || true
     for i in "${!urls[@]}"; do
       u="${urls[$i]}"
       f="$dir/$i.json"
@@ -645,7 +648,7 @@ if [[ "$INSTALL_CODE_SERVER" == "1" ]]; then
   if [[ "${CLAUDE_CAGE:-}" == "1" ]]; then
     cage_install_tool code-server
   else
-    curl -fsSL https://code-server.dev/install.sh | sh
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://code-server.dev/install.sh | sh
   fi
   extensions=()
   if [[ "${CLAUDE_CAGE:-}" == "1" && "$INSTALL_CODE_CLAUDE" == "1" ]]; then

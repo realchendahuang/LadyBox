@@ -55,7 +55,7 @@ func (s *Service) buildStatus(projects []string, groups []core.ProjectGroup, run
 		netErr = s.deps.Safety.CurrentNetworkError()
 		safetySnap = s.deps.Safety.SafetySnapshot()
 	}
-	_, prevErr := os.Stat(filepath.Join(s.profile, "previous-profile.json"))
+	_, prevErr := os.Stat(filepath.Join(s.Profile(), "previous-profile.json"))
 
 	browserMode := "vnc"
 	if s.isHostBrowserMode() {
@@ -73,7 +73,7 @@ func (s *Service) buildStatus(projects []string, groups []core.ProjectGroup, run
 		Ready:                     s.ready,
 		VMRunning:                 running,
 		Workspace:                 s.workspaceLocked(),
-		EnvironmentDirectory:      s.EnvironmentDir(),
+		EnvironmentDirectory:      core.EnvironmentWorkspace(s.profile),
 		EnvironmentIdentityDir:    cage.EnvironmentIdentityDir(s.profile),
 		LocalVMStorage:            s.LocalVMStorage(),
 		ProjectError:              projectError,

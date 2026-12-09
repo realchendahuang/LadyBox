@@ -44,10 +44,11 @@ type Service struct {
 	mobileConnectMu sync.Mutex
 	bg              errgroup.Group
 
-	cliBundleOnce    sync.Once
-	cliChannelSum    [32]byte
-	cliChannelPacked string
-	cliChannelGzip   []byte
+	cliBundleOnce       sync.Once
+	cliChannelSum       [32]byte
+	cliChannelBundleSum [32]byte
+	cliChannelPacked    string
+	cliChannelGzip      []byte
 }
 
 // New constructs a CLI session domain Service.
