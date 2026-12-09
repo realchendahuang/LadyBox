@@ -52,6 +52,13 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Normalizes a version string to always display with a single lowercase `v` prefix. */
+export function formatUpdateVersion(version?: string): string {
+  const trimmed = (version || "").trim();
+  if (!trimmed) return "";
+  return /^v/i.test(trimmed) ? `v${trimmed.slice(1)}` : `v${trimmed}`;
+}
+
 /** Tracks native desktop application update status and triggers periodic update checks. */
 export function useAppUpdates(): UseAppUpdatesResult {
   const activeQueryClient = useActiveQueryClient();
@@ -298,7 +305,7 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
       ? `${state.message || "更新未完成"}，点击重试`
       : busy
         ? label
-        : `更新至 ${state.latestVersion}（安装后自动重启）`;
+        : `更新至 ${formatUpdateVersion(state.latestVersion)}（安装后自动重启）`;
 
   const showDownloadPercent = downloading && percent !== null;
   const circumference = 2 * Math.PI * 15;

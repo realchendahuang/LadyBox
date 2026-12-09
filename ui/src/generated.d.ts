@@ -84,11 +84,3 @@ declare module "*novnc/core/cage-wheel.js" {
   export * from "*novnc/core/cage-wheel";
   export { default } from "*novnc/core/cage-wheel";
 }
-
-declare module "*.generated/xterm.mjs" {
-  export * from "@xterm/xterm";
-}
-
-declare module "*.generated/xterm" {
-  export * from "@xterm/xterm";
-}

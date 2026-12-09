@@ -288,9 +288,10 @@ export function WorkbenchTabStrip({
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-xs text-left text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
                 onClick={() => {
                   const targetTab = contextMenu.tab;
+                  const nextMode: BrowserDisplayMode = isFullBrowser ? "docked" : "full";
                   setContextMenu(null);
-                  onSetBrowserDisplayMode(isFullBrowser ? "docked" : "full");
                   onSelectBrowserTab(targetTab.id);
+                  onSetBrowserDisplayMode(nextMode);
                 }}
               >
                 {isFullBrowser ? (

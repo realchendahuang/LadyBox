@@ -739,4 +739,173 @@ describe("SetupProgress & BoxStatusPage regressions", () => {
     expect(screen.getByText("自动配额")).toBeInTheDocument();
     expect(screen.queryByText(/CPU —/)).toBeNull();
   });
+
+  it("measures LadyBox title at 22px before badge layout, revokes Blob URL at 60s, and passes real terminalCount to share card", async () => {
+    vi.useFakeTimers();
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    const createObjectURLMock = vi.fn(() => "blob:ladybox-card-test");
+    const revokeObjectURLMock = vi.fn();
+    URL.createObjectURL = createObjectURLMock;
+    URL.revokeObjectURL = revokeObjectURLMock;
+
+    let currentFont = "";
+    const fillTextCalls: Array<{ text: string; x: number; font: string }> = [];
+    const measuredTitleFonts: string[] = [];
+    const fakeCtx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      closePath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      quadraticCurveTo: vi.fn(),
+      arcTo: vi.fn(),
+      arc: vi.fn(),
+      clip: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      fillRect: vi.fn(),
+      drawImage: vi.fn(),
+      setLineDash: vi.fn(),
+      createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+      createRadialGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+      measureText: vi.fn((text: string) => {
+        if (text === "LadyBox") measuredTitleFonts.push(currentFont);
+        const pxMatch = /(\d+(?:\.\d+)?)px/.exec(currentFont);
+        const px = pxMatch ? Number(pxMatch[1]) : 14;
+        return { width: text.length * px * 0.6 };
+      }),
+      fillText: vi.fn((text: string, x: number) => {
+        fillTextCalls.push({ text, x, font: currentFont });
+      }),
+      get font() {
+        return currentFont;
+      },
+      set font(next: string) {
+        currentFont = next;
+      },
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+    };
+
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(fakeCtx as unknown as CanvasRenderingContext2D);
+    const toBlobSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "toBlob")
+      .mockImplementation((cb) => cb(new Blob(["png"], { type: "image/png" })));
+    const originalImage = globalThis.Image;
+    class FailingImage {
+      crossOrigin = "";
+      onerror: ((err: unknown) => void) | null = null;
+      set src(_value: string) {
+        queueMicrotask(() => this.onerror?.(new Error("skip-image")));
+      }
+    }
+    globalThis.Image = FailingImage as unknown as typeof Image;
+
+    try {
+      const derived = deriveBoxState({
+        status: makeStatus({ vm_running: true, ready: true }),
+        network: { mode: "open", label: "外网已放行" },
+      });
+
+      const blob = await boxShareCard.renderBoxShareCardBlob({
+        derived,
+        runtimeLabel: "运行中",
+        projectCount: 2,
+        terminalCount: 3,
+        browserTabCount: 4,
+        accountCount: 1,
+      });
+      expect(blob.type).toBe("image/png");
+
+      // Title width MUST be measured at 22px (before switching to 14px badge font) so badge never overlaps title
+      expect(measuredTitleFonts).toEqual([expect.stringContaining("22px")]);
+      const titleCall = fillTextCalls.find((c) => c.text === "LadyBox");
+      const badgeCall = fillTextCalls.find((c) => c.text === derived.meta.label);
+      expect(titleCall).toBeDefined();
+      expect(badgeCall).toBeDefined();
+      const expectedTitleWidth = "LadyBox".length * 22 * 0.6;
+      expect((badgeCall?.x ?? 0) - (titleCall?.x ?? 0)).toBeGreaterThanOrEqual(
+        expectedTitleWidth + 18,
+      );
+      expect(fillTextCalls.some((c) => c.text === "3 终端 · 4 标签")).toBe(true);
+
+      // Blob URL cleanup timer must survive well past 1s and revoke at 60s
+      const anchorClickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      boxShareCard.downloadBlob(blob, "ladybox-card.png");
+      expect(createObjectURLMock).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1_000);
+      expect(revokeObjectURLMock).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(58_999);
+      expect(revokeObjectURLMock).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(revokeObjectURLMock).toHaveBeenCalledWith("blob:ladybox-card-test");
+      anchorClickSpy.mockRestore();
+    } finally {
+      vi.useRealTimers();
+      URL.createObjectURL = originalCreateObjectURL;
+      URL.revokeObjectURL = originalRevokeObjectURL;
+      globalThis.Image = originalImage;
+      getContextSpy.mockRestore();
+      toBlobSpy.mockRestore();
+    }
+
+    // BoxStatusPage passes real active terminal count from /api/terminals query cache instead of hardcoded 0
+    const renderSpy = vi
+      .spyOn(boxShareCard, "renderBoxShareCardBlob")
+      .mockResolvedValue(new Blob(["png"], { type: "image/png" }));
+    const downloadSpy = vi.spyOn(boxShareCard, "downloadBlob").mockImplementation(() => {});
+    const client = createAppQueryClient();
+    client.setQueryData(["ladybox", "terminals", "list"], [
+      { id: "t1", workspace: "/Users/demo/LadyBox", closed: false },
+      { id: "t2", workspace: "/Users/demo/LadyBox", closed: false },
+      { id: "t3", workspace: "/Users/demo/LadyBox", closed: true },
+    ]);
+
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <AppearanceProvider>
+            <BoxStatusPage
+              status={makeStatus({ vm_running: true, ready: true })}
+              network={{ mode: "open", label: "外网已放行" }}
+              runtimeLabel="运行中"
+              setupProxy={false}
+              projects={["/Users/demo/LadyBox"]}
+              projectGroups={[]}
+              browserTabs={[{ id: "b1", kind: "web", url: "https://claude.ai/" }]}
+              claudeProfiles={{ accounts: [] } as never}
+              windowVisible={false}
+              onBackToWorkspace={vi.fn()}
+              onStartEnvironment={vi.fn().mockResolvedValue(undefined)}
+              onStopEnvironment={vi.fn().mockResolvedValue(undefined)}
+              onOpenProject={vi.fn()}
+              onOpenBrowser={vi.fn().mockResolvedValue(undefined)}
+              onOpenSafety={vi.fn()}
+              onOpenSettings={vi.fn()}
+              onOpenAccounts={vi.fn()}
+              onNotify={vi.fn()}
+            />
+          </AppearanceProvider>
+        </QueryClientProvider>,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "保存 PNG" }));
+      await waitFor(() => {
+        expect(renderSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            terminalCount: 2,
+            browserTabCount: 1,
+          }),
+        );
+      });
+    } finally {
+      renderSpy.mockRestore();
+      downloadSpy.mockRestore();
+    }
+  });
 });

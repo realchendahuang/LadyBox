@@ -17,7 +17,7 @@ const rail = page.getByRole("complementary", { name: "竖排标签栏", exact: t
 const shot = name => page.screenshot({ path: fileURLToPath(new URL(name + ".png", output)) });
 async function openSettings() {
   const address = page.getByLabel("网页地址或搜索", { exact: true });
-  await address.fill("cage://settings#appearance");
+  await address.fill("ladybox://settings#appearance");
   await address.press("Enter");
 }
 async function closeSettings() {

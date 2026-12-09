@@ -536,7 +536,7 @@ export function BrowserToolbar({
                 <button
                   type="button"
                   onClick={() => onAdjustZoom(-0.1)}
-                  disabled={zoom <= 0.75}
+                  disabled={zoom <= 0.5}
                   aria-label="缩小页面"
                   className="inline-flex items-center justify-center w-6 h-5 rounded-xs border-0 bg-transparent text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40 cursor-[var(--control-cursor,pointer)]"
                 >
@@ -553,7 +553,7 @@ export function BrowserToolbar({
                 <button
                   type="button"
                   onClick={() => onAdjustZoom(0.1)}
-                  disabled={zoom >= 1.5}
+                  disabled={zoom >= 2}
                   aria-label="放大页面"
                   className="inline-flex items-center justify-center w-6 h-5 rounded-xs border-0 bg-transparent text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40 cursor-[var(--control-cursor,pointer)]"
                 >

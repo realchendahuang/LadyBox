@@ -6,6 +6,10 @@ import { WorkbenchTabStrip } from "../../components/WorkbenchTabStrip";
 import { useIdeStore, useWorkbenchStore, useWorkspaceStore } from "../../stores";
 import { BrowserSettingsSection } from "./BrowserSettingsSection";
 import { BrowserStartPage } from "./BrowserStartPage";
+import { BrowserTabFavicon, isSafeFaviconUrl } from "./BrowserTabFavicon";
+
+const VALID_PNG_FAVICON =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 const mockApi = vi.fn();
 
@@ -39,7 +43,7 @@ describe("Unified browser experience (topbar tabs, start page, unified browser s
         kind: "web" as const,
         title: "Claude",
         url: "https://claude.ai/",
-        favicon: "https://claude.ai/favicon.ico",
+        favicon: VALID_PNG_FAVICON,
       },
       {
         id: "tab-incognito",
@@ -75,7 +79,7 @@ describe("Unified browser experience (topbar tabs, start page, unified browser s
 
     const claudeTab = screen.getByRole("tab", { name: "Claude" });
     expect(claudeTab).toHaveAttribute("aria-selected", "true");
-    expect(claudeTab.querySelector('img[src="https://claude.ai/favicon.ico"]')).not.toBeNull();
+    expect(claudeTab.querySelector(`img[src="${VALID_PNG_FAVICON}"]`)).not.toBeNull();
 
     // Middle-click closes tab immediately
     const incognitoTab = screen.getByRole("tab", { name: "无痕测试" });
@@ -101,6 +105,64 @@ describe("Unified browser experience (topbar tabs, start page, unified browser s
 
     fireEvent.click(screen.getByRole("button", { name: "新建浏览器标签页" }));
     expect(onNewBrowserTab).toHaveBeenCalledTimes(1);
+  });
+
+  it("restricts BrowserTabFavicon strictly to base64 bitmap data:image/* URIs and rejects SVG, HTTP(S), and relative paths", () => {
+    for (const allowed of [
+      VALID_PNG_FAVICON,
+      "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+      "data:image/jpg;base64,/9j/4AAQSkZJRg==",
+      "data:image/webp;base64,UklGRh4AAABXRUJQ",
+      "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
+      "data:image/x-icon;base64,AAABAAEAEBAAAA==",
+      "data:image/vnd.microsoft.icon;base64,AAABAAEAEBAAAA==",
+      "data:image/avif;base64,AAAAIGZ0eXBhdmlm",
+    ]) {
+      expect(isSafeFaviconUrl(allowed)).toBe(true);
+    }
+
+    for (const blocked of [
+      "data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+",
+      "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>",
+      "https://claude.ai/favicon.ico",
+      "http://example.com/favicon.ico",
+      "/favicon.ico",
+      "./icon.png",
+      "javascript:alert(1)",
+      "",
+    ]) {
+      expect(isSafeFaviconUrl(blocked)).toBe(false);
+    }
+
+    const { container, rerender } = render(
+      <BrowserTabFavicon
+        tab={{
+          url: "https://claude.ai/",
+          favicon: "https://claude.ai/favicon.ico",
+        }}
+      />,
+    );
+    expect(container.querySelector("img")).toBeNull();
+
+    rerender(
+      <BrowserTabFavicon
+        tab={{
+          url: "https://claude.ai/",
+          favicon: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+        }}
+      />,
+    );
+    expect(container.querySelector("img")).toBeNull();
+
+    rerender(
+      <BrowserTabFavicon
+        tab={{
+          url: "https://claude.ai/",
+          favicon: VALID_PNG_FAVICON,
+        }}
+      />,
+    );
+    expect(container.querySelector(`img[src="${VALID_PNG_FAVICON}"]`)).not.toBeNull();
   });
 
   it("queries session-level normal/private cookies cleanly without synthetic settings URLs and persists browser preferences", async () => {

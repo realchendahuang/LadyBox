@@ -11,7 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { writeClipboard } from "../../api";
+import { normalizeURL, writeClipboard } from "../../api";
 import type { DownloadItem } from "../../browser-downloads";
 import type { ClaudeAccountProfile, ClaudeExitNode } from "../../claude-accounts";
 import { AnimatePresence, MOTION_EASE, m } from "../../motion";
@@ -828,7 +828,7 @@ export function IdeWorkspaceView({
   }, []);
 
   const adjustDrawerZoom = (delta: number) => {
-    setDrawerZoom((z) => Math.max(0.75, Math.min(1.5, Math.round((z + delta) * 100) / 100)));
+    setDrawerZoom((z) => Math.max(0.5, Math.min(2, Math.round((z + delta) * 100) / 100)));
   };
 
   const setDrawerRemoteRef = useCallback(
@@ -1183,13 +1183,50 @@ export function IdeWorkspaceView({
                 onSubmitAddress={(address) => {
                   if (activeBrowserTab?.id) {
                     onNavigateBrowser?.(activeBrowserTab.id, address);
-                  } else {
-                    void onBrowserAction?.("/browser/new", { url: address, incognito: false });
+                    return;
                   }
+                  const trimmed = address.trim();
+                  const internal =
+                    /^(?:ladybox|cage):\/\/settings(?:#(general|appearance|privacy|extensions|about))?\/?$/i.exec(
+                      trimmed,
+                    );
+                  if (internal) {
+                    onOpenBrowserSettings?.(internal[1] || "general");
+                    return;
+                  }
+                  let normalized: string;
+                  try {
+                    normalized = normalizeURL(trimmed);
+                  } catch (error) {
+                    onNotify(error instanceof Error ? error.message : String(error));
+                    return;
+                  }
+                  if (networkMode !== "open" && !isGuestLocalURL(normalized)) {
+                    if (setupProxy) {
+                      const isClaudeHost = (() => {
+                        try {
+                          const host = new URL(normalized).hostname.toLowerCase();
+                          return host === "claude.ai" || host.endsWith(".claude.ai");
+                        } catch {
+                          return false;
+                        }
+                      })();
+                      onNotify(
+                        isClaudeHost
+                          ? "当前未配置代理，环境处于离线模式；前往「设置 → 网络与代理」配置节点后即可访问 claude.ai。"
+                          : "当前未配置代理，环境处于离线模式；前往「设置 → 网络与代理」配置节点后即可访问外部网站。",
+                      );
+                      return;
+                    }
+                    onOpenSafety?.();
+                    onNotify("请先完成关键检查，再访问外部网站。");
+                    return;
+                  }
+                  void onBrowserAction?.("/browser/new", { url: normalized, incognito: false });
                 }}
                 canGoBack={browserBack}
                 canGoForward={browserForward}
-                loading={Boolean(nativeBrowser && (nativeLoading || activeBrowserTab?.loading))}
+                loading={Boolean((nativeBrowser && nativeLoading) || activeBrowserTab?.loading)}
                 zoom={drawerZoom}
                 onZoomChange={setDrawerZoom}
                 onLoadingChange={setNativeLoading}

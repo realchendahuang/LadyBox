@@ -91,7 +91,7 @@ export function useWorkbenchSession({
   // 1. Bootstrap session token and initial settings on mount.
   useEffect(() => {
     let live = true;
-    (async () => {
+    void (async () => {
       try {
         const token = globalThis.location?.hash?.slice(1) || "";
         if (token) {

@@ -12,27 +12,31 @@ const mockGet = vi.fn<(url: string) => Promise<unknown>>();
 const mockPost = vi.fn<(url: string, body?: unknown) => Promise<unknown>>();
 const mockWriteClipboard = vi.fn<(text: string) => Promise<void>>(async () => undefined);
 
-vi.mock("../../api", () => ({
-  api: vi.fn(async (path: string, body?: unknown, method?: string) => {
-    const resolvedMethod = method || (body === undefined ? "GET" : "POST");
-    const fullUrl = path.startsWith("/api") ? path : `/api${path}`;
-    return resolvedMethod === "GET" ? mockGet(fullUrl) : mockPost(fullUrl, body);
-  }),
-  apiClient: {
-    GET: async (url: string) => ({
-      data: await mockGet(url),
-      response: { ok: true, status: 200 },
+vi.mock("../../api", async () => {
+  const actual = await vi.importActual<typeof import("../../api")>("../../api");
+  return {
+    api: vi.fn(async (path: string, body?: unknown, method?: string) => {
+      const resolvedMethod = method || (body === undefined ? "GET" : "POST");
+      const fullUrl = path.startsWith("/api") ? path : `/api${path}`;
+      return resolvedMethod === "GET" ? mockGet(fullUrl) : mockPost(fullUrl, body);
     }),
-    POST: async (url: string, options?: { body?: unknown }) => ({
-      data: await mockPost(url, options?.body),
-      response: { ok: true, status: 200 },
-    }),
-  },
-  unwrapApi: async <T,>(promise: Promise<{ data?: T }>) => (await promise).data as T,
-  writeClipboard: (text: string) => mockWriteClipboard(text),
-  native: vi.fn(async () => undefined),
-  nativeAvailable: () => false,
-}));
+    apiClient: {
+      GET: async (url: string) => ({
+        data: await mockGet(url),
+        response: { ok: true, status: 200 },
+      }),
+      POST: async (url: string, options?: { body?: unknown }) => ({
+        data: await mockPost(url, options?.body),
+        response: { ok: true, status: 200 },
+      }),
+    },
+    unwrapApi: async <T,>(promise: Promise<{ data?: T }>) => (await promise).data as T,
+    normalizeURL: actual.normalizeURL,
+    writeClipboard: (text: string) => mockWriteClipboard(text),
+    native: vi.fn(async () => undefined),
+    nativeAvailable: () => false,
+  };
+});
 
 vi.mock("../remote/RemoteView", () => ({
   RemoteView: forwardRef<WorkbenchRemoteHandle & { syncSize?: () => void }, { visible: boolean }>(
@@ -212,15 +216,42 @@ describe("7-Feature Claude Interaction Upgrades", () => {
     expect(screen.getByRole("status", { name: "运行中" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "已完成" })).toBeInTheDocument();
 
-    // Gate pulsing animation off when windowVisible becomes false
+    // Gate pulsing animation & mini glass box Animated WebP off when windowVisible becomes false,
+    // or when occluded by Settings or Status (managementPage)
+    const companionImg = () =>
+      screen.getByRole("button", { name: "LadyBox 迷你伴侣" }).querySelector("img");
     expect(screen.getByRole("status", { name: "运行中" }).className).toContain("dh-dot-pulse");
+    expect(companionImg()?.getAttribute("src")).not.toContain("-poster");
+
     act(() => {
       useWorkbenchStore.getState().setWindowVisible(false);
     });
     expect(screen.getByRole("status", { name: "运行中" }).className).not.toContain("dh-dot-pulse");
+    expect(companionImg()?.getAttribute("src")).toContain("-poster");
     act(() => {
       useWorkbenchStore.getState().setWindowVisible(true);
     });
+    expect(companionImg()?.getAttribute("src")).not.toContain("-poster");
+
+    act(() => {
+      useWorkbenchStore.getState().openSettings("network");
+    });
+    expect(screen.getByRole("status", { name: "运行中" }).className).not.toContain("dh-dot-pulse");
+    expect(companionImg()?.getAttribute("src")).toContain("-poster");
+    act(() => {
+      useWorkbenchStore.getState().closeSettings();
+    });
+    expect(companionImg()?.getAttribute("src")).not.toContain("-poster");
+
+    act(() => {
+      useWorkbenchStore.getState().setManagementPage("box-status");
+    });
+    expect(screen.getByRole("status", { name: "运行中" }).className).not.toContain("dh-dot-pulse");
+    expect(companionImg()?.getAttribute("src")).toContain("-poster");
+    act(() => {
+      useWorkbenchStore.getState().setManagementPage("");
+    });
+    expect(companionImg()?.getAttribute("src")).not.toContain("-poster");
 
     // 2. Expand all (> 6 sessions)
     expect(screen.queryByText("Deep Seventh Session")).toBeNull();

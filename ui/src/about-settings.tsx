@@ -3,7 +3,7 @@ import { ArrowDownToLine, ExternalLink, LoaderCircle, RefreshCw } from "lucide-r
 import { type ReactNode, useEffect, useState } from "react";
 import { apiClient, native, nativeAvailable, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
-import type { UseAppUpdatesResult } from "./app-updates";
+import { formatUpdateVersion, type UseAppUpdatesResult } from "./app-updates";
 import {
   SettingsGroup,
   SettingsPageHeader,
@@ -235,7 +235,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
                   LadyBox
                 </strong>
                 <span className="px-2 py-0.5 rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-xs font-sans tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
-                  {loading ? "读取中" : build?.version ? `v${build.version}` : "—"}
+                  {loading ? "读取中" : build?.version ? formatUpdateVersion(build.version) : "—"}
                 </span>
                 {build?.commit && (
                   <code
@@ -264,7 +264,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
               >
                 <ArrowDownToLine size={13} strokeWidth={1.5} aria-hidden="true" />
                 {nativeUpdateState?.latestVersion
-                  ? `更新至 v${nativeUpdateState.latestVersion}`
+                  ? `更新至 ${formatUpdateVersion(nativeUpdateState.latestVersion)}`
                   : "立即安装更新"}
               </button>
             )}
@@ -300,16 +300,18 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
               meta={
                 nativeUpdateState.phase === "downloading"
                   ? `正在下载新版本${nativeDownloadPct !== null ? `（${nativeDownloadPct}%）` : "…"}`
-                  : nativeUpdateState.phase === "verifying"
-                    ? "正在校验安装包签名…"
-                    : nativeUpdateState.phase === "installing"
-                      ? "正在安装更新，即将自动重启…"
-                      : nativeUpdateState.phase === "current"
-                        ? "当前已是最新桌面版本"
-                        : nativeUpdateState.phase === "available" ||
-                            nativeUpdateState.phase === "ready"
-                          ? `发现新版本 ${nativeUpdateState.latestVersion ? `v${nativeUpdateState.latestVersion}` : ""}，可一键安装并重启`
-                          : nativeUpdateState.message || "更新检查暂不可用"
+                  : nativeUpdateState.phase === "downloaded"
+                    ? "安装包已下载，正在准备校验…"
+                    : nativeUpdateState.phase === "verifying"
+                      ? "正在校验安装包签名…"
+                      : nativeUpdateState.phase === "installing"
+                        ? "正在安装更新，即将自动重启…"
+                        : nativeUpdateState.phase === "current"
+                          ? "当前已是最新桌面版本"
+                          : nativeUpdateState.phase === "available" ||
+                              nativeUpdateState.phase === "ready"
+                            ? `发现新版本${nativeUpdateState.latestVersion ? ` ${formatUpdateVersion(nativeUpdateState.latestVersion)}` : ""}，可一键安装并重启`
+                            : nativeUpdateState.message || "更新检查暂不可用"
               }
             >
               {nativeUpdateState.phase === "downloading" && nativeDownloadPct !== null ? (
@@ -320,20 +322,33 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
                   />
                 </div>
               ) : nativeUpdateState.phase === "failed" && appUpdates ? (
-                <button
-                  type="button"
-                  className={`${BTN_QUIET} h-7 px-2.5 text-xs`}
-                  onClick={() => void appUpdates.run("install", { manual: true })}
-                >
-                  重试安装
-                </button>
+                nativeUpdateState.latestVersion ? (
+                  <button
+                    type="button"
+                    className={`${BTN_QUIET} h-7 px-2.5 text-xs`}
+                    onClick={() => void appUpdates.run("install", { manual: true })}
+                  >
+                    重试安装
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={`${BTN_QUIET} h-7 px-2.5 text-xs`}
+                    disabled={busy}
+                    onClick={check}
+                  >
+                    重试检查
+                  </button>
+                )
               ) : (
                 <span className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                   {nativeUpdateState.phase === "current"
                     ? "最新"
                     : nativeUpdateActive
                       ? "进行中"
-                      : "就绪"}
+                      : nativeUpdateReady
+                        ? "就绪"
+                        : "待重试"}
                 </span>
               )}
             </SettingsRow>
@@ -389,7 +404,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
                   ? releaseError
                   : [
                       RELEASE_MESSAGES[result.release.status] || result.release.status,
-                      result.release.version,
+                      result.release.version ? formatUpdateVersion(result.release.version) : "",
                     ]
                       .filter(Boolean)
                       .join(" · ")

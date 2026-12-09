@@ -13,7 +13,7 @@ const shot = name => page.screenshot({ path: join(output, name + '.png'), animat
 try {
   await page.getByRole('button', { name: '打开浏览器', exact: true }).click();
   const urlBar = page.getByLabel('网页地址或搜索', { exact: true });
-  await urlBar.fill('cage://settings');
+  await urlBar.fill('ladybox://settings');
   await urlBar.press('Enter');
   const settings = page.getByRole('region', { name: '浏览器设置', exact: true });
   const nav = settings.getByRole('navigation', { name: '浏览器设置分类' });
@@ -35,7 +35,7 @@ try {
   await page.getByRole('button', { name: '新建网页', exact: true }).click();
   await controller.waitFor(async () => (await controller.api('/tabs')).tabs.some(tab => tab.url === nextHome), 'new page uses saved address');
   await page.waitForFunction(url => document.querySelector('.address-bar input')?.value === url, nextHome);
-  await urlBar.fill('cage://settings');
+  await urlBar.fill('ladybox://settings');
   await urlBar.press('Enter');
   await settings.waitFor();
   assert.equal(await page.getByRole('tab', { name: '设置', exact: true }).count(), 1);

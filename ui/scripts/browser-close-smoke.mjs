@@ -101,9 +101,8 @@ try {
 
   await open.click();
   const urlBar = page.getByLabel('网页地址或搜索', { exact: true });
-  await urlBar.fill('cage://settings#appearance');
+  await urlBar.fill('ladybox://settings#appearance');
   await urlBar.press('Enter');
-  const settings = page.getByRole('region', { name: '浏览器设置', exact: true });
   await chooseInline(page.getByRole('combobox', { name: '标签栏布局' }), 'vertical');
   await page.getByRole('button', { name: '关闭 设置', exact: true }).click();
   await page.setViewportSize({ width: 820, height: 558 });

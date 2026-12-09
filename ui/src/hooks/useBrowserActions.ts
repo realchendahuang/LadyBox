@@ -203,7 +203,7 @@ export function useBrowserActions({
     async (id: string, address: string) => {
       try {
         const internal =
-          /^(?:cage|ladybox):\/\/settings(?:#(general|appearance|privacy|extensions|about))?\/?$/.exec(
+          /^(?:ladybox|cage):\/\/settings(?:#(general|appearance|privacy|extensions|about))?\/?$/i.exec(
             address.trim(),
           );
         if (internal) {

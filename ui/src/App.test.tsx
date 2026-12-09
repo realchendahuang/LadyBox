@@ -815,7 +815,8 @@ describe("AppContent unified code-server workbench", () => {
                 kind: "web",
                 title: "Claude Docs",
                 url: "https://docs.anthropic.com/",
-                favicon: "https://docs.anthropic.com/favicon.ico",
+                favicon:
+                  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
               },
             ],
           };
@@ -1001,6 +1002,68 @@ describe("AppContent unified code-server workbench", () => {
     await waitFor(() => {
       expect(useWorkbenchStore.getState().managementPage).toBe("");
       expect(useIdeStore.getState().activeSessionId).toBe("sess-target");
+    });
+  });
+
+  it("keeps full-stage mode on topbar context menu open-full-width (no stale-closure overwrite) and closes Settings when opening browser from Cmd+K", async () => {
+    mockReadyWorkspaceApi({
+      projects: ["/workspace/app"],
+      extra: (path) => {
+        if (path === "/browser/tabs") {
+          return {
+            active: "tab-docs",
+            tabs: [
+              {
+                id: "tab-docs",
+                kind: "web",
+                title: "Claude Docs",
+                url: "https://docs.anthropic.com/",
+              },
+            ],
+          };
+        }
+        return undefined;
+      },
+    });
+
+    renderApp();
+
+    await waitFor(() => {
+      expect(document.title).toBe("app · LadyBox");
+    });
+
+    // 1. Browser drawer is closed and user preferred mode is "docked":
+    // Right-clicking a tab and choosing "独立全幅打开" must stay "full" (never overwritten back to "docked")
+    act(() => {
+      useIdeStore.getState().setBrowserPreferredMode("docked", false);
+      useIdeStore.getState().setBrowserDisplayMode("docked");
+      useIdeStore.getState().setBrowserDrawerOpen(false);
+    });
+
+    const topbarTab = await screen.findByRole("tab", { name: "Claude Docs" });
+    fireEvent.contextMenu(topbarTab);
+    fireEvent.click(screen.getByRole("menuitem", { name: "独立全幅打开" }));
+    await waitFor(() => {
+      expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
+      expect(useIdeStore.getState().browserDisplayMode).toBe("full");
+    });
+
+    // 2. While on Settings page, choosing "打开内置浏览器" from Cmd+K must close Settings and open browser
+    act(() => {
+      useWorkbenchStore.getState().openSettings("network");
+    });
+    expect(useWorkbenchStore.getState().settingsOpen).toBe(true);
+
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const palette = await screen.findByRole("dialog", { name: "全局命令面板" });
+    const searchInput = within(palette).getByRole("textbox", { name: "搜索全局命令" });
+    fireEvent.change(searchInput, { target: { value: "打开内置浏览器" } });
+    fireEvent.click(within(palette).getByRole("option", { name: /打开内置浏览器/ }));
+
+    await waitFor(() => {
+      expect(useWorkbenchStore.getState().settingsOpen).toBe(false);
+      expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
+      expect(useIdeStore.getState().browserDisplayMode).toBe("docked");
     });
   });
 });

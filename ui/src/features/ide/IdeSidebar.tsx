@@ -233,9 +233,16 @@ export function IdeSidebar({
   const appearance = useAppearanceStore((state) => state.appearance);
   const reducedMotion = useReducedMotionActive(reducedMotionMode(appearance));
   const storeWindowVisible = useWorkbenchStore((state) => state.windowVisible);
+  const settingsOpen = useWorkbenchStore((state) => state.settingsOpen);
+  const managementPage = useWorkbenchStore((state) => state.managementPage);
   const openManagementPage = useWorkbenchStore((state) => state.openManagementPage);
   const nativeWindowVisible = useWindowVisibility();
-  const allowPulse = storeWindowVisible && nativeWindowVisible && !reducedMotion;
+  const allowPulse =
+    storeWindowVisible &&
+    nativeWindowVisible &&
+    !settingsOpen &&
+    !managementPage &&
+    !reducedMotion;
 
   const [companionTapCount, setCompanionTapCount] = useState(0);
   const [companionTapPose, setCompanionTapPose] = useState<LadyBoxPlayfulPose | null>(null);

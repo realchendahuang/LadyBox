@@ -190,4 +190,18 @@ describe("GlobalCommandPalette", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(props.onClose).toHaveBeenCalledTimes(2);
   });
+
+  it("displays non-inverted open/collapse browser drawer labels matching browserDrawerOpen state", () => {
+    const props = buildProps({ browserDrawerOpen: false });
+    const { rerender } = render(<GlobalCommandPalette {...props} />);
+
+    const input = screen.getByRole("textbox", { name: "搜索全局命令" });
+    fireEvent.change(input, { target: { value: "内置浏览器" } });
+    expect(screen.getByRole("option", { name: /打开内置浏览器/ })).toBeInTheDocument();
+    expect(screen.queryByText("已展开")).toBeNull();
+
+    rerender(<GlobalCommandPalette {...buildProps({ browserDrawerOpen: true })} />);
+    expect(screen.getByRole("option", { name: /收起内置浏览器/ })).toBeInTheDocument();
+    expect(screen.getByText("已展开")).toBeInTheDocument();
+  });
 });

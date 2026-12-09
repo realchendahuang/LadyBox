@@ -58,7 +58,7 @@ try {
   checks.push('private rename never persists, including after closing the tab and saving normal tab metadata');
 
   const urlBar = page.getByLabel('网页地址或搜索', { exact: true });
-  await urlBar.fill('cage://settings#privacy');
+  await urlBar.fill('ladybox://settings#privacy');
   await urlBar.press('Enter');
   const panel = page.getByRole('region', { name: 'Cookie 管理' });
   await panel.getByText('fixture-session', { exact: true }).waitFor();

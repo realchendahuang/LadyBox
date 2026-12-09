@@ -396,8 +396,9 @@ export function GlobalCommandPalette({
         id: "action:toggle-browser",
         group: "actions",
         groupLabel: "工作区操作",
-        label: "打开内置浏览器",
-        keywords: "open toggle browser drawer isolated 打开内置浏览器 隔离浏览器 网页",
+        label: browserDrawerOpen ? "收起内置浏览器" : "打开内置浏览器",
+        keywords:
+          "open close collapse toggle browser drawer isolated 打开 收起 关闭 内置浏览器 隔离浏览器 网页",
         icon: (
           <Globe2 size={14} strokeWidth={TONE_ICON_STROKE} absoluteStrokeWidth aria-hidden="true" />
         ),

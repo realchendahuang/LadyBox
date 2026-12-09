@@ -28,8 +28,13 @@ describe("normalizeURL", () => {
   it("retains loopback URLs, upgrades domains to https, converts searches, and rejects active schemes", () => {
     expect(normalizeURL("")).toBe("about:blank");
     expect(normalizeURL("about:blank")).toBe("about:blank");
+    expect(normalizeURL("localhost")).toBe("http://localhost/");
     expect(normalizeURL("localhost:3000")).toBe("http://localhost:3000/");
+    expect(normalizeURL("LOCALHOST:8080/api")).toBe("http://localhost:8080/api");
     expect(normalizeURL("127.0.0.1:18881/test")).toBe("http://127.0.0.1:18881/test");
+    expect(normalizeURL("localhost.example.com")).toBe("https://localhost.example.com/");
+    expect(normalizeURL("localhosted.io/path")).toBe("https://localhosted.io/path");
+    expect(normalizeURL("127.example.com")).toBe("https://127.example.com/");
     expect(normalizeURL("example.com")).toBe("https://example.com/");
     expect(normalizeURL("hello cage")).toBe("https://www.google.com/search?q=hello%20cage");
     expect(() => normalizeURL("javascript:alert(1)")).toThrow("地址仅支持 http 或 https");

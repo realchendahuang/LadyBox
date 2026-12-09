@@ -3,7 +3,6 @@ import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chooseInline, createWorkbench } from "./workbench-fixture.mjs";
 import {
-  themeDocument,
   parseThemeDocument,
   sameTheme,
 } from "../src/appearance-state.mjs";

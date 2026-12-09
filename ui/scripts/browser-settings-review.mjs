@@ -3,7 +3,7 @@ const fixture = await createSettingsWorkbench({ launchOptions: { args: ['--remot
 const { page } = fixture;
 await page.getByRole('button', { name: '打开浏览器', exact: true }).click();
 const address = page.getByLabel('网页地址或搜索', { exact: true });
-await address.fill('cage://settings');
+await address.fill('ladybox://settings');
 await address.press('Enter');
 await page.getByRole('region', { name: '浏览器设置', exact: true }).waitFor();
 console.log('REVIEW_READY: isolated browser at http://127.0.0.1:9233; test site and APIs only; no user environment');

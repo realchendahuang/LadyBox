@@ -449,7 +449,7 @@ export function BrowserPane({
                 <Suspense fallback={null}>
                   <RemoteView
                     ref={setRemoteRef}
-                    visible={visible && !settingsOpen && ready && !showStartPage}
+                    visible={webViewportVisible}
                     focused={webViewportFocused}
                     keyboard={keyboard}
                     systemClipboard={systemClipboard}

@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Camera,
@@ -12,18 +13,25 @@ import {
   UsersRound,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { nativeAvailable } from "../../api";
+import { apiClient, nativeAvailable, unwrapApi } from "../../api";
+import { queryKeys } from "../../api/query-client";
 import { useAppearance } from "../../appearance";
 import type { UseClaudeAccountsResult } from "../../claude-accounts";
 import { ToneFluidPill, ToneGlassBar } from "../../components/tone";
 import { WarmRayMark } from "../../components/WarmRayMark";
 import { reducedMotionMode, useReducedMotionActive } from "../../motion";
 import { useNetworkLatency } from "../../network-latency";
+import { useActiveQueryClient } from "../../panel-helpers";
 import { BTN_BASE, BTN_PRIMARY, BTN_TEXT, STATUS_BADGE } from "../../panel-ui";
 import type { EnvironmentResources } from "../../resources";
 import type { NetworkStateResult } from "../../safety-state";
 import type { SetupProgressDetails } from "../../setup-progress";
-import { type ProjectGroup, useWorkbenchStore, type WorkspaceTab } from "../../stores";
+import {
+  type ProjectGroup,
+  useWorkbenchStore,
+  useWorkspaceStore,
+  type WorkspaceTab,
+} from "../../stores";
 import type { ProxyState, WorkbenchStatus } from "../../types/workbench";
 import { useWindowVisibility } from "../../window-visibility";
 import type { IdeStatus } from "../ide/useIdeWorkspace";
@@ -53,6 +61,7 @@ export interface BoxStatusPageProps {
   projects: readonly string[];
   projectGroups: readonly ProjectGroup[];
   browserTabs: readonly WorkspaceTab[];
+  terminalCount?: number;
   claudeProfiles: UseClaudeAccountsResult;
   providersState?: ClaudeProvidersState;
   ideStatus?: IdeStatus;
@@ -221,6 +230,7 @@ export function BoxStatusPage({
   projects,
   projectGroups,
   browserTabs,
+  terminalCount,
   claudeProfiles,
   providersState,
   ideStatus,
@@ -237,9 +247,13 @@ export function BoxStatusPage({
   onOpenProviders,
   onNotify,
 }: BoxStatusPageProps) {
+  const activeQueryClient = useActiveQueryClient();
   const { appearance } = useAppearance();
   const connectionError = useWorkbenchStore((state) => state.connectionError);
   const settingsOpen = useWorkbenchStore((state) => state.settingsOpen);
+  const storeTerminalCount = useWorkspaceStore(
+    (state) => state.tabs.filter((tab) => tab.kind === "terminal" && !tab.closed).length,
+  );
   const nativeWindowVisible = useWindowVisibility();
   const effectiveVisible = windowVisible && nativeWindowVisible && !settingsOpen;
   const [previewSprite, setPreviewSprite] = useState<LadyBoxSpriteId | null>(null);
@@ -285,6 +299,51 @@ export function BoxStatusPage({
     selected: proxy?.selected,
   });
 
+  const terminalsQuery = useQuery<Array<{ closed?: boolean; workspace?: string }>>(
+    {
+      queryKey: queryKeys.terminals.list(),
+      enabled: Boolean(running && effectiveVisible && !connectionError),
+      retry: false,
+      staleTime: 10_000,
+      queryFn: async ({ signal }) => {
+        try {
+          const list = await unwrapApi(
+            apiClient.GET("/api/terminals", { signal }),
+            "/terminals",
+            "GET",
+          );
+          return Array.isArray(list)
+            ? (list as Array<{ closed?: boolean; workspace?: string }>)
+            : [];
+        } catch {
+          return [];
+        }
+      },
+    },
+    activeQueryClient,
+  );
+
+  const activeTerminals = useMemo(
+    () => (terminalsQuery.data ?? []).filter((item) => item && item.closed !== true),
+    [terminalsQuery.data],
+  );
+  const resolvedTerminalCount =
+    typeof terminalCount === "number"
+      ? terminalCount
+      : activeTerminals.length > 0
+        ? activeTerminals.length
+        : storeTerminalCount;
+  const terminalCountsByProject = useMemo(() => {
+    if (activeTerminals.length === 0) return undefined;
+    const map = new Map<string, number>();
+    for (const term of activeTerminals) {
+      const ws = typeof term.workspace === "string" ? term.workspace.trim() : "";
+      if (!ws) continue;
+      map.set(ws, (map.get(ws) ?? 0) + 1);
+    }
+    return map.size > 0 ? map : undefined;
+  }, [activeTerminals]);
+
   const resolvedProviderMode =
     ideStatus?.active_mode === "provider" || ideStatus?.active_mode === "subscription"
       ? ideStatus.active_mode
@@ -318,7 +377,7 @@ export function BoxStatusPage({
         network,
         resources,
         setupProgress,
-        activeTerminalCount: 0,
+        activeTerminalCount: resolvedTerminalCount,
         activeSessionCount: ideStatus?.running ? 1 : 0,
         setupProxy,
         customProviderActive,
@@ -330,6 +389,7 @@ export function BoxStatusPage({
       network,
       resources,
       setupProgress,
+      resolvedTerminalCount,
       ideStatus?.running,
       setupProxy,
       customProviderActive,
@@ -377,9 +437,10 @@ export function BoxStatusPage({
         spriteId: previewSprite ?? derived.mood,
         runtimeLabel: displayRuntimeLabel,
         projectCount: projects.length,
-        terminalCount: 0,
+        terminalCount: resolvedTerminalCount,
         browserTabCount: browserTabs.length,
         accountCount: accounts.length,
+        latencyLabel: effectiveLatencyLabel,
       });
       if (mode === "copy" && typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
         try {
@@ -633,6 +694,7 @@ export function BoxStatusPage({
         runtimeLabel={displayRuntimeLabel}
         projects={projects}
         projectGroups={projectGroups}
+        terminalCountsByProject={terminalCountsByProject}
         browserTabCount={browserTabs.length}
         latencyLabel={effectiveLatencyLabel}
         animateSprites={animateSprites}

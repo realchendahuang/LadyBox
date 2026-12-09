@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AboutSettings, formatCooldownRemaining } from "./about-settings";
-import { AppUpdateButton, useAppUpdates } from "./app-updates";
+import { AppUpdateButton, formatUpdateVersion, useAppUpdates } from "./app-updates";
 
 const mockGet = vi.fn();
 const mockPost = vi.fn();
@@ -208,5 +208,92 @@ describe("AboutSettings & AppUpdates", () => {
     await waitFor(() => {
       expect(mockNative).toHaveBeenCalledWith("appUpdate", { operation: "install", manual: true });
     });
+  });
+
+  it("omits retry-install when check fails without latestVersion, handles downloaded phase cleanly, and unifies v version prefixes", async () => {
+    expect(formatUpdateVersion("0.1.9")).toBe("v0.1.9");
+    expect(formatUpdateVersion("v0.1.9")).toBe("v0.1.9");
+    expect(formatUpdateVersion("V0.2.0")).toBe("v0.2.0");
+    expect(formatUpdateVersion("")).toBe("");
+
+    mockGet.mockResolvedValue({ version: "v0.1.8", commit: "abcdef1234567890" });
+    mockPost.mockResolvedValue({
+      build: { version: "0.1.8", commit: "abcdef1234567890" },
+      source: { status: "current", commit: "abcdef1234567890" },
+      release: { status: "available", version: "0.1.9" },
+    });
+
+    const run = vi.fn().mockResolvedValue(undefined);
+    const baseUpdates = {
+      available: true,
+      startupFailure: "",
+      coolingDown: false,
+      run,
+    };
+
+    const { rerender } = render(
+      <QueryClientProvider client={makeClient()}>
+        <AboutSettings
+          appUpdates={{
+            ...baseUpdates,
+            state: { phase: "failed", message: "更新源连接超时" },
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    // Build version badge must not double-prefix "vv0.1.8"
+    expect(await screen.findByText("v0.1.8")).toBeInTheDocument();
+    // Check failure without latestVersion must NEVER offer "重试安装" (which invokes install)
+    expect(screen.queryByRole("button", { name: "重试安装" })).toBeNull();
+    const retryCheckBtn = screen.getByRole("button", { name: "重试检查" });
+    fireEvent.click(retryCheckBtn);
+    expect(run).toHaveBeenCalledWith("check", { manual: true });
+    expect(run).not.toHaveBeenCalledWith("install", expect.anything());
+
+    // Failure WITH latestVersion offers "重试安装"
+    run.mockClear();
+    rerender(
+      <QueryClientProvider client={makeClient()}>
+        <AboutSettings
+          appUpdates={{
+            ...baseUpdates,
+            state: { phase: "failed", latestVersion: "0.1.9", message: "下载校验失败" },
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "重试安装" }));
+    expect(run).toHaveBeenCalledWith("install", { manual: true });
+
+    // Downloaded phase renders dedicated copy instead of falling through to error fallback
+    rerender(
+      <QueryClientProvider client={makeClient()}>
+        <AboutSettings
+          appUpdates={{
+            ...baseUpdates,
+            state: { phase: "downloaded", latestVersion: "0.1.9" },
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("安装包已下载，正在准备校验…")).toBeInTheDocument();
+    expect(screen.getByText("进行中")).toBeInTheDocument();
+
+    // AppUpdateButton uses unified v prefix in title
+    rerender(
+      <QueryClientProvider client={makeClient()}>
+        <AppUpdateButton
+          updates={{
+            ...baseUpdates,
+            state: { phase: "available", latestVersion: "0.1.9" },
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("button", { name: "下载更新" })).toHaveAttribute(
+      "title",
+      "更新至 v0.1.9（安装后自动重启）",
+    );
   });
 });

@@ -425,22 +425,24 @@ export function AppContent() {
 
   const handleSelectTopbarBrowserTab = useCallback(
     (tabId: string) => {
-      if (!browserDrawerOpen) {
-        setBrowserDisplayMode(browserPreferredMode);
+      const ideState = useIdeStore.getState();
+      if (!ideState.browserDrawerOpen) {
+        setBrowserDisplayMode(ideState.browserPreferredMode);
       }
       void select(tabId);
     },
-    [browserDrawerOpen, browserPreferredMode, select, setBrowserDisplayMode],
+    [select, setBrowserDisplayMode],
   );
 
   const handleNewTopbarBrowserTab = useCallback(
     (incognito = false) => {
-      if (!browserDrawerOpen) {
-        setBrowserDisplayMode(browserPreferredMode);
+      const ideState = useIdeStore.getState();
+      if (!ideState.browserDrawerOpen) {
+        setBrowserDisplayMode(ideState.browserPreferredMode);
       }
       void handleNewDrawerBrowserTab(incognito);
     },
-    [browserDrawerOpen, browserPreferredMode, handleNewDrawerBrowserTab, setBrowserDisplayMode],
+    [handleNewDrawerBrowserTab, setBrowserDisplayMode],
   );
 
   const handleCloseOtherBrowserTabs = useCallback(
@@ -697,6 +699,13 @@ export function AppContent() {
   }, [managementPage, setBrowserDrawerOpen, setManagementPage, showWelcome]);
 
   const handleToggleBrowser = useCallback(() => {
+    if (settingsOpen) {
+      closeSettings();
+      setManagementPage("");
+      setBrowserDisplayMode("docked");
+      setBrowserDrawerOpen(true);
+      return;
+    }
     if (managementPage) {
       setManagementPage("");
       setBrowserDisplayMode("docked");
@@ -714,12 +723,33 @@ export function AppContent() {
     }
     setBrowserDrawerOpen(false);
   }, [
+    settingsOpen,
+    closeSettings,
     managementPage,
     setManagementPage,
     setBrowserDisplayMode,
     setBrowserDrawerOpen,
     browserDrawerOpen,
     browserDisplayMode,
+  ]);
+
+  const handlePaletteToggleBrowser = useCallback(() => {
+    if (settingsOpen || managementPage || !browserDrawerOpen) {
+      closeSettings();
+      setManagementPage("");
+      setBrowserDisplayMode("docked");
+      setBrowserDrawerOpen(true);
+      return;
+    }
+    setBrowserDrawerOpen(false);
+  }, [
+    settingsOpen,
+    managementPage,
+    browserDrawerOpen,
+    closeSettings,
+    setManagementPage,
+    setBrowserDisplayMode,
+    setBrowserDrawerOpen,
   ]);
 
   const handleOpenBrowserFromControlCenter = useCallback(() => {
@@ -1486,7 +1516,7 @@ export function AppContent() {
           busy={busy}
           workspaceReady={Boolean(running && status.ready && ideAvailable && !storageRecovery)}
           ideLayoutMode={ideLayoutMode}
-          browserDrawerOpen={browserDrawerOpen}
+          browserDrawerOpen={Boolean(browserActive && !settingsOpen)}
           hostNativeBrowser={isHostNativeBrowserMode(status, browser.capabilities)}
           activeProject={ideActiveProject || selectedProject || status.workspace || ""}
           activeSessionId={ideActiveSessionId}
@@ -1566,7 +1596,7 @@ export function AppContent() {
           onToggleTerminal={() =>
             runWorkspacePaletteAction(() => ideActionsRef.current?.toggleTerminal())
           }
-          onToggleBrowser={handleToggleBrowser}
+          onToggleBrowser={handlePaletteToggleBrowser}
           onCaptureBrowserFeedback={() =>
             runWorkspacePaletteAction(() => {
               if (!browserDrawerOpen) setBrowserDrawerOpen(true);

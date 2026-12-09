@@ -38,9 +38,9 @@ try {
     assert.equal(await downloadsButton.evaluate(el => el === document.activeElement), true);
   }
   const addressInput = page.getByLabel("网页地址或搜索", { exact: true });
-  await addressInput.fill("cage://settings");
+  await addressInput.fill("ladybox://settings");
   await addressInput.press("Enter");
   await page.getByRole("region", { name: "浏览器设置", exact: true }).waitFor();
   assert.deepEqual(errors, []);
-  console.log(`PASS: trimmed browser toolbar at 1280/375, focus restoration, downloads, incognito toggle and cage://settings. Screenshots: ${output}`);
+  console.log(`PASS: trimmed browser toolbar at 1280/375, focus restoration, downloads, incognito toggle and ladybox://settings. Screenshots: ${output}`);
 } finally { await browser.close(); }

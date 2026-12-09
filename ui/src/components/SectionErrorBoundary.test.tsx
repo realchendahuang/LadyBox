@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useNativeOverlayStore } from "../stores/native-overlay";
 import { SectionErrorBoundary } from "./SectionErrorBoundary";
 
 const mockReportDiagnostic = vi.fn();
@@ -16,6 +17,8 @@ function FlakySection({ shouldThrow }: { shouldThrow: boolean }) {
 describe("SectionErrorBoundary", () => {
   afterEach(() => {
     mockReportDiagnostic.mockReset();
+    useNativeOverlayStore.getState().reset();
+    delete window.ladyboxBrowser;
     vi.restoreAllMocks();
   });
 
@@ -67,6 +70,61 @@ describe("SectionErrorBoundary", () => {
       expect(screen.getByRole("button", { name: "重试此区域" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "返回工作台" }));
       expect(onBack).toHaveBeenCalledTimes(1);
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it("hides and masks the native browser layer on error catch and releases the mask upon recovery", () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const setVisible = vi.fn();
+    const blur = vi.fn();
+    window.ladyboxBrowser = {
+      available: true,
+      setBounds: vi.fn(),
+      setVisible,
+      setMasked: vi.fn(async () => ({ ok: true })),
+      captureSnapshot: vi.fn(async () => null),
+      focus: vi.fn(),
+      blur,
+      setZoom: vi.fn(),
+      getZoom: vi.fn(async () => 1),
+      openDevTools: vi.fn(),
+      findInPage: vi.fn(),
+      stopFindInPage: vi.fn(),
+      onStateChange: vi.fn(() => () => {}),
+    };
+
+    try {
+      const { rerender, unmount } = render(
+        <SectionErrorBoundary section="ide-workspace" resetKeys={["proj-1"]}>
+          <FlakySection shouldThrow />
+        </SectionErrorBoundary>,
+      );
+
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+      expect(blur).toHaveBeenCalled();
+      expect(setVisible).toHaveBeenCalledWith(false);
+      expect(useNativeOverlayStore.getState().maskCount).toBe(1);
+
+      // Resetting via resetKeys recovers cleanly and releases the native overlay mask
+      rerender(
+        <SectionErrorBoundary section="ide-workspace" resetKeys={["proj-2"]}>
+          <FlakySection shouldThrow={false} />
+        </SectionErrorBoundary>,
+      );
+      expect(screen.getByTestId("healthy-section")).toBeInTheDocument();
+      expect(useNativeOverlayStore.getState().maskCount).toBe(0);
+
+      // Crash again and verify unmount also cleans up the overlay mask
+      rerender(
+        <SectionErrorBoundary section="ide-workspace" resetKeys={["proj-2"]}>
+          <FlakySection shouldThrow />
+        </SectionErrorBoundary>,
+      );
+      expect(useNativeOverlayStore.getState().maskCount).toBe(1);
+      unmount();
+      expect(useNativeOverlayStore.getState().maskCount).toBe(0);
     } finally {
       consoleErrorSpy.mockRestore();
     }

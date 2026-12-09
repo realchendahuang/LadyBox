@@ -52,8 +52,10 @@ for (const platform of ["MacIntel"]) {
     const beforePaste = inputs.length;
     await page.keyboard.press(platform === "MacIntel" ? "Meta+v" : "Control+Shift+V");
     const deadline = Date.now() + 3000;
-    while (!releaseClipboard && Date.now() < deadline)
+    while (Date.now() < deadline) {
+      if (releaseClipboard) break;
       await new Promise(resolve => setTimeout(resolve, 10));
+    }
     assert.ok(releaseClipboard, "the paste gesture must start its clipboard read");
     await page.keyboard.press("Shift+Enter");
     await page.keyboard.press("Enter");

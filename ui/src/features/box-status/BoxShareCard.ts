@@ -365,12 +365,13 @@ export async function renderBoxShareCardBlob(input: BoxShareCardInput): Promise<
 
     ctx.fillStyle = ink;
     ctx.font = `600 22px ${sansStack}`;
+    const titleWidth = ctx.measureText("LadyBox").width;
     ctx.fillText("LadyBox", titleOffsetX, 127);
 
     const badgeText = derived.meta.label;
     ctx.font = `500 14px ${sansStack}`;
     const badgeW = ctx.measureText(badgeText).width + 36;
-    const badgeX = titleOffsetX + ctx.measureText("LadyBox").width + 18;
+    const badgeX = titleOffsetX + titleWidth + 18;
     drawRoundedRect(ctx, badgeX, 104, badgeW, 30, 15);
     ctx.fillStyle = bgElevated;
     ctx.fill();
@@ -482,5 +483,5 @@ export function downloadBlob(blob: Blob, filename: string): void {
   document.body.appendChild(link);
   link.click();
   link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

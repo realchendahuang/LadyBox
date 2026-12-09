@@ -890,13 +890,13 @@ export function useIdeWorkspace({
   ]);
 
   const dispatchCommandWithRetry = useCallback(
-    async (
+    async function runCommand(
       project: string,
       method: IdeCommandMethod,
       params?: Record<string, unknown>,
       attempt = 0,
       seq?: number,
-    ): Promise<void> => {
+    ): Promise<void> {
       if (!mountedRef.current) return;
       clearProjectCommandTimer(project);
       const runSeq = seq ?? (commandSeqRef.current.get(project) ?? 0) + 1;
@@ -911,7 +911,7 @@ export function useIdeWorkspace({
         if (stillPooled && delay !== undefined) {
           const timer = globalThis.setTimeout(() => {
             commandTimersRef.current.delete(project);
-            void dispatchCommandWithRetry(project, method, params, attempt + 1, runSeq);
+            void runCommand(project, method, params, attempt + 1, runSeq);
           }, delay);
           commandTimersRef.current.set(project, timer);
           return;

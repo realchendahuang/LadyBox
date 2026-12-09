@@ -445,15 +445,19 @@ export function writeClipboard(text: string): Promise<unknown> {
     : globalThis.navigator.clipboard.writeText(text);
 }
 
+const LOCALHOST_HOST_RE = /^localhost(?::\d+)?(?:[/?#]|$)/i;
+const LOCALHOST_OR_LOOPBACK_RE =
+  /^(?:localhost(?::\d+)?(?:[/?#]|$)|127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::\d+)?(?:[/?#]|$))/i;
+
 export function normalizeURL(text: string): string {
   const value = text.trim();
   if (!value || value === "about:blank") return "about:blank";
   if (/^https?:\/\//i.test(value)) return new URL(value).href;
-  if (/^[a-z][a-z\d+.-]*:/i.test(value) && !/^localhost:\d+/i.test(value)) {
+  if (/^[a-z][a-z\d+.-]*:/i.test(value) && !/^localhost:\d+(?:[/?#]|$)/i.test(value)) {
     throw new Error("地址仅支持 http 或 https");
   }
-  if (!/\s/.test(value) && (value.includes(".") || /^localhost(?::\d+)?(?:\/|$)/i.test(value))) {
-    return new URL((/^localhost|^127\./.test(value) ? "http://" : "https://") + value).href;
+  if (!/\s/.test(value) && (value.includes(".") || LOCALHOST_HOST_RE.test(value))) {
+    return new URL((LOCALHOST_OR_LOOPBACK_RE.test(value) ? "http://" : "https://") + value).href;
   }
   return `https://www.google.com/search?q=${encodeURIComponent(value)}`;
 }

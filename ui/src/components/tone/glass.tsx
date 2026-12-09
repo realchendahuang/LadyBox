@@ -1760,11 +1760,34 @@ function toneLiquidSurfaceColorOf(el: Element | null): string {
   return isDark ? "#08090a" : "#fbfbfc";
 }
 
+function isToneLiquidWindowHidden(): boolean {
+  if (typeof document === "undefined") return false;
+  return (
+    document.hidden === true ||
+    document.visibilityState === "hidden" ||
+    document.documentElement?.dataset.windowVisible === "false"
+  );
+}
+
+function isToneLiquidReducedMotion(mq?: MediaQueryList | null): boolean {
+  if (typeof document !== "undefined") {
+    const attr = document.documentElement?.dataset.reducedMotion;
+    if (attr === "true") return true;
+    if (attr === "false") return false;
+  }
+  if (mq) return mq.matches;
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
 function isToneLiquidOpticsRestricted(): boolean {
   if (typeof document !== "undefined") {
     const root = document.documentElement;
     if (
-      root?.dataset.windowVisible === "false" ||
+      isToneLiquidWindowHidden() ||
       root?.dataset.highContrast === "true" ||
       root?.dataset.toneSurface === "solid" ||
       root?.dataset.toneSurface === "crisp"
@@ -2353,11 +2376,6 @@ function createToneLiquidEngine(): ToneLiquidEngine | null {
   gl.attachShader(program, fs);
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    for (const s of [vs, fs]) {
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-        console.warn("[tone-liquid-glass] shader compile failed:", gl.getShaderInfoLog(s));
-      }
-    }
     return null;
   }
   gl.useProgram(program);
@@ -2624,7 +2642,10 @@ function createToneLiquidEngine(): ToneLiquidEngine | null {
   const cursor = { x: 0, y: 0, active: false, moved: false };
   let cursorMix = 0;
   const reducedMotionMq = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const isReducedMotion = () => isToneLiquidReducedMotion(reducedMotionMq);
   let dead = false;
+  let pausedHidden = isToneLiquidWindowHidden();
+  let pausedDirty = false;
 
   // Color resolver with fast-path parser + 1x1 canvas cache (avoids DOM mutations for common CSS colors)
   const probeCanvas = document.createElement("canvas");
@@ -3598,7 +3619,7 @@ function createToneLiquidEngine(): ToneLiquidEngine | null {
     const wantsCursor = m.cursorLight !== false && m.strength > 0.01;
     if (wantsCursor) cursorViews.add(v);
     else cursorViews.delete(v);
-    const useCursor = wantsCursor && !reducedMotionMq.matches && cursorMix > 0.002;
+    const useCursor = wantsCursor && !isReducedMotion() && cursorMix > 0.002;
     let ldx = 0;
     let ldy = -1;
     if (useCursor) {
@@ -3853,9 +3874,14 @@ function createToneLiquidEngine(): ToneLiquidEngine | null {
   const frame = (now: number) => {
     raf = 0;
     if (dead) return;
+    if (isToneLiquidWindowHidden()) {
+      pausedDirty = true;
+      last = 0;
+      return;
+    }
     const dt = last ? Math.min((now - last) / 1000, 1 / 30) : 1 / 60;
     last = now;
-    const still = reducedMotionMq.matches;
+    const still = isReducedMotion();
     let running = false;
     busy = ranLast;
 
@@ -3939,10 +3965,25 @@ function createToneLiquidEngine(): ToneLiquidEngine | null {
   };
 
   const wake = () => {
-    if (!raf && !dead) raf = window.requestAnimationFrame(frame);
+    if (dead) return;
+    if (isToneLiquidWindowHidden()) {
+      pausedDirty = true;
+      if (raf) {
+        window.cancelAnimationFrame(raf);
+        raf = 0;
+        last = 0;
+      }
+      return;
+    }
+    if (!raf) raf = window.requestAnimationFrame(frame);
   };
 
   const invalidateAll = () => {
+    if (dead) return;
+    if (isToneLiquidWindowHidden()) {
+      pausedDirty = true;
+      return;
+    }
     colorCache.clear();
     for (const v of views) {
       v.dirty = true;
@@ -3989,7 +4030,9 @@ function createToneLiquidEngine(): ToneLiquidEngine | null {
         entry.count++;
       } else {
         const obs = new MutationObserver(invalidateAll);
-        obs.observe(el, { attributes: true, attributeFilter: THEME_SCOPE_ATTRS });
+        if (!pausedHidden) {
+          obs.observe(el, { attributes: true, attributeFilter: THEME_SCOPE_ATTRS });
+        }
         scopeObservers.set(el, { count: 1, obs });
       }
     }
@@ -4012,126 +4055,123 @@ function createToneLiquidEngine(): ToneLiquidEngine | null {
 
   /* ── Global Pointer / Keyboard Press & Pull Arbitrators ─────────────────── */
 
-  window.addEventListener(
-    "pointerdown",
-    (e) => {
-      if (e.button !== 0 || !(e.target instanceof Node)) return;
+  const onPointerDown = (e: PointerEvent) => {
+    if (dead || isToneLiquidWindowHidden()) return;
+    if (e.button !== 0 || !(e.target instanceof Node)) return;
 
-      // Surface LIGHT
-      if (TONE_LIQUID_LIGHT.on) {
-        beam.x = e.clientX;
-        beam.y = e.clientY;
-        beam.over = e.target;
-        beam.id = e.pointerId;
-        wake();
-      }
-
-      // Button GLOW
-      let hit: ToneLiquidView | null = null;
-      let hitHost: HTMLElement | null = null;
-      for (const v of views) {
-        const host = hostOf(v);
-        if (!host || host.matches(':disabled, [data-disabled], [aria-disabled="true"]')) continue;
-        if (v.button !== true || !(v.pressArea ?? host).contains(e.target)) continue;
-        if (!hitHost || hitHost.contains(host)) {
-          hit = v;
-          hitHost = host;
-        }
-      }
-      if (hit) {
-        const f = triggerFlash(hit, e.clientX, e.clientY);
-        if (f) f.by = e.pointerId;
-      }
-
-      // Rubber-band PULL
-      if (!TONE_LIQUID_PULL.on || reducedMotionMq.matches) return;
-      let heldV: ToneLiquidView | null = null;
-      let heldHost: HTMLElement | null = null;
-      for (const v of views) {
-        const host = hostOf(v);
-        if (
-          v.pull !== true ||
-          !host ||
-          !host.contains(e.target) ||
-          host.matches(':disabled, [data-disabled], [aria-disabled="true"]')
-        ) {
-          continue;
-        }
-        if (pulls.get(v)?.by) return;
-        if (!heldHost || heldHost.contains(host)) {
-          heldV = v;
-          heldHost = host;
-        }
-      }
-      if (!heldV || !heldHost) return;
-      const p = pulledOf(heldV);
-      if (!p.moved) {
-        const own = window.getComputedStyle(heldHost).translate;
-        p.own = !own || own === "none" ? null : own.split(" ");
-      }
-      const at = restOf(heldHost, p);
-      p.by = {
-        id: e.pointerId,
-        x: e.clientX,
-        y: e.clientY,
-        nowX: e.clientX,
-        nowY: e.clientY,
-        cx: at.x,
-        cy: at.y,
-        lastX: at.x,
-        lastY: at.y,
-        size: Math.max(heldHost.offsetWidth, heldHost.offsetHeight),
-      };
-      p.driftX = p.driftY = 0;
-      heldV.held = true;
+    // Surface LIGHT
+    if (TONE_LIQUID_LIGHT.on) {
+      beam.x = e.clientX;
+      beam.y = e.clientY;
+      beam.over = e.target;
+      beam.id = e.pointerId;
       wake();
-    },
-    { passive: true, capture: true },
-  );
+    }
 
-  window.addEventListener(
-    "pointermove",
-    (e) => {
-      if (e.pointerType !== "touch" && !reducedMotionMq.matches) {
-        if (cursor.x !== e.clientX || cursor.y !== e.clientY || !cursor.active) {
-          cursor.x = e.clientX;
-          cursor.y = e.clientY;
-          cursor.active = true;
-          cursor.moved = true;
-          for (const v of views) {
-            if (v.visible && cursorViews.has(v)) {
-              wake();
-              break;
-            }
+    // Button GLOW
+    let hit: ToneLiquidView | null = null;
+    let hitHost: HTMLElement | null = null;
+    for (const v of views) {
+      const host = hostOf(v);
+      if (!host || host.matches(':disabled, [data-disabled], [aria-disabled="true"]')) continue;
+      if (v.button !== true || !(v.pressArea ?? host).contains(e.target)) continue;
+      if (!hitHost || hitHost.contains(host)) {
+        hit = v;
+        hitHost = host;
+      }
+    }
+    if (hit) {
+      const f = triggerFlash(hit, e.clientX, e.clientY);
+      if (f) f.by = e.pointerId;
+    }
+
+    // Rubber-band PULL
+    if (!TONE_LIQUID_PULL.on || isReducedMotion()) return;
+    let heldV: ToneLiquidView | null = null;
+    let heldHost: HTMLElement | null = null;
+    for (const v of views) {
+      const host = hostOf(v);
+      if (
+        v.pull !== true ||
+        !host ||
+        !host.contains(e.target) ||
+        host.matches(':disabled, [data-disabled], [aria-disabled="true"]')
+      ) {
+        continue;
+      }
+      if (pulls.get(v)?.by) return;
+      if (!heldHost || heldHost.contains(host)) {
+        heldV = v;
+        heldHost = host;
+      }
+    }
+    if (!heldV || !heldHost) return;
+    const p = pulledOf(heldV);
+    if (!p.moved) {
+      const own = window.getComputedStyle(heldHost).translate;
+      p.own = !own || own === "none" ? null : own.split(" ");
+    }
+    const at = restOf(heldHost, p);
+    p.by = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      nowX: e.clientX,
+      nowY: e.clientY,
+      cx: at.x,
+      cy: at.y,
+      lastX: at.x,
+      lastY: at.y,
+      size: Math.max(heldHost.offsetWidth, heldHost.offsetHeight),
+    };
+    p.driftX = p.driftY = 0;
+    heldV.held = true;
+    wake();
+  };
+  window.addEventListener("pointerdown", onPointerDown, { passive: true, capture: true });
+
+  const onPointerMove = (e: PointerEvent) => {
+    if (dead || isToneLiquidWindowHidden()) return;
+    if (e.pointerType !== "touch" && !isReducedMotion()) {
+      if (cursor.x !== e.clientX || cursor.y !== e.clientY || !cursor.active) {
+        cursor.x = e.clientX;
+        cursor.y = e.clientY;
+        cursor.active = true;
+        cursor.moved = true;
+        for (const v of views) {
+          if (v.visible && cursorViews.has(v)) {
+            wake();
+            break;
           }
         }
       }
-      if (TONE_LIQUID_LIGHT.on && e.pointerId === beam.id) {
-        beam.x = e.clientX;
-        beam.y = e.clientY;
-        beam.over = e.target;
-        wake();
-      }
-      for (const p of pulls.values()) {
-        if (p.by?.id !== e.pointerId) continue;
-        p.by.nowX = e.clientX;
-        p.by.nowY = e.clientY;
-        wake();
-      }
-    },
-    { passive: true, capture: true },
-  );
+    }
+    if (TONE_LIQUID_LIGHT.on && e.pointerId === beam.id) {
+      beam.x = e.clientX;
+      beam.y = e.clientY;
+      beam.over = e.target;
+      wake();
+    }
+    for (const p of pulls.values()) {
+      if (p.by?.id !== e.pointerId) continue;
+      p.by.nowX = e.clientX;
+      p.by.nowY = e.clientY;
+      wake();
+    }
+  };
+  window.addEventListener("pointermove", onPointerMove, { passive: true, capture: true });
 
   const onCursorLeave = () => {
     if (!cursor.active && cursorMix === 0) return;
     cursor.active = false;
     cursor.moved = true;
-    wake();
+    if (!isToneLiquidWindowHidden()) wake();
   };
   document.documentElement.addEventListener("pointerleave", onCursorLeave, { passive: true });
   window.addEventListener("blur", onCursorLeave, { passive: true });
 
   const onPointerEnd = (e: PointerEvent) => {
+    if (dead || isToneLiquidWindowHidden()) return;
     if (e.pointerId === beam.id) {
       beam.id = -1;
       for (const s of lights.values()) s.press = false;
@@ -4154,6 +4194,7 @@ function createToneLiquidEngine(): ToneLiquidEngine | null {
   window.addEventListener("pointercancel", onPointerEnd, { passive: true, capture: true });
 
   const onKey = (e: KeyboardEvent) => {
+    if (dead || isToneLiquidWindowHidden()) return;
     if (e.key !== " " && e.key !== "Enter") return;
     const down = e.type === "keydown";
     if (down && e.repeat) return;
@@ -4183,42 +4224,142 @@ function createToneLiquidEngine(): ToneLiquidEngine | null {
     }
     wake();
   };
+  const onFocusOut = () => {
+    if (dead || isToneLiquidWindowHidden()) return;
+    for (const f of flashes.values()) f.key = false;
+    for (const s of lights.values()) s.key = false;
+    wake();
+  };
   window.addEventListener("keydown", onKey, true);
   window.addEventListener("keyup", onKey, true);
-  window.addEventListener(
-    "focusout",
-    () => {
-      for (const f of flashes.values()) f.key = false;
-      for (const s of lights.values()) s.key = false;
-      wake();
-    },
-    true,
-  );
+  window.addEventListener("focusout", onFocusOut, true);
 
-  // Sync root & scoped theme polarity & viewport changes
+  // Sync root & scoped theme polarity & viewport changes (paused automatically when backgrounded)
   const rootThemeObserver = new MutationObserver(invalidateAll);
-  rootThemeObserver.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["class", "data-theme", "data-tone-mode", "data-tn-mode", "style"],
-  });
-  // Lightweight subtree observer watching ONLY explicit theme/surface attributes (never class/style)
   const scopedAttrObserver = new MutationObserver(invalidateAll);
-  if (document.body) {
-    scopedAttrObserver.observe(document.body, {
-      subtree: true,
+  const connectThemeObservers = () => {
+    rootThemeObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme", "data-tone-mode", "data-tn-mode", "data-tone-surface"],
+      attributeFilter: ["class", "data-theme", "data-tone-mode", "data-tn-mode", "style"],
     });
+    if (document.body) {
+      scopedAttrObserver.observe(document.body, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-theme", "data-tone-mode", "data-tn-mode", "data-tone-surface"],
+      });
+    }
+    for (const [el, entry] of scopeObservers) {
+      entry.obs.observe(el, { attributes: true, attributeFilter: THEME_SCOPE_ATTRS });
+    }
+  };
+  const disconnectThemeObservers = () => {
+    rootThemeObserver.disconnect();
+    scopedAttrObserver.disconnect();
+    for (const entry of scopeObservers.values()) entry.obs.disconnect();
+  };
+  if (!pausedHidden) {
+    connectThemeObservers();
   }
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", invalidateAll);
+
+  const onReducedMotionChange = () => {
+    if (dead) return;
+    if (isToneLiquidWindowHidden()) {
+      pausedDirty = true;
+      return;
+    }
+    if (isReducedMotion()) {
+      cursor.active = false;
+      cursor.moved = true;
+      cursorMix = 0;
+    }
+    invalidateAll();
+  };
+
+  const syncVisibility = () => {
+    if (dead) return;
+    const hidden = isToneLiquidWindowHidden();
+    if (hidden) {
+      if (!pausedHidden) {
+        pausedHidden = true;
+        disconnectThemeObservers();
+      }
+      if (raf) {
+        window.cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      last = 0;
+      for (const a of mirrored.values()) {
+        if (a.timer) {
+          window.clearTimeout(a.timer);
+          a.timer = 0;
+          a.due = true;
+        }
+      }
+      return;
+    }
+    if (pausedHidden) {
+      pausedHidden = false;
+      connectThemeObservers();
+      if (pausedDirty || views.size > 0) {
+        pausedDirty = false;
+        invalidateAll();
+      }
+    }
+  };
+
+  const visibilityObserver = new MutationObserver((records) => {
+    let sawVisibility = false;
+    let sawReducedMotion = false;
+    for (const record of records) {
+      if (record.attributeName === "data-window-visible") sawVisibility = true;
+      if (record.attributeName === "data-reduced-motion") sawReducedMotion = true;
+    }
+    if (sawVisibility) syncVisibility();
+    if (sawReducedMotion) onReducedMotionChange();
+  });
+  visibilityObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-window-visible", "data-reduced-motion"],
+  });
+  document.addEventListener("visibilitychange", syncVisibility);
+
+  const darkSchemeMq = window.matchMedia("(prefers-color-scheme: dark)");
+  if (typeof darkSchemeMq.addEventListener === "function") {
+    darkSchemeMq.addEventListener("change", invalidateAll);
+  }
+  if (typeof reducedMotionMq.addEventListener === "function") {
+    reducedMotionMq.addEventListener("change", onReducedMotionChange);
+  }
   window.addEventListener("resize", invalidateAll, { passive: true });
 
   glCanvas.addEventListener("webglcontextlost", () => {
     dead = true;
-    rootThemeObserver.disconnect();
-    scopedAttrObserver.disconnect();
-    for (const entry of scopeObservers.values()) entry.obs.disconnect();
+    if (raf) {
+      window.cancelAnimationFrame(raf);
+      raf = 0;
+    }
+    last = 0;
+    visibilityObserver.disconnect();
+    document.removeEventListener("visibilitychange", syncVisibility);
+    disconnectThemeObservers();
     scopeObservers.clear();
+    if (typeof darkSchemeMq.removeEventListener === "function") {
+      darkSchemeMq.removeEventListener("change", invalidateAll);
+    }
+    if (typeof reducedMotionMq.removeEventListener === "function") {
+      reducedMotionMq.removeEventListener("change", onReducedMotionChange);
+    }
+    window.removeEventListener("resize", invalidateAll);
+    window.removeEventListener("pointerdown", onPointerDown, true);
+    window.removeEventListener("pointermove", onPointerMove, true);
+    document.documentElement.removeEventListener("pointerleave", onCursorLeave);
+    window.removeEventListener("blur", onCursorLeave);
+    window.removeEventListener("pointerup", onPointerEnd, true);
+    window.removeEventListener("pointercancel", onPointerEnd, true);
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", onKey, true);
+    window.removeEventListener("focusout", onFocusOut, true);
     for (const v of views) {
       v.lost();
       v.ctx.clearRect(0, 0, v.canvas.width, v.canvas.height);
@@ -4948,6 +5089,7 @@ export function useToneLiquidRefraction(
       );
     };
     const scheduleMeasure = () => {
+      if (isToneLiquidWindowHidden()) return;
       if (rafId) window.cancelAnimationFrame(rafId);
       rafId = window.requestAnimationFrame(measure);
     };
@@ -6092,6 +6234,8 @@ export type {
 export {
   getToneLiquidEngine,
   isToneLiquidOpticsRestricted,
+  isToneLiquidReducedMotion,
+  isToneLiquidWindowHidden,
   stepToneSpring,
   TONE_LIQUID_DESIGN_HEIGHT,
   TONE_LIQUID_SPRINGS,
@@ -7101,7 +7245,7 @@ export function ToneLiquidLayer({
     const isDisabled = () => host.matches(':disabled, [aria-disabled="true"], [data-disabled]');
     const markDirty = () => {
       view.dirty = true;
-      engine.wake();
+      if (!isToneLiquidWindowHidden()) engine.wake();
     };
     pokeRef.current = markDirty;
     pulseRef.current = () => {
@@ -7163,6 +7307,7 @@ export function ToneLiquidLayer({
     });
 
     const onScroll = (e: Event) => {
+      if (isToneLiquidWindowHidden()) return;
       const box = e.target instanceof Element ? e.target : null;
       if (!box) page.scrolled = true;
       else if (box.contains(host)) page.stale = true;

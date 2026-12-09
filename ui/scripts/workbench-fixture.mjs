@@ -243,8 +243,8 @@ export async function createWorkbench({
     }
     else if (path === "/browser/settings") {
       let tab = state.tabs.find(tab => tab.kind === "browser-settings");
-      if (!tab) { tab = { id: "browser-settings", kind: "browser-settings", title: "设置", url: "cage://settings#general" }; state.tabs.push(tab); }
-      tab.url = "cage://settings#" + (body?.mode || "general"); state.active = tab.id; result = tab;
+      if (!tab) { tab = { id: "browser-settings", kind: "browser-settings", title: "设置", url: "ladybox://settings#general" }; state.tabs.push(tab); }
+      tab.url = "ladybox://settings#" + (body?.mode || "general"); state.active = tab.id; result = tab;
     }
     else if (path === "/browser/extensions") result = { items: [] };
     else if (path === "/vnc-credentials") result = { password: "fixture-only" };

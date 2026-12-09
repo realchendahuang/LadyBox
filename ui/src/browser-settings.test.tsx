@@ -14,8 +14,8 @@ function buildSettingsProps(
   overrides: Partial<BrowserSettingsPageProps> = {},
 ): BrowserSettingsPageProps {
   return {
-    tab: { id: "settings-1", kind: "browser-settings", url: "cage://settings#general" },
-    tabs: [{ id: "settings-1", kind: "browser-settings", url: "cage://settings#general" }],
+    tab: { id: "settings-1", kind: "browser-settings", url: "ladybox://settings#general" },
+    tabs: [{ id: "settings-1", kind: "browser-settings", url: "ladybox://settings#general" }],
     currentHome: "https://www.bing.com/",
     layout: "horizontal",
     onLayoutChange: vi.fn(),
@@ -102,7 +102,7 @@ describe("BrowserSettingsPage", () => {
     });
 
     const props = buildSettingsProps({
-      tab: { id: "settings-1", kind: "browser-settings", url: "cage://settings#privacy" },
+      tab: { id: "settings-1", kind: "browser-settings", url: "ladybox://settings#privacy" },
     });
     const client = createAppQueryClient();
     render(

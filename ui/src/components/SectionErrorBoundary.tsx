@@ -1,7 +1,9 @@
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { reportDiagnostic } from "../api/diagnostics";
+import { getNativeBrowserBridge } from "../native-browser";
 import { BTN_BASE, BTN_PRIMARY } from "../panel-ui";
+import { useNativeOverlayStore } from "../stores/native-overlay";
 
 export interface SectionErrorBoundaryProps {
   /** Short identifier reported to diagnostics (e.g. "settings", "ide-workspace"). */
@@ -21,7 +23,10 @@ export interface SectionErrorBoundaryProps {
 interface SectionErrorBoundaryState {
   failed: boolean;
   errorMessage: string;
+  prevResetKeys?: readonly unknown[];
 }
+
+let boundaryMaskSeq = 0;
 
 function resetKeysChanged(prevKeys?: readonly unknown[], nextKeys?: readonly unknown[]): boolean {
   if (prevKeys === nextKeys) return false;
@@ -40,13 +45,38 @@ export class SectionErrorBoundary extends Component<
   SectionErrorBoundaryProps,
   SectionErrorBoundaryState
 > {
-  override state: SectionErrorBoundaryState = { failed: false, errorMessage: "" };
+  private readonly maskToken: string;
 
-  static getDerivedStateFromError(error: Error): SectionErrorBoundaryState {
+  constructor(props: SectionErrorBoundaryProps) {
+    super(props);
+    boundaryMaskSeq += 1;
+    this.maskToken = `section-error-boundary:${props.section}:${boundaryMaskSeq}`;
+    this.state = {
+      failed: false,
+      errorMessage: "",
+      prevResetKeys: props.resetKeys,
+    };
+  }
+
+  static getDerivedStateFromError(error: Error): Partial<SectionErrorBoundaryState> {
     return {
       failed: true,
       errorMessage: error?.message ? String(error.message) : "",
     };
+  }
+
+  static getDerivedStateFromProps(
+    nextProps: SectionErrorBoundaryProps,
+    prevState: SectionErrorBoundaryState,
+  ): Partial<SectionErrorBoundaryState> | null {
+    if (resetKeysChanged(prevState.prevResetKeys, nextProps.resetKeys)) {
+      return {
+        failed: false,
+        errorMessage: "",
+        prevResetKeys: nextProps.resetKeys,
+      };
+    }
+    return null;
   }
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
@@ -54,12 +84,29 @@ export class SectionErrorBoundary extends Component<
       `react:${this.props.section}`,
       new Error(`${error.message}\n${error.stack || ""}\n${info.componentStack || ""}`),
     );
+    // Immediately hide/mask any native Electron WebContentsView so it cannot float over the
+    // fallback error card (even if NativeBrowserView itself crashed inside this boundary).
+    useNativeOverlayStore.getState().acquireMask(this.maskToken);
+    try {
+      const bridge = getNativeBrowserBridge();
+      void bridge?.blur();
+      void bridge?.setVisible(false);
+    } catch {
+      // Ignore bridge errors while recovering from a render crash.
+    }
   }
 
-  override componentDidUpdate(prevProps: SectionErrorBoundaryProps): void {
-    if (this.state.failed && resetKeysChanged(prevProps.resetKeys, this.props.resetKeys)) {
-      this.setState({ failed: false, errorMessage: "" });
+  override componentDidUpdate(
+    _prevProps: SectionErrorBoundaryProps,
+    prevState: SectionErrorBoundaryState,
+  ): void {
+    if (prevState.failed && !this.state.failed) {
+      useNativeOverlayStore.getState().releaseMask(this.maskToken);
     }
+  }
+
+  override componentWillUnmount(): void {
+    useNativeOverlayStore.getState().releaseMask(this.maskToken);
   }
 
   private readonly handleRetry = () => {

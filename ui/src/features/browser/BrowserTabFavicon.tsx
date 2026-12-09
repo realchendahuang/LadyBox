@@ -4,14 +4,13 @@ import { TONE_ICON_STROKE } from "../../components/tone";
 import { isGuestLocalURL } from "../../safety-state";
 import type { WorkspaceTab } from "../../stores/workspace";
 
-function isSafeFaviconUrl(raw?: string): boolean {
+const SAFE_BITMAP_FAVICON_RE =
+  /^data:image\/(?:png|jpeg|jpg|webp|gif|x-icon|vnd\.microsoft\.icon|avif);base64,[A-Za-z0-9+/=]+$/i;
+
+/** Allows only bitmap data:image/* base64 favicons; rejects SVG, http(s), and relative URLs. */
+export function isSafeFaviconUrl(raw?: string): boolean {
   if (!raw || typeof raw !== "string") return false;
-  const trimmed = raw.trim();
-  return (
-    trimmed.startsWith("https://") ||
-    trimmed.startsWith("http://") ||
-    trimmed.startsWith("data:image/")
-  );
+  return SAFE_BITMAP_FAVICON_RE.test(raw.trim());
 }
 
 export interface BrowserTabFaviconProps {

@@ -53,7 +53,7 @@ try {
   );
   assert.equal(state.tabs[0].url, "https://www.bing.com/");
   const addressInput = page.getByLabel("网页地址或搜索", { exact: true });
-  await addressInput.fill("cage://settings");
+  await addressInput.fill("ladybox://settings");
   await addressInput.press("Enter");
   await page.getByLabel("新标签页地址", { exact: true }).fill("https://example.com/start");
   assert.equal(

@@ -12,27 +12,31 @@ const mockGet = vi.fn<(path: string) => Promise<unknown>>();
 const mockPost = vi.fn<(path: string, body?: unknown) => Promise<unknown>>();
 const mockWriteClipboard = vi.fn<(text: string) => Promise<void>>(async () => undefined);
 
-vi.mock("../../api", () => ({
-  api: vi.fn(async (path: string, body?: unknown, method?: string) => {
-    const resolvedMethod = method || (body === undefined ? "GET" : "POST");
-    const fullUrl = path.startsWith("/api") ? path : `/api${path}`;
-    return resolvedMethod === "GET" ? mockGet(fullUrl) : mockPost(fullUrl, body);
-  }),
-  apiClient: {
-    GET: async (url: string) => ({
-      data: await mockGet(url),
-      response: { ok: true, status: 200 },
+vi.mock("../../api", async () => {
+  const actual = await vi.importActual<typeof import("../../api")>("../../api");
+  return {
+    api: vi.fn(async (path: string, body?: unknown, method?: string) => {
+      const resolvedMethod = method || (body === undefined ? "GET" : "POST");
+      const fullUrl = path.startsWith("/api") ? path : `/api${path}`;
+      return resolvedMethod === "GET" ? mockGet(fullUrl) : mockPost(fullUrl, body);
     }),
-    POST: async (url: string, options?: { body?: unknown }) => ({
-      data: await mockPost(url, options?.body),
-      response: { ok: true, status: 200 },
-    }),
-  },
-  unwrapApi: async <T,>(promise: Promise<{ data?: T }>) => (await promise).data as T,
-  writeClipboard: (text: string) => mockWriteClipboard(text),
-  native: vi.fn(async () => undefined),
-  nativeAvailable: () => false,
-}));
+    apiClient: {
+      GET: async (url: string) => ({
+        data: await mockGet(url),
+        response: { ok: true, status: 200 },
+      }),
+      POST: async (url: string, options?: { body?: unknown }) => ({
+        data: await mockPost(url, options?.body),
+        response: { ok: true, status: 200 },
+      }),
+    },
+    unwrapApi: async <T,>(promise: Promise<{ data?: T }>) => (await promise).data as T,
+    normalizeURL: actual.normalizeURL,
+    writeClipboard: (text: string) => mockWriteClipboard(text),
+    native: vi.fn(async () => undefined),
+    nativeAvailable: () => false,
+  };
+});
 
 vi.mock("../remote/RemoteView", () => ({
   RemoteView: forwardRef<WorkbenchRemoteHandle & { syncSize?: () => void }, { visible: boolean }>(
@@ -1704,5 +1708,145 @@ describe("IdeWorkspaceView", () => {
     await waitFor(() => {
       expect(useIdeStore.getState().activeSessionId).toBe("sess-perm");
     });
+  });
+
+  it("normalizes closed-tab address bar inputs (bare domains, searches, ladybox://settings), stops VNC on offline overlay, shows VNC loading bar, and aligns zoom bounds [0.5, 2.0]", async () => {
+    const onBrowserAction = vi.fn().mockResolvedValue({});
+    const onOpenBrowserSettings = vi.fn();
+    const onNotify = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    useIdeStore.getState().setBrowserDisplayMode("docked");
+    useIdeStore.getState().setBrowserDrawerOpen(true);
+
+    const { container, rerender } = render(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          ideStatus={{
+            available: true,
+            running: true,
+            mode: "pure",
+            origin: "http://localhost:18444",
+            port: 18444,
+            active_project: "/host/alpha",
+            active_account_id: "default",
+          }}
+          selectedProject="/host/alpha"
+          sidebarCollapsed={false}
+          settingsOpen={false}
+          ready
+          busy={false}
+          networkMode="open"
+          accounts={[]}
+          browserTabs={[]}
+          onOpenProject={vi.fn()}
+          onManageAccounts={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onBrowserAction={onBrowserAction}
+          onOpenBrowserSettings={onOpenBrowserSettings}
+          onNotify={onNotify}
+          onFallbackClipboard={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const addressInput = await screen.findByLabelText("抽屉浏览器地址栏");
+    const form = addressInput.closest("form") as HTMLFormElement;
+
+    // 1. Bare domain normalizes to https://claude.ai/
+    fireEvent.change(addressInput, { target: { value: "claude.ai" } });
+    fireEvent.submit(form);
+    expect(onBrowserAction).toHaveBeenCalledWith("/browser/new", {
+      url: "https://claude.ai/",
+      incognito: false,
+    });
+
+    // 2. Search query normalizes to Google search URL
+    onBrowserAction.mockClear();
+    fireEvent.change(addressInput, { target: { value: "ladybox docs" } });
+    fireEvent.submit(form);
+    expect(onBrowserAction).toHaveBeenCalledWith("/browser/new", {
+      url: "https://www.google.com/search?q=ladybox%20docs",
+      incognito: false,
+    });
+
+    // 3. Internal settings scheme routes to browser settings (canonical ladybox:// & legacy cage://)
+    onBrowserAction.mockClear();
+    fireEvent.change(addressInput, { target: { value: "ladybox://settings#privacy" } });
+    fireEvent.submit(form);
+    expect(onOpenBrowserSettings).toHaveBeenCalledWith("privacy");
+    expect(onBrowserAction).not.toHaveBeenCalled();
+
+    fireEvent.change(addressInput, { target: { value: "cage://settings#appearance" } });
+    fireEvent.submit(form);
+    expect(onOpenBrowserSettings).toHaveBeenCalledWith("appearance");
+
+    // 4. Disallowed scheme is blocked cleanly without calling /browser/new
+    fireEvent.change(addressInput, { target: { value: "javascript:alert(1)" } });
+    fireEvent.submit(form);
+    expect(onNotify).toHaveBeenCalledWith("地址仅支持 http 或 https");
+    expect(onBrowserAction).not.toHaveBeenCalled();
+
+    // 5. VNC mode (nativeBrowser=false): offline overlay stops RemoteView stream AND loading bar works without nativeBrowser
+    rerender(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          ideStatus={{
+            available: true,
+            running: true,
+            mode: "pure",
+            origin: "http://localhost:18444",
+            port: 18444,
+            active_project: "/host/alpha",
+            active_account_id: "default",
+          }}
+          selectedProject="/host/alpha"
+          sidebarCollapsed={false}
+          settingsOpen={false}
+          ready
+          busy={false}
+          setupProxy
+          networkMode="offline"
+          accounts={[]}
+          browserTabs={[
+            {
+              id: "tab-vnc",
+              kind: "web",
+              url: "https://example.com/",
+              title: "Example",
+              loading: true,
+            },
+          ]}
+          activeBrowserTabId="tab-vnc"
+          onOpenProject={vi.fn()}
+          onManageAccounts={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onBrowserAction={onBrowserAction}
+          onOpenBrowserSettings={onOpenBrowserSettings}
+          onNotify={onNotify}
+          onFallbackClipboard={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    // Offline overlay active -> VNC RemoteView must receive visible=false to stop stream
+    expect(screen.getByTestId("drawer-remote-view")).toHaveAttribute("data-visible", "false");
+    // Loading bar renders in VNC mode when activeBrowserTab.loading is true
+    expect(container.querySelector(".browser-loading-bar")).not.toBeNull();
+
+    // 6. VNC zoom bounds align with native browser [0.5, 2.0] (50% - 200%)
+    fireEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
+    const zoomOutBtn = screen.getByRole("button", { name: "缩小页面" });
+    const zoomInBtn = screen.getByRole("button", { name: "放大页面" });
+    for (let i = 0; i < 6; i++) fireEvent.click(zoomOutBtn);
+    expect(screen.getByRole("button", { name: "重置缩放至 100%" })).toHaveTextContent("50%");
+    expect(zoomOutBtn).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "重置缩放至 100%" }));
+    for (let i = 0; i < 12; i++) fireEvent.click(zoomInBtn);
+    expect(screen.getByRole("button", { name: "重置缩放至 100%" })).toHaveTextContent("200%");
+    expect(zoomInBtn).toBeDisabled();
   });
 });

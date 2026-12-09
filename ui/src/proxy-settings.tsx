@@ -412,7 +412,7 @@ export function ProxySettings({
           if (current?.id !== job.id) {
             throw new Error("操作已被其他任务替代，请查看当前状态");
           }
-        } while (current?.running && alive.current && !signal?.aborted);
+        } while (current?.running);
         if (!alive.current || signal?.aborted) {
           return { action, input, updated: null, aborted: true };
         }
