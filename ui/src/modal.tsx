@@ -295,34 +295,34 @@ export function Modal({
         transition={TONE_SPRING_FLUID}
       >
         <ToneLiquidLayer preset="dialog" />
-        <div className="relative z-10 flex flex-1 min-h-0 flex-col overflow-hidden rounded-[inherit]">
+        <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[inherit]">
           <ToneGlassSurfaceContext.Provider value={true}>
             <ToneGlassTierContext.Provider value="floating">
               <header
                 className={
                   anchor
-                    ? "modal-head flex items-center justify-between min-h-[36px] px-3 pt-2 pb-1 flex-none"
+                    ? "modal-head flex min-h-[36px] flex-none items-center justify-between px-3 pt-2 pb-1"
                     : seamless
-                      ? "modal-head flex items-center justify-between px-6 pt-5 pb-2 flex-none"
+                      ? "modal-head flex flex-none items-center justify-between px-6 pt-5 pb-2"
                       : isLargeModal
-                        ? "modal-head h-[56px] flex items-center justify-between px-6 border-b border-[var(--tone-border)] flex-none"
-                        : "modal-head h-[52px] flex items-center justify-between px-5 border-b border-[var(--tone-border)] flex-none"
+                        ? "modal-head flex h-[56px] flex-none items-center justify-between border-b border-[var(--tone-border)] px-6"
+                        : "modal-head flex h-[52px] flex-none items-center justify-between border-b border-[var(--tone-border)] px-5"
                 }
               >
-                <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex min-w-0 items-center gap-2.5">
                   <h2
                     className={
                       anchor
-                        ? "text-[length:var(--tone-text-caption)] font-semibold leading-[1.3] text-[var(--tone-ink)] m-0 truncate"
+                        ? "m-0 truncate text-[length:var(--tone-text-caption)] leading-[1.3] font-semibold text-[var(--tone-ink)]"
                         : seamless
-                          ? "font-sans text-[length:var(--tone-text-xl)] font-semibold tracking-[-0.025em] text-[var(--tone-ink)] m-0 leading-[1.3] truncate"
-                          : "font-sans text-[length:var(--tone-text-lg)] font-semibold tracking-[-0.02em] leading-[1.3] text-[var(--tone-ink)] m-0 truncate"
+                          ? "m-0 truncate font-sans text-[length:var(--tone-text-xl)] leading-[1.3] font-semibold tracking-[-0.025em] text-[var(--tone-ink)]"
+                          : "m-0 truncate font-sans text-[length:var(--tone-text-lg)] leading-[1.3] font-semibold tracking-[-0.02em] text-[var(--tone-ink)]"
                     }
                   >
                     {title}
                   </h2>
                   {headerExtra && (
-                    <div className="flex items-center gap-2 shrink-0">{headerExtra}</div>
+                    <div className="flex shrink-0 items-center gap-2">{headerExtra}</div>
                   )}
                 </div>
                 {onClose && (
@@ -347,10 +347,10 @@ export function Modal({
                 <footer
                   className={
                     anchor
-                      ? `modal-footer ${GLASS_FOOTER} flex items-center justify-end gap-2 px-3 py-2 flex-none [&_button]:text-sm`
+                      ? `modal-footer ${GLASS_FOOTER} flex flex-none items-center justify-end gap-2 px-3 py-2 [&_button]:text-sm`
                       : seamless
-                        ? "modal-footer flex items-center justify-end gap-2.5 px-6 pt-2 pb-5 max-[520px]:px-4 max-[520px]:pb-4 max-[520px]:flex-wrap bg-transparent flex-none [&_.save-note]:text-xs [&_.save-note]:text-[var(--tone-ink-muted)] [&_.save-note]:flex-1 [&_.save-note]:max-w-[58%] max-[520px]:[&_.save-note]:basis-full max-[520px]:[&_.save-note]:max-w-full"
-                        : `modal-footer ${GLASS_FOOTER} flex items-center justify-end gap-2 px-5 py-3.5 max-[520px]:px-3 max-[520px]:py-2 max-[520px]:flex-wrap flex-none [&_button]:text-sm [&_.save-note]:text-xs [&_.save-note]:text-[var(--tone-ink-muted)] [&_.save-note]:flex-1 [&_.save-note]:max-w-[58%] max-[520px]:[&_.save-note]:basis-full max-[520px]:[&_.save-note]:max-w-full`
+                        ? "modal-footer flex flex-none items-center justify-end gap-2.5 bg-transparent px-6 pt-2 pb-5 max-[520px]:flex-wrap max-[520px]:px-4 max-[520px]:pb-4 [&_.save-note]:max-w-[58%] [&_.save-note]:flex-1 [&_.save-note]:text-xs [&_.save-note]:text-[var(--tone-ink-muted)] max-[520px]:[&_.save-note]:max-w-full max-[520px]:[&_.save-note]:basis-full"
+                        : `modal-footer ${GLASS_FOOTER} flex flex-none items-center justify-end gap-2 px-5 py-3.5 max-[520px]:flex-wrap max-[520px]:px-3 max-[520px]:py-2 [&_.save-note]:max-w-[58%] [&_.save-note]:flex-1 [&_.save-note]:text-xs [&_.save-note]:text-[var(--tone-ink-muted)] max-[520px]:[&_.save-note]:max-w-full max-[520px]:[&_.save-note]:basis-full [&_button]:text-sm`
                   }
                 >
                   {footer}

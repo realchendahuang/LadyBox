@@ -84,7 +84,7 @@ function RepositoryLink({ kind, onError, children }: RepositoryLinkProps) {
       href={url}
       target="_blank"
       rel="noopener noreferrer"
-      className="inline-flex items-center gap-1 text-[var(--tone-accent-ink,var(--dh-accent-ink))] text-xs hover:underline whitespace-nowrap"
+      className="inline-flex items-center gap-1 text-xs whitespace-nowrap text-[var(--tone-accent-ink,var(--dh-accent-ink))] hover:underline"
       onClick={async (event) => {
         if (!nativeAvailable()) return;
         event.preventDefault();
@@ -197,7 +197,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
   );
   const nativeUpdateReady = Boolean(
     nativeUpdateState &&
-      (nativeUpdateState.phase === "available" || nativeUpdateState.phase === "ready"),
+    (nativeUpdateState.phase === "available" || nativeUpdateState.phase === "ready"),
   );
   const nativeDownloadPct =
     nativeUpdateState?.phase === "downloading" &&
@@ -225,21 +225,21 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
 
       <SettingsGroup ariaLabel="版本信息" searchId="about.updates">
         <div className="flex items-center justify-between gap-5 px-5 py-5">
-          <div className="flex items-center gap-4 min-w-0">
-            <div className="flex-none w-12 h-12 rounded-[var(--tone-radius-lg,10px)] border border-[var(--tone-border,var(--dh-border))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] p-1 shadow-[var(--tone-shadow-xs,var(--dh-shadow-xs))] flex items-center justify-center">
-              <img src={logo} alt="" className="w-10 h-10 object-contain rounded-md" />
+          <div className="flex min-w-0 items-center gap-4">
+            <div className="flex h-12 w-12 flex-none items-center justify-center rounded-[var(--tone-radius-lg,10px)] border border-[var(--tone-border,var(--dh-border))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] p-1 shadow-[var(--tone-shadow-xs,var(--dh-shadow-xs))]">
+              <img src={logo} alt="" className="h-10 w-10 rounded-md object-contain" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2.5 flex-wrap">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <strong className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--tone-ink,var(--dh-ink))]">
                   LadyBox
                 </strong>
-                <span className="px-2 py-0.5 rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-xs font-sans tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+                <span className="tone-tabular dh-tabular rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] px-2 py-0.5 font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
                   {loading ? "读取中" : build?.version ? formatUpdateVersion(build.version) : "—"}
                 </span>
                 {build?.commit && (
                   <code
-                    className="select-text text-2xs px-1.5 py-0.5 rounded-[var(--tone-radius-xs,4px)] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] border border-[var(--tone-border,var(--dh-border))] font-mono tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+                    className="tone-tabular dh-tabular rounded-[var(--tone-radius-xs,4px)] border border-[var(--tone-border,var(--dh-border))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] px-1.5 py-0.5 font-mono text-2xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums select-text"
                     title={build.commit}
                   >
                     {build.commit.slice(0, 12)}
@@ -247,14 +247,14 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
                 )}
               </div>
               {result?.checkedAt && (
-                <div className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] mt-1 tone-tabular dh-tabular tabular-nums">
+                <div className="tone-tabular dh-tabular mt-1 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
                   {new Date(result.checkedAt).toLocaleTimeString()}
                 </div>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex shrink-0 items-center gap-2">
             {nativeUpdateReady && appUpdates && (
               <button
                 type="button"
@@ -315,7 +315,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
               }
             >
               {nativeUpdateState.phase === "downloading" && nativeDownloadPct !== null ? (
-                <div className="w-32 h-1.5 rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] overflow-hidden">
+                <div className="h-1.5 w-32 overflow-hidden rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))]">
                   <div
                     className="h-full rounded-full bg-[var(--tone-accent,var(--dh-accent))] transition-[width] duration-150"
                     style={{ width: `${nativeDownloadPct}%` }}
@@ -357,7 +357,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
         {(sharedCheckError || cooldownHint) && (
           <div
             role={sharedCheckError ? "alert" : "status"}
-            className={`px-5 py-3 text-xs leading-[1.55] space-y-1 ${
+            className={`space-y-1 px-5 py-3 text-xs leading-[1.55] ${
               sharedCheckError
                 ? "bg-[var(--tone-danger-soft,var(--dh-danger-soft))] text-[var(--tone-danger-ink,var(--dh-danger-ink))]"
                 : "bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
@@ -365,7 +365,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
           >
             {sharedCheckError && <p className="m-0">{sharedCheckError}</p>}
             {cooldownHint && (
-              <p className="m-0 text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums">
+              <p className="tone-tabular dh-tabular m-0 text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
                 {cooldownHint}
               </p>
             )}

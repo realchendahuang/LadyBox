@@ -52,12 +52,10 @@ function createMockBridge(): MockBridgeController {
   const listeners = new Set<(evt: NativeBrowserStateEvent) => void>();
   const setBounds = vi.fn(async () => {});
   const setVisible = vi.fn(async () => {});
-  const setMasked = vi.fn(
-    async (masked: boolean): Promise<NativeBrowserMaskResult> => ({
-      ok: true,
-      snapshot: masked ? "data:image/jpeg;base64,MOCKSNAP" : null,
-    }),
-  );
+  const setMasked = vi.fn(async (masked: boolean): Promise<NativeBrowserMaskResult> => ({
+    ok: true,
+    snapshot: masked ? "data:image/jpeg;base64,MOCKSNAP" : null,
+  }));
   const captureSnapshot = vi.fn(async () => "data:image/jpeg;base64,MOCKSNAP");
   const focus = vi.fn(async () => {});
   const blur = vi.fn(async () => {});

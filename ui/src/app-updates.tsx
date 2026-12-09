@@ -316,10 +316,10 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
       {visible && (
         <button
           type="button"
-          className={`app-update-button tone-pressable dh-press relative border-0 rounded-full cursor-[var(--control-cursor,default)] transition-[background-color,color,opacity,box-shadow] duration-[var(--tone-dur-micro,110ms)] focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] disabled:opacity-100 disabled:cursor-progress ${
+          className={`app-update-button tone-pressable dh-press relative cursor-[var(--control-cursor,default)] rounded-full border-0 transition-[background-color,color,opacity,box-shadow] duration-[var(--tone-dur-micro,110ms)] focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] focus-visible:outline-none disabled:cursor-progress disabled:opacity-100 ${
             showDownloadPercent
-              ? "flex-none h-[26px] min-h-[26px] px-2.5 inline-flex items-center justify-center gap-1.5"
-              : "flex-[0_0_24px] w-6 h-6 min-h-6 p-0 grid place-items-center"
+              ? "inline-flex h-[26px] min-h-[26px] flex-none items-center justify-center gap-1.5 px-2.5"
+              : "grid h-6 min-h-6 w-6 flex-[0_0_24px] place-items-center p-0"
           } ${
             failed
               ? "bg-[var(--tone-danger-solid,var(--dh-danger-solid))] text-[var(--tone-ink-on-danger,var(--dh-ink-on-danger))] hover:enabled:opacity-90"
@@ -336,7 +336,7 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
           {showDownloadPercent ? (
             <>
               <svg
-                className="app-update-ring w-3.5 h-3.5 shrink-0 -rotate-90"
+                className="app-update-ring h-3.5 w-3.5 shrink-0 -rotate-90"
                 viewBox="0 0 16 16"
                 role="progressbar"
                 aria-label="更新下载进度"
@@ -352,7 +352,7 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
                   r="6"
                 />
                 <circle
-                  className="app-update-ring-value fill-none stroke-current transition-[stroke-dashoffset] duration-180 linear motion-reduce:transition-none"
+                  className="app-update-ring-value linear fill-none stroke-current transition-[stroke-dashoffset] duration-180 motion-reduce:transition-none"
                   strokeWidth={2}
                   strokeLinecap="round"
                   cx="8"
@@ -362,13 +362,13 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
                   strokeDashoffset={miniCircumference * (1 - percent / 100)}
                 />
               </svg>
-              <span className="app-update-percent text-xs font-sans font-medium tone-tabular dh-tabular tabular-nums leading-none">
+              <span className="app-update-percent tone-tabular dh-tabular font-sans text-xs leading-none font-medium tabular-nums">
                 {percent}%
               </span>
             </>
           ) : busy ? (
             <svg
-              className="app-update-ring absolute inset-0 w-full h-full indeterminate animate-spin motion-reduce:animate-none"
+              className="app-update-ring indeterminate absolute inset-0 h-full w-full animate-spin motion-reduce:animate-none"
               viewBox="0 0 36 36"
               role="progressbar"
               aria-label={label}
@@ -384,7 +384,7 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
                   r="15"
                 />
                 <circle
-                  className="app-update-ring-value fill-none stroke-current transition-[stroke-dashoffset] duration-180 linear motion-reduce:transition-none"
+                  className="app-update-ring-value linear fill-none stroke-current transition-[stroke-dashoffset] duration-180 motion-reduce:transition-none"
                   strokeWidth={2}
                   strokeLinecap="round"
                   cx="18"
@@ -408,7 +408,7 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
             as="div"
             variant="elevated"
             rounded="xl"
-            className="app-update-error fixed left-3.5 bottom-3.5 z-[var(--tone-z-toast,70)] max-w-[min(340px,calc(100vw-28px))] px-3.5 py-2.5 text-sm leading-[1.45] text-[var(--tone-ink,var(--dh-ink))]"
+            className="app-update-error fixed bottom-3.5 left-3.5 z-[var(--tone-z-toast,70)] max-w-[min(340px,calc(100vw-28px))] px-3.5 py-2.5 text-sm leading-[1.45] text-[var(--tone-ink,var(--dh-ink))]"
             role="alert"
           >
             {(() => {

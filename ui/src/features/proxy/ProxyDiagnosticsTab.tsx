@@ -41,12 +41,12 @@ export function ProxyDiagnosticsTab({
   return (
     <>
       {proxy.version && (
-        <div className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] mb-2 font-sans tone-tabular dh-tabular tabular-nums">
+        <div className="tone-tabular dh-tabular mb-2 font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
           核心 {proxy.version}
         </div>
       )}
       <div
-        className="proxy-diagnostics tone-code-surface dh-code-surface max-h-[200px] overflow-y-auto tone-scrollbar px-3 py-2.5 leading-[1.55] tone-tabular dh-tabular tabular-nums mb-2.5 [overflow-wrap:anywhere]"
+        className="proxy-diagnostics tone-code-surface dh-code-surface tone-scrollbar tone-tabular dh-tabular mb-2.5 max-h-[200px] overflow-y-auto px-3 py-2.5 leading-[1.55] [overflow-wrap:anywhere] tabular-nums"
         role="log"
       >
         {logs.length === 0 ? (
@@ -62,8 +62,8 @@ export function ProxyDiagnosticsTab({
           })()
         )}
       </div>
-      <div className="proxy-port-row flex items-end flex-wrap gap-2.5">
-        <label className="flex flex-col gap-[5px] text-xs font-medium mb-0 text-[var(--tone-ink,var(--dh-ink))] w-[140px]">
+      <div className="proxy-port-row flex flex-wrap items-end gap-2.5">
+        <label className="mb-0 flex w-[140px] flex-col gap-[5px] text-xs font-medium text-[var(--tone-ink,var(--dh-ink))]">
           独立代理端口
           <input
             type="number"
@@ -76,10 +76,10 @@ export function ProxyDiagnosticsTab({
                 e.preventDefault();
               }
             }}
-            className={`${INPUT_BASE} w-full h-[32px] px-2.5 py-1 text-sm font-sans font-normal tone-tabular dh-tabular tabular-nums`}
+            className={`${INPUT_BASE} tone-tabular dh-tabular h-[32px] w-full px-2.5 py-1 font-sans text-sm font-normal tabular-nums`}
           />
         </label>
-        <div className="proxy-toolbar flex items-center gap-1.5 m-0 flex-wrap">
+        <div className="proxy-toolbar m-0 flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             className={BTN_BASE}

@@ -7,23 +7,50 @@ let rejectSave = false;
 const saves = [];
 await page.route("**/api/environment/resources", async (route) => {
   if (route.request().method() === "POST") {
-    if (rejectSave) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "资源配置保存失败" });
+    if (rejectSave)
+      return route.fulfill({
+        status: 400,
+        contentType: "text/plain; charset=utf-8",
+        body: "资源配置保存失败",
+      });
     const body = route.request().postDataJSON();
     saves.push(body);
-    if (body.allocation) allocation = body.allocation.automatic ? { automatic: true, memory_gib: 12, cpus: 5 } : body.allocation;
+    if (body.allocation)
+      allocation = body.allocation.automatic
+        ? { automatic: true, memory_gib: 12, cpus: 5 }
+        : body.allocation;
     return route.fulfill({ json: { ok: true } });
   }
-  return route.fulfill({ json: { ...allocation, runtime: "vz", running: false, recommended_memory_bytes: 12 * 2 ** 30, recommended_cpus: 5, max_memory_gib: 12, max_cpus: 5 } });
+  return route.fulfill({
+    json: {
+      ...allocation,
+      runtime: "vz",
+      running: false,
+      recommended_memory_bytes: 12 * 2 ** 30,
+      recommended_cpus: 5,
+      max_memory_gib: 12,
+      max_cpus: 5,
+    },
+  });
 });
 async function open() {
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "环境与恢复", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "设置分组" })
+    .getByRole("button", { name: "环境与恢复", exact: true })
+    .click();
   await page.getByLabel("内存上限（GiB）", { exact: true }).waitFor();
 }
 try {
   await open();
-  assert.equal(await page.getByRole("button", { name: "保存资源配置", exact: true }).isDisabled(), true);
-  assert.equal(await page.getByRole("button", { name: "恢复默认", exact: true }).isDisabled(), true);
+  assert.equal(
+    await page.getByRole("button", { name: "保存资源配置", exact: true }).isDisabled(),
+    true,
+  );
+  assert.equal(
+    await page.getByRole("button", { name: "恢复默认", exact: true }).isDisabled(),
+    true,
+  );
   await page.getByLabel("内存上限（GiB）", { exact: true }).fill("4");
   await page.getByLabel("CPU 逻辑核心数", { exact: true }).fill("2");
   assert.equal(await page.getByText("没有未保存的修改", { exact: true }).count(), 0);
@@ -48,9 +75,17 @@ try {
   rejectSave = true;
   await page.getByRole("button", { name: "保存资源配置", exact: true }).click();
   await page.getByRole("alert").filter({ hasText: "资源配置保存失败" }).waitFor();
-  await page.waitForResponse(response => response.url().endsWith("/api/environment/resources") && response.request().method() === "GET" && response.ok());
+  await page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/environment/resources") &&
+      response.request().method() === "GET" &&
+      response.ok(),
+  );
 
-  assert.equal(await page.getByRole("alert").filter({ hasText: "资源配置保存失败" }).isVisible(), true);
+  assert.equal(
+    await page.getByRole("alert").filter({ hasText: "资源配置保存失败" }).isVisible(),
+    true,
+  );
   assert.equal(await page.getByLabel("内存上限（GiB）", { exact: true }).inputValue(), "6");
   rejectSave = false;
   await page.getByRole("button", { name: "恢复默认", exact: true }).click();
@@ -62,9 +97,16 @@ try {
   assert.equal(allocation.automatic, true);
   await page.reload();
   await open();
-  assert.equal(await page.getByRole("button", { name: "恢复默认", exact: true }).isDisabled(), true);
+  assert.equal(
+    await page.getByRole("button", { name: "恢复默认", exact: true }).isDisabled(),
+    true,
+  );
   assert.equal(await page.getByLabel("内存上限（GiB）", { exact: true }).inputValue(), "12");
   assert.equal(await page.getByRole("alert").filter({ hasText: "资源配置保存失败" }).count(), 0);
   assert.deepEqual(errors, []);
-  console.log("Resource settings: manual save, reload, bounds, failure retention, defaults, editing, reset and persistence passed.");
-} finally { await browser.close(); }
+  console.log(
+    "Resource settings: manual save, reload, bounds, failure retention, defaults, editing, reset and persistence passed.",
+  );
+} finally {
+  await browser.close();
+}

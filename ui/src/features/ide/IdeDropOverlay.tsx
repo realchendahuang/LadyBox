@@ -30,14 +30,14 @@ export function IdeDropOverlay({
       <ToneGlassSurface
         variant="elevated"
         rounded="xl"
-        className="pointer-events-none flex items-center gap-2.5 px-5 py-3.5 !border-dashed !border-[var(--tone-accent)]"
+        className="pointer-events-none flex items-center gap-2.5 !border-dashed !border-[var(--tone-accent)] px-5 py-3.5"
       >
         {uploading ? (
           <LoaderCircle
             size={18}
             strokeWidth={1.5}
             absoluteStrokeWidth
-            className="spin text-[var(--tone-accent)] shrink-0"
+            className="spin shrink-0 text-[var(--tone-accent)]"
             aria-hidden="true"
           />
         ) : (
@@ -45,7 +45,7 @@ export function IdeDropOverlay({
             size={18}
             strokeWidth={1.5}
             absoluteStrokeWidth
-            className="text-[var(--tone-accent)] shrink-0"
+            className="shrink-0 text-[var(--tone-accent)]"
             aria-hidden="true"
           />
         )}

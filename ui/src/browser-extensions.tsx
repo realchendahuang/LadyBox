@@ -58,14 +58,14 @@ function Permissions({
   if (!expanded && permissions.length === 0) return null;
   return (
     <details
-      className="extension-permissions mt-2 text-[var(--tone-ink-muted)] text-xs"
+      className="extension-permissions mt-2 text-xs text-[var(--tone-ink-muted)]"
       open={expanded || undefined}
     >
-      <summary className="cursor-[var(--control-cursor,pointer)] text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] py-0.5 font-sans tone-tabular tabular-nums select-none">
+      <summary className="tone-tabular cursor-[var(--control-cursor,pointer)] py-0.5 font-sans text-[var(--tone-ink-muted)] tabular-nums select-none hover:text-[var(--tone-ink)]">
         权限与网站访问{permissions.length ? `（${permissions.length}）` : ""}
       </summary>
       {permissions.length ? (
-        <ul className="my-1.5 pl-4 max-h-[140px] overflow-auto break-words leading-[1.55] list-disc text-[11.5px]">
+        <ul className="my-1.5 max-h-[140px] list-disc overflow-auto pl-4 text-[11.5px] leading-[1.55] break-words">
           {permissions.map((value) => (
             <li key={value}>{value}</li>
           ))}
@@ -216,13 +216,13 @@ export function BrowserExtensions({
   const error = actionError || (listError instanceof Error ? listError.message : "");
 
   return (
-    <div className={`browser-extensions ${embedded ? "px-5 py-4 space-y-3" : "space-y-3"}`}>
+    <div className={`browser-extensions ${embedded ? "space-y-3 px-5 py-4" : "space-y-3"}`}>
       {/* Top action bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs text-[var(--tone-ink-muted)] font-sans tone-tabular tabular-nums">
+        <span className="tone-tabular font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
           {items === null ? "正在读取扩展…" : `已安装 ${items.length} 个扩展`}
         </span>
-        <div className="flex items-center flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {supportsExtensions && (
             <>
               <button
@@ -259,7 +259,7 @@ export function BrowserExtensions({
           {supportsExtensions && (
             <button
               type="button"
-              className={`${BTN_ICON} tone-glass-lens tone-glass-interactive w-8 h-8 min-h-8 rounded-md`}
+              className={`${BTN_ICON} tone-glass-lens tone-glass-interactive h-8 min-h-8 w-8 rounded-md`}
               aria-label="刷新扩展"
               title="刷新扩展列表"
               disabled={Boolean(busy)}
@@ -280,7 +280,7 @@ export function BrowserExtensions({
       </div>
 
       {!supportsExtensions && (
-        <p className="text-xs text-[var(--tone-ink-muted)] m-0">当前浏览器模式暂不支持 ZIP 扩展</p>
+        <p className="m-0 text-xs text-[var(--tone-ink-muted)]">当前浏览器模式暂不支持 ZIP 扩展</p>
       )}
 
       <input
@@ -299,7 +299,7 @@ export function BrowserExtensions({
       )}
 
       {busy === "upload" && (
-        <p role="status" className="text-xs text-[var(--tone-ink-muted)] m-0">
+        <p role="status" className="m-0 text-xs text-[var(--tone-ink-muted)]">
           正在读取并校验扩展包…
         </p>
       )}
@@ -307,7 +307,7 @@ export function BrowserExtensions({
       {/* Pending install confirmation card */}
       {preview && (
         <section
-          className="extension-install-preview rounded-xl border border-[var(--tone-accent-border)] bg-[var(--tone-accent-soft)]/50 p-4 space-y-2.5"
+          className="extension-install-preview space-y-2.5 rounded-xl border border-[var(--tone-accent-border)] bg-[var(--tone-accent-soft)]/50 p-4"
           aria-label="确认扩展安装"
         >
           <div className="flex items-center justify-between gap-2">
@@ -315,13 +315,13 @@ export function BrowserExtensions({
               确认安装 {preview.name}
             </h4>
             {preview.version && (
-              <span className="px-2 py-0.5 rounded-full bg-[var(--tone-bg-surface)] border border-[var(--tone-border)] text-[11px] font-sans tone-tabular tabular-nums text-[var(--tone-ink-muted)]">
+              <span className="tone-tabular rounded-full border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-2 py-0.5 font-sans text-[11px] text-[var(--tone-ink-muted)] tabular-nums">
                 v{preview.version}
               </span>
             )}
           </div>
           {preview.description && (
-            <p className="m-0 text-xs text-[var(--tone-ink-muted)] leading-relaxed">
+            <p className="m-0 text-xs leading-relaxed text-[var(--tone-ink-muted)]">
               {preview.description}
             </p>
           )}
@@ -350,10 +350,10 @@ export function BrowserExtensions({
       {/* Installed extensions list */}
       {items === null && !error ? (
         <div className="space-y-2">
-          <div className="h-14 w-full rounded-lg dh-skeleton" />
+          <div className="dh-skeleton h-14 w-full rounded-lg" />
         </div>
       ) : items?.length === 0 ? (
-        <div className="extension-empty flex flex-col items-center justify-center gap-1.5 py-7 px-4 rounded-xl border border-dashed border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] text-center text-[var(--tone-ink-muted)]">
+        <div className="extension-empty flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-4 py-7 text-center text-[var(--tone-ink-muted)]">
           <Puzzle
             size={19}
             strokeWidth={TONE_ICON_STROKE}
@@ -367,23 +367,23 @@ export function BrowserExtensions({
           </span>
         </div>
       ) : (
-        <div className="rounded-xl border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] divide-y divide-[var(--tone-glass-nested-border)] overflow-hidden">
+        <div className="divide-y divide-[var(--tone-glass-nested-border)] overflow-hidden rounded-xl border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)]">
           {items?.map((item) => (
-            <article className="extension-item px-4 py-3.5 bg-transparent" key={item.id}>
+            <article className="extension-item bg-transparent px-4 py-3.5" key={item.id}>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex flex-wrap items-center gap-2">
                     <strong className="text-[13.5px] font-medium text-[var(--tone-ink)]">
                       {item.name}
                     </strong>
                     {item.version && (
-                      <span className="px-1.5 py-px rounded-xs bg-[var(--tone-bg-subtle)] border border-[var(--tone-border-subtle)] text-[10.5px] font-sans tone-tabular tabular-nums text-[var(--tone-ink-muted)]">
+                      <span className="tone-tabular rounded-xs border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-1.5 py-px font-sans text-[10.5px] text-[var(--tone-ink-muted)] tabular-nums">
                         v{item.version}
                       </span>
                     )}
                   </div>
                   {item.description && (
-                    <p className="m-0 text-xs text-[var(--tone-ink-muted)] leading-relaxed">
+                    <p className="m-0 text-xs leading-relaxed text-[var(--tone-ink-muted)]">
                       {item.description}
                     </p>
                   )}
@@ -395,7 +395,7 @@ export function BrowserExtensions({
                   <Permissions item={item} />
                 </div>
 
-                <div className="flex items-center gap-2 flex-none pt-0.5">
+                <div className="flex flex-none items-center gap-2 pt-0.5">
                   <ToneSwitch
                     aria-label={`启用 ${item.name}`}
                     checked={Boolean(item.enabled)}
@@ -405,8 +405,8 @@ export function BrowserExtensions({
                 </div>
               </div>
 
-              <div className="mt-2.5 pt-2 border-t border-[var(--tone-border-subtle)] flex items-center justify-between flex-wrap gap-2">
-                <span className="text-[11px] text-[var(--tone-ink-faint)] font-mono truncate max-w-[260px]">
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--tone-border-subtle)] pt-2">
+                <span className="max-w-[260px] truncate font-mono text-[11px] text-[var(--tone-ink-faint)]">
                   {item.id}
                 </span>
                 <div className="flex items-center gap-1.5">

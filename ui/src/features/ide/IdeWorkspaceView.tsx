@@ -287,11 +287,11 @@ export function IdeWorkspaceView({
 
   const diffPollingEnabled = Boolean(
     ready &&
-      running &&
-      workspaceVisible &&
-      !settingsOpen &&
-      effectiveWindowVisible &&
-      activeProject,
+    running &&
+    workspaceVisible &&
+    !settingsOpen &&
+    effectiveWindowVisible &&
+    activeProject,
   );
   const diffQuery = useIdeProjectDiff(activeProject, diffPollingEnabled);
 
@@ -691,10 +691,10 @@ export function IdeWorkspaceView({
   const currentDrawerUrl = activeBrowserTab?.url || "";
   const showDrawerOfflineOverlay = Boolean(
     ready &&
-      isOffline &&
-      currentDrawerUrl &&
-      !isGuestLocalURL(currentDrawerUrl) &&
-      bypassOfflineUrl !== currentDrawerUrl,
+    isOffline &&
+    currentDrawerUrl &&
+    !isGuestLocalURL(currentDrawerUrl) &&
+    bypassOfflineUrl !== currentDrawerUrl,
   );
 
   useEffect(() => {
@@ -914,7 +914,7 @@ export function IdeWorkspaceView({
     activeSessionMeta?.custom_title?.trim() || activeSessionMeta?.title;
 
   return (
-    <div className="ide-workspace-shell flex flex-1 min-w-0 min-h-0 overflow-hidden bg-transparent">
+    <div className="ide-workspace-shell flex min-h-0 min-w-0 flex-1 overflow-hidden bg-transparent">
       <input
         ref={fileInputRef}
         type="file"
@@ -930,7 +930,7 @@ export function IdeWorkspaceView({
         {!sidebarCollapsed && !isFullBrowser && (
           <m.div
             key="ide-sidebar-shell"
-            className="flex-none flex min-h-0"
+            className="flex min-h-0 flex-none"
             initial={{ opacity: 0, width: 0, overflow: "hidden" }}
             animate={{ opacity: 1, width: 248, transitionEnd: { overflow: "visible" } }}
             exit={{ opacity: 0, width: 0, overflow: "hidden" }}
@@ -991,17 +991,17 @@ export function IdeWorkspaceView({
 
       <div
         ref={workspaceSplitRef}
-        className={`relative flex flex-1 min-w-0 min-h-0 gap-1 pt-0 pr-1.5 pb-1.5 transition-[padding] duration-150 ${
+        className={`relative flex min-h-0 min-w-0 flex-1 gap-1 pt-0 pr-1.5 pb-1.5 transition-[padding] duration-150 ${
           sidebarCollapsed || isFullBrowser ? "pl-1.5" : "pl-0"
-        } ${isResizingDrawer ? "select-none cursor-col-resize" : ""}`}
+        } ${isResizingDrawer ? "cursor-col-resize select-none" : ""}`}
       >
         <div
           ref={mainFrameRef}
           aria-hidden={isFullBrowser || undefined}
           inert={isFullBrowser || undefined}
-          className={`ide-main-frame border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] relative flex flex-col flex-1 min-w-0 min-h-0 rounded-xl overflow-hidden ${
+          className={`ide-main-frame relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] ${
             isResizingDrawer ? "pointer-events-none" : ""
-          } ${isFullBrowser ? "absolute inset-0 invisible pointer-events-none -z-10" : ""}`}
+          } ${isFullBrowser ? "pointer-events-none invisible absolute inset-0 -z-10" : ""}`}
         >
           <IdeHeader
             activeProject={activeProject}
@@ -1052,25 +1052,25 @@ export function IdeWorkspaceView({
           {showOnboardingGuide && (
             <section
               aria-label="首次使用引导"
-              className="relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pl-3 pr-9 py-2 bg-[var(--tone-bg-subtle)] border-b border-[var(--tone-border)] text-xs flex-none"
+              className="relative flex flex-none flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] py-2 pr-9 pl-3 text-xs"
             >
-              <div className="flex items-center gap-2 min-w-[180px] flex-1">
+              <div className="flex min-w-[180px] flex-1 items-center gap-2">
                 {isOffline ? (
                   <WifiOff
                     size={13}
                     strokeWidth={1.5}
-                    className="text-[var(--tone-accent)] shrink-0"
+                    className="shrink-0 text-[var(--tone-accent)]"
                     aria-hidden="true"
                   />
                 ) : (
                   <Plug
                     size={13}
                     strokeWidth={1.5}
-                    className="text-[var(--tone-accent)] shrink-0"
+                    className="shrink-0 text-[var(--tone-accent)]"
                     aria-hidden="true"
                   />
                 )}
-                <span className="text-ink leading-snug">
+                <span className="leading-snug text-ink">
                   {setupProxy
                     ? "离线模式 · 未登录"
                     : isOffline
@@ -1078,17 +1078,17 @@ export function IdeWorkspaceView({
                       : "未登录官方账号"}
                 </span>
               </div>
-              <div className="flex items-center gap-1.5 flex-wrap min-w-0 max-w-full">
+              <div className="flex max-w-full min-w-0 flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  className={`${BTN_SM_PRIMARY} h-auto min-h-control-sm whitespace-normal text-left max-w-full`}
+                  className={`${BTN_SM_PRIMARY} h-auto min-h-control-sm max-w-full text-left whitespace-normal`}
                   onClick={onManageProviders ?? onOpenSettings}
                 >
                   配置自定义供应商
                 </button>
                 <button
                   type="button"
-                  className={`${BTN_SM_BASE} h-auto min-h-control-sm whitespace-normal text-left max-w-full`}
+                  className={`${BTN_SM_BASE} h-auto min-h-control-sm max-w-full text-left whitespace-normal`}
                   onClick={() => {
                     if (setupProxy) {
                       (onConfigureProxy ?? onOpenSettings)();
@@ -1104,7 +1104,7 @@ export function IdeWorkspaceView({
               </div>
               <button
                 type="button"
-                className={`${BTN_ICON} absolute top-1.5 right-1.5 w-6 h-6 min-h-6 text-muted`}
+                className={`${BTN_ICON} absolute top-1.5 right-1.5 h-6 min-h-6 w-6 text-muted`}
                 aria-label="关闭引导提示"
                 title="收起提示"
                 onClick={() => setGuideDismissed(true)}
@@ -1114,7 +1114,7 @@ export function IdeWorkspaceView({
             </section>
           )}
 
-          <div className="relative flex flex-1 min-w-0 min-h-0 overflow-hidden">
+          <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
             <IdeViewportPool
               ref={viewportPoolRef}
               pool={pool}

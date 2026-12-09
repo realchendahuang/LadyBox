@@ -7,20 +7,30 @@ await fs.mkdir(output, { recursive: true });
 const calls = [];
 const references = [];
 let update = { phase: "idle", currentVersion: "0.1.3-alpha.1" };
-const fixture = await createWorkbench({ nativeRequest: async body => {
-  if (body.action === "appReference") { references.push(body.kind); return true; }
-  if (body.action !== "appUpdate") return body.action === "workbenchReady" ? true : null;
-  calls.push(body.operation);
-  if (body.operation === "check") update = { ...update, phase: "current", message: "已是最新版本" };
-  if (body.operation === "install") update = { ...update, phase: "downloading", receivedBytes: 50, totalBytes: 100 };
-  return update;
-} });
+const fixture = await createWorkbench({
+  nativeRequest: async (body) => {
+    if (body.action === "appReference") {
+      references.push(body.kind);
+      return true;
+    }
+    if (body.action !== "appUpdate") return body.action === "workbenchReady" ? true : null;
+    calls.push(body.operation);
+    if (body.operation === "check")
+      update = { ...update, phase: "current", message: "已是最新版本" };
+    if (body.operation === "install")
+      update = { ...update, phase: "downloading", receivedBytes: 50, totalBytes: 100 };
+    return update;
+  },
+});
 const { page, browser, errors } = fixture;
-const publish = async value => {
+const publish = async (value) => {
   update = value;
-  await page.evaluate(detail => window.dispatchEvent(new CustomEvent("cage-app-update", { detail })), value);
+  await page.evaluate(
+    (detail) => window.dispatchEvent(new CustomEvent("cage-app-update", { detail })),
+    value,
+  );
 };
-const count = operation => calls.filter(value => value === operation).length;
+const count = (operation) => calls.filter((value) => value === operation).length;
 try {
   await page.clock.install();
   calls.length = 0;
@@ -28,20 +38,32 @@ try {
   await page.reload();
   await page.getByRole("heading", { name: "先启动 LadyBox 环境" }).waitFor();
   await page.exposeFunction("updateCheckCount", () => count("check"));
-  await page.waitForFunction(async () => await window.updateCheckCount() === 1);
+  await page.waitForFunction(async () => (await window.updateCheckCount()) === 1);
   await page.waitForFunction(() => !document.querySelector(".app-update-button"));
   assert.deepEqual(calls, ["status", "check"], "startup must check without a user click");
   await page.clock.fastForward(6 * 60 * 60 * 1000 + 60000);
-  await page.waitForFunction(async () => await window.updateCheckCount() === 2);
+  await page.waitForFunction(async () => (await window.updateCheckCount()) === 2);
   await page.waitForFunction(() => !document.querySelector(".app-update-button"));
   assert.equal(count("check"), 2, "periodic checks run while the window is visible");
-  await publish({ phase: "failed", currentVersion: update.currentVersion, message: "所选代理未运行" });
+  await publish({
+    phase: "failed",
+    currentVersion: update.currentVersion,
+    message: "所选代理未运行",
+  });
   await page.locator(".app-update-button").waitFor({ state: "hidden" });
-  assert.equal(await page.locator(".app-update-button").count(), 0, "background check failure must not advertise an update");
+  assert.equal(
+    await page.locator(".app-update-button").count(),
+    0,
+    "background check failure must not advertise an update",
+  );
   await page.clock.fastForward(5 * 60 * 1000 + 60000);
-  await page.waitForFunction(async () => await window.updateCheckCount() === 3);
+  await page.waitForFunction(async () => (await window.updateCheckCount()) === 3);
   assert.equal(count("check"), 3, "a failed background check retries after the proxy can recover");
-  await publish({ phase: "available", currentVersion: "0.1.3-alpha.1", latestVersion: "0.1.3-alpha.2" });
+  await publish({
+    phase: "available",
+    currentVersion: "0.1.3-alpha.1",
+    latestVersion: "0.1.3-alpha.2",
+  });
   const button = page.getByRole("button", { name: "下载更新", exact: true });
   await button.waitFor();
   assert.match(await button.getAttribute("title"), /0.1.3-alpha.2.*保存工作.*自动停止环境/);
@@ -49,7 +71,10 @@ try {
   await button.click();
   await page.getByRole("button", { name: "正在下载更新 50%", exact: true }).waitFor();
   assert.equal(count("install"), 1);
-  assert.equal(await page.getByRole("progressbar", { name: "更新下载进度" }).getAttribute("aria-valuenow"), "50");
+  assert.equal(
+    await page.getByRole("progressbar", { name: "更新下载进度" }).getAttribute("aria-valuenow"),
+    "50",
+  );
   assert.equal(await page.locator(".app-update-percent").innerText(), "50%");
   assert.equal(await page.getByRole("dialog", { name: "LadyBox 更新" }).count(), 0);
   assert.ok(await page.getByRole("button", { name: "正在下载更新 50%", exact: true }).isDisabled());
@@ -57,12 +82,21 @@ try {
   await publish({ ...update, receivedBytes: 110 });
   await page.getByRole("button", { name: "正在下载更新 100%", exact: true }).waitFor();
   await publish({ ...update, totalBytes: 0 });
-  assert.equal(await page.getByRole("progressbar").getAttribute("aria-valuenow"), null, "unknown totals must stay indeterminate");
+  assert.equal(
+    await page.getByRole("progressbar").getAttribute("aria-valuenow"),
+    null,
+    "unknown totals must stay indeterminate",
+  );
   await publish({ ...update, phase: "verifying" });
   await page.getByRole("button", { name: "正在验证更新", exact: true }).waitFor();
   await publish({ ...update, phase: "installing" });
   await page.getByRole("button", { name: "正在安装更新，完成后自动重启", exact: true }).waitFor();
-  await publish({ ...update, phase: "failed", message: "下载中断，请检查代理后重试", retryable: true });
+  await publish({
+    ...update,
+    phase: "failed",
+    message: "下载中断，请检查代理后重试",
+    retryable: true,
+  });
   await page.getByRole("alert").filter({ hasText: "下载中断" }).waitFor();
   const retry = page.getByRole("button", { name: "重试更新", exact: true });
   await retry.waitFor();
@@ -70,25 +104,56 @@ try {
   await page.getByRole("button", { name: "正在下载更新 50%", exact: true }).waitFor();
   assert.equal(count("install"), 2);
   await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
-  assert.equal(await page.locator(".app-update-button").count(), 1, "collapsed sidebar keeps one progress indicator");
+  assert.equal(
+    await page.locator(".app-update-button").count(),
+    1,
+    "collapsed sidebar keeps one progress indicator",
+  );
   await publish({ phase: "current", currentVersion: "0.1.3-alpha.2" });
   await page.locator(".app-update-button").waitFor({ state: "hidden" });
-  assert.equal(await page.locator(".app-update-button").count(), 0, "a current version leaves no update affordance");
+  assert.equal(
+    await page.locator(".app-update-button").count(),
+    0,
+    "a current version leaves no update affordance",
+  );
   assert.deepEqual(errors, []);
-  const result = { checks: ["automatic startup and periodic checks", "failed background check retry", "latest version hidden", "single click without update dialog", "ring and percentage", "indeterminate progress", "verification and installation", "visible failure and retry", "collapsed sidebar"], calls };
+  const result = {
+    checks: [
+      "automatic startup and periodic checks",
+      "failed background check retry",
+      "latest version hidden",
+      "single click without update dialog",
+      "ring and percentage",
+      "indeterminate progress",
+      "verification and installation",
+      "visible failure and retry",
+      "collapsed sidebar",
+    ],
+    calls,
+  };
   await fs.writeFile(`${output}/checks.json`, JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));
-} finally { await browser.close(); }
+} finally {
+  await browser.close();
+}
 
-const recovered = await createWorkbench({ nativeRequest: async body => {
-  if (body.action !== "appUpdate") return null;
-  return body.operation === "status"
-    ? { phase: "failed", message: "新版本工作台未能就绪，已恢复原应用", retryable: true }
-    : { phase: "current", currentVersion: "0.1.3-alpha.1" };
-} });
+const recovered = await createWorkbench({
+  nativeRequest: async (body) => {
+    if (body.action !== "appUpdate") return null;
+    return body.operation === "status"
+      ? { phase: "failed", message: "新版本工作台未能就绪，已恢复原应用", retryable: true }
+      : { phase: "current", currentVersion: "0.1.3-alpha.1" };
+  },
+});
 try {
   await recovered.page.getByRole("alert").filter({ hasText: "已恢复原应用" }).waitFor();
-  assert.equal(await recovered.page.locator(".app-update-button").count(), 0, "rollback failure stays visible without advertising an unavailable update");
+  assert.equal(
+    await recovered.page.locator(".app-update-button").count(),
+    0,
+    "rollback failure stays visible without advertising an unavailable update",
+  );
   assert.deepEqual(recovered.errors, []);
   console.log("PASS: persisted update failure remains visible while the startup check completes");
-} finally { await recovered.browser.close(); }
+} finally {
+  await recovered.browser.close();
+}

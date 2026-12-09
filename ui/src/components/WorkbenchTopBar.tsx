@@ -465,11 +465,11 @@ export function WorkbenchTopBar({
   const browserReady = Boolean(status.ready && !busy && !connectionError);
   const unifiedTabsActive = Boolean(
     showUnifiedTabs &&
-      browserReady &&
-      onSelectWorkspace &&
-      onSelectBrowserTab &&
-      onNewBrowserTab &&
-      onCloseBrowserTab,
+    browserReady &&
+    onSelectWorkspace &&
+    onSelectBrowserTab &&
+    onNewBrowserTab &&
+    onCloseBrowserTab,
   );
   const isSplitBrowser = Boolean(browserActive && browserDisplayMode === "docked");
   const browserBadge = connectionError
@@ -511,9 +511,9 @@ export function WorkbenchTopBar({
       : undefined;
   const balloonedMemory = Boolean(
     typeof guestTotal === "number" &&
-      guestTotal > 0 &&
-      typeof configuredMemBytes === "number" &&
-      configuredMemBytes - guestTotal >= 256 * 1024 * 1024,
+    guestTotal > 0 &&
+    typeof configuredMemBytes === "number" &&
+    configuredMemBytes - guestTotal >= 256 * 1024 * 1024,
   );
   const memCapBytes =
     balloonedMemory && configuredMemBytes && guestTotal && configuredMemBytes > guestTotal
@@ -540,7 +540,7 @@ export function WorkbenchTopBar({
         <>
           {/* Full-viewport click-capture scrim ensures clicks over IDE iframe / VNC canvas dismiss reliably */}
           <div
-            className="fixed inset-0 z-[39] bg-transparent macos-titlebar-no-drag"
+            className="macos-titlebar-no-drag fixed inset-0 z-[39] bg-transparent"
             data-macos-no-drag="true"
             aria-hidden="true"
             onPointerDown={(event) => {
@@ -569,10 +569,10 @@ export function WorkbenchTopBar({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -4, scale: 0.98 }}
               transition={{ duration: 0.16, ease: MOTION_EASE }}
-              className={`box-control-popover ${GLASS_ELEVATED} tn-prose-cjk relative w-full max-h-[calc(100dvh-56px)] overflow-visible rounded-[28px] focus:outline-none`}
+              className={`box-control-popover ${GLASS_ELEVATED} tn-prose-cjk relative max-h-[calc(100dvh-56px)] w-full overflow-visible rounded-[28px] focus:outline-none`}
             >
               <ToneLiquidLayer preset="dialog" />
-              <div className="relative z-10 max-h-[calc(100dvh-56px)] overflow-y-auto overscroll-contain rounded-[inherit] p-2.5 flex flex-col gap-2">
+              <div className="relative z-10 flex max-h-[calc(100dvh-56px)] flex-col gap-2 overflow-y-auto overscroll-contain rounded-[inherit] p-2.5">
                 <ToneGlassSurfaceContext.Provider value={true}>
                   {/* 1. Mini Glass-Box Hero Header + Primary Power Control */}
                   <div className="flex items-center gap-3 rounded-[18px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/80 p-2.5">
@@ -581,24 +581,24 @@ export function WorkbenchTopBar({
                       onClick={handleHeroTap}
                       title="轻敲玻璃盒互动"
                       aria-label="轻敲玻璃盒互动"
-                      className="tone-pressable relative flex-none w-[48px] h-[48px] p-0 rounded-[12px] border border-[var(--tone-border)] bg-[var(--tone-bg-stage)] overflow-hidden flex items-center justify-center cursor-[var(--control-cursor,pointer)] hover:border-[var(--tone-border-hover)]"
+                      className="tone-pressable relative flex h-[48px] w-[48px] flex-none cursor-[var(--control-cursor,pointer)] items-center justify-center overflow-hidden rounded-[12px] border border-[var(--tone-border)] bg-[var(--tone-bg-stage)] p-0 hover:border-[var(--tone-border-hover)]"
                     >
-                      <span className="pointer-events-none absolute top-1 left-1 w-2 h-2 border-t border-l border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))] rounded-tl-[2px]" />
-                      <span className="pointer-events-none absolute top-1 right-1 w-2 h-2 border-t border-r border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))] rounded-tr-[2px]" />
-                      <span className="pointer-events-none absolute bottom-1 left-1 w-2 h-2 border-b border-l border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))] rounded-bl-[2px]" />
-                      <span className="pointer-events-none absolute bottom-1 right-1 w-2 h-2 border-b border-r border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))] rounded-br-[2px]" />
+                      <span className="pointer-events-none absolute top-1 left-1 h-2 w-2 rounded-tl-[2px] border-t border-l border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]" />
+                      <span className="pointer-events-none absolute top-1 right-1 h-2 w-2 rounded-tr-[2px] border-t border-r border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]" />
+                      <span className="pointer-events-none absolute bottom-1 left-1 h-2 w-2 rounded-bl-[2px] border-b border-l border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]" />
+                      <span className="pointer-events-none absolute right-1 bottom-1 h-2 w-2 rounded-br-[2px] border-r border-b border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]" />
                       <img
                         src={moodSprite}
                         alt=""
-                        className="w-[40px] h-[40px] object-contain select-none"
+                        className="h-[40px] w-[40px] object-contain select-none"
                         draggable={false}
                       />
                     </button>
 
-                    <div className="flex-1 min-w-0 grid gap-0.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="grid min-w-0 flex-1 gap-0.5">
+                      <div className="flex min-w-0 items-center gap-1.5">
                         <span
-                          className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
+                          className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
                             busy || moodMeta.scanning || resolvedMood === "working"
                               ? "dh-dot-pulse"
                               : ""
@@ -614,11 +614,11 @@ export function WorkbenchTopBar({
                           }}
                           aria-hidden="true"
                         />
-                        <span className="truncate font-semibold text-[13px] leading-tight text-[var(--tone-ink)]">
+                        <span className="truncate text-[13px] leading-tight font-semibold text-[var(--tone-ink)]">
                           {busy && status.job?.message ? status.job.message : popoverStatusTitle}
                         </span>
                       </div>
-                      <span className="truncate text-[11px] leading-tight text-[var(--tone-ink-muted)] pl-3">
+                      <span className="truncate pl-3 text-[11px] leading-tight text-[var(--tone-ink-muted)]">
                         {popoverStatusSubtitle}
                       </span>
                     </div>
@@ -626,7 +626,7 @@ export function WorkbenchTopBar({
                     {!running && !busy && onStart ? (
                       <button
                         type="button"
-                        className="tone-press dh-press inline-flex items-center justify-center gap-1 h-7 px-3 rounded-full border border-transparent bg-[var(--tone-primary)] hover:enabled:bg-[var(--tone-primary-hover)] text-[var(--tone-ink-on-primary)] text-xs font-medium whitespace-nowrap shadow-[var(--tone-shadow-xs)] cursor-[var(--control-cursor,default)] disabled:opacity-45 disabled:cursor-default shrink-0"
+                        className="tone-press dh-press inline-flex h-7 shrink-0 cursor-[var(--control-cursor,default)] items-center justify-center gap-1 rounded-full border border-transparent bg-[var(--tone-primary)] px-3 text-xs font-medium whitespace-nowrap text-[var(--tone-ink-on-primary)] shadow-[var(--tone-shadow-xs)] hover:enabled:bg-[var(--tone-primary-hover)] disabled:cursor-default disabled:opacity-45"
                         disabled={!canWake}
                         onClick={() => {
                           closePopover(false);
@@ -645,7 +645,7 @@ export function WorkbenchTopBar({
                     ) : (
                       <button
                         type="button"
-                        className="tone-press dh-press inline-flex items-center justify-center gap-1 h-7 px-3 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:border-[var(--tone-danger-border)] hover:enabled:text-[var(--tone-danger-ink)] text-[var(--tone-ink)] text-xs font-medium whitespace-nowrap transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,default)] disabled:opacity-45 disabled:cursor-default shrink-0"
+                        className="tone-press dh-press inline-flex h-7 shrink-0 cursor-[var(--control-cursor,default)] items-center justify-center gap-1 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] px-3 text-xs font-medium whitespace-nowrap text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-instant)] hover:enabled:border-[var(--tone-danger-border)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)] disabled:cursor-default disabled:opacity-45"
                         disabled={
                           Boolean(startRequest) ||
                           (!running && !busy) ||
@@ -669,12 +669,12 @@ export function WorkbenchTopBar({
                   </div>
 
                   {/* 2. Box Capabilities & Environment Telemetry Rows */}
-                  <div className="rounded-[18px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/80 overflow-hidden divide-y divide-[var(--tone-border-subtle)]">
+                  <div className="divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[18px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/80">
                     {/* Row 1: Isolated Browser + claude.ai Shortcut */}
-                    <div className="flex items-center min-h-[40px] hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)]">
+                    <div className="flex min-h-[40px] items-center transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]">
                       <button
                         type="button"
-                        className="flex-1 min-w-0 px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent cursor-[var(--control-cursor,default)] disabled:opacity-55 disabled:cursor-default"
+                        className="flex min-w-0 flex-1 cursor-[var(--control-cursor,default)] items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left disabled:cursor-default disabled:opacity-55"
                         disabled={!browserReady || (!onOpenBrowser && !onToggleBrowser)}
                         onClick={() => {
                           closePopover(false);
@@ -687,26 +687,26 @@ export function WorkbenchTopBar({
                           absoluteStrokeWidth
                           className={
                             browserReady
-                              ? "text-[var(--tone-ink)] shrink-0"
-                              : "text-[var(--tone-ink-muted)] shrink-0"
+                              ? "shrink-0 text-[var(--tone-ink)]"
+                              : "shrink-0 text-[var(--tone-ink-muted)]"
                           }
                           aria-hidden="true"
                         />
-                        <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[var(--tone-ink)]">
+                        <span className="shrink-0 text-xs font-medium whitespace-nowrap text-[var(--tone-ink)]">
                           隔离浏览器
                         </span>
                       </button>
                       {browserReady ? (
                         onOpenClaudeWeb && !offlineRunning && !setupProxy ? (
-                          <div className="mr-2.5 flex items-center gap-1.5 flex-none">
+                          <div className="mr-2.5 flex flex-none items-center gap-1.5">
                             {browserTabCount > 0 && (
-                              <span className="font-sans tone-tabular dh-tabular text-xs text-[var(--tone-ink-muted)] whitespace-nowrap">
+                              <span className="tone-tabular dh-tabular font-sans text-xs whitespace-nowrap text-[var(--tone-ink-muted)]">
                                 {browserBadge}
                               </span>
                             )}
                             <button
                               type="button"
-                              className="tone-glass-lens tone-glass-interactive tone-press dh-press inline-flex items-center gap-1 h-6 px-2 rounded-full border text-[length:var(--tone-text-2xs)] font-medium text-[var(--tone-ink)] cursor-[var(--control-cursor,default)] transition-colors duration-[var(--tone-dur-instant)]"
+                              className="tone-glass-lens tone-glass-interactive tone-press dh-press inline-flex h-6 cursor-[var(--control-cursor,default)] items-center gap-1 rounded-full border px-2 text-[length:var(--tone-text-2xs)] font-medium text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-instant)]"
                               onClick={() => {
                                 closePopover(false);
                                 onOpenClaudeWeb();
@@ -714,27 +714,27 @@ export function WorkbenchTopBar({
                             >
                               <WarmRayMark
                                 size={11}
-                                className="text-[var(--tone-accent)] shrink-0"
+                                className="shrink-0 text-[var(--tone-accent)]"
                               />
                               <span>claude.ai</span>
                             </button>
                           </div>
                         ) : (
                           <>
-                            <span className="font-sans tone-tabular dh-tabular text-xs text-[var(--tone-ink-muted)] shrink-0 mr-1 whitespace-nowrap">
+                            <span className="tone-tabular dh-tabular mr-1 shrink-0 font-sans text-xs whitespace-nowrap text-[var(--tone-ink-muted)]">
                               {browserBadge}
                             </span>
                             <ChevronRight
                               size={13}
                               strokeWidth={TONE_ICON_STROKE}
                               absoluteStrokeWidth
-                              className="text-[var(--tone-ink-faint)] shrink-0 mr-3 pointer-events-none"
+                              className="pointer-events-none mr-3 shrink-0 text-[var(--tone-ink-faint)]"
                               aria-hidden="true"
                             />
                           </>
                         )
                       ) : (
-                        <span className="text-xs text-[var(--tone-ink-faint)] shrink-0 mr-3 whitespace-nowrap">
+                        <span className="mr-3 shrink-0 text-xs whitespace-nowrap text-[var(--tone-ink-faint)]">
                           {browserBadge}
                         </span>
                       )}
@@ -743,7 +743,7 @@ export function WorkbenchTopBar({
                     {/* Row 2: Claude Accounts */}
                     <button
                       type="button"
-                      className="w-full min-h-[40px] px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,default)]"
+                      className="flex min-h-[40px] w-full cursor-[var(--control-cursor,default)] items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]"
                       onClick={() => {
                         closePopover(false);
                         if (onOpenAccounts) onOpenAccounts();
@@ -754,21 +754,21 @@ export function WorkbenchTopBar({
                         size={14}
                         strokeWidth={TONE_ICON_STROKE}
                         absoluteStrokeWidth
-                        className="text-[var(--tone-ink-muted)] shrink-0"
+                        className="shrink-0 text-[var(--tone-ink-muted)]"
                         aria-hidden="true"
                       />
-                      <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[var(--tone-ink)]">
+                      <span className="shrink-0 text-xs font-medium whitespace-nowrap text-[var(--tone-ink)]">
                         Claude 账号
                       </span>
-                      <span className="flex-1 min-w-0 flex items-center justify-end gap-1.5">
+                      <span className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
                         <span
-                          className="text-xs text-[var(--tone-ink-muted)] truncate"
+                          className="truncate text-xs text-[var(--tone-ink-muted)]"
                           title={accountSummary}
                         >
                           {accountSummary}
                         </span>
                         {typeof fiveHourPct === "number" && (
-                          <span className="font-sans tone-tabular dh-tabular text-[length:var(--tone-text-xs)] text-[var(--tone-ink-muted)] shrink-0 whitespace-nowrap">
+                          <span className="tone-tabular dh-tabular shrink-0 font-sans text-[length:var(--tone-text-xs)] whitespace-nowrap text-[var(--tone-ink-muted)]">
                             5h {fiveHourPct}%
                           </span>
                         )}
@@ -777,7 +777,7 @@ export function WorkbenchTopBar({
                         size={13}
                         strokeWidth={TONE_ICON_STROKE}
                         absoluteStrokeWidth
-                        className="text-[var(--tone-ink-faint)] shrink-0"
+                        className="shrink-0 text-[var(--tone-ink-faint)]"
                         aria-hidden="true"
                       />
                     </button>
@@ -785,7 +785,7 @@ export function WorkbenchTopBar({
                     {/* Row 2.5: Custom Model Providers */}
                     <button
                       type="button"
-                      className="w-full min-h-[40px] px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,default)]"
+                      className="flex min-h-[40px] w-full cursor-[var(--control-cursor,default)] items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]"
                       onClick={() => {
                         closePopover(false);
                         if (onOpenProviders) onOpenProviders();
@@ -798,25 +798,25 @@ export function WorkbenchTopBar({
                         absoluteStrokeWidth
                         className={
                           customProviderActive
-                            ? "text-[var(--tone-success)] shrink-0"
-                            : "text-[var(--tone-ink-muted)] shrink-0"
+                            ? "shrink-0 text-[var(--tone-success)]"
+                            : "shrink-0 text-[var(--tone-ink-muted)]"
                         }
                         aria-hidden="true"
                       />
-                      <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[var(--tone-ink)]">
+                      <span className="shrink-0 text-xs font-medium whitespace-nowrap text-[var(--tone-ink)]">
                         模型供应商
                       </span>
-                      <span className="flex-1 min-w-0 flex items-center justify-end gap-1.5">
+                      <span className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
                         {customProviderActive && (
                           <span
-                            className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--tone-success)] shrink-0"
+                            className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--tone-success)]"
                             aria-hidden="true"
                           />
                         )}
                         <span
-                          className={`text-xs truncate ${
+                          className={`truncate text-xs ${
                             customProviderActive
-                              ? "text-[var(--tone-ink)] font-medium"
+                              ? "font-medium text-[var(--tone-ink)]"
                               : "text-[var(--tone-ink-muted)]"
                           }`}
                           title={providerSummary}
@@ -828,7 +828,7 @@ export function WorkbenchTopBar({
                         size={13}
                         strokeWidth={TONE_ICON_STROKE}
                         absoluteStrokeWidth
-                        className="text-[var(--tone-ink-faint)] shrink-0"
+                        className="shrink-0 text-[var(--tone-ink-faint)]"
                         aria-hidden="true"
                       />
                     </button>
@@ -836,7 +836,7 @@ export function WorkbenchTopBar({
                     {/* Row 3: Safety Airlock */}
                     <button
                       type="button"
-                      className="w-full min-h-[40px] px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,default)]"
+                      className="flex min-h-[40px] w-full cursor-[var(--control-cursor,default)] items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]"
                       onClick={() => {
                         closePopover(false);
                         openSafetyCenter("checks");
@@ -847,7 +847,7 @@ export function WorkbenchTopBar({
                           size={14}
                           strokeWidth={TONE_ICON_STROKE}
                           absoluteStrokeWidth
-                          className="text-[var(--tone-success)] shrink-0"
+                          className="shrink-0 text-[var(--tone-success)]"
                           aria-hidden="true"
                         />
                       ) : (
@@ -855,15 +855,15 @@ export function WorkbenchTopBar({
                           size={14}
                           strokeWidth={TONE_ICON_STROKE}
                           absoluteStrokeWidth
-                          className="text-[var(--tone-ink-muted)] shrink-0"
+                          className="shrink-0 text-[var(--tone-ink-muted)]"
                           aria-hidden="true"
                         />
                       )}
-                      <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[var(--tone-ink)]">
+                      <span className="shrink-0 text-xs font-medium whitespace-nowrap text-[var(--tone-ink)]">
                         网络安全
                       </span>
                       <span
-                        className={`flex-1 min-w-0 text-right text-xs font-medium whitespace-nowrap ${safetyTag.tone}`}
+                        className={`min-w-0 flex-1 text-right text-xs font-medium whitespace-nowrap ${safetyTag.tone}`}
                       >
                         {safetyTag.label}
                       </span>
@@ -871,16 +871,16 @@ export function WorkbenchTopBar({
                         size={13}
                         strokeWidth={TONE_ICON_STROKE}
                         absoluteStrokeWidth
-                        className="text-[var(--tone-ink-faint)] shrink-0"
+                        className="shrink-0 text-[var(--tone-ink-faint)]"
                         aria-hidden="true"
                       />
                     </button>
 
                     {/* Row 4: Proxy Exit & Live Latency */}
-                    <div className="flex items-center min-h-[40px] hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)]">
+                    <div className="flex min-h-[40px] items-center transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]">
                       <button
                         type="button"
-                        className="flex-1 min-w-0 px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent cursor-[var(--control-cursor,default)]"
+                        className="flex min-w-0 flex-1 cursor-[var(--control-cursor,default)] items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left"
                         onClick={() => {
                           closePopover(false);
                           openSettings("network", setupProxy ? "add-proxy-source" : "");
@@ -890,27 +890,27 @@ export function WorkbenchTopBar({
                           size={14}
                           strokeWidth={TONE_ICON_STROKE}
                           absoluteStrokeWidth
-                          className="text-[var(--tone-ink-muted)] shrink-0"
+                          className="shrink-0 text-[var(--tone-ink-muted)]"
                           aria-hidden="true"
                         />
-                        <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[var(--tone-ink)]">
+                        <span className="shrink-0 text-xs font-medium whitespace-nowrap text-[var(--tone-ink)]">
                           代理出口
                         </span>
                         {exitSummary ? (
                           <span
-                            className="flex-1 min-w-0 text-right tone-tabular text-xs text-[var(--tone-ink-muted)] truncate"
+                            className="tone-tabular min-w-0 flex-1 truncate text-right text-xs text-[var(--tone-ink-muted)]"
                             title={exitSummary}
                           >
                             {exitSummary}
                           </span>
                         ) : !latencyEnabled ? (
-                          <span className="flex-1 min-w-0 text-right text-xs text-[var(--tone-ink-faint)] whitespace-nowrap">
+                          <span className="min-w-0 flex-1 text-right text-xs whitespace-nowrap text-[var(--tone-ink-faint)]">
                             {setupProxy ? "未配置" : "未选择"}
                           </span>
                         ) : null}
                       </button>
                       {latencyEnabled ? (
-                        <div className="pr-2.5 flex-none tone-tabular text-[var(--tone-ink-muted)]">
+                        <div className="tone-tabular flex-none pr-2.5 text-[var(--tone-ink-muted)]">
                           <NetworkLatency
                             key={`${proxy?.selected}:${proxy?.revision}:${running}:${busy}:${Boolean(connectionError)}`}
                             enabled={latencyEnabled}
@@ -923,7 +923,7 @@ export function WorkbenchTopBar({
                           size={13}
                           strokeWidth={TONE_ICON_STROKE}
                           absoluteStrokeWidth
-                          className="text-[var(--tone-ink-faint)] shrink-0 mr-3 pointer-events-none"
+                          className="pointer-events-none mr-3 shrink-0 text-[var(--tone-ink-faint)]"
                           aria-hidden="true"
                         />
                       )}
@@ -932,7 +932,7 @@ export function WorkbenchTopBar({
                     {/* Row 5: Environment Clock & Timezone */}
                     <button
                       type="button"
-                      className="w-full min-h-[40px] px-3 py-2 flex items-center gap-2.5 text-left border-0 bg-transparent hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,default)]"
+                      className="flex min-h-[40px] w-full cursor-[var(--control-cursor,default)] items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]"
                       onClick={() => {
                         closePopover(false);
                         openSettings("region");
@@ -942,22 +942,22 @@ export function WorkbenchTopBar({
                         size={14}
                         strokeWidth={TONE_ICON_STROKE}
                         absoluteStrokeWidth
-                        className="text-[var(--tone-ink-muted)] shrink-0"
+                        className="shrink-0 text-[var(--tone-ink-muted)]"
                         aria-hidden="true"
                       />
-                      <span className="shrink-0 whitespace-nowrap text-xs font-medium text-[var(--tone-ink)]">
+                      <span className="shrink-0 text-xs font-medium whitespace-nowrap text-[var(--tone-ink)]">
                         环境时间
                       </span>
-                      <span className="flex-1 min-w-0 flex items-center justify-end gap-1.5">
+                      <span className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
                         {shortTimezone && (
                           <span
-                            className="text-xs text-[var(--tone-ink-muted)] truncate"
+                            className="truncate text-xs text-[var(--tone-ink-muted)]"
                             title={settings.timezone}
                           >
                             {shortTimezone}
                           </span>
                         )}
-                        <span className="tone-tabular text-xs text-[var(--tone-ink)] shrink-0 whitespace-nowrap">
+                        <span className="tone-tabular shrink-0 text-xs whitespace-nowrap text-[var(--tone-ink)]">
                           <EnvironmentClock
                             timezone={settings.timezone}
                             clock12Hour={Boolean(settings.clock_12_hour)}
@@ -969,7 +969,7 @@ export function WorkbenchTopBar({
                         size={13}
                         strokeWidth={TONE_ICON_STROKE}
                         absoluteStrokeWidth
-                        className="text-[var(--tone-ink-faint)] shrink-0"
+                        className="shrink-0 text-[var(--tone-ink-faint)]"
                         aria-hidden="true"
                       />
                     </button>
@@ -979,7 +979,7 @@ export function WorkbenchTopBar({
                   {showResources && (
                     <button
                       type="button"
-                      className="w-full rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] hover:bg-[var(--tone-bg-hover)] hover:border-[var(--tone-border-hover)] px-3 py-2.5 flex flex-col gap-2 text-left transition-colors duration-[var(--tone-dur-micro)] cursor-[var(--control-cursor,default)]"
+                      className="flex w-full cursor-[var(--control-cursor,default)] flex-col gap-2 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-3 py-2.5 text-left transition-colors duration-[var(--tone-dur-micro)] hover:border-[var(--tone-border-hover)] hover:bg-[var(--tone-bg-hover)]"
                       onClick={() => {
                         closePopover(false);
                         openSettings("resources");
@@ -987,9 +987,9 @@ export function WorkbenchTopBar({
                       title="资源配额"
                     >
                       {cpuPct !== null && (
-                        <div className="grid gap-1 min-w-0">
+                        <div className="grid min-w-0 gap-1">
                           <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="inline-flex items-center gap-1.5 text-[var(--tone-ink-muted)] shrink-0 whitespace-nowrap">
+                            <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[var(--tone-ink-muted)]">
                               <Cpu
                                 size={12}
                                 strokeWidth={TONE_ICON_STROKE}
@@ -998,11 +998,11 @@ export function WorkbenchTopBar({
                               />
                               CPU
                             </span>
-                            <span className="font-sans tone-tabular dh-tabular text-[var(--tone-ink)] font-semibold shrink-0 whitespace-nowrap">
+                            <span className="tone-tabular dh-tabular shrink-0 font-sans font-semibold whitespace-nowrap text-[var(--tone-ink)]">
                               {cpuPct}%
                             </span>
                           </div>
-                          <div className="h-1.5 rounded-full bg-[var(--tone-bg-muted)] overflow-hidden">
+                          <div className="h-1.5 overflow-hidden rounded-full bg-[var(--tone-bg-muted)]">
                             <div
                               className="h-full rounded-full transition-[width] duration-[var(--tone-dur-surface)]"
                               style={{
@@ -1017,7 +1017,7 @@ export function WorkbenchTopBar({
 
                       {memPct !== null && (
                         <div
-                          className="grid gap-1 min-w-0"
+                          className="grid min-w-0 gap-1"
                           title={
                             balloonedMemory && memUsedLabel && memTotalLabel && memConfiguredLabel
                               ? `已用 ${memUsedLabel} / 弹性池 ${memTotalLabel}（上限 ${memConfiguredLabel}）`
@@ -1025,7 +1025,7 @@ export function WorkbenchTopBar({
                           }
                         >
                           <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="inline-flex items-center gap-1.5 text-[var(--tone-ink-muted)] shrink-0 whitespace-nowrap">
+                            <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[var(--tone-ink-muted)]">
                               <MemoryStick
                                 size={12}
                                 strokeWidth={TONE_ICON_STROKE}
@@ -1034,16 +1034,16 @@ export function WorkbenchTopBar({
                               />
                               <span>内存</span>
                               {balloonedMemory && memConfiguredLabel && (
-                                <span className="font-sans tone-tabular dh-tabular text-[11px] text-[var(--tone-ink-faint)]">
+                                <span className="tone-tabular dh-tabular font-sans text-[11px] text-[var(--tone-ink-faint)]">
                                   配额上限 {memConfiguredLabel}
                                 </span>
                               )}
                             </span>
-                            <span className="font-sans tone-tabular dh-tabular text-[var(--tone-ink)] font-semibold shrink-0 whitespace-nowrap">
+                            <span className="tone-tabular dh-tabular shrink-0 font-sans font-semibold whitespace-nowrap text-[var(--tone-ink)]">
                               {memDisplayLabel}
                             </span>
                           </div>
-                          <div className="h-1.5 rounded-full bg-[var(--tone-bg-muted)] overflow-hidden">
+                          <div className="h-1.5 overflow-hidden rounded-full bg-[var(--tone-bg-muted)]">
                             <div
                               className="h-full rounded-full transition-[width] duration-[var(--tone-dur-surface)]"
                               style={{
@@ -1059,11 +1059,11 @@ export function WorkbenchTopBar({
                   )}
 
                   {/* 4. Footer Links */}
-                  <div className="flex items-center justify-between gap-2 pt-0.5 px-0.5">
+                  <div className="flex items-center justify-between gap-2 px-0.5 pt-0.5">
                     {status.job?.log ? (
                       <button
                         type="button"
-                        className="inline-flex items-center gap-1 h-7 px-2 rounded-[var(--tone-radius-sm)] border-0 bg-transparent text-xs text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,default)]"
+                        className="inline-flex h-7 cursor-[var(--control-cursor,default)] items-center gap-1 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2 text-xs text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
                         onClick={() => {
                           closePopover(false);
                           setDetails(true);
@@ -1083,13 +1083,13 @@ export function WorkbenchTopBar({
 
                     <button
                       type="button"
-                      className="group inline-flex items-center gap-1.5 h-7 px-2 rounded-[var(--tone-radius-sm)] border-0 bg-transparent text-xs font-medium text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,default)]"
+                      className="group inline-flex h-7 cursor-[var(--control-cursor,default)] items-center gap-1.5 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2 text-xs font-medium text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]"
                       onClick={() => {
                         closePopover(false);
                         openManagementPage("box-status");
                       }}
                     >
-                      <LadyBoxMark className="w-4 h-4 rounded-[4px]" />
+                      <LadyBoxMark className="h-4 w-4 rounded-[4px]" />
                       <span>环境状态与分享</span>
                       <ArrowRight
                         size={12}
@@ -1112,14 +1112,14 @@ export function WorkbenchTopBar({
   return (
     <header
       data-tone-glass-edge="bar"
-      className="workbench-topbar macos-titlebar-drag tone-chrome-glass-bar dh-chrome-glass-bar relative h-[var(--tone-titlebar-h,38px)] min-h-[var(--tone-titlebar-h,38px)] flex items-center justify-between gap-2 px-2.5 border-b border-[var(--tone-rail)] text-[var(--tone-ink)] select-none flex-none z-[var(--tone-z-header,30)]"
+      className="workbench-topbar macos-titlebar-drag tone-chrome-glass-bar dh-chrome-glass-bar relative z-[var(--tone-z-header,30)] flex h-[var(--tone-titlebar-h,38px)] min-h-[var(--tone-titlebar-h,38px)] flex-none items-center justify-between gap-2 border-b border-[var(--tone-rail)] px-2.5 text-[var(--tone-ink)] select-none"
     >
       {/* Left zone: sidebar toggle (workspace only) + brand mark */}
-      <div className="workbench-topbar-left flex items-center gap-1 min-w-0 flex-none">
+      <div className="workbench-topbar-left flex min-w-0 flex-none items-center gap-1">
         {showSidebarToggle && (
           <button
             type="button"
-            className={`${BTN_ICON} w-7 h-7 min-h-7 rounded-[var(--tone-radius-sm)] text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]`}
+            className={`${BTN_ICON} h-7 min-h-7 w-7 rounded-[var(--tone-radius-sm)] text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]`}
             onClick={onToggleSidebar}
             aria-label={sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
             title={sidebarCollapsed ? "展开侧栏 ⌘B" : "收起侧栏 ⌘B"}
@@ -1146,10 +1146,10 @@ export function WorkbenchTopBar({
         <button
           type="button"
           aria-label="LadyBox"
-          className="workbench-brand inline-flex items-center gap-1.5 h-7 px-1.5 rounded-[var(--tone-radius-sm)] border-0 bg-transparent font-sans font-semibold text-[length:var(--tone-text-caption)] tracking-[-0.02em] text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] cursor-[var(--control-cursor,default)]"
+          className="workbench-brand inline-flex h-7 cursor-[var(--control-cursor,default)] items-center gap-1.5 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-1.5 font-sans text-[length:var(--tone-text-caption)] font-semibold tracking-[-0.02em] text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]"
           onClick={onBrandClick}
         >
-          <LadyBoxMark className="w-[18px] h-[18px] flex-none" />
+          <LadyBoxMark className="h-[18px] w-[18px] flex-none" />
           <span className={`truncate ${unifiedTabsActive ? "max-[1080px]:hidden" : ""}`}>
             LadyBox
           </span>
@@ -1179,7 +1179,7 @@ export function WorkbenchTopBar({
           onCopyBrowserUrl={onCopyBrowserUrl}
         />
       ) : (
-        <div className="workbench-topbar-center flex-1 min-w-0 flex items-center justify-center px-2 pointer-events-none">
+        <div className="workbench-topbar-center pointer-events-none flex min-w-0 flex-1 items-center justify-center px-2">
           <AnimatePresence mode="wait" initial={false}>
             {busy && status.job?.message && (
               <m.div
@@ -1194,7 +1194,7 @@ export function WorkbenchTopBar({
                   <button
                     type="button"
                     onClick={() => setDetails(true)}
-                    className="tone-glass-lens tone-glass-interactive inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border text-xs text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] cursor-[var(--control-cursor,default)] max-w-full"
+                    className="tone-glass-lens tone-glass-interactive inline-flex h-6 max-w-full cursor-[var(--control-cursor,default)] items-center gap-1.5 rounded-full border px-2.5 text-xs text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
                     title="操作详情"
                   >
                     <LoaderCircle
@@ -1207,7 +1207,7 @@ export function WorkbenchTopBar({
                     <span className="truncate">{status.job.message}</span>
                   </button>
                 ) : (
-                  <span className="tone-glass-lens inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border text-xs text-[var(--tone-ink-muted)] max-w-full">
+                  <span className="tone-glass-lens inline-flex h-6 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-xs text-[var(--tone-ink-muted)]">
                     <LoaderCircle
                       size={11}
                       strokeWidth={TONE_ICON_STROKE}
@@ -1225,7 +1225,7 @@ export function WorkbenchTopBar({
       )}
 
       {/* Right zone: optional app update badge + runtime-only isolated browser button + LadyBox status pill */}
-      <div className="workbench-topbar-right relative flex items-center gap-1.5 flex-none">
+      <div className="workbench-topbar-right relative flex flex-none items-center gap-1.5">
         <AppUpdateButton updates={appUpdates} />
 
         {armorReport &&
@@ -1236,7 +1236,7 @@ export function WorkbenchTopBar({
             return (
               <button
                 type="button"
-                className="topbar-armor-pill tone-glass-lens tone-glass-interactive tone-press dh-press inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-full border text-xs text-[var(--tone-ink)] tone-tabular dh-tabular whitespace-nowrap cursor-[var(--control-cursor,default)]"
+                className="topbar-armor-pill tone-glass-lens tone-glass-interactive tone-press dh-press tone-tabular dh-tabular inline-flex h-[26px] cursor-[var(--control-cursor,default)] items-center gap-1.5 rounded-full border px-2.5 text-xs whitespace-nowrap text-[var(--tone-ink)]"
                 onClick={() => {
                   closePopover(false);
                   openSafetyCenter("overview");
@@ -1249,7 +1249,7 @@ export function WorkbenchTopBar({
                     size={13}
                     strokeWidth={TONE_ICON_STROKE}
                     absoluteStrokeWidth
-                    className="text-[var(--tone-danger)] shrink-0"
+                    className="shrink-0 text-[var(--tone-danger)]"
                     aria-hidden="true"
                   />
                 ) : isOk ? (
@@ -1257,7 +1257,7 @@ export function WorkbenchTopBar({
                     size={13}
                     strokeWidth={TONE_ICON_STROKE}
                     absoluteStrokeWidth
-                    className="text-[var(--tone-success)] shrink-0"
+                    className="shrink-0 text-[var(--tone-success)]"
                     aria-hidden="true"
                   />
                 ) : (
@@ -1267,18 +1267,18 @@ export function WorkbenchTopBar({
                     absoluteStrokeWidth
                     className={
                       safetyPill.tone === "warning"
-                        ? "text-[var(--tone-warning)] shrink-0"
-                        : "text-[var(--tone-ink-muted)] shrink-0"
+                        ? "shrink-0 text-[var(--tone-warning)]"
+                        : "shrink-0 text-[var(--tone-ink-muted)]"
                     }
                     aria-hidden="true"
                   />
                 )}
-                <span className="tone-tabular text-xs font-medium leading-none text-[var(--tone-ink)]">
+                <span className="tone-tabular text-xs leading-none font-medium text-[var(--tone-ink)]">
                   {safetyPill.pillLabel}
                 </span>
                 {isDanger && (
                   <span
-                    className="w-1.5 h-1.5 rounded-full bg-[var(--tone-danger)] shrink-0"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--tone-danger)]"
                     aria-hidden="true"
                   />
                 )}
@@ -1290,7 +1290,7 @@ export function WorkbenchTopBar({
           <button
             type="button"
             data-testid="topbar-command-palette"
-            className="topbar-command-pill tone-glass-lens tone-glass-interactive tone-press dh-press inline-flex items-center gap-1 h-[26px] px-2 rounded-full border text-xs text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] whitespace-nowrap cursor-[var(--control-cursor,default)] transition-colors duration-[var(--tone-dur-micro)]"
+            className="topbar-command-pill tone-glass-lens tone-glass-interactive tone-press dh-press inline-flex h-[26px] cursor-[var(--control-cursor,default)] items-center gap-1 rounded-full border px-2 text-xs whitespace-nowrap text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-micro)] hover:text-[var(--tone-ink)]"
             onClick={() => {
               closePopover(false);
               onOpenCommandPalette();
@@ -1305,7 +1305,7 @@ export function WorkbenchTopBar({
               className="shrink-0"
               aria-hidden="true"
             />
-            <ToneKbd className="border-0 bg-transparent shadow-none px-0 h-auto min-w-0 text-[11px]">
+            <ToneKbd className="h-auto min-w-0 border-0 bg-transparent px-0 text-[11px] shadow-none">
               ⌘K
             </ToneKbd>
           </button>
@@ -1320,11 +1320,11 @@ export function WorkbenchTopBar({
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.94 }}
               transition={{ duration: 0.14, ease: MOTION_EASE }}
-              className={`topbar-browser-button tone-press dh-press inline-flex items-center gap-1.5 h-[26px] ${
+              className={`topbar-browser-button tone-press dh-press inline-flex h-[26px] items-center gap-1.5 ${
                 unifiedTabsActive ? "px-2" : "px-2.5"
-              } rounded-full border text-xs tone-tabular dh-tabular whitespace-nowrap cursor-[var(--control-cursor,default)] transition-colors duration-[var(--tone-dur-micro)] ${
+              } tone-tabular dh-tabular cursor-[var(--control-cursor,default)] rounded-full border text-xs whitespace-nowrap transition-colors duration-[var(--tone-dur-micro)] ${
                 (unifiedTabsActive ? isSplitBrowser : browserActive)
-                  ? "tone-glass-pill-active dh-glass-pill-active text-[var(--tone-ink)] font-medium"
+                  ? "tone-glass-pill-active dh-glass-pill-active font-medium text-[var(--tone-ink)]"
                   : "tone-glass-lens tone-glass-interactive text-[var(--tone-ink)]"
               }`}
               onClick={() => {
@@ -1357,12 +1357,12 @@ export function WorkbenchTopBar({
                     absoluteStrokeWidth
                     className={
                       isSplitBrowser
-                        ? "text-[var(--tone-ink)] shrink-0"
-                        : "text-[var(--tone-ink-muted)] shrink-0"
+                        ? "shrink-0 text-[var(--tone-ink)]"
+                        : "shrink-0 text-[var(--tone-ink-muted)]"
                     }
                     aria-hidden="true"
                   />
-                  <span className="text-xs font-medium leading-none max-[900px]:hidden">分屏</span>
+                  <span className="text-xs leading-none font-medium max-[900px]:hidden">分屏</span>
                 </>
               ) : (
                 <>
@@ -1372,16 +1372,16 @@ export function WorkbenchTopBar({
                     absoluteStrokeWidth
                     className={
                       browserActive
-                        ? "text-[var(--tone-ink)] shrink-0"
-                        : "text-[var(--tone-ink-muted)] shrink-0"
+                        ? "shrink-0 text-[var(--tone-ink)]"
+                        : "shrink-0 text-[var(--tone-ink-muted)]"
                     }
                     aria-hidden="true"
                   />
-                  <span className="text-xs font-medium leading-none max-[600px]:hidden">
+                  <span className="text-xs leading-none font-medium max-[600px]:hidden">
                     浏览器
                   </span>
                   {browserTabCount > 0 && (
-                    <span className="px-1.5 py-[1px] rounded-full bg-[var(--tone-bg-muted)] text-[length:var(--tone-text-2xs)] tone-tabular dh-tabular text-[var(--tone-ink)] leading-tight">
+                    <span className="tone-tabular dh-tabular rounded-full bg-[var(--tone-bg-muted)] px-1.5 py-[1px] text-[length:var(--tone-text-2xs)] leading-tight text-[var(--tone-ink)]">
                       {browserTabCount}
                     </span>
                   )}
@@ -1394,7 +1394,7 @@ export function WorkbenchTopBar({
         <button
           ref={triggerRef}
           type="button"
-          className={`box-status-pill tone-press dh-press group inline-flex items-center gap-1.5 h-[26px] pl-2.5 pr-2 rounded-full border text-xs tone-tabular dh-tabular whitespace-nowrap cursor-[var(--control-cursor,default)] transition-colors duration-[var(--tone-dur-micro)] ${
+          className={`box-status-pill tone-press dh-press group tone-tabular dh-tabular inline-flex h-[26px] cursor-[var(--control-cursor,default)] items-center gap-1.5 rounded-full border pr-2 pl-2.5 text-xs whitespace-nowrap transition-colors duration-[var(--tone-dur-micro)] ${
             popoverOpen
               ? "tone-glass-pill-active dh-glass-pill-active text-[var(--tone-ink)]"
               : "tone-glass-lens tone-glass-interactive text-[var(--tone-ink)]"
@@ -1407,7 +1407,7 @@ export function WorkbenchTopBar({
           title={`控制中心 · ${moodMeta.label}`}
         >
           <span
-            className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
+            className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
               busy ||
               moodMeta.scanning ||
               resolvedMood === "working" ||
@@ -1427,22 +1427,22 @@ export function WorkbenchTopBar({
             aria-hidden="true"
           />
 
-          <span className="font-medium text-xs text-[var(--tone-ink)] leading-none">
+          <span className="text-xs leading-none font-medium text-[var(--tone-ink)]">
             {pillLabel}
           </span>
 
-          <span className="h-2.5 w-px bg-[var(--tone-border)] shrink-0" aria-hidden="true" />
+          <span className="h-2.5 w-px shrink-0 bg-[var(--tone-border)]" aria-hidden="true" />
 
           <EnvironmentShield size={12} healthy={healthy} />
 
           {compactRegion && (
-            <span className="text-xs text-[var(--tone-ink-muted)] truncate max-w-[92px] max-[780px]:hidden">
+            <span className="max-w-[92px] truncate text-xs text-[var(--tone-ink-muted)] max-[780px]:hidden">
               {compactRegion}
             </span>
           )}
 
           {delayMs !== null && latencyEnabled && (
-            <span className="font-sans tone-tabular dh-tabular text-[length:var(--tone-text-xs)] text-[var(--tone-ink-muted)] max-[680px]:hidden">
+            <span className="tone-tabular dh-tabular font-sans text-[length:var(--tone-text-xs)] text-[var(--tone-ink-muted)] max-[680px]:hidden">
               {delayMs} ms
             </span>
           )}
@@ -1451,7 +1451,7 @@ export function WorkbenchTopBar({
             size={12}
             strokeWidth={TONE_ICON_STROKE}
             absoluteStrokeWidth
-            className={`text-[var(--tone-ink-muted)] shrink-0 transition-transform duration-[var(--tone-dur-control)] ${
+            className={`shrink-0 text-[var(--tone-ink-muted)] transition-transform duration-[var(--tone-dur-control)] ${
               popoverOpen
                 ? "rotate-180 text-[var(--tone-ink)]"
                 : "group-hover:text-[var(--tone-ink)]"

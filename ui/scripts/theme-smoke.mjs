@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { parseThemeDocument, sameTheme } from "../src/appearance-state.mjs";
 import { chooseInline, createWorkbench } from "./workbench-fixture.mjs";
-import {
-  parseThemeDocument,
-  sameTheme,
-} from "../src/appearance-state.mjs";
 const output = fileURLToPath(
   new URL("../../docs/test-reports/2026-11-02-themes/", import.meta.url),
 );
@@ -33,9 +30,7 @@ const open = async () => {
   });
 };
 const saved = async () => {
-  await page.waitForFunction(
-    () => !document.querySelector(".appearance-save-state"),
-  );
+  await page.waitForFunction(() => !document.querySelector(".appearance-save-state"));
 };
 const edit = async (label, value) => {
   const input = page.getByLabel(label, { exact: true });
@@ -45,10 +40,7 @@ const edit = async (label, value) => {
 };
 const light = () => page.getByRole("region", { name: "浅色主题", exact: true });
 const color = (key) =>
-  page.evaluate(
-    (key) => getComputedStyle(document.documentElement).getPropertyValue(key),
-    key,
-  );
+  page.evaluate((key) => getComputedStyle(document.documentElement).getPropertyValue(key), key);
 const shot = async (name) => {
   await page.screenshot({
     path: output + name + ".png",
@@ -85,9 +77,7 @@ try {
   assert.equal(state.appearance.customThemes.length, 1);
   const savedTheme = structuredClone(state.appearance.customThemes[0]);
   await edit("浅色主题背景", "#eeeeee");
-  await page
-    .getByRole("button", { name: "恢复已保存配色", exact: true })
-    .click();
+  await page.getByRole("button", { name: "恢复已保存配色", exact: true }).click();
   await saved();
   assert.equal(state.appearance.lightTheme.surface, "#fdf6e3");
   await page.getByRole("button", { name: "导出主题", exact: true }).click();
@@ -102,10 +92,7 @@ try {
         (button) => button.textContent === "导出主题",
       )?.disabled,
   );
-  assert.equal(
-    await page.getByRole("status").filter({ hasText: "主题已导出" }).count(),
-    0,
-  );
+  assert.equal(await page.getByRole("status").filter({ hasText: "主题已导出" }).count(), 0);
   cancelExport = false;
   const original = JSON.stringify(state.appearance);
   imported = "";
@@ -113,22 +100,14 @@ try {
   assert.equal(JSON.stringify(state.appearance), original);
   imported = '{"format":"cage-theme","version":2}';
   await page.getByRole("button", { name: "导入主题", exact: true }).click();
-  await page
-    .getByRole("alert")
-    .filter({ hasText: "不支持的主题格式或版本" })
-    .waitFor();
+  await page.getByRole("alert").filter({ hasText: "不支持的主题格式或版本" }).waitFor();
   assert.equal(JSON.stringify(state.appearance), original);
   imported = exported.text;
   await page.getByRole("button", { name: "导入主题", exact: true }).click();
-  await page
-    .getByRole("status")
-    .filter({ hasText: "主题已导入并应用" })
-    .waitFor();
+  await page.getByRole("status").filter({ hasText: "主题已导入并应用" }).waitFor();
   assert.equal(state.appearance.customThemes.length, 2);
   assert.ok(sameTheme(state.appearance, savedTheme));
-  checks.push(
-    "命名保存、切换还原、原生导出内容、同名导入不覆盖、取消和无效文件保留设置",
-  );
+  checks.push("命名保存、切换还原、原生导出内容、同名导入不覆盖、取消和无效文件保留设置");
   const second = state.appearance.customThemes[1];
   await edit("浅色主题背景", "#f5efdd");
   await page.getByLabel("主题名称", { exact: true }).fill("森林日光 II");
@@ -140,10 +119,7 @@ try {
   state.failAppearance = true;
   await page.getByLabel("浅色主题背景", { exact: true }).fill("#fafafa");
   await page.getByLabel("浅色主题背景", { exact: true }).press("Enter");
-  await page
-    .getByRole("alert")
-    .filter({ hasText: "外观设置未能保存" })
-    .waitFor();
+  await page.getByRole("alert").filter({ hasText: "外观设置未能保存" }).waitFor();
   assert.equal(await color("--paper"), "#fafafa");
   assert.equal(state.appearance.lightTheme.surface, "#f5efdd");
   state.failAppearance = false;
@@ -152,25 +128,15 @@ try {
   await page.reload();
   await open();
   assert.equal(state.appearance.customThemes.length, 2);
-  assert.equal(
-    await page.getByLabel("浅色主题背景", { exact: true }).inputValue(),
-    "#fafafa",
-  );
-  await chooseInline(page
-    .getByLabel("已保存的主题", { exact: true }), second.id);
+  assert.equal(await page.getByLabel("浅色主题背景", { exact: true }).inputValue(), "#fafafa");
+  await chooseInline(page.getByLabel("已保存的主题", { exact: true }), second.id);
   await saved();
-  assert.equal(
-    await page.getByLabel("浅色主题背景", { exact: true }).inputValue(),
-    "#f5efdd",
-  );
+  assert.equal(await page.getByLabel("浅色主题背景", { exact: true }).inputValue(), "#f5efdd");
   // Codex sync must preserve the user's library.
-  await page
-    .getByRole("button", { name: "从本机 Codex 同步", exact: true })
-    .click();
+  await page.getByRole("button", { name: "从本机 Codex 同步", exact: true }).click();
   await saved();
   assert.equal(state.appearance.customThemes.length, 2);
-  await chooseInline(page
-    .getByLabel("已保存的主题", { exact: true }), second.id);
+  await chooseInline(page.getByLabel("已保存的主题", { exact: true }), second.id);
   await saved();
   page.once("dialog", (dialog) => dialog.dismiss());
   await page.getByRole("button", { name: "删除", exact: true }).click();
@@ -195,10 +161,7 @@ try {
   const data = parseThemeDocument(await fs.readFile(path, "utf8"));
   assert.ok(sameTheme(data, state.appearance));
   await page.getByLabel("选择主题文件", { exact: true }).setInputFiles(path);
-  await page
-    .getByRole("status")
-    .filter({ hasText: "主题已导入并应用" })
-    .waitFor();
+  await page.getByRole("status").filter({ hasText: "主题已导入并应用" }).waitFor();
   assert.equal(state.appearance.customThemes.length, 2);
   await page.getByRole("button", { name: "深色", exact: true }).click();
   await saved();
@@ -206,12 +169,7 @@ try {
   await shot("themes-dark");
   await page.setViewportSize({ width: 820, height: 558 });
   await shot("themes-minimum");
-  assert.equal(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth > innerWidth,
-    ),
-    false,
-  );
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await light().getByRole("button", { name: "自定义", exact: true }).click();
   await light().getByText("界面与层级", { exact: true }).click();
   const row = page.getByLabel("浅色主题面板背景", { exact: true });
@@ -222,13 +180,8 @@ try {
   await page.getByRole("button", { name: "浅色", exact: true }).click();
   await saved();
   await page.getByRole("button", { name: "返回工作台", exact: true }).click();
-  await page
-    .getByRole("button", { name: "启动 LadyBox 环境", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "新建终端", exact: true })
-    .first()
-    .click();
+  await page.getByRole("button", { name: "启动 LadyBox 环境", exact: true }).click();
+  await page.getByRole("button", { name: "新建终端", exact: true }).first().click();
   await page.getByRole("menuitem", { name: "普通终端", exact: true }).click();
   await page.getByRole("tab", { name: "终端 1", exact: true }).waitFor();
   await page.waitForFunction(() =>
@@ -249,14 +202,10 @@ try {
     ),
   );
   assert.equal(state.terminalConnections, connections);
-  checks.push(
-    "浏览器文件上传与下载往返、浅深色与 820px 无溢出、已有终端实时改色且不重连",
-  );
+  checks.push("浏览器文件上传与下载往返、浅深色与 820px 无溢出、已有终端实时改色且不重连");
   assert.deepEqual(errors, []);
   assert.ok(
-    !state.requests.some(
-      (request) => request.path === "/settings" && request.method === "POST",
-    ),
+    !state.requests.some((request) => request.path === "/settings" && request.method === "POST"),
   );
   await fs.writeFile(
     output + "result.json",

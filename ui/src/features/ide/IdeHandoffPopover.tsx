@@ -91,7 +91,7 @@ export function IdeHandoffPopover({
   return (
     <TonePortal>
       <div
-        className="tone-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/25 dark:bg-black/55"
+        className="tone-modal-scrim fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 dark:bg-black/55"
         onPointerDown={(event) => {
           if (event.target === event.currentTarget) onClose();
         }}
@@ -100,23 +100,23 @@ export function IdeHandoffPopover({
           role="dialog"
           aria-modal="true"
           aria-label="上下文接力"
-          className="tone-glass-floating w-[min(520px,92vw)] rounded-xl overflow-hidden flex flex-col"
+          className="tone-glass-floating flex w-[min(520px,92vw)] flex-col overflow-hidden rounded-xl"
         >
           <ToneGlassBar
             as="div"
             edge="bottom"
             className="flex items-center justify-between gap-2 px-3.5 py-2.5 select-none"
           >
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex min-w-0 items-center gap-2">
               <ArrowRightLeft
                 size={14}
                 strokeWidth={1.5}
-                className="text-[var(--tone-accent)] shrink-0"
+                className="shrink-0 text-[var(--tone-accent)]"
                 aria-hidden="true"
               />
               <span className="text-sm font-medium text-strong">上下文接力</span>
               {handoff && (
-                <span className="text-xs text-muted font-sans tone-tabular tabular-nums truncate">
+                <span className="tone-tabular truncate font-sans text-xs text-muted tabular-nums">
                   {[
                     handoff.project_name,
                     handoff.branch,
@@ -129,10 +129,10 @@ export function IdeHandoffPopover({
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
-                className={`${BTN_ICON} w-6 h-6 min-h-6 text-muted`}
+                className={`${BTN_ICON} h-6 min-h-6 w-6 text-muted`}
                 onClick={onRefresh}
                 disabled={loading}
                 aria-label="重新生成接力摘要"
@@ -147,7 +147,7 @@ export function IdeHandoffPopover({
               </button>
               <button
                 type="button"
-                className={`${BTN_ICON} w-6 h-6 min-h-6 text-muted`}
+                className={`${BTN_ICON} h-6 min-h-6 w-6 text-muted`}
                 onClick={onClose}
                 aria-label="关闭上下文接力"
                 title="关闭"
@@ -157,10 +157,10 @@ export function IdeHandoffPopover({
             </div>
           </ToneGlassBar>
 
-          <div className="p-3.5 flex flex-col gap-3 bg-transparent">
+          <div className="flex flex-col gap-3 bg-transparent p-3.5">
             {loading ? (
               <div
-                className="py-10 flex items-center justify-center gap-2 text-xs text-muted"
+                className="flex items-center justify-center gap-2 py-10 text-xs text-muted"
                 role="status"
               >
                 <LoaderCircle size={15} strokeWidth={1.5} className="spin" aria-hidden="true" />
@@ -169,7 +169,7 @@ export function IdeHandoffPopover({
             ) : error ? (
               <div
                 role="alert"
-                className="rounded-lg border border-[var(--tone-danger-border)] bg-[var(--tone-danger-soft)] px-3 py-2.5 flex items-center justify-between gap-2 text-xs text-[var(--tone-danger-ink)]"
+                className="flex items-center justify-between gap-2 rounded-lg border border-[var(--tone-danger-border)] bg-[var(--tone-danger-soft)] px-3 py-2.5 text-xs text-[var(--tone-danger-ink)]"
               >
                 <span className="truncate">{error}</span>
                 <button type="button" className={BTN_SM_BASE} onClick={onRefresh}>
@@ -183,12 +183,12 @@ export function IdeHandoffPopover({
                   aria-label="上下文接力摘要"
                   value={handoff.summary}
                   onFocus={(event) => event.currentTarget.select()}
-                  className="w-full h-[184px] resize-none rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] p-2.5 font-mono text-xs text-ink leading-relaxed focus:outline-none focus:border-[var(--tone-accent)] tone-scrollbar"
+                  className="tone-scrollbar h-[184px] w-full resize-none rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] p-2.5 font-mono text-xs leading-relaxed text-ink focus:border-[var(--tone-accent)] focus:outline-none"
                 />
 
                 {hasQuickTargets && onSwitchAndHandoff && (
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs text-muted shrink-0">切换并接力：</span>
+                    <span className="shrink-0 text-xs text-muted">切换并接力：</span>
                     {alternateAccounts.slice(0, 3).map((acc) => {
                       const quota = summarizeAccountQuota(acc);
                       return (
@@ -196,7 +196,7 @@ export function IdeHandoffPopover({
                           key={acc.id}
                           type="button"
                           disabled={switchingTarget}
-                          className={`${BTN_SM_BASE} h-6 px-2 text-xs font-sans tone-tabular tabular-nums`}
+                          className={`${BTN_SM_BASE} tone-tabular h-6 px-2 font-sans text-xs tabular-nums`}
                           onClick={() =>
                             onSwitchAndHandoff(
                               { kind: "account", id: accountSwitchId(acc) },
@@ -204,7 +204,7 @@ export function IdeHandoffPopover({
                             )
                           }
                         >
-                          <span className="truncate max-w-[120px]">
+                          <span className="max-w-[120px] truncate">
                             {acc.label || acc.email || "默认账号"}
                           </span>
                           {quota.fiveHourRemain !== null && (
@@ -223,7 +223,7 @@ export function IdeHandoffPopover({
                           onSwitchAndHandoff({ kind: "provider", id: prov.id }, handoff.summary)
                         }
                       >
-                        <span className="truncate max-w-[120px]">{prov.name}</span>
+                        <span className="max-w-[120px] truncate">{prov.name}</span>
                       </button>
                     ))}
                   </div>

@@ -106,8 +106,8 @@ export function ProxySourcesTab({
 
   return (
     <>
-      <div className="proxy-toolbar flex items-center gap-1.5 my-2 flex-wrap">
-        <span className="mr-auto text-[var(--tone-ink-muted,var(--dh-ink-muted))] text-xs font-sans tone-tabular dh-tabular tabular-nums">
+      <div className="proxy-toolbar my-2 flex flex-wrap items-center gap-1.5">
+        <span className="tone-tabular dh-tabular mr-auto font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
           {proxy.sources.length} 个来源 · {nodeCount} 个节点
         </span>
         <label className="check-line proxy-host-refresh inline-flex items-center gap-[5px] text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
@@ -136,14 +136,14 @@ export function ProxySourcesTab({
         const usage = usageLabel(src.usage);
         return (
           <div
-            className="proxy-source flex items-center gap-2.5 py-2.5 border-b border-[var(--tone-border-subtle,var(--dh-border-subtle))]"
+            className="proxy-source flex items-center gap-2.5 border-b border-[var(--tone-border-subtle,var(--dh-border-subtle))] py-2.5"
             key={src.id}
           >
-            <div className="flex-1 min-w-0 [overflow-wrap:anywhere]">
+            <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
               <strong className="block text-sm font-medium text-[var(--tone-ink,var(--dh-ink))]">
                 {src.name}
               </strong>
-              <small className="block text-[var(--tone-ink-muted,var(--dh-ink-muted))] text-xs font-sans tone-tabular dh-tabular tabular-nums mt-0.5">
+              <small className="tone-tabular dh-tabular mt-0.5 block font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
                 {src.remote ? src.host : "本地导入"} · {src.nodes.length} 节点 ·{" "}
                 {src.interval_hours && src.remote ? `每 ${src.interval_hours}h` : "手动"}
                 {" · "}
@@ -151,13 +151,13 @@ export function ProxySourcesTab({
                 {usage && ` · ${usage}`}
               </small>
               {src.error && (
-                <span className="proxy-source-error text-xs text-[var(--tone-danger-ink,var(--dh-danger-ink))] block mt-1">
+                <span className="proxy-source-error mt-1 block text-xs text-[var(--tone-danger-ink,var(--dh-danger-ink))]">
                   {src.error}
                 </span>
               )}
               {src.skipped && src.skipped.length > 0 && (
                 <details className="proxy-source-skipped mt-1 text-xs leading-[1.5]">
-                  <summary className="cursor-[var(--control-cursor,default)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums">
+                  <summary className="tone-tabular dh-tabular cursor-[var(--control-cursor,default)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
                     跳过 {src.skipped.length} 个 · 查看原因
                   </summary>
                   <ul className="mt-1 mb-0 pl-[18px]">
@@ -209,7 +209,7 @@ export function ProxySourcesTab({
               </button>
               <button
                 type="button"
-                className={`${BTN_ICON} hover:enabled:text-[var(--tone-danger,var(--dh-danger))] hover:enabled:bg-[var(--tone-danger-soft,var(--dh-danger-soft))]`}
+                className={`${BTN_ICON} hover:enabled:bg-[var(--tone-danger-soft,var(--dh-danger-soft))] hover:enabled:text-[var(--tone-danger,var(--dh-danger))]`}
                 disabled={busy}
                 aria-label={`删除 ${src.name}`}
                 onClick={async () => {
@@ -235,7 +235,7 @@ export function ProxySourcesTab({
       })}
 
       {proxy.sources.length === 0 && !form && (
-        <div className="proxy-empty flex flex-col items-center justify-center py-7 px-5 gap-3 border border-dashed border-[var(--tone-border,var(--dh-border))] rounded-[var(--tone-radius-xl,12px)] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] text-center">
+        <div className="proxy-empty flex flex-col items-center justify-center gap-3 rounded-[var(--tone-radius-xl,12px)] border border-dashed border-[var(--tone-border,var(--dh-border))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] px-5 py-7 text-center">
           <Download size={20} strokeWidth={1.5} className="text-muted" aria-hidden="true" />
           <strong className="block text-sm font-medium text-strong">尚未添加代理来源</strong>
           <div className="flex flex-wrap items-center justify-center gap-2">
@@ -288,9 +288,9 @@ export function ProxySourcesTab({
             }
           }}
           onSubmit={handleFormSubmit}
-          className="proxy-import tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-[var(--tone-radius-xl,12px)] mt-3 px-5 py-4 [&_.inline-select-trigger]:h-8 [&_.inline-select-trigger]:border [&_.inline-select-trigger]:border-[var(--tone-glass-nested-border)] [&_.inline-select-trigger]:rounded-[var(--tone-radius-md,8px)] [&_.inline-select-trigger]:bg-[var(--tone-glass-nested-bg)] [&_.inline-select-trigger]:text-[var(--tone-ink,var(--dh-ink))] [&_.inline-select-trigger]:px-2.5 [&_.inline-select-trigger]:py-1 [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger]:font-normal"
+          className="proxy-import tone-card dh-card mt-3 rounded-[var(--tone-radius-xl,12px)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-4 [&_.inline-select-trigger]:h-8 [&_.inline-select-trigger]:rounded-[var(--tone-radius-md,8px)] [&_.inline-select-trigger]:border [&_.inline-select-trigger]:border-[var(--tone-glass-nested-border)] [&_.inline-select-trigger]:bg-[var(--tone-glass-nested-bg)] [&_.inline-select-trigger]:px-2.5 [&_.inline-select-trigger]:py-1 [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger]:font-normal [&_.inline-select-trigger]:text-[var(--tone-ink,var(--dh-ink))]"
         >
-          <h4 className="mt-0 mx-0 mb-2 text-md">{form.id ? "编辑来源" : "添加节点来源"}</h4>
+          <h4 className="mx-0 mt-0 mb-2 text-md">{form.id ? "编辑来源" : "添加节点来源"}</h4>
           {!form.id && (
             <div className="mb-3">
               <SettingsSegmented
@@ -313,7 +313,7 @@ export function ProxySourcesTab({
               maxLength={100}
               onChange={(e) => onFormChange({ ...form, name: e.target.value })}
               placeholder="例如：日常代理"
-              className={`${INPUT_BASE} w-full h-[30px] px-2 py-1 text-sm font-normal`}
+              className={`${INPUT_BASE} h-[30px] w-full px-2 py-1 text-sm font-normal`}
             />
           </label>
 
@@ -328,7 +328,7 @@ export function ProxySourcesTab({
                     autoComplete="off"
                     onChange={(e) => onFormChange({ ...form, url: e.target.value })}
                     placeholder="https://…"
-                    className={`${INPUT_BASE} w-full h-[30px] px-2 py-1 text-sm font-normal`}
+                    className={`${INPUT_BASE} h-[30px] w-full px-2 py-1 text-sm font-normal`}
                   />
                 </label>
                 <div className={IMPORT_LABEL_CLASS}>
@@ -399,7 +399,7 @@ export function ProxySourcesTab({
                     value={manual.name}
                     onChange={(e) => onManualChange({ ...manual, name: e.target.value })}
                     placeholder="例如：日本节点"
-                    className={`${INPUT_BASE} w-full h-[30px] px-2 py-1 text-sm font-normal`}
+                    className={`${INPUT_BASE} h-[30px] w-full px-2 py-1 text-sm font-normal`}
                   />
                 </label>
                 <div className={IMPORT_LABEL_CLASS}>
@@ -435,7 +435,7 @@ export function ProxySourcesTab({
                     value={manual.server}
                     onChange={(e) => onManualChange({ ...manual, server: e.target.value })}
                     placeholder="代理服务器域名或 IP"
-                    className={`${INPUT_BASE} w-full h-[30px] px-2 py-1 text-sm font-normal`}
+                    className={`${INPUT_BASE} h-[30px] w-full px-2 py-1 text-sm font-normal`}
                   />
                 </label>
                 <label className={IMPORT_LABEL_CLASS}>
@@ -446,7 +446,7 @@ export function ProxySourcesTab({
                     max="65535"
                     value={manual.port}
                     onChange={(e) => onManualChange({ ...manual, port: e.target.value })}
-                    className={`${INPUT_BASE} w-full h-[30px] px-2 py-1 text-sm font-normal tone-tabular tabular-nums`}
+                    className={`${INPUT_BASE} tone-tabular h-[30px] w-full px-2 py-1 text-sm font-normal tabular-nums`}
                   />
                 </label>
               </div>
@@ -481,7 +481,7 @@ export function ProxySourcesTab({
                     value={manual.username}
                     autoComplete="off"
                     onChange={(e) => onManualChange({ ...manual, username: e.target.value })}
-                    className={`${INPUT_BASE} w-full h-[30px] px-2 py-1 text-sm font-normal`}
+                    className={`${INPUT_BASE} h-[30px] w-full px-2 py-1 text-sm font-normal`}
                   />
                 </label>
                 {(!manualSSH || manual.sshAuth === "password") && (
@@ -492,7 +492,7 @@ export function ProxySourcesTab({
                       value={manual.password}
                       autoComplete="new-password"
                       onChange={(e) => onManualChange({ ...manual, password: e.target.value })}
-                      className={`${INPUT_BASE} w-full h-[30px] px-2 py-1 text-sm font-normal`}
+                      className={`${INPUT_BASE} h-[30px] w-full px-2 py-1 text-sm font-normal`}
                     />
                   </label>
                 )}
@@ -533,7 +533,7 @@ export function ProxySourcesTab({
                               passphrase: e.target.value,
                             })
                           }
-                          className={`${INPUT_BASE} w-full h-[30px] px-2 py-1 text-sm font-normal`}
+                          className={`${INPUT_BASE} h-[30px] w-full px-2 py-1 text-sm font-normal`}
                         />
                       </label>
                     </>
@@ -556,7 +556,7 @@ export function ProxySourcesTab({
             </>
           )}
 
-          <div className="proxy-form-actions flex justify-end gap-1.5 mt-2.5">
+          <div className="proxy-form-actions mt-2.5 flex justify-end gap-1.5">
             <button
               type="button"
               className={BTN_BASE}

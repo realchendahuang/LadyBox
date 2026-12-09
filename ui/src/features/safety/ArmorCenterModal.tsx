@@ -258,26 +258,26 @@ function ActionListRow({ icon: Icon, tone, title, detail, actions }: ActionListR
         : "bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-secondary)]";
 
   return (
-    <div className="px-5 py-3.5 flex flex-col @[560px]:flex-row @[560px]:items-center justify-between gap-3.5">
-      <div className="flex items-center gap-3.5 min-w-0 flex-1">
+    <div className="flex flex-col justify-between gap-3.5 px-5 py-3.5 @[560px]:flex-row @[560px]:items-center">
+      <div className="flex min-w-0 flex-1 items-center gap-3.5">
         <span
-          className={`w-8 h-8 rounded-[10px] flex items-center justify-center shrink-0 ${iconToneClass}`}
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] ${iconToneClass}`}
         >
           <Icon size={15} strokeWidth={TONE_ICON_STROKE} absoluteStrokeWidth aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="m-0 text-[13.5px] font-medium text-[var(--tone-ink)] leading-snug">
+          <p className="m-0 text-[13.5px] leading-snug font-medium text-[var(--tone-ink)]">
             {title}
           </p>
           {detail && (
-            <p className="m-0 mt-0.5 text-xs text-[var(--tone-ink-muted)] leading-normal">
+            <p className="m-0 mt-0.5 text-xs leading-normal text-[var(--tone-ink-muted)]">
               {detail}
             </p>
           )}
         </div>
       </div>
       {actions && (
-        <div className="flex items-center justify-end gap-2 shrink-0 flex-wrap">{actions}</div>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div>
       )}
     </div>
   );
@@ -875,7 +875,7 @@ export function SafetyOverviewSection({
           type="button"
           aria-expanded={expanded}
           onClick={() => toggleExpanded(mod.id)}
-          className="w-full h-[46px] px-5 flex items-center gap-3 text-left border-0 bg-transparent hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,pointer)] focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--tone-ring)]"
+          className="flex h-[46px] w-full cursor-[var(--control-cursor,pointer)] items-center gap-3 border-0 bg-transparent px-5 text-left transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] focus-visible:shadow-[inset_0_0_0_2px_var(--tone-ring)] focus-visible:outline-none"
         >
           <ModIcon
             size={15}
@@ -884,12 +884,12 @@ export function SafetyOverviewSection({
             aria-hidden="true"
             className="shrink-0 text-[var(--tone-ink-muted)]"
           />
-          <span className="text-[13px] font-medium text-[var(--tone-ink)] leading-snug truncate flex-1">
+          <span className="flex-1 truncate text-[13px] leading-snug font-medium text-[var(--tone-ink)]">
             {mod.title}
           </span>
           <span
             aria-hidden="true"
-            className="w-1.5 h-1.5 rounded-full bg-[var(--tone-success)] shrink-0"
+            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--tone-success)]"
           />
           <ChevronDown
             size={14}
@@ -903,11 +903,11 @@ export function SafetyOverviewSection({
         </button>
 
         {expanded && (
-          <div className="px-5 pb-3.5 pt-2.5 border-t border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)]/55 flex flex-col gap-2.5">
-            <p className="m-0 text-xs text-[var(--tone-ink-secondary)] leading-relaxed">
+          <div className="flex flex-col gap-2.5 border-t border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)]/55 px-5 pt-2.5 pb-3.5">
+            <p className="m-0 text-xs leading-relaxed text-[var(--tone-ink-secondary)]">
               {detailText}
             </p>
-            <div className="flex items-center justify-end gap-1.5 flex-wrap">
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
               {canDisableResolutionLock && (
                 <button
                   type="button"
@@ -997,14 +997,14 @@ export function SafetyOverviewSection({
     guardedModules.length % 2 === 1 ? (guardedModules[guardedModules.length - 1] ?? null) : null;
 
   return (
-    <div className="modal-body armor-center-body @container tn-prose-cjk relative min-h-0 flex flex-col gap-5 [&>*]:shrink-0">
+    <div className="modal-body armor-center-body tn-prose-cjk @container relative flex min-h-0 flex-col gap-5 [&>*]:shrink-0">
       {/* Architectural Status Summary Bar */}
       <section
         aria-label="安全防护状态总览"
         className="relative shrink-0 rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-4"
       >
-        <div className="flex flex-col @[560px]:flex-row @[560px]:items-center justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0 flex-1">
+        <div className="flex flex-col justify-between gap-4 @[560px]:flex-row @[560px]:items-center">
+          <div className="flex min-w-0 flex-1 items-center gap-4">
             {/* Signature LadyBox Mini Glass-Box Guardian */}
             <div className="relative shrink-0" style={{ perspective: 720 }}>
               <m.button
@@ -1017,29 +1017,29 @@ export function SafetyOverviewSection({
                 style={canAnimate ? { rotateX, rotateY, transformStyle: "preserve-3d" } : undefined}
                 aria-label={`安全护盾：${overview.statusBadge}，轻点与小守卫互动`}
                 title="轻点互动"
-                className="group relative w-[56px] h-[56px] rounded-[14px] border border-[var(--tone-border)] bg-[var(--tone-bg-stage)] hover:border-[var(--tone-border-hover)] flex items-center justify-center p-0 cursor-[var(--control-cursor,pointer)] transition-colors duration-[var(--tone-dur-micro)] focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus)]"
+                className="group relative flex h-[56px] w-[56px] cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-[14px] border border-[var(--tone-border)] bg-[var(--tone-bg-stage)] p-0 transition-colors duration-[var(--tone-dur-micro)] hover:border-[var(--tone-border-hover)] focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none"
               >
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute top-1 left-1 w-1.5 h-1.5 border-t border-l border-[var(--tone-rivet)] rounded-tl-[2px]"
+                  className="pointer-events-none absolute top-1 left-1 h-1.5 w-1.5 rounded-tl-[2px] border-t border-l border-[var(--tone-rivet)]"
                 />
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute top-1 right-1 w-1.5 h-1.5 border-t border-r border-[var(--tone-rivet)] rounded-tr-[2px]"
+                  className="pointer-events-none absolute top-1 right-1 h-1.5 w-1.5 rounded-tr-[2px] border-t border-r border-[var(--tone-rivet)]"
                 />
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute bottom-1 left-1 w-1.5 h-1.5 border-b border-l border-[var(--tone-rivet)] rounded-bl-[2px]"
+                  className="pointer-events-none absolute bottom-1 left-1 h-1.5 w-1.5 rounded-bl-[2px] border-b border-l border-[var(--tone-rivet)]"
                 />
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute bottom-1 right-1 w-1.5 h-1.5 border-b border-r border-[var(--tone-rivet)] rounded-br-[2px]"
+                  className="pointer-events-none absolute right-1 bottom-1 h-1.5 w-1.5 rounded-br-[2px] border-r border-b border-[var(--tone-rivet)]"
                 />
 
                 {isScanning && canAnimate && (
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-[3px] rounded-[11px] border border-transparent border-t-[var(--tone-accent)] spin opacity-85"
+                    className="spin pointer-events-none absolute inset-[3px] rounded-[11px] border border-transparent border-t-[var(--tone-accent)] opacity-85"
                   />
                 )}
 
@@ -1048,7 +1048,7 @@ export function SafetyOverviewSection({
                   alt=""
                   aria-hidden="true"
                   draggable={false}
-                  className="relative z-10 w-[44px] h-[44px] object-contain select-none"
+                  className="relative z-10 h-[44px] w-[44px] object-contain select-none"
                 />
 
                 <AnimatePresence>
@@ -1095,23 +1095,23 @@ export function SafetyOverviewSection({
               </m.button>
             </div>
 
-            <div className="min-w-0 flex-1 flex flex-col gap-1">
-              <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <div className="flex flex-wrap items-center gap-2">
                 <span
                   aria-hidden="true"
-                  className={`w-2 h-2 rounded-full shrink-0 ${visual.dotClass}`}
+                  className={`h-2 w-2 shrink-0 rounded-full ${visual.dotClass}`}
                 />
-                <h3 className="m-0 text-[16px] font-semibold tracking-[-0.02em] text-[var(--tone-ink)] leading-snug">
+                <h3 className="m-0 text-[16px] leading-snug font-semibold tracking-[-0.02em] text-[var(--tone-ink)]">
                   {overview.headline}
                 </h3>
                 {overview.applicableCount > 0 && (
-                  <span className="inline-flex items-center rounded-full bg-[var(--tone-bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--tone-ink-muted)] font-sans tone-tabular tabular-nums">
+                  <span className="tone-tabular inline-flex items-center rounded-full bg-[var(--tone-bg-subtle)] px-2 py-0.5 font-sans text-[11px] font-medium text-[var(--tone-ink-muted)] tabular-nums">
                     {overview.guardedCount}/{overview.applicableCount}
                   </span>
                 )}
               </div>
 
-              <p className="m-0 text-xs text-[var(--tone-ink-muted)] leading-snug flex items-center flex-wrap gap-x-1.5 gap-y-0.5 font-sans tone-tabular tabular-nums">
+              <p className="tone-tabular m-0 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-sans text-xs leading-snug text-[var(--tone-ink-muted)] tabular-nums">
                 {isScanning ? (
                   <span>正在执行隔离与出口实测…</span>
                 ) : celebrateBurst ? (
@@ -1130,7 +1130,7 @@ export function SafetyOverviewSection({
                         {part.dot && (
                           <span
                             aria-hidden="true"
-                            className={`w-1.5 h-1.5 rounded-full ${part.dot}`}
+                            className={`h-1.5 w-1.5 rounded-full ${part.dot}`}
                           />
                         )}
                         {part.text}
@@ -1145,7 +1145,7 @@ export function SafetyOverviewSection({
           </div>
 
           {/* Right Action Dock — strictly aligned to the px-5 vertical rail */}
-          <div className="flex items-center justify-end gap-2 shrink-0 flex-wrap">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
             {quickFixItems.length > 0 && (
               <button
                 type="button"
@@ -1214,13 +1214,13 @@ export function SafetyOverviewSection({
       {/* High-Priority Issues */}
       {urgentCount > 0 && (
         <section aria-label="安全风险提醒" className="shrink-0">
-          <div className="flex items-center justify-between gap-2 px-1 mb-2">
-            <h4 className="m-0 text-xs font-medium text-[var(--tone-danger-ink)] flex items-center gap-1.5">
+          <div className="mb-2 flex items-center justify-between gap-2 px-1">
+            <h4 className="m-0 flex items-center gap-1.5 text-xs font-medium text-[var(--tone-danger-ink)]">
               <span>需处理</span>
-              <span className="font-sans tone-tabular tabular-nums opacity-75">{urgentCount}</span>
+              <span className="tone-tabular font-sans tabular-nums opacity-75">{urgentCount}</span>
             </h4>
           </div>
-          <div className="rounded-[20px] border border-[var(--tone-danger-border)] bg-[var(--tone-bg-surface)] divide-y divide-[var(--tone-border-subtle)] overflow-hidden">
+          <div className="divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[20px] border border-[var(--tone-danger-border)] bg-[var(--tone-bg-surface)]">
             {urgentAlerts.map(renderAlertRow)}
             {faultModules.map(renderModuleActionRow)}
           </div>
@@ -1230,15 +1230,15 @@ export function SafetyOverviewSection({
       {/* Unified Optional Optimizations (Advisory Alerts + Uncovered Upgrade Modules) */}
       {suggestionCount > 0 && (
         <section aria-label="建议优化" className="shrink-0">
-          <div className="flex items-center justify-between gap-2 px-1 mb-2">
-            <h4 className="m-0 text-xs font-medium text-[var(--tone-ink-muted)] flex items-center gap-1.5">
+          <div className="mb-2 flex items-center justify-between gap-2 px-1">
+            <h4 className="m-0 flex items-center gap-1.5 text-xs font-medium text-[var(--tone-ink-muted)]">
               <span>建议优化</span>
-              <span className="font-sans tone-tabular tabular-nums text-[var(--tone-ink-faint)]">
+              <span className="tone-tabular font-sans text-[var(--tone-ink-faint)] tabular-nums">
                 {suggestionCount}
               </span>
             </h4>
           </div>
-          <div className="rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] divide-y divide-[var(--tone-border-subtle)] overflow-hidden">
+          <div className="divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
             {advisoryAlerts.map(renderAlertRow)}
             {suggestionModules.map(renderModuleActionRow)}
           </div>
@@ -1249,7 +1249,7 @@ export function SafetyOverviewSection({
       {showHostingBlockBanner && (
         <section
           aria-label="出口拦截策略状态"
-          className="shrink-0 rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] overflow-hidden"
+          className="shrink-0 overflow-hidden rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]"
         >
           <ActionListRow
             icon={ShieldOff}
@@ -1305,21 +1305,21 @@ export function SafetyOverviewSection({
       {/* Unified Expandable Guarded Defenses Matrix — balanced 2-column hairline grid, zero holes */}
       {guardedModules.length > 0 && (
         <section aria-label="已就位防线" className="shrink-0">
-          <div className="flex items-center justify-between gap-2 px-1 mb-2">
-            <h4 className="m-0 text-xs font-medium text-[var(--tone-ink-muted)] flex items-center gap-1.5">
+          <div className="mb-2 flex items-center justify-between gap-2 px-1">
+            <h4 className="m-0 flex items-center gap-1.5 text-xs font-medium text-[var(--tone-ink-muted)]">
               <span>已就位防线</span>
-              <span className="font-sans tone-tabular tabular-nums text-[var(--tone-ink-faint)]">
+              <span className="tone-tabular font-sans text-[var(--tone-ink-faint)] tabular-nums">
                 {guardedModules.length}
               </span>
             </h4>
           </div>
-          <div className="rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] overflow-hidden">
+          <div className="overflow-hidden rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
             {guardedPairCount > 0 && (
-              <div className="grid grid-cols-1 @[560px]:grid-cols-2 @[560px]:divide-x divide-[var(--tone-border-subtle)]">
-                <div className="flex flex-col divide-y divide-[var(--tone-border-subtle)] min-w-0">
+              <div className="grid grid-cols-1 divide-[var(--tone-border-subtle)] @[560px]:grid-cols-2 @[560px]:divide-x">
+                <div className="flex min-w-0 flex-col divide-y divide-[var(--tone-border-subtle)]">
                   {guardedLeft.map(renderGuardedDisclosure)}
                 </div>
-                <div className="flex flex-col divide-y divide-[var(--tone-border-subtle)] min-w-0 border-t @[560px]:border-t-0 border-[var(--tone-border-subtle)]">
+                <div className="flex min-w-0 flex-col divide-y divide-[var(--tone-border-subtle)] border-t border-[var(--tone-border-subtle)] @[560px]:border-t-0">
                   {guardedRight.map(renderGuardedDisclosure)}
                 </div>
               </div>
@@ -1339,7 +1339,7 @@ export function SafetyOverviewSection({
 
       {/* Quiet Not-Applicable Modules Footer */}
       {naModules.length > 0 && (
-        <section className="shrink-0 px-1 pt-0.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[var(--tone-ink-faint)]">
+        <section className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 px-1 pt-0.5 text-xs text-[var(--tone-ink-faint)]">
           {naModules.map((mod) => {
             const target = resolveSafetyTarget({
               route: mod.action_route,
@@ -1352,7 +1352,7 @@ export function SafetyOverviewSection({
                 {target && (
                   <button
                     type="button"
-                    className={`${BTN_TEXT} text-xs px-1 py-0`}
+                    className={`${BTN_TEXT} px-1 py-0 text-xs`}
                     onClick={() => onNavigateTarget(target)}
                   >
                     {target.label}

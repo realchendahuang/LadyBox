@@ -218,11 +218,11 @@ function EquipmentStage({
   const src = selectEquipmentImage(spriteId, { animated: animateSprites });
 
   return (
-    <div className="equipment-stage relative flex items-center justify-center h-[168px] rounded-[18px] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-stage)] overflow-hidden select-none [perspective:700px]">
+    <div className="equipment-stage relative flex h-[168px] items-center justify-center overflow-hidden rounded-[18px] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-stage)] select-none [perspective:700px]">
       {/* Subtle editorial compass rings behind the equipment */}
       <svg
         viewBox="0 0 220 168"
-        className="pointer-events-none absolute inset-0 w-full h-full opacity-45 dark:opacity-30"
+        className="pointer-events-none absolute inset-0 h-full w-full opacity-45 dark:opacity-30"
         aria-hidden="true"
       >
         <circle
@@ -249,7 +249,7 @@ function EquipmentStage({
       {/* Warm breathing energy halo modulated by configured capacity */}
       <m.div
         aria-hidden="true"
-        className="pointer-events-none absolute w-[148px] h-[148px] rounded-full blur-2xl"
+        className="pointer-events-none absolute h-[148px] w-[148px] rounded-full blur-2xl"
         style={{ background: auraColor }}
         animate={
           animateSprites
@@ -272,13 +272,13 @@ function EquipmentStage({
           animateSprites ? { scale: bouncing ? 1.07 : 1, translateY: bouncing ? -4 : 0 } : undefined
         }
         transition={SPRING_SNAPPY}
-        className="relative z-10 flex items-center justify-center w-full h-full p-0 border-0 bg-transparent cursor-[var(--control-cursor,pointer)] focus-visible:outline-none focus-visible:shadow-[var(--dh-shadow-focus)] focus-visible:rounded-xl"
+        className="relative z-10 flex h-full w-full cursor-[var(--control-cursor,pointer)] items-center justify-center border-0 bg-transparent p-0 focus-visible:rounded-xl focus-visible:shadow-[var(--dh-shadow-focus)] focus-visible:outline-none"
       >
         <img
           src={src}
           alt={alt}
           draggable={false}
-          className={`w-[136px] h-[136px] object-contain drop-shadow-[0_10px_18px_color-mix(in_srgb,var(--dh-ink)_12%,transparent)] dark:drop-shadow-[0_12px_20px_var(--dh-scrim)] ${
+          className={`h-[136px] w-[136px] object-contain drop-shadow-[0_10px_18px_color-mix(in_srgb,var(--dh-ink)_12%,transparent)] dark:drop-shadow-[0_12px_20px_var(--dh-scrim)] ${
             animateSprites ? "equipment-float" : ""
           }`}
         />
@@ -294,7 +294,7 @@ function EquipmentStage({
             animate={{ opacity: 0, scale: 1.45 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.55, ease: MOTION_EASE }}
-            className="pointer-events-none absolute z-0 w-24 h-24 rounded-full border border-[var(--dh-accent)]"
+            className="pointer-events-none absolute z-0 h-24 w-24 rounded-full border border-[var(--dh-accent)]"
           />
         )}
       </AnimatePresence>
@@ -414,38 +414,38 @@ export function ResourceEquipmentBay({
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 max-[680px]:grid-cols-1 gap-4">
+      <div className="grid grid-cols-2 gap-4 max-[680px]:grid-cols-1">
         {/* Card 1: Memory Limit */}
         <div
           ref={memorySearch.ref}
           tabIndex={-1}
           data-settings-search-id="resources.memory"
           data-settings-search-highlighted={memorySearch.highlighted ? "true" : undefined}
-          className={`equipment-card tone-card dh-card relative flex flex-col rounded-[24px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] overflow-hidden transition-shadow duration-150 ${
+          className={`equipment-card tone-card dh-card relative flex flex-col overflow-hidden rounded-[24px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] transition-shadow duration-150 ${
             memorySearch.highlighted
               ? "shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))]"
               : ""
           }`}
         >
           <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-3">
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex min-w-0 items-center gap-2">
               <Gauge
                 size={15}
                 strokeWidth={1.5}
-                className="text-[var(--tone-ink,var(--dh-ink))] flex-none"
+                className="flex-none text-[var(--tone-ink,var(--dh-ink))]"
                 aria-hidden="true"
               />
               <label
                 htmlFor="resource-memory-input"
-                className="text-[14px] font-medium text-[var(--tone-ink,var(--dh-ink))] truncate"
+                className="truncate text-[14px] font-medium text-[var(--tone-ink,var(--dh-ink))]"
               >
                 内存上限
               </label>
             </div>
-            <div className="flex items-center gap-2.5 flex-none">
+            <div className="flex flex-none items-center gap-2.5">
               {data.running && liveMemPercent !== null && (
                 <span
-                  className="text-xs font-sans tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+                  className="tone-tabular dh-tabular font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums"
                   title={liveMemTitle}
                 >
                   实占 {liveMemPercent}%
@@ -455,7 +455,7 @@ export function ResourceEquipmentBay({
                 className={`inline-flex items-center gap-1.5 text-xs font-medium ${TIER_TONE_CLASS[memTier.tone].text}`}
               >
                 <span
-                  className={`w-1.5 h-1.5 rounded-full ${TIER_TONE_CLASS[memTier.tone].dot}`}
+                  className={`h-1.5 w-1.5 rounded-full ${TIER_TONE_CLASS[memTier.tone].dot}`}
                   aria-hidden="true"
                 />
                 {memTier.label}
@@ -474,10 +474,10 @@ export function ResourceEquipmentBay({
                 /* Graduated vertical level gauge synced to memory_gib */
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute right-3.5 top-3.5 bottom-3.5 w-[22px] rounded-full border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/85 p-[3px] flex flex-col justify-end overflow-hidden"
+                  className="pointer-events-none absolute top-3.5 right-3.5 bottom-3.5 flex w-[22px] flex-col justify-end overflow-hidden rounded-full border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/85 p-[3px]"
                 >
                   <m.div
-                    className="relative w-full rounded-full overflow-hidden"
+                    className="relative w-full overflow-hidden rounded-full"
                     style={{
                       background:
                         "linear-gradient(180deg, color-mix(in srgb, var(--dh-accent) 84%, var(--dh-bg)) 0%, var(--dh-primary) 100%)",
@@ -492,11 +492,11 @@ export function ResourceEquipmentBay({
                     />
                   </m.div>
                   {/* Subtle graduation ticks */}
-                  <div className="pointer-events-none absolute inset-y-2.5 inset-x-1 flex flex-col justify-between">
-                    <span className="h-px w-2 bg-[var(--dh-border-strong)] ml-auto" />
-                    <span className="h-px w-1.5 bg-[var(--dh-border)] ml-auto" />
-                    <span className="h-px w-2 bg-[var(--dh-border-strong)] ml-auto" />
-                    <span className="h-px w-1.5 bg-[var(--dh-border)] ml-auto" />
+                  <div className="pointer-events-none absolute inset-x-1 inset-y-2.5 flex flex-col justify-between">
+                    <span className="ml-auto h-px w-2 bg-[var(--dh-border-strong)]" />
+                    <span className="ml-auto h-px w-1.5 bg-[var(--dh-border)]" />
+                    <span className="ml-auto h-px w-2 bg-[var(--dh-border-strong)]" />
+                    <span className="ml-auto h-px w-1.5 bg-[var(--dh-border)]" />
                   </div>
                 </div>
               }
@@ -504,17 +504,17 @@ export function ResourceEquipmentBay({
           </div>
 
           {/* Readout + Slider + Presets */}
-          <div className="flex flex-col gap-3.5 px-5 pt-4 pb-4 flex-1">
+          <div className="flex flex-1 flex-col gap-3.5 px-5 pt-4 pb-4">
             <div className="flex items-baseline justify-between gap-2">
               <div className="flex items-baseline gap-1.5">
-                <span className="font-sans text-[32px] leading-none font-semibold tracking-[-0.03em] text-[var(--tone-ink,var(--dh-ink))] tone-tabular dh-tabular tabular-nums">
+                <span className="tone-tabular dh-tabular font-sans text-[32px] leading-none font-semibold tracking-[-0.03em] text-[var(--tone-ink,var(--dh-ink))] tabular-nums">
                   {draft.memory_gib === "" ? "—" : draft.memory_gib}
                 </span>
                 <span className="text-xs font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                   GB
                 </span>
               </div>
-              <span className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] font-sans tone-tabular dh-tabular tabular-nums">
+              <span className="tone-tabular dh-tabular font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
                 {minMem}–{maxMem} GB
                 {formatGb(data.recommended_memory_bytes)
                   ? ` · 默认 ${formatGb(data.recommended_memory_bytes)}`
@@ -538,7 +538,7 @@ export function ResourceEquipmentBay({
 
             {/* Quick preset chips */}
             <fieldset
-              className="m-0 p-0 border-0 flex flex-wrap items-center gap-1.5"
+              className="m-0 flex flex-wrap items-center gap-1.5 border-0 p-0"
               aria-label="内存快捷档位"
             >
               {memPresets.map((preset) => {
@@ -551,16 +551,16 @@ export function ResourceEquipmentBay({
                     disabled={busy}
                     aria-pressed={active}
                     onClick={() => onEdit("memory_gib", String(preset))}
-                    className={`tone-pressable dh-press inline-flex items-center gap-1 h-7 px-3 rounded-full text-xs font-sans tone-tabular dh-tabular tabular-nums cursor-[var(--control-cursor,pointer)] transition-colors disabled:opacity-45 disabled:cursor-default ${
+                    className={`tone-pressable dh-press tone-tabular dh-tabular inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1 rounded-full px-3 font-sans text-xs tabular-nums transition-colors disabled:cursor-default disabled:opacity-45 ${
                       active
-                        ? "bg-[var(--tone-primary)] hover:enabled:bg-[var(--tone-primary-hover)] border border-transparent text-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))] font-medium shadow-[var(--tone-shadow-xs)]"
+                        ? "border border-transparent bg-[var(--tone-primary)] font-medium text-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))] shadow-[var(--tone-shadow-xs)] hover:enabled:bg-[var(--tone-primary-hover)]"
                         : "border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink,var(--dh-ink))]"
                     }`}
                   >
                     <span>{preset} GB</span>
                     {isRec && (
                       <span
-                        className={`w-1.5 h-1.5 rounded-full ${
+                        className={`h-1.5 w-1.5 rounded-full ${
                           active
                             ? "bg-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))]"
                             : "bg-[var(--tone-accent,var(--dh-accent))]"
@@ -575,7 +575,7 @@ export function ResourceEquipmentBay({
             </fieldset>
 
             {/* Precision stepper + accessible numeric input */}
-            <div className="mt-auto pt-3 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] flex items-center justify-between gap-2">
+            <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] pt-3">
               <span className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                 精确设定
               </span>
@@ -585,14 +585,14 @@ export function ResourceEquipmentBay({
                   aria-label="减少 1 GB 内存"
                   disabled={busy || numericMem <= minMem}
                   onClick={() => stepMemory(-1)}
-                  className="tone-pressable dh-press inline-flex items-center justify-center w-7 h-7 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink,var(--dh-ink))] disabled:opacity-40 cursor-[var(--control-cursor,pointer)]"
+                  className="tone-pressable dh-press inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink,var(--dh-ink))] disabled:opacity-40"
                 >
                   <Minus size={12} strokeWidth={1.5} absoluteStrokeWidth />
                 </button>
                 <input
                   id="resource-memory-input"
                   aria-label="内存上限（GB）"
-                  className={`${INPUT_BASE} w-16 h-7 px-2 text-center text-xs font-sans tone-tabular dh-tabular tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
+                  className={`${INPUT_BASE} tone-tabular dh-tabular h-7 w-16 [appearance:textfield] px-2 text-center font-sans text-xs tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
                   type="number"
                   min={minMem}
                   max={maxMem}
@@ -615,11 +615,11 @@ export function ResourceEquipmentBay({
                   aria-label="增加 1 GB 内存"
                   disabled={busy || numericMem >= maxMem}
                   onClick={() => stepMemory(1)}
-                  className="tone-pressable dh-press inline-flex items-center justify-center w-7 h-7 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink,var(--dh-ink))] disabled:opacity-40 cursor-[var(--control-cursor,pointer)]"
+                  className="tone-pressable dh-press inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink,var(--dh-ink))] disabled:opacity-40"
                 >
                   <Plus size={12} strokeWidth={1.5} absoluteStrokeWidth />
                 </button>
-                <span className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] w-6 text-right">
+                <span className="w-6 text-right text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                   GB
                 </span>
               </div>
@@ -633,28 +633,28 @@ export function ResourceEquipmentBay({
           tabIndex={-1}
           data-settings-search-id="resources.cpus"
           data-settings-search-highlighted={cpuSearch.highlighted ? "true" : undefined}
-          className={`equipment-card tone-card dh-card relative flex flex-col rounded-[24px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] overflow-hidden transition-shadow duration-150 ${
+          className={`equipment-card tone-card dh-card relative flex flex-col overflow-hidden rounded-[24px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] transition-shadow duration-150 ${
             cpuSearch.highlighted ? "shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))]" : ""
           }`}
         >
           <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-3">
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex min-w-0 items-center gap-2">
               <Cpu
                 size={15}
                 strokeWidth={1.5}
-                className="text-[var(--tone-ink,var(--dh-ink))] flex-none"
+                className="flex-none text-[var(--tone-ink,var(--dh-ink))]"
                 aria-hidden="true"
               />
               <label
                 htmlFor="resource-cpu-input"
-                className="text-[14px] font-medium text-[var(--tone-ink,var(--dh-ink))] truncate"
+                className="truncate text-[14px] font-medium text-[var(--tone-ink,var(--dh-ink))]"
               >
                 CPU 核心
               </label>
             </div>
-            <div className="flex items-center gap-2.5 flex-none">
+            <div className="flex flex-none items-center gap-2.5">
               {data.running && liveCpuPercent !== null && (
-                <span className="text-xs font-sans tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+                <span className="tone-tabular dh-tabular font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
                   负载 {liveCpuPercent}%
                 </span>
               )}
@@ -662,7 +662,7 @@ export function ResourceEquipmentBay({
                 className={`inline-flex items-center gap-1.5 text-xs font-medium ${TIER_TONE_CLASS[cpuTier.tone].text}`}
               >
                 <span
-                  className={`w-1.5 h-1.5 rounded-full ${TIER_TONE_CLASS[cpuTier.tone].dot}`}
+                  className={`h-1.5 w-1.5 rounded-full ${TIER_TONE_CLASS[cpuTier.tone].dot}`}
                   aria-hidden="true"
                 />
                 {cpuTier.label}
@@ -670,7 +670,7 @@ export function ResourceEquipmentBay({
             </div>
           </div>
 
-          <div className="px-4 flex flex-col gap-2.5">
+          <div className="flex flex-col gap-2.5 px-4">
             <EquipmentStage
               spriteId="cpu_core"
               alt="CPU 核心"
@@ -680,7 +680,7 @@ export function ResourceEquipmentBay({
             />
             {/* Interactive CPU Core Matrix placed cleanly below the illustration stage */}
             <fieldset
-              className="m-0 flex items-center justify-center flex-wrap gap-2 px-3 py-2 rounded-[14px] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)]"
+              className="m-0 flex flex-wrap items-center justify-center gap-2 rounded-[14px] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-3 py-2"
               onMouseLeave={() => setHoveredCore(null)}
               aria-label="点选点亮核心数"
             >
@@ -713,7 +713,7 @@ export function ResourceEquipmentBay({
                         : undefined
                     }
                     transition={{ duration: 0.16, ease: MOTION_EASE }}
-                    className={`w-3.5 h-3.5 p-0 rounded-xs rotate-45 cursor-[var(--control-cursor,pointer)] disabled:cursor-default transition-colors duration-150 ${
+                    className={`h-3.5 w-3.5 rotate-45 cursor-[var(--control-cursor,pointer)] rounded-xs p-0 transition-colors duration-150 disabled:cursor-default ${
                       lit
                         ? "border border-[var(--tone-primary,var(--dh-primary))] bg-[var(--tone-primary,var(--dh-primary))] shadow-[0_0_8px_color-mix(in_srgb,var(--tone-accent,var(--dh-accent))_32%,transparent)]"
                         : "border-[1.5px] border-[var(--tone-border-strong,var(--dh-border-strong))] bg-transparent hover:enabled:border-[var(--tone-accent,var(--dh-accent))]"
@@ -725,17 +725,17 @@ export function ResourceEquipmentBay({
           </div>
 
           {/* Readout + Slider + Presets */}
-          <div className="flex flex-col gap-3.5 px-5 pt-3.5 pb-4 flex-1">
+          <div className="flex flex-1 flex-col gap-3.5 px-5 pt-3.5 pb-4">
             <div className="flex items-baseline justify-between gap-2">
               <div className="flex items-baseline gap-1.5">
-                <span className="font-sans text-[32px] leading-none font-semibold tracking-[-0.03em] text-[var(--tone-ink,var(--dh-ink))] tone-tabular dh-tabular tabular-nums">
+                <span className="tone-tabular dh-tabular font-sans text-[32px] leading-none font-semibold tracking-[-0.03em] text-[var(--tone-ink,var(--dh-ink))] tabular-nums">
                   {draft.cpus === "" ? "—" : draft.cpus}
                 </span>
                 <span className="text-xs font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                   核
                 </span>
               </div>
-              <span className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] font-sans tone-tabular dh-tabular tabular-nums">
+              <span className="tone-tabular dh-tabular font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
                 {minCpus}–{maxCpus} 核
                 {typeof data.recommended_cpus === "number"
                   ? ` · 默认 ${data.recommended_cpus} 核`
@@ -759,7 +759,7 @@ export function ResourceEquipmentBay({
 
             {/* Quick core preset chips */}
             <fieldset
-              className="m-0 p-0 border-0 flex flex-wrap items-center gap-1.5"
+              className="m-0 flex flex-wrap items-center gap-1.5 border-0 p-0"
               aria-label="CPU 快捷档位"
             >
               {cpuPresets.map((preset) => {
@@ -772,16 +772,16 @@ export function ResourceEquipmentBay({
                     disabled={busy}
                     aria-pressed={active}
                     onClick={() => onEdit("cpus", String(preset))}
-                    className={`tone-pressable dh-press inline-flex items-center gap-1 h-7 px-3 rounded-full text-xs font-sans tone-tabular dh-tabular tabular-nums cursor-[var(--control-cursor,pointer)] transition-colors disabled:opacity-45 disabled:cursor-default ${
+                    className={`tone-pressable dh-press tone-tabular dh-tabular inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1 rounded-full px-3 font-sans text-xs tabular-nums transition-colors disabled:cursor-default disabled:opacity-45 ${
                       active
-                        ? "bg-[var(--tone-primary)] hover:enabled:bg-[var(--tone-primary-hover)] border border-transparent text-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))] font-medium shadow-[var(--tone-shadow-xs)]"
+                        ? "border border-transparent bg-[var(--tone-primary)] font-medium text-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))] shadow-[var(--tone-shadow-xs)] hover:enabled:bg-[var(--tone-primary-hover)]"
                         : "border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink,var(--dh-ink))]"
                     }`}
                   >
                     <span>{preset} 核</span>
                     {isRec && (
                       <span
-                        className={`w-1.5 h-1.5 rounded-full ${
+                        className={`h-1.5 w-1.5 rounded-full ${
                           active
                             ? "bg-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))]"
                             : "bg-[var(--tone-accent,var(--dh-accent))]"
@@ -796,7 +796,7 @@ export function ResourceEquipmentBay({
             </fieldset>
 
             {/* Precision stepper + accessible numeric input */}
-            <div className="mt-auto pt-3 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] flex items-center justify-between gap-2">
+            <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] pt-3">
               <span className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                 精确设定
               </span>
@@ -806,14 +806,14 @@ export function ResourceEquipmentBay({
                   aria-label="减少 1 个核心"
                   disabled={busy || numericCpus <= minCpus}
                   onClick={() => stepCpus(-1)}
-                  className="tone-pressable dh-press inline-flex items-center justify-center w-7 h-7 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink,var(--dh-ink))] disabled:opacity-40 cursor-[var(--control-cursor,pointer)]"
+                  className="tone-pressable dh-press inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink,var(--dh-ink))] disabled:opacity-40"
                 >
                   <Minus size={12} strokeWidth={1.5} absoluteStrokeWidth />
                 </button>
                 <input
                   id="resource-cpu-input"
                   aria-label="CPU 逻辑核心数"
-                  className={`${INPUT_BASE} w-16 h-7 px-2 text-center text-xs font-sans tone-tabular dh-tabular tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
+                  className={`${INPUT_BASE} tone-tabular dh-tabular h-7 w-16 [appearance:textfield] px-2 text-center font-sans text-xs tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
                   type="number"
                   min={minCpus}
                   max={maxCpus}
@@ -836,11 +836,11 @@ export function ResourceEquipmentBay({
                   aria-label="增加 1 个核心"
                   disabled={busy || numericCpus >= maxCpus}
                   onClick={() => stepCpus(1)}
-                  className="tone-pressable dh-press inline-flex items-center justify-center w-7 h-7 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink,var(--dh-ink))] disabled:opacity-40 cursor-[var(--control-cursor,pointer)]"
+                  className="tone-pressable dh-press inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink,var(--dh-ink))] disabled:opacity-40"
                 >
                   <Plus size={12} strokeWidth={1.5} absoluteStrokeWidth />
                 </button>
-                <span className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] w-6 text-right">
+                <span className="w-6 text-right text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                   核
                 </span>
               </div>
@@ -851,10 +851,10 @@ export function ResourceEquipmentBay({
 
       {/* Unified Save & Status Bar */}
       <div className="resource-save-bar tone-card dh-card flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-3 text-xs">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex min-w-0 items-center gap-2">
           <span
             aria-hidden="true"
-            className={`w-2 h-2 rounded-full flex-none ${
+            className={`h-2 w-2 flex-none rounded-full ${
               dirty
                 ? "bg-[var(--tone-accent,var(--dh-accent))]"
                 : saved
@@ -865,7 +865,7 @@ export function ResourceEquipmentBay({
             }`}
           />
           <span
-            className="text-[var(--tone-ink-muted,var(--dh-ink-muted))] truncate"
+            className="truncate text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
             role={saved ? "status" : undefined}
           >
             {saved
@@ -876,7 +876,7 @@ export function ResourceEquipmentBay({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 flex-none">
+        <div className="flex flex-none items-center gap-2">
           {data.running && data.restart_required && !dirty && (
             <button type="button" className={BTN_QUIET} disabled={busy} onClick={onApplyRestart}>
               <RotateCcw size={12} strokeWidth={1.5} />
@@ -897,7 +897,7 @@ export function ResourceEquipmentBay({
                 {starting ? "保存中" : "保存"}
               </button>
               <button
-                className={`${BTN_PRIMARY} min-h-control-sm h-7 px-3.5 py-1 text-xs`}
+                className={`${BTN_PRIMARY} h-7 min-h-control-sm px-3.5 py-1 text-xs`}
                 type="button"
                 disabled={busy}
                 onClick={onSaveAndRestart}
@@ -908,7 +908,7 @@ export function ResourceEquipmentBay({
             </>
           ) : (
             <button
-              className={`${BTN_PRIMARY} min-h-control-sm h-7 px-3.5 py-1 text-xs`}
+              className={`${BTN_PRIMARY} h-7 min-h-control-sm px-3.5 py-1 text-xs`}
               type="submit"
               disabled={busy || !dirty}
             >

@@ -77,7 +77,7 @@ export function WorkbenchDialogs({
           >
             <div className="modal-body overflow-auto">
               {dialog.body && (
-                <p className="tone-wrap-phrase dh-wrap-phrase leading-[1.6] text-[length:var(--tone-text-base)] text-[var(--tone-ink)] m-0">
+                <p className="tone-wrap-phrase dh-wrap-phrase m-0 text-[length:var(--tone-text-base)] leading-[1.6] text-[var(--tone-ink)]">
                   {dialog.body}
                 </p>
               )}
@@ -116,13 +116,13 @@ export function WorkbenchDialogs({
           >
             <div className="modal-body overflow-auto" role={quitting.error ? "alert" : "status"}>
               {(quitting.error || connectionError) && (
-                <p className="tone-wrap-phrase dh-wrap-phrase leading-[1.6] text-[length:var(--tone-text-base)] text-[var(--tone-ink)] m-0">
+                <p className="tone-wrap-phrase dh-wrap-phrase m-0 text-[length:var(--tone-text-base)] leading-[1.6] text-[var(--tone-ink)]">
                   {quitting.error || "正在重连工作台…"}
                 </p>
               )}
               {!quitting.error && (
                 <div className="flex flex-col gap-3">
-                  <p className="leading-[1.6] text-[length:var(--tone-text-base)] text-[var(--tone-ink)] m-0 flex items-center gap-2">
+                  <p className="m-0 flex items-center gap-2 text-[length:var(--tone-text-base)] leading-[1.6] text-[var(--tone-ink)]">
                     <LoaderCircle
                       size={15}
                       strokeWidth={TONE_ICON_STROKE}
@@ -172,13 +172,13 @@ export function WorkbenchDialogs({
           >
             <div className="modal-body overflow-auto">
               {transfer.message && (
-                <p className="tone-wrap-phrase dh-wrap-phrase leading-[1.6] text-[length:var(--tone-text-base)] text-[var(--tone-ink)] m-0">
+                <p className="tone-wrap-phrase dh-wrap-phrase m-0 text-[length:var(--tone-text-base)] leading-[1.6] text-[var(--tone-ink)]">
                   {transfer.message}
                 </p>
               )}
               <textarea
                 aria-label="待传递文本"
-                className="transfer-text border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] block w-full min-h-[140px] resize-y mt-2.5 rounded-[var(--tone-radius-md)] px-3 py-2 text-[var(--tone-ink)] text-[length:var(--tone-text-caption)] leading-[1.55] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] hover:border-[var(--tone-border-hover)] focus-visible:outline-none focus-visible:border-[var(--tone-accent)] focus-visible:shadow-[var(--tone-shadow-focus)]"
+                className="transfer-text mt-2.5 block min-h-[140px] w-full resize-y rounded-[var(--tone-radius-md)] border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] px-3 py-2 text-[length:var(--tone-text-caption)] leading-[1.55] text-[var(--tone-ink)] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] hover:border-[var(--tone-border-hover)] focus-visible:border-[var(--tone-accent)] focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none"
                 value={transfer.text}
                 onChange={(event) => updateTransferText(event.target.value)}
               />
@@ -191,7 +191,7 @@ export function WorkbenchDialogs({
         {details && status && (
           <Modal key="details-dialog" title="操作详情" wide onClose={() => setDetails(false)}>
             <div className="modal-body overflow-auto">
-              <p className="tone-wrap-phrase dh-wrap-phrase leading-[1.6] text-[length:var(--tone-text-base)] text-[var(--tone-ink)] m-0">
+              <p className="tone-wrap-phrase dh-wrap-phrase m-0 text-[length:var(--tone-text-base)] leading-[1.6] text-[var(--tone-ink)]">
                 <SafetyMessage message={status.job?.message} />
               </p>
               {status.job?.error && (

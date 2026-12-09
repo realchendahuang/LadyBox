@@ -500,21 +500,21 @@ export function BoxStatusPage({
   const hasComputeBody = hasLiveComputeTelemetry || Boolean(configuredQuotaHeadline);
 
   return (
-    <div className="box-status-page tn-prose-cjk w-[min(100%,920px)] mx-auto my-auto flex flex-col gap-5 py-2 pb-6">
+    <div className="box-status-page tn-prose-cjk mx-auto my-auto flex w-[min(100%,920px)] flex-col gap-5 py-2 pb-6">
       {/* Action & Showcase Floating Glass Toolbar */}
       <ToneGlassBar
         as="div"
         edge="floating"
         className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5"
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex min-w-0 items-center gap-2">
           <button type="button" className={BTN_BASE} onClick={onBackToWorkspace}>
             <ArrowLeft size={14} strokeWidth={1.5} aria-hidden="true" />
             <span>返回工作区</span>
           </button>
           <button
             type="button"
-            className={`${BTN_BASE} font-sans tone-tabular tabular-nums ${showcaseOpen ? "bg-[var(--tone-bg-selected)] text-strong" : ""}`}
+            className={`${BTN_BASE} tone-tabular font-sans tabular-nums ${showcaseOpen ? "bg-[var(--tone-bg-selected)] text-strong" : ""}`}
             onClick={() => {
               setShowcaseOpen((open) => {
                 if (open) setPreviewSprite(null);
@@ -600,18 +600,18 @@ export function BoxStatusPage({
         className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${
           showcaseOpen
             ? "grid-rows-[1fr] opacity-100"
-            : "grid-rows-[0fr] opacity-0 pointer-events-none"
+            : "pointer-events-none grid-rows-[0fr] opacity-0"
         }`}
         aria-hidden={!showcaseOpen}
       >
         <div className="min-h-0 overflow-hidden">
           {showcaseOpen && (
             <section
-              className="dh-card tone-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-xl px-4 py-3.5 flex flex-col gap-2.5"
+              className="dh-card tone-card flex flex-col gap-2.5 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-3.5"
               aria-label="状态预览切换栏"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-strong font-sans tone-tabular tabular-nums">
+                <span className="tone-tabular font-sans text-xs font-medium text-strong tabular-nums">
                   全部 {TOTAL_SPRITE_COUNT} 种状态预览
                 </span>
                 {previewSprite && (
@@ -627,7 +627,7 @@ export function BoxStatusPage({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs font-medium text-muted w-[68px] shrink-0">系统状态</span>
+                <span className="w-[68px] shrink-0 text-xs font-medium text-muted">系统状态</span>
                 {LADY_BOX_MOOD_ORDER.map((moodId) => {
                   const item = LADY_BOX_MOODS[moodId];
                   const selected = activeSelection === moodId;
@@ -642,7 +642,7 @@ export function BoxStatusPage({
                       onClick={() => setPreviewSprite(moodId)}
                       icon={
                         <span
-                          className="inline-block w-1.5 h-1.5 rounded-full"
+                          className="inline-block h-1.5 w-1.5 rounded-full"
                           style={{ backgroundColor: item.auraColor }}
                           aria-hidden="true"
                         />
@@ -655,8 +655,8 @@ export function BoxStatusPage({
                 })}
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[var(--tone-border-subtle)]">
-                <span className="text-xs font-medium text-muted w-[68px] shrink-0">场景预览</span>
+              <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--tone-border-subtle)] pt-2">
+                <span className="w-[68px] shrink-0 text-xs font-medium text-muted">场景预览</span>
                 {LADY_BOX_PLAYFUL_ORDER.map((poseId) => {
                   const item = LADY_BOX_PLAYFUL_META[poseId];
                   const selected = activeSelection === poseId;
@@ -671,7 +671,7 @@ export function BoxStatusPage({
                       onClick={() => setPreviewSprite(poseId)}
                       icon={
                         <span
-                          className="inline-block w-1.5 h-1.5 rounded-full"
+                          className="inline-block h-1.5 w-1.5 rounded-full"
                           style={{ backgroundColor: item.auraColor }}
                           aria-hidden="true"
                         />
@@ -727,14 +727,14 @@ export function BoxStatusPage({
 
       {/* Focused 2-Card Detail Strip (only details not already shown in Terrarium above) */}
       <div
-        className={`grid grid-cols-1 md:grid-cols-2 gap-3.5 ${
+        className={`grid grid-cols-1 gap-3.5 md:grid-cols-2 ${
           hasComputeBody ? "items-stretch" : "items-start"
         }`}
       >
         {/* Card 1: Compute Resources & Power */}
-        <section className="dh-card tone-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-xl p-4 flex flex-col justify-between gap-3">
+        <section className="dh-card tone-card flex flex-col justify-between gap-3 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4">
           <div className="flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2 min-h-6">
+            <div className="flex min-h-6 items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-medium text-strong">
                 <Cpu
                   size={14}
@@ -759,10 +759,10 @@ export function BoxStatusPage({
                 {derived.cpuPercent !== null && (
                   <div className="rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-2.5">
                     <div className="text-xs text-muted">CPU</div>
-                    <div className="mt-1 font-sans text-[21px] leading-tight font-semibold tracking-[-0.02em] text-strong tone-tabular tabular-nums">
+                    <div className="tone-tabular mt-1 font-sans text-[21px] leading-tight font-semibold tracking-[-0.02em] text-strong tabular-nums">
                       {derived.cpuPercent}%
                     </div>
-                    <div className="mt-2 h-1.5 rounded-full bg-[var(--tone-glass-nested-fill)] overflow-hidden">
+                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--tone-glass-nested-fill)]">
                       <div
                         className="h-full rounded-full bg-[var(--tone-primary)] transition-[width] duration-300"
                         style={{ width: `${derived.cpuPercent}%` }}
@@ -776,10 +776,10 @@ export function BoxStatusPage({
                     title={derived.memorySummary || undefined}
                   >
                     <div className="text-xs text-muted">内存</div>
-                    <div className="mt-1 font-sans text-[21px] leading-tight font-semibold tracking-[-0.02em] text-strong tone-tabular tabular-nums truncate">
+                    <div className="tone-tabular mt-1 truncate font-sans text-[21px] leading-tight font-semibold tracking-[-0.02em] text-strong tabular-nums">
                       {derived.memoryPercent}%
                     </div>
-                    <div className="mt-2 h-1.5 rounded-full bg-[var(--tone-glass-nested-fill)] overflow-hidden">
+                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--tone-glass-nested-fill)]">
                       <div
                         className="h-full rounded-full bg-[var(--tone-success)] transition-[width] duration-300"
                         style={{ width: `${derived.memoryPercent}%` }}
@@ -789,17 +789,17 @@ export function BoxStatusPage({
                 )}
               </div>
             ) : configuredQuotaHeadline ? (
-              <div className="rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-2.5 flex flex-col gap-1.5">
+              <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-medium text-strong font-sans tone-tabular tabular-nums truncate">
+                  <span className="tone-tabular truncate font-sans text-sm font-medium text-strong tabular-nums">
                     {configuredQuotaHeadline}
                   </span>
-                  <span className="text-xs text-muted shrink-0">
+                  <span className="shrink-0 text-xs text-muted">
                     {resources?.automatic ? "自动配额" : "固定配额"}
                   </span>
                 </div>
                 {resources?.runtime && (
-                  <div className="text-xs text-muted font-mono truncate">
+                  <div className="truncate font-mono text-xs text-muted">
                     {resources.runtime === "vz" ? "Apple Virtualization (vz)" : resources.runtime}
                   </div>
                 )}
@@ -807,10 +807,10 @@ export function BoxStatusPage({
             ) : null}
           </div>
 
-          <div className="flex items-center justify-between gap-2 text-xs text-muted pt-2.5 border-t border-[var(--tone-border-subtle)] min-h-[28px]">
+          <div className="flex min-h-[28px] items-center justify-between gap-2 border-t border-[var(--tone-border-subtle)] pt-2.5 text-xs text-muted">
             <span className="inline-flex items-center gap-1.5 truncate">
               <HardDrive size={12} strokeWidth={1.5} aria-hidden="true" />
-              <span className="truncate font-sans tone-tabular tabular-nums">
+              <span className="tone-tabular truncate font-sans tabular-nums">
                 {derived.running && derived.memorySummary
                   ? `${displayRuntimeLabel} · ${derived.memorySummary}`
                   : displayRuntimeLabel}
@@ -820,9 +820,9 @@ export function BoxStatusPage({
         </section>
 
         {/* Card 2: Active Model Source (Custom Provider Bridge or Official Claude Accounts) */}
-        <section className="dh-card tone-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-xl p-4 flex flex-col justify-between gap-3">
+        <section className="dh-card tone-card flex flex-col justify-between gap-3 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4">
           <div className="flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2 min-h-6">
+            <div className="flex min-h-6 items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-medium text-strong">
                 {customProviderActive ? (
                   <Plug
@@ -859,35 +859,35 @@ export function BoxStatusPage({
             </div>
 
             {customProviderActive ? (
-              <div className="rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-2.5 flex flex-col gap-1.5">
+              <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-medium text-strong truncate">
+                  <span className="truncate text-sm font-medium text-strong">
                     {activeProviderName || "自定义供应商"}
                   </span>
-                  <span className={`${STATUS_BADGE} text-[var(--tone-success-ink)] shrink-0`}>
+                  <span className={`${STATUS_BADGE} shrink-0 text-[var(--tone-success-ink)]`}>
                     <span
-                      className="w-1.5 h-1.5 rounded-full bg-[var(--tone-success)] shrink-0"
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--tone-success)]"
                       aria-hidden="true"
                     />
                     桥接运行中
                   </span>
                 </div>
                 {activeProviderModel && (
-                  <div className="text-xs text-muted font-mono truncate">{activeProviderModel}</div>
+                  <div className="truncate font-mono text-xs text-muted">{activeProviderModel}</div>
                 )}
               </div>
             ) : (
-              <div className="rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-2.5 flex flex-col gap-1.5">
+              <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-medium text-strong truncate">
+                  <span className="truncate text-sm font-medium text-strong">
                     {primaryAccount ? primaryAccount.label || primaryAccount.email : "未登录"}
                   </span>
-                  <span className="text-xs text-muted shrink-0 font-sans tone-tabular tabular-nums">
+                  <span className="tone-tabular shrink-0 font-sans text-xs text-muted tabular-nums">
                     {accounts.length > 0 ? `${accounts.length} 个` : "官方订阅"}
                   </span>
                 </div>
                 {(typeof fiveHourPct === "number" || typeof sevenDayPct === "number") && (
-                  <div className="flex items-center gap-3 text-xs text-muted font-sans tone-tabular tabular-nums">
+                  <div className="tone-tabular flex items-center gap-3 font-sans text-xs text-muted tabular-nums">
                     {typeof fiveHourPct === "number" && <span>5h {fiveHourPct}%</span>}
                     {typeof sevenDayPct === "number" && <span>7d {sevenDayPct}%</span>}
                   </div>
@@ -896,8 +896,8 @@ export function BoxStatusPage({
             )}
           </div>
 
-          <div className="flex items-center justify-between gap-2 text-xs text-muted pt-2.5 border-t border-[var(--tone-border-subtle)] min-h-[28px]">
-            <span className="truncate font-sans tone-tabular tabular-nums">
+          <div className="flex min-h-[28px] items-center justify-between gap-2 border-t border-[var(--tone-border-subtle)] pt-2.5 text-xs text-muted">
+            <span className="tone-tabular truncate font-sans tabular-nums">
               {!customProviderActive && accounts.length > 0 ? `${enabledAccountCount} 个启用` : ""}
             </span>
             <button

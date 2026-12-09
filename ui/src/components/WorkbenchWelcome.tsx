@@ -229,7 +229,7 @@ export function WorkbenchWelcome({
 
   return (
     <m.div
-      className="welcome tn-prose-cjk absolute inset-0 overflow-y-auto bg-[var(--tone-bg)] text-[var(--tone-ink)] flex flex-col items-center px-8 pt-6 pb-8 max-[720px]:px-4 max-[720px]:py-5"
+      className="welcome tn-prose-cjk absolute inset-0 flex flex-col items-center overflow-y-auto bg-[var(--tone-bg)] px-8 pt-6 pb-8 text-[var(--tone-ink)] max-[720px]:px-4 max-[720px]:py-5"
       onDragEnter={handleWelcomeDragEnter}
       onDragOver={handleWelcomeDragOver}
       onDragLeave={handleWelcomeDragLeave}
@@ -241,16 +241,16 @@ export function WorkbenchWelcome({
       {/* Crisp 40px radial-faded Tone UI optical grid backing the physical WebGL2 glass cards */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 tone-optical-grid opacity-80 dark:opacity-70"
+        className="tone-optical-grid pointer-events-none fixed inset-0 opacity-80 dark:opacity-70"
       />
       <AnimatedView
         viewKey={viewKey}
         variant="rise"
-        className="welcome-content relative z-10 my-auto w-full max-w-[880px] flex flex-col items-center justify-center gap-6"
+        className="welcome-content relative z-10 my-auto flex w-full max-w-[880px] flex-col items-center justify-center gap-6"
       >
         {showVisibleHeader ? (
-          <header className="welcome-header flex flex-col items-center text-center max-w-[60ch]">
-            <h1 className="tone-display-heading dh-display-heading font-sans text-[clamp(24px,2.7vw,30px)] leading-[1.3] font-semibold tracking-[-0.025em] m-0 text-[var(--tone-ink)] text-balance [overflow-wrap:anywhere]">
+          <header className="welcome-header flex max-w-[60ch] flex-col items-center text-center">
+            <h1 className="tone-display-heading dh-display-heading m-0 font-sans text-[clamp(24px,2.7vw,30px)] leading-[1.3] font-semibold tracking-[-0.025em] text-balance [overflow-wrap:anywhere] text-[var(--tone-ink)]">
               {pageTitle}
             </h1>
           </header>
@@ -287,8 +287,8 @@ export function WorkbenchWelcome({
         />
 
         {storageRecovery ? (
-          <div className="welcome-recovery-card tone-card dh-card w-full px-5 py-4 flex flex-wrap items-center justify-between gap-3">
-            <p className="tone-wrap-phrase dh-wrap-phrase m-0 text-[length:var(--tone-text-caption)] text-[var(--tone-ink-muted)] flex-1 min-w-[200px] leading-[1.65]">
+          <div className="welcome-recovery-card tone-card dh-card flex w-full flex-wrap items-center justify-between gap-3 px-5 py-4">
+            <p className="tone-wrap-phrase dh-wrap-phrase m-0 min-w-[200px] flex-1 text-[length:var(--tone-text-caption)] leading-[1.65] text-[var(--tone-ink-muted)]">
               <SafetyMessage message={status.storage_recovery?.error} />
             </p>
             <button type="button" className={BTN_PRIMARY} onClick={() => openSettings("project")}>
@@ -339,21 +339,21 @@ export function WorkbenchWelcome({
                 transition={{ duration: 0.18, ease: MOTION_EASE }}
                 role="status"
                 aria-live="polite"
-                className="welcome-lifecycle-card tone-card dh-card w-full max-w-[540px] px-5 py-4 flex flex-col gap-3 text-left"
+                className="welcome-lifecycle-card tone-card dh-card flex w-full max-w-[540px] flex-col gap-3 px-5 py-4 text-left"
               >
-                <ol className="list-none m-0 p-0 grid grid-cols-3 gap-2.5">
+                <ol className="m-0 grid list-none grid-cols-3 gap-2.5 p-0">
                   {steps.map((stepLabel, idx) => {
                     const isDone = idx < currentStepIdx;
                     const isCurrent = idx === currentStepIdx;
                     return (
                       <li
                         key={stepLabel}
-                        className={`border-t-2 pt-1.5 text-xs leading-[1.35] flex items-center gap-1 transition-colors duration-200 ${
+                        className={`flex items-center gap-1 border-t-2 pt-1.5 text-xs leading-[1.35] transition-colors duration-200 ${
                           isCurrent
-                            ? "text-[var(--tone-ink)] font-medium border-[var(--tone-primary)]"
+                            ? "border-[var(--tone-primary)] font-medium text-[var(--tone-ink)]"
                             : isDone
-                              ? "text-[var(--tone-ink-secondary)] border-[var(--tone-success)]"
-                              : "text-[var(--tone-ink-muted)] border-[var(--tone-border)]"
+                              ? "border-[var(--tone-success)] text-[var(--tone-ink-secondary)]"
+                              : "border-[var(--tone-border)] text-[var(--tone-ink-muted)]"
                         }`}
                       >
                         {isDone && (
@@ -361,7 +361,7 @@ export function WorkbenchWelcome({
                             size={11}
                             strokeWidth={TONE_ICON_STROKE}
                             absoluteStrokeWidth
-                            className="text-[var(--tone-success)] shrink-0"
+                            className="shrink-0 text-[var(--tone-success)]"
                             aria-hidden="true"
                           />
                         )}
@@ -371,8 +371,8 @@ export function WorkbenchWelcome({
                   })}
                 </ol>
 
-                <div className="flex items-center justify-between gap-2.5 min-w-0">
-                  <div className="flex items-center gap-2 min-w-0">
+                <div className="flex min-w-0 items-center justify-between gap-2.5">
+                  <div className="flex min-w-0 items-center gap-2">
                     <LoaderCircle
                       size={14}
                       strokeWidth={TONE_ICON_STROKE}
@@ -380,11 +380,11 @@ export function WorkbenchWelcome({
                       className="spin shrink-0 text-[var(--tone-accent)]"
                       aria-hidden="true"
                     />
-                    <span className="text-[13px] font-medium text-[var(--tone-ink)] truncate">
+                    <span className="truncate text-[13px] font-medium text-[var(--tone-ink)]">
                       {liveMessage}
                     </span>
                   </div>
-                  <span className="text-[11px] font-medium text-[var(--tone-ink-muted)] shrink-0 whitespace-nowrap">
+                  <span className="shrink-0 text-[11px] font-medium whitespace-nowrap text-[var(--tone-ink-muted)]">
                     {badgeText}
                   </span>
                 </div>
@@ -432,23 +432,23 @@ export function WorkbenchWelcome({
 
         {status.project_error && (
           <div
-            className="start-error tone-wrap-phrase dh-wrap-phrase w-full bg-[var(--tone-danger-soft)] border border-[var(--tone-danger-border)] border-l-[3px] border-l-[var(--tone-danger)] rounded-[var(--tone-radius-md)] text-left px-3.5 py-2.5 text-[length:var(--tone-text-caption)] text-[var(--tone-ink)] leading-[1.6] [overflow-wrap:anywhere]"
+            className="start-error tone-wrap-phrase dh-wrap-phrase w-full rounded-[var(--tone-radius-md)] border border-l-[3px] border-[var(--tone-danger-border)] border-l-[var(--tone-danger)] bg-[var(--tone-danger-soft)] px-3.5 py-2.5 text-left text-[length:var(--tone-text-caption)] leading-[1.6] [overflow-wrap:anywhere] text-[var(--tone-ink)]"
             role="alert"
           >
-            <strong className="text-[var(--tone-danger-ink)] font-medium">
+            <strong className="font-medium text-[var(--tone-danger-ink)]">
               部分项目文件夹尚未连接
             </strong>
             {status.project_errors?.length ? (
-              <ul className="project-connection-errors list-none p-0 mt-2 mb-0">
+              <ul className="project-connection-errors mt-2 mb-0 list-none p-0">
                 {status.project_errors.map(({ path, message, recovery }) => (
                   <li
                     key={path}
-                    className="[&+&]:border-t [&+&]:border-[var(--tone-danger-border)] [&+&]:mt-2 [&+&]:pt-2"
+                    className="[&+&]:mt-2 [&+&]:border-t [&+&]:border-[var(--tone-danger-border)] [&+&]:pt-2"
                   >
-                    <strong className="text-[var(--tone-danger-ink)] font-medium">
+                    <strong className="font-medium text-[var(--tone-danger-ink)]">
                       {projectName(path, groups)}
                     </strong>
-                    <span className="project-error-path block text-[var(--tone-ink-muted)] text-[length:var(--tone-text-xs)] font-mono">
+                    <span className="project-error-path block font-mono text-[length:var(--tone-text-xs)] text-[var(--tone-ink-muted)]">
                       {path}
                     </span>
                     <p className="my-1">{message}</p>
@@ -469,10 +469,10 @@ export function WorkbenchWelcome({
 
         {!storageRecovery && !setupProgress && status.job?.error && (
           <div
-            className="start-error tone-wrap-phrase dh-wrap-phrase w-full bg-[var(--tone-danger-soft)] border border-[var(--tone-danger-border)] border-l-[3px] border-l-[var(--tone-danger)] rounded-[var(--tone-radius-md)] text-left px-3.5 py-2.5 text-[length:var(--tone-text-caption)] text-[var(--tone-ink)] leading-[1.6] [overflow-wrap:anywhere]"
+            className="start-error tone-wrap-phrase dh-wrap-phrase w-full rounded-[var(--tone-radius-md)] border border-l-[3px] border-[var(--tone-danger-border)] border-l-[var(--tone-danger)] bg-[var(--tone-danger-soft)] px-3.5 py-2.5 text-left text-[length:var(--tone-text-caption)] leading-[1.6] [overflow-wrap:anywhere] text-[var(--tone-ink)]"
             role="alert"
           >
-            <strong className="text-[var(--tone-danger-ink)] font-medium">
+            <strong className="font-medium text-[var(--tone-danger-ink)]">
               {status.job?.message || "本次操作未完成"}
             </strong>
             <p className="my-1">

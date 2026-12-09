@@ -1,11 +1,11 @@
 // Real authenticated workbench and bundled Mihomo, with a new private profile.
 // Uses synthetic local YAML only; never reads the user's profile or subscription.
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import path from "node:path";
 import { spawn, execFile } from "node:child_process";
-import { promisify } from "node:util";
+import fs from "node:fs/promises";
 import { createRequire } from "node:module";
+import path from "node:path";
+import { promisify } from "node:util";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.CAGE_PLAYWRIGHT_MODULE || "playwright");
@@ -39,7 +39,10 @@ try {
     headers: { Origin: origin, "Content-Type": "application/json" },
     body: JSON.stringify({ token: control.token }),
   }).then((response) => response.json());
-  browser = await chromium.launch({ headless: true, executablePath: process.env.CAGE_TEST_BROWSER_PATH });
+  browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.CAGE_TEST_BROWSER_PATH,
+  });
   const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(launch.url);
@@ -86,22 +89,34 @@ try {
   assert.equal(vless["reality-opts"]["support-x25519mlkem768"], true);
   assert.equal(vless.udp, false);
   for (const secret of [pin, "private-password", "private-field-value", stored.auth]) {
-    assert.ok(!JSON.stringify(imported).includes(secret), "Public import status leaked a field value");
+    assert.ok(
+      !JSON.stringify(imported).includes(secret),
+      "Public import status leaked a field value",
+    );
   }
-  await importYAML("第二来源", "proxies: [{name: 备用节点, type: http, server: 127.0.0.1, port: 8080}]");
+  await importYAML(
+    "第二来源",
+    "proxies: [{name: 备用节点, type: http, server: 127.0.0.1, port: 8080}]",
+  );
   await page.locator(".proxy-notice").filter({ hasText: "已导入 1 个节点，跳过 0 个" }).waitFor();
   const details = page.locator(".proxy-source-skipped").first();
   const summary = details.locator("summary");
   const secondSource = page.locator(".proxy-source").nth(1);
   // Measure relative positions so scrolling cannot hide a layout regression.
-  const relativeY = async () => (await secondSource.boundingBox()).y - (await details.boundingBox()).y;
+  const relativeY = async () =>
+    (await secondSource.boundingBox()).y - (await details.boundingBox()).y;
   await summary.scrollIntoViewIfNeeded();
   const before = await relativeY();
   await summary.click();
   await details.getByText(/节点不能引用本机文件、网络接口或额外路由/).waitFor();
   await details.getByText(/代理链必须引用同一来源中成功导入/).waitFor();
-  assert.ok((await relativeY()) > before + 30, "Expanded reasons did not push the next source down");
-  await page.locator(".settings-content").evaluate((element) => { element.scrollTop = 0; });
+  assert.ok(
+    (await relativeY()) > before + 30,
+    "Expanded reasons did not push the next source down",
+  );
+  await page.locator(".settings-content").evaluate((element) => {
+    element.scrollTop = 0;
+  });
   await page.screenshot({ path: path.join(output, "partial-import.png") });
   await summary.focus();
   await summary.press("Enter");
@@ -110,20 +125,50 @@ try {
   await page.reload();
   await enter();
   await page.locator(".proxy-source-skipped summary").click();
-  await page.locator(".proxy-source-skipped").getByText(/节点不能引用本机文件、网络接口或额外路由/).waitFor();
+  await page
+    .locator(".proxy-source-skipped")
+    .getByText(/节点不能引用本机文件、网络接口或额外路由/)
+    .waitFor();
   assert.equal((await state()).sources[0].skipped.length, 2, "Reload lost the import report");
   await page.setViewportSize({ width: 760, height: 1000 });
   const bounds = await page.locator(".proxy-source").first().boundingBox();
-  assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 760, "Import report overflowed the narrow viewport");
+  assert.ok(
+    bounds.x >= 0 && bounds.x + bounds.width <= 760,
+    "Import report overflowed the narrow viewport",
+  );
   await page.screenshot({ path: path.join(output, "narrow.png") });
   await page.setViewportSize({ width: 1280, height: 1000 });
-  await importYAML("全部不兼容", "proxies: [{name: 证书参数无效, type: hysteria2, server: example.com, port: 443, password: private-password, pinSHA256: private-pin}]");
+  await importYAML(
+    "全部不兼容",
+    "proxies: [{name: 证书参数无效, type: hysteria2, server: example.com, port: 443, password: private-password, pinSHA256: private-pin}]",
+  );
   await page.getByRole("alert").filter({ hasText: "没有可导入的节点" }).waitFor();
   assert.equal((await state()).sources.length, 2, "Failed import changed existing sources");
   assert.ok(!(await page.getByRole("alert").innerText()).includes("private-pin"));
   await page.screenshot({ path: path.join(output, "all-skipped.png") });
   assert.deepEqual(errors, []);
-  const result = { passed: true, imported: 3, skipped: 2, checks: ["real UI import", "bundled core validation", "VLESS xudp and nested REALITY options retained", "unknown protocol field retained", "interface key variant rejected", "guest UDP remains disabled", "port hopping and pin retained", "dependent chain skipped", "public status privacy", "success summary", "inline reasons and keyboard collapse", "reload persistence", "narrow viewport", "all-skipped rejection preserves sources"], browserErrors: errors };
+  const result = {
+    passed: true,
+    imported: 3,
+    skipped: 2,
+    checks: [
+      "real UI import",
+      "bundled core validation",
+      "VLESS xudp and nested REALITY options retained",
+      "unknown protocol field retained",
+      "interface key variant rejected",
+      "guest UDP remains disabled",
+      "port hopping and pin retained",
+      "dependent chain skipped",
+      "public status privacy",
+      "success summary",
+      "inline reasons and keyboard collapse",
+      "reload persistence",
+      "narrow viewport",
+      "all-skipped rejection preserves sources",
+    ],
+    browserErrors: errors,
+  };
   await fs.writeFile(path.join(output, "result.json"), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));
 } finally {

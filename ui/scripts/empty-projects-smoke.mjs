@@ -4,13 +4,24 @@ import { createServer } from "vite";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const vite = await createServer({ root, configFile: `${root}/vite.config.js`, server: { host: "127.0.0.1", port: 0 } });
+const vite = await createServer({
+  root,
+  configFile: `${root}/vite.config.js`,
+  server: { host: "127.0.0.1", port: 0 },
+});
 await vite.listen();
 const url = `http://127.0.0.1:${vite.httpServer.address().port}`;
 try {
   for (const platform of ["darwin"]) {
-    const { browser, page, state, errors } = await createWorkbench({ url,
-      clientContext: { mode: "local", connection_id: "local", client_platform: platform, server_platform: platform, connection: { state: "disconnected" } },
+    const { browser, page, state, errors } = await createWorkbench({
+      url,
+      clientContext: {
+        mode: "local",
+        connection_id: "local",
+        client_platform: platform,
+        server_platform: platform,
+        connection: { state: "disconnected" },
+      },
       beforeNavigate: async (_page, state) => {
         Object.assign(state.status, { ready: true, vm_running: true, projects: [] });
         state.settings.workspace = "";
@@ -30,6 +41,10 @@ try {
       await page.getByRole("region", { name: "项目 design-lab", exact: true }).waitFor();
       assert.deepEqual(errors, []);
       console.log(`PASS ${platform} empty project list, folder chooser, explicit add, reload`);
-    } finally { await browser.close(); }
+    } finally {
+      await browser.close();
+    }
   }
-} finally { await vite.close(); }
+} finally {
+  await vite.close();
+}

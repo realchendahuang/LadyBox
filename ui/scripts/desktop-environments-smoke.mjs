@@ -5,9 +5,7 @@ import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
-const reports = resolve(
-  process.env.CAGE_REMOTE_QA_DIR || "ui/_output/desktop-environments",
-);
+const reports = resolve(process.env.CAGE_REMOTE_QA_DIR || "ui/_output/desktop-environments");
 await mkdir(reports, { recursive: true });
 const host = {
   id: "fixture-host",
@@ -75,9 +73,7 @@ const { browser, page, state, errors } = await createWorkbench({
       if (!holdSSH && view.candidate?.connection.state === "connecting") {
         Object.assign(
           view.candidate.connection,
-          failSSH
-            ? { state: "failed", message: "无法连接云端服务" }
-            : { state: "connected" },
+          failSSH ? { state: "failed", message: "无法连接云端服务" } : { state: "connected" },
         );
       }
       return reply(view);
@@ -124,12 +120,14 @@ const { browser, page, state, errors } = await createWorkbench({
 });
 page.setDefaultTimeout(7000);
 const click = (name) => page.getByRole("button", { name, exact: true }).click();
-const visible = (name) =>
-  page.getByText(name, { exact: true }).first().waitFor();
+const visible = (name) => page.getByText(name, { exact: true }).first().waitFor();
 try {
   await page.getByRole("heading", { name: "先启动 LadyBox 环境" }).waitFor();
   assert.equal(view.mode, "local");
-  assert.equal(state.requests.some(r => r.path === "/start"), false);
+  assert.equal(
+    state.requests.some((r) => r.path === "/start"),
+    false,
+  );
   await click("SSH 主机");
   // The working surface survives opening the sidebar and a failed candidate.
   await page.getByRole("heading", { name: "先启动 LadyBox 环境" }).waitFor();
@@ -175,10 +173,7 @@ try {
   await decision.waitFor({ state: "hidden" });
   assert.equal(view.host_id, host.id);
   assert.ok(
-    actions.some(
-      ([path, body]) =>
-        path === "/client/cancel" && body.candidate_id === cancelled,
-    ),
+    actions.some(([path, body]) => path === "/client/cancel" && body.candidate_id === cancelled),
   );
   await click("SSH 主机");
   await page.getByRole("button", { name: /第二台开发机/ }).click();
@@ -205,8 +200,7 @@ try {
   assert.equal(
     actions.some(
       ([path, body]) =>
-        path === "/client/local-stop" &&
-        body.local_controller_id === "new-local-identity",
+        path === "/client/local-stop" && body.local_controller_id === "new-local-identity",
     ),
     true,
   );

@@ -47,9 +47,7 @@ for (const platform of ["darwin"]) {
     },
     nativeRequest: async (body) => {
       calls.push(body);
-      return body.action === "saveBrowserDownload"
-        ? { canceled: true }
-        : { ok: true };
+      return body.action === "saveBrowserDownload" ? { canceled: true } : { ok: true };
     },
   });
   try {
@@ -59,9 +57,7 @@ for (const platform of ["darwin"]) {
         json: { tabs: state.tabs, active: state.active, downloads: records },
       }),
     );
-    await page.route("**/api/browser/files/saved", (route) =>
-      route.fulfill({ json: [] }),
-    );
+    await page.route("**/api/browser/files/saved", (route) => route.fulfill({ json: [] }));
     await page.route("**/api/browser/download-retry", (route) => {
       calls.push({ action: "retry", ...route.request().postDataJSON() });
       return route.fulfill({ json: { ok: true } });
@@ -92,24 +88,15 @@ for (const platform of ["darwin"]) {
       const box = await panel.boundingBox(),
         after = await toolbar.boundingBox();
       assert.ok(
-        box.x >= 0 &&
-          box.x + box.width <= width &&
-          box.y >= after.y + after.height,
+        box.x >= 0 && box.x + box.width <= width && box.y >= after.y + after.height,
         "download panel stays below the toolbar and inside the viewport",
       );
       assert.ok(
         box.y + box.height <= 850 && Math.abs(after.height - before.height) < 1,
         "panel stays inside the window without shifting the toolbar",
       );
-      assert.equal(
-        await page.locator(".modal-scrim").count(),
-        0,
-        "downloads do not dim the page",
-      );
-      assert.equal(
-        await panel.getByRole("progressbar").getAttribute("value"),
-        "42",
-      );
+      assert.equal(await page.locator(".modal-scrim").count(), 0, "downloads do not dim the page");
+      assert.equal(await panel.getByRole("progressbar").getAttribute("value"), "42");
       const list = panel.locator(".browser-download-list");
       assert.equal(
         await list.evaluate((el) => el.scrollHeight > el.clientHeight),
@@ -123,25 +110,20 @@ for (const platform of ["darwin"]) {
       );
       const row = panel.locator("article").first();
       await row.getByRole("button", { name: "打开文件", exact: true }).click();
-      await row
-        .getByRole("button", { name: "在文件夹中显示", exact: true })
-        .click();
+      await row.getByRole("button", { name: "在文件夹中显示", exact: true }).click();
       await row.getByRole("button", { name: "另存为…", exact: true }).click();
-      await panel
-        .getByRole("button", { name: "重试保存", exact: true })
-        .click();
+      await panel.getByRole("button", { name: "重试保存", exact: true }).click();
       await panel
         .getByRole("button", { name: "重试保存", exact: true })
         .waitFor({ state: "visible" });
       await panel.getByRole("button", { name: "关闭面板", exact: true }).focus();
       await page.screenshot({ path: `${output}/${platform}-${width}.png` });
-      if (platform === "darwin" && width === 1280) await panel.screenshot({ path: `${output}/panel.png` });
+      if (platform === "darwin" && width === 1280)
+        await panel.screenshot({ path: `${output}/panel.png` });
       await list.evaluate((el) => {
         el.scrollTop = el.scrollHeight;
       });
-      await panel
-        .getByText("历史文件 10.txt", { exact: true })
-        .scrollIntoViewIfNeeded();
+      await panel.getByText("历史文件 10.txt", { exact: true }).scrollIntoViewIfNeeded();
       await page.keyboard.press("Escape");
       await panel.waitFor({ state: "hidden" });
       assert.equal(
@@ -163,9 +145,7 @@ for (const platform of ["darwin"]) {
     await page.setViewportSize({ width: 1280, height: 850 });
     if (platform === "darwin") {
       await page.emulateMedia({ colorScheme: "dark" });
-      await page.waitForFunction(
-        () => document.documentElement.dataset.theme === "dark",
-      );
+      await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
       await trigger.click();
       await panel.waitFor();
       await page.screenshot({ path: `${output}/dark.png` });
@@ -190,16 +170,11 @@ for (const platform of ["darwin"]) {
         "open panel follows window resizing",
       );
       await page.keyboard.press("Escape");
-      await page.evaluate(() =>
-        document.documentElement.style.removeProperty("--ui-font-size"),
-      );
+      await page.evaluate(() => document.documentElement.style.removeProperty("--ui-font-size"));
       await page.emulateMedia({ colorScheme: "light" });
       await page.setViewportSize({ width: 1280, height: 850 });
     }
-    assert.equal(
-      await page.getByRole("button", { name: "浏览器菜单", exact: true }).count(),
-      0,
-    );
+    assert.equal(await page.getByRole("button", { name: "浏览器菜单", exact: true }).count(), 0);
     await page.getByRole("button", { name: "浏览器下载", exact: true }).click();
     await panel.waitFor();
     await page.keyboard.press("Escape");
@@ -219,22 +194,13 @@ for (const platform of ["darwin"]) {
     await panel.getByText("暂无下载", { exact: true }).waitFor();
     await page.screenshot({ path: `${output}/${platform}-empty.png` });
     assert.ok(
-      calls.some(
-        (call) =>
-          call.action === "browserDownloadAction" && call.operation === "open",
-      ),
+      calls.some((call) => call.action === "browserDownloadAction" && call.operation === "open"),
     );
     assert.ok(
-      calls.some(
-        (call) =>
-          call.action === "browserDownloadAction" &&
-          call.operation === "reveal",
-      ),
+      calls.some((call) => call.action === "browserDownloadAction" && call.operation === "reveal"),
     );
     assert.ok(calls.some((call) => call.action === "saveBrowserDownload"));
-    assert.ok(
-      calls.some((call) => call.action === "retry" && call.id === "failed"),
-    );
+    assert.ok(calls.some((call) => call.action === "retry" && call.id === "failed"));
     assert.deepEqual(errors, []);
     console.log(
       `PASS: ${platform} context, toolbar/menu downloads, 1280/375 layout, progress, scroll, empty state, file actions, retry, Escape/outside dismissal and gear icons.`,

@@ -25,18 +25,20 @@ try {
   const dialogButton = page.getByRole("button", { name: "关闭测试" });
   await dialogButton.focus();
   assert.equal(await hint.textContent(), "关闭测试");
-  assert.equal(await hint.evaluate(el => el.parentElement.tagName), "DIALOG");
+  assert.equal(await hint.evaluate((el) => el.parentElement.tagName), "DIALOG");
   await page.evaluate(() => document.querySelector("dialog").remove());
 
   // A long press reveals the label without activating the control on release.
-  await button.evaluate(el => {
+  await button.evaluate((el) => {
     window.__hintClicks = 0;
-    el.addEventListener("click", () => { window.__hintClicks++; });
+    el.addEventListener("click", () => {
+      window.__hintClicks++;
+    });
     el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
   });
   await page.waitForTimeout(550);
   assert.equal(await hint.textContent(), "收起侧栏");
-  await button.evaluate(el => {
+  await button.evaluate((el) => {
     el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch" }));
     el.click();
   });

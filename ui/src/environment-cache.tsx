@@ -211,38 +211,38 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
       data-settings-search-highlighted={highlighted ? "true" : undefined}
       aria-label="环境清理"
       aria-busy={working}
-      className={`environment-cache tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] h-full flex flex-col overflow-hidden ${
-        highlighted ? "ring-2 ring-inset ring-[var(--tone-accent,var(--dh-accent))]/45" : ""
+      className={`environment-cache tone-card dh-card flex h-full flex-col overflow-hidden border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] ${
+        highlighted ? "ring-2 ring-[var(--tone-accent,var(--dh-accent))]/45 ring-inset" : ""
       }`}
     >
-      <div className="p-5 flex-1 flex flex-col">
+      <div className="flex flex-1 flex-col p-5">
         <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="flex-none w-9 h-9 rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] flex items-center justify-center text-[var(--tone-ink,var(--dh-ink))]">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-9 w-9 flex-none items-center justify-center rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] text-[var(--tone-ink,var(--dh-ink))]">
               <Trash2 size={16} strokeWidth={1.5} aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <div className="text-[14px] font-medium text-[var(--tone-ink,var(--dh-ink))] truncate">
+              <div className="truncate text-[14px] font-medium text-[var(--tone-ink,var(--dh-ink))]">
                 环境缓存
               </div>
-              <div className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] mt-0.5 leading-[1.4]">
+              <div className="mt-0.5 text-xs leading-[1.4] text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                 仅清理可重建缓存，项目文件与账号凭据始终保留
               </div>
             </div>
           </div>
 
           <span
-            className={`flex-none ${STATUS_BADGE} px-2 py-0.5 rounded-full font-sans tone-tabular dh-tabular tabular-nums ${
+            className={`flex-none ${STATUS_BADGE} tone-tabular dh-tabular rounded-full px-2 py-0.5 font-sans tabular-nums ${
               inventory
-                ? "text-[var(--tone-ink,var(--dh-ink))] bg-[var(--tone-bg-muted,var(--dh-bg-muted))]"
+                ? "bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[var(--tone-ink,var(--dh-ink))]"
                 : status.ready
-                  ? "text-[var(--tone-success-ink,var(--dh-success-ink))] bg-[var(--tone-success-soft,var(--dh-success-soft))]"
-                  : "text-[var(--tone-ink-muted,var(--dh-ink-muted))] bg-[var(--tone-bg-muted,var(--dh-bg-muted))]"
+                  ? "bg-[var(--tone-success-soft,var(--dh-success-soft))] text-[var(--tone-success-ink,var(--dh-success-ink))]"
+                  : "bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
             }`}
           >
             {!inventory && (
               <span
-                className={`w-1.5 h-1.5 rounded-full ${
+                className={`h-1.5 w-1.5 rounded-full ${
                   status.ready
                     ? "bg-[var(--tone-success,var(--dh-success))]"
                     : "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]"
@@ -254,7 +254,7 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
           </span>
         </div>
 
-        <div className="mt-auto pt-4 flex flex-wrap items-center justify-end gap-2">
+        <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-4">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -277,7 +277,7 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                 type="button"
                 className={`${
                   selected.length
-                    ? `${BTN_PRIMARY} min-h-control-md h-8 px-3.5 py-1 text-xs`
+                    ? `${BTN_PRIMARY} h-8 min-h-control-md px-3.5 py-1 text-xs`
                     : `${BTN_QUIET} h-8 px-3`
                 } tone-tabular dh-tabular tabular-nums`}
                 disabled={disabled || !selected.length}
@@ -301,7 +301,7 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
       </div>
 
       {inventory && (
-        <div className="border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] divide-y divide-[var(--tone-border-subtle,var(--dh-border-subtle))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))]">
+        <div className="divide-y divide-[var(--tone-border-subtle,var(--dh-border-subtle))] border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))]">
           {!visibleItems.length && (
             <div className="px-5 py-3.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
               无可清理缓存
@@ -321,11 +321,11 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                     : "cursor-[var(--control-cursor,default)] hover:bg-[var(--tone-bg-hover,var(--dh-bg-hover))]"
                 }`}
               >
-                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <div className="flex min-w-0 flex-1 items-start gap-2.5">
                   <input
                     type="checkbox"
                     aria-label={item.title}
-                    className="flex-none w-3.5 h-3.5 mt-0.5 accent-[var(--tone-accent,var(--dh-accent))]"
+                    className="mt-0.5 h-3.5 w-3.5 flex-none accent-[var(--tone-accent,var(--dh-accent))]"
                     checked={selected.includes(item.id)}
                     disabled={disabled || blocked}
                     onChange={(event) =>
@@ -337,14 +337,14 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                     }
                   />
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-[13px] font-medium text-[var(--tone-ink,var(--dh-ink))] truncate">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate text-[13px] font-medium text-[var(--tone-ink,var(--dh-ink))]">
                         {item.title}
                       </span>
                       {item.state === "blocked" && (
-                        <span className="flex-none inline-flex items-center gap-1 px-2 py-px rounded-full text-[11px] font-medium text-[var(--tone-warning-ink,var(--dh-warning-ink))] bg-[var(--tone-warning-soft,var(--dh-warning-soft))]">
+                        <span className="inline-flex flex-none items-center gap-1 rounded-full bg-[var(--tone-warning-soft,var(--dh-warning-soft))] px-2 py-px text-[11px] font-medium text-[var(--tone-warning-ink,var(--dh-warning-ink))]">
                           <span
-                            className="w-1.5 h-1.5 rounded-full bg-[var(--tone-warning,var(--dh-warning))]"
+                            className="h-1.5 w-1.5 rounded-full bg-[var(--tone-warning,var(--dh-warning))]"
                             aria-hidden="true"
                           />
                           暂不可清理
@@ -352,21 +352,21 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                       )}
                     </div>
                     <div
-                      className="text-xs font-mono text-[var(--tone-ink-muted,var(--dh-ink-muted))] truncate"
+                      className="truncate font-mono text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
                       title={item.location}
                     >
                       {item.location}
                     </div>
                     {showBlockedReason && (
-                      <p className="m-0 mt-1 text-xs leading-[1.5] text-[var(--tone-warning-ink,var(--dh-warning-ink))] tone-wrap-phrase dh-wrap-phrase">
+                      <p className="tone-wrap-phrase dh-wrap-phrase m-0 mt-1 text-xs leading-[1.5] text-[var(--tone-warning-ink,var(--dh-warning-ink))]">
                         {reasonText}
                       </p>
                     )}
                   </div>
                 </div>
-                <div className="text-right whitespace-nowrap text-xs font-sans font-medium tone-tabular dh-tabular tabular-nums text-[var(--tone-ink,var(--dh-ink))]">
+                <div className="tone-tabular dh-tabular text-right font-sans text-xs font-medium whitespace-nowrap text-[var(--tone-ink,var(--dh-ink))] tabular-nums">
                   {formatCacheSize(item.bytes)}
-                  <span className="block text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] font-normal">
+                  <span className="block text-xs font-normal text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                     {item.files} 项
                   </span>
                 </div>
@@ -388,7 +388,7 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                 />
                 自动保留
               </span>
-              <span className="text-[var(--tone-ink-muted,var(--dh-ink-muted))] text-right tone-tabular dh-tabular tabular-nums">
+              <span className="tone-tabular dh-tabular text-right text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
                 {inventory.protected.map((item) => `${item.title} ${item.present}`).join(" · ")}
               </span>
             </section>
@@ -404,14 +404,14 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
               >
                 <div className="min-w-0">
                   <div className="font-medium text-[var(--tone-ink,var(--dh-ink))]">恢复批次</div>
-                  <div className="text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums mt-0.5">
+                  <div className="tone-tabular dh-tabular mt-0.5 text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
                     {new Date(batch.created_at * 1000).toLocaleString("zh-CN")} · {batch.count} 项
                     {typeof batch.bytes === "number" && batch.bytes > 0
                       ? ` · ${formatCacheSize(batch.bytes)}`
                       : ""}
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 flex-none">
+                <div className="flex flex-none items-center gap-1.5">
                   <button
                     type="button"
                     className={`${BTN_QUIET} h-7 px-2.5`}
@@ -458,7 +458,7 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
       {result && (
         <div
           role="status"
-          className="cache-result border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] px-5 py-3 bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] text-xs text-[var(--tone-ink,var(--dh-ink))] tone-tabular dh-tabular tabular-nums space-y-1"
+          className="cache-result tone-tabular dh-tabular space-y-1 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] px-5 py-3 text-xs text-[var(--tone-ink,var(--dh-ink))] tabular-nums"
         >
           <div className="font-medium">
             {result.status === "partial"

@@ -6,10 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const output = path.join(
-  root,
-  "docs/test-reports/2026-11-01-browser-tabs-favorites",
-);
+const output = path.join(root, "docs/test-reports/2026-11-01-browser-tabs-favorites");
 await fs.mkdir(output, { recursive: true });
 let browser;
 const checks = [];
@@ -23,12 +20,8 @@ try {
       animations: "disabled",
     });
   const tabs = page.getByRole("tablist", { name: "浏览器标签页" });
-  await page
-    .getByRole("button", { name: "启动 LadyBox 环境", exact: true })
-    .click();
-  await page
-    .getByRole("heading", { name: "LadyBox 环境已就绪", exact: true })
-    .waitFor();
+  await page.getByRole("button", { name: "启动 LadyBox 环境", exact: true }).click();
+  await page.getByRole("heading", { name: "LadyBox 环境已就绪", exact: true }).waitFor();
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
   await tabs.getByRole("tab").waitFor();
   await page.getByRole("button", { name: "新建网页", exact: true }).click();
@@ -49,17 +42,13 @@ try {
     const list = document.querySelector(".browser-tabs");
     return (
       list.querySelector(".active").getBoundingClientRect().width >
-      list.querySelector(".browser-tab:not(.active)").getBoundingClientRect()
-        .width +
-        20
+      list.querySelector(".browser-tab:not(.active)").getBoundingClientRect().width + 20
     );
   });
   let layout = await page.evaluate(() => {
     const list = document.querySelector(".browser-tabs");
     const active = list.querySelector(".active").getBoundingClientRect();
-    const add = document
-      .querySelector(".browser-new-tab")
-      .getBoundingClientRect();
+    const add = document.querySelector(".browser-new-tab").getBoundingClientRect();
     return {
       overflow: list.scrollWidth > list.clientWidth + 1,
       active: active.width,
@@ -87,21 +76,15 @@ try {
     "dragged tab must follow pointer before mouseup",
   );
   await page.waitForFunction(
-    (x) =>
-      document.querySelector('[data-tab-id="qa-6"]').getBoundingClientRect().x <
-      x - 20,
+    (x) => document.querySelector('[data-tab-id="qa-6"]').getBoundingClientRect().x < x - 20,
     before.x,
   );
   await shot("drag-in-progress");
   await page.mouse.up();
   await page.waitForFunction(
     () =>
-      [...document.querySelectorAll(".browser-tab")].findIndex(
-        (e) => e.dataset.tabId === "qa-3",
-      ) >
-      [...document.querySelectorAll(".browser-tab")].findIndex(
-        (e) => e.dataset.tabId === "qa-6",
-      ),
+      [...document.querySelectorAll(".browser-tab")].findIndex((e) => e.dataset.tabId === "qa-3") >
+      [...document.querySelectorAll(".browser-tab")].findIndex((e) => e.dataset.tabId === "qa-6"),
   );
   const ordered = await tabs.getByRole("tab").allTextContents();
   const again = await from.boundingBox();
@@ -138,21 +121,16 @@ try {
   }
   await page.setViewportSize({ width: 820, height: 558 });
   await page.getByRole("button", { name: "搜索标签页", exact: true }).click();
-  await page
-    .getByLabel("搜索已打开的标签页", { exact: true })
-    .fill("参考网页 28");
+  await page.getByLabel("搜索已打开的标签页", { exact: true }).fill("参考网页 28");
   await page
     .getByRole("dialog", { name: "搜索标签页", exact: true })
     .getByRole("button", { name: "参考网页 28", exact: true })
     .click();
   await page.waitForFunction(
     () =>
-      document.querySelector('.browser-tabs [aria-selected="true"]')
-        .textContent === "参考网页 28",
+      document.querySelector('.browser-tabs [aria-selected="true"]').textContent === "参考网页 28",
   );
-  await page.evaluate(() =>
-    document.documentElement.style.setProperty("--ui-font-size", "20px"),
-  );
+  await page.evaluate(() => document.documentElement.style.setProperty("--ui-font-size", "20px"));
   await shot("narrow-large-text");
   checks.push(
     "33 tabs: no horizontal scroll at 1280/820/375, tab search selects crowded tabs, 820px large text",
@@ -165,8 +143,7 @@ try {
         passed: true,
         checks,
         pageErrors: errors,
-        scope:
-          "Real DOM browser tab strip; VM pages, navigation and noVNC are simulated.",
+        scope: "Real DOM browser tab strip; VM pages, navigation and noVNC are simulated.",
       },
       null,
       2,

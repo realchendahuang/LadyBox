@@ -20,7 +20,9 @@ try {
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
     await page.mouse.down();
     await page.mouse.move(to.x + fraction * to.width, to.y + to.height / 2, { steps: 6 });
-    await workspace.locator(fraction < 0.5 ? ".split-drop.split-left" : ".split-drop.split-right").waitFor();
+    await workspace
+      .locator(fraction < 0.5 ? ".split-drop.split-left" : ".split-drop.split-right")
+      .waitFor();
     if (cancel) await page.keyboard.press("Escape");
     await page.mouse.up();
     await workspace.locator(".split-drop").waitFor({ state: "hidden" });
@@ -29,7 +31,7 @@ try {
   // Reordering inside the strip must still work independently of pane drops.
   await page.waitForFunction(() => {
     const list = [...document.querySelectorAll(".browser-tab")];
-    return list.length === 2 && list.every(tab => tab.getBoundingClientRect().width >= 100);
+    return list.length === 2 && list.every((tab) => tab.getBoundingClientRect().width >= 100);
   });
   const start = await tabs.first().boundingBox();
   const end = await tabs.last().boundingBox();
@@ -37,13 +39,17 @@ try {
   await page.mouse.down();
   await page.mouse.move(end.x + end.width - 3, end.y + end.height / 2, { steps: 10 });
   await page.mouse.up();
-  await page.waitForFunction(id => document.querySelector(".browser-tab").dataset.tabId === id, second);
+  await page.waitForFunction(
+    (id) => document.querySelector(".browser-tab").dataset.tabId === id,
+    second,
+  );
   const firstTab = page.locator(`.browser-tab[data-tab-id="${first}"] [role=tab]`);
   await drag(firstTab, 0.25, true);
   assert.equal(await workspace.locator(".browser-header-cell").count(), 1);
   await drag(firstTab, 0.75);
   const cells = workspace.locator(".browser-header-cell");
-  const left = cells.first(), right = cells.last();
+  const left = cells.first(),
+    right = cells.last();
   await right.locator(`[data-browser-tab="${first}"]`).waitFor();
   await left.locator(`[data-browser-tab="${second}"]`).waitFor();
   await workspace.locator(".remote-view:not(.concealed)").waitFor();
@@ -54,8 +60,11 @@ try {
   const leftAddress = left.getByRole("textbox", { name: "网页地址或搜索" });
   await leftAddress.fill("https://example.com/left");
   await leftAddress.press("Enter");
-  assert.equal(state.requests.filter(r => r.path === "/browser/navigate").at(-1).body.id, second);
-  assert.equal(await right.getByRole("textbox", { name: "网页地址或搜索" }).inputValue(), state.tabs.find(t => t.id === first).url);
+  assert.equal(state.requests.filter((r) => r.path === "/browser/navigate").at(-1).body.id, second);
+  assert.equal(
+    await right.getByRole("textbox", { name: "网页地址或搜索" }).inputValue(),
+    state.tabs.find((t) => t.id === first).url,
+  );
   await left.getByRole("button", { name: "退出分屏" }).click();
   assert.equal(await tabs.count(), 2);
   await page.waitForFunction(() => document.querySelectorAll(".browser-header-cell").length === 1);
@@ -76,8 +85,10 @@ try {
   const browserBox = await workspace.locator(".browser-lane .browser-chrome").boundingBox();
   const terminalBox = await terminalRight.locator("header").boundingBox();
   assert.ok(browserBox.x + browserBox.width <= terminalBox.x + 1);
-  assert.ok((await terminalRight.locator(".terminal-view").boundingBox()).y <
-    (await workspace.locator(".browser-lane .remote-view").boundingBox()).y);
+  assert.ok(
+    (await terminalRight.locator(".terminal-view").boundingBox()).y <
+      (await workspace.locator(".browser-lane .remote-view").boundingBox()).y,
+  );
   await workspace.locator(".browser-chrome .address-bar input").click();
   await terminalRight.locator("textarea.xterm-helper-textarea").click({ force: true });
   assert.equal(await workspace.locator(".browser-chrome").count(), 1);
@@ -87,13 +98,18 @@ try {
   const secondTerminal = page.getByRole("tab", { name: secondTerm.title, exact: true });
   await secondTerminal.waitFor();
   await drag(secondTerminal, 0.25);
-  await workspace.locator(".terminal-lane.split-left:visible").getByText(secondTerm.title, { exact: true }).waitFor();
+  await workspace
+    .locator(".terminal-lane.split-left:visible")
+    .getByText(secondTerm.title, { exact: true })
+    .waitFor();
   await terminalRight.getByText(term.title, { exact: true }).waitFor();
   assert.equal(await workspace.getByRole("tablist").count(), 0);
   assert.equal(await workspace.locator(".terminal-chrome:visible").count(), 2);
   assert.equal(await workspace.locator(".terminal-view:not(.concealed)").count(), 2);
   assert.deepEqual(errors, []);
-  console.log("Passed: cancel, left/right drops, pane focus, native split, independent headers and navigation, exit, close and terminal continuity");
+  console.log(
+    "Passed: cancel, left/right drops, pane focus, native split, independent headers and navigation, exit, close and terminal continuity",
+  );
 } finally {
   await browser.close();
 }

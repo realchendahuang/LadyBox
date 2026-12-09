@@ -346,11 +346,11 @@ export function getVisibleWorkbenchShortcuts() {
 function SettingsSectionFallback() {
   return (
     <div role="status" className="space-y-5 py-2" aria-busy="true" aria-label="正在加载设置模块">
-      <div className="h-7 w-40 rounded-md dh-skeleton" />
-      <div className="dh-card p-5 space-y-3.5">
-        <div className="h-4 w-1/3 rounded-sm dh-skeleton" />
-        <div className="h-9 w-full rounded-md dh-skeleton" />
-        <div className="h-9 w-5/6 rounded-md dh-skeleton" />
+      <div className="dh-skeleton h-7 w-40 rounded-md" />
+      <div className="dh-card space-y-3.5 p-5">
+        <div className="dh-skeleton h-4 w-1/3 rounded-sm" />
+        <div className="dh-skeleton h-9 w-full rounded-md" />
+        <div className="dh-skeleton h-9 w-5/6 rounded-md" />
       </div>
     </div>
   );
@@ -858,9 +858,9 @@ export function SettingsPanel({
       <button
         type="button"
         key={id}
-        className={`relative z-0 flex items-center justify-start w-full h-9 px-3 gap-2.5 border-0 rounded-[var(--tone-radius-md,8px)] text-[13.5px] cursor-[var(--control-cursor,pointer)] transition-colors duration-[var(--tone-dur-instant,75ms)] [&_svg]:flex-none ${
+        className={`relative z-0 flex h-9 w-full cursor-[var(--control-cursor,pointer)] items-center justify-start gap-2.5 rounded-[var(--tone-radius-md,8px)] border-0 px-3 text-[13.5px] transition-colors duration-[var(--tone-dur-instant,75ms)] [&_svg]:flex-none ${
           selected
-            ? "selected text-[var(--tone-ink,var(--dh-ink))] font-medium [&_svg]:text-[var(--tone-ink,var(--dh-ink))]"
+            ? "selected font-medium text-[var(--tone-ink,var(--dh-ink))] [&_svg]:text-[var(--tone-ink,var(--dh-ink))]"
             : "bg-transparent text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:not-disabled:bg-[var(--tone-bg-hover,var(--dh-bg-hover))] hover:not-disabled:text-[var(--tone-ink,var(--dh-ink))] [&_svg]:text-[var(--tone-ink-faint,var(--dh-ink-faint))] hover:not-disabled:[&_svg]:text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
         }`}
         aria-current={selected ? "page" : undefined}
@@ -886,20 +886,20 @@ export function SettingsPanel({
       <m.section
         ref={panelRef}
         tabIndex={-1}
-        className="settings-page bg-[var(--tone-bg)] min-h-dvh fixed inset-0 z-[var(--tone-z-sticky,20)] flex text-[var(--tone-ink,var(--dh-ink))] text-base outline-none focus:outline-none focus-visible:outline-none"
+        className="settings-page fixed inset-0 z-[var(--tone-z-sticky,20)] flex min-h-dvh bg-[var(--tone-bg)] text-base text-[var(--tone-ink,var(--dh-ink))] outline-none focus:outline-none focus-visible:outline-none"
         aria-label="设置"
         initial={{ opacity: 0, scale: 0.992 }}
         animate={{ opacity: 1, scale: 1 }}
         exit={{ opacity: 0, scale: 0.992 }}
         transition={{ duration: 0.14, ease: MOTION_EASE }}
       >
-        <aside className="settings-sidebar bg-[var(--tone-bg-sidebar)] border-r border-[var(--tone-rail)] w-[248px] flex-[0_0_248px] max-[800px]:w-[212px] max-[800px]:basis-[212px] flex flex-col px-3.5 pb-4 pt-4 select-none overflow-y-auto tone-scrollbar">
-          <div className="sticky top-0 z-10 pb-3 -mx-1 px-1 bg-transparent">
+        <aside className="settings-sidebar tone-scrollbar flex w-[248px] flex-[0_0_248px] flex-col overflow-y-auto border-r border-[var(--tone-rail)] bg-[var(--tone-bg-sidebar)] px-3.5 pt-4 pb-4 select-none max-[800px]:w-[212px] max-[800px]:basis-[212px]">
+          <div className="sticky top-0 z-10 -mx-1 bg-transparent px-1 pb-3">
             <button
               id="settings-back"
               type="button"
               aria-label="返回工作台"
-              className="back-to-workspace dh-press flex items-center justify-between w-full h-8 px-3 rounded-[var(--tone-radius-md,8px)] border-0 bg-transparent hover:bg-[var(--tone-bg-hover,var(--dh-bg-hover))] text-xs font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:text-[var(--tone-ink,var(--dh-ink))] transition-colors duration-[var(--tone-dur-instant,75ms)] cursor-[var(--control-cursor,pointer)] focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))]"
+              className="back-to-workspace dh-press flex h-8 w-full cursor-[var(--control-cursor,pointer)] items-center justify-between rounded-[var(--tone-radius-md,8px)] border-0 bg-transparent px-3 text-xs font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))] transition-colors duration-[var(--tone-dur-instant,75ms)] hover:bg-[var(--tone-bg-hover,var(--dh-bg-hover))] hover:text-[var(--tone-ink,var(--dh-ink))] focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] focus-visible:outline-none"
               onClick={() => void close()}
             >
               <span className="inline-flex items-center gap-2">
@@ -909,7 +909,7 @@ export function SettingsPanel({
               <ToneKbd>Esc</ToneKbd>
             </button>
 
-            <div className="px-3 mt-3 mb-2.5">
+            <div className="mt-3 mb-2.5 px-3">
               <h1 className="m-0 text-[21px] leading-[1.28] font-semibold tracking-[-0.025em] text-[var(--tone-ink,var(--dh-ink))]">
                 设置
               </h1>
@@ -923,7 +923,7 @@ export function SettingsPanel({
           </div>
 
           <LayoutGroup id="settings-sidebar-nav">
-            <nav aria-label="设置导航" className="flex flex-col flex-1 min-h-0 mt-2">
+            <nav aria-label="设置导航" className="mt-2 flex min-h-0 flex-1 flex-col">
               <div className="space-y-6">
                 {SECTION_GROUPS.map((group) => (
                   <section key={group.id} aria-labelledby={`settings-nav-group-${group.id}`}>
@@ -940,18 +940,18 @@ export function SettingsPanel({
                 ))}
               </div>
 
-              <div className="mt-auto pt-4 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))]">
+              <div className="mt-auto border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] pt-4">
                 {renderNavItem("about", "关于", Info)}
               </div>
             </nav>
           </LayoutGroup>
         </aside>
 
-        <div className="settings-main flex-1 min-w-0 min-h-0 flex flex-col">
-          <div className="settings-panel-frame relative flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div className="h-9 absolute inset-x-0 top-0 macos-titlebar-drag z-20" />
+        <div className="settings-main flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="settings-panel-frame relative flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="macos-titlebar-drag absolute inset-x-0 top-0 z-20 h-9" />
             <div
-              className="settings-content tn-prose-cjk tone-scrollbar flex-1 min-w-0 min-h-0 overflow-y-auto [scrollbar-gutter:stable] px-12 pb-20 pt-[48px] max-[920px]:px-8 max-[640px]:px-5 max-[640px]:pb-16"
+              className="settings-content tn-prose-cjk tone-scrollbar min-h-0 min-w-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto px-12 pt-[48px] pb-20 max-[920px]:px-8 max-[640px]:px-5 max-[640px]:pb-16"
               ref={contentRef}
             >
               <AnimatedView
@@ -1129,11 +1129,11 @@ export function SettingsPanel({
                             <div className="text-2xs font-medium tracking-[0.02em] text-[var(--tone-ink-faint,var(--dh-ink-faint))]">
                               {group.title}
                             </div>
-                            <div className="grid grid-cols-2 max-[560px]:grid-cols-1 gap-2 text-xs">
+                            <div className="grid grid-cols-2 gap-2 text-xs max-[560px]:grid-cols-1">
                               {group.items.map(({ label, keyText }) => (
                                 <div
                                   key={`${group.scope}-${label}`}
-                                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-[10px] bg-[var(--tone-bg-subtle)] border border-[var(--tone-border)] text-[var(--tone-ink,var(--dh-ink))]"
+                                  className="flex items-center justify-between gap-2 rounded-[10px] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-3 py-2 text-[var(--tone-ink,var(--dh-ink))]"
                                 >
                                   <span className="text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                                     {label}
@@ -1168,7 +1168,7 @@ export function SettingsPanel({
                         <div className="flex items-center gap-2.5">
                           {draft.auto_timezone && (
                             <span className="inline-flex items-center gap-2 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
-                              <span className="tone-tabular dh-tabular tabular-nums font-mono">
+                              <span className="tone-tabular dh-tabular font-mono tabular-nums">
                                 {probe ? probe.timezone : "未检测"}
                               </span>
                               <button
@@ -1196,8 +1196,8 @@ export function SettingsPanel({
                         searchId="region.timezone"
                         responsiveStack
                       >
-                        <div className="flex flex-col items-start @[640px]:items-end gap-1.5 w-full @[640px]:w-auto">
-                          <div className="w-full @[640px]:w-[280px] max-w-full">
+                        <div className="flex w-full flex-col items-start gap-1.5 @[640px]:w-auto @[640px]:items-end">
+                          <div className="w-full max-w-full @[640px]:w-[280px]">
                             <InlineSelect
                               editable
                               aria-label={draft.auto_timezone ? "将应用的时区" : "系统时区"}
@@ -1212,7 +1212,7 @@ export function SettingsPanel({
                               ))}
                             </InlineSelect>
                           </div>
-                          <div className="flex items-center gap-1.5 flex-wrap">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <button
                               type="button"
                               className={BTN_QUIET}
@@ -1259,7 +1259,7 @@ export function SettingsPanel({
                           aria-label="系统语言"
                           value={localeValue}
                           disabled={busy}
-                          className="w-full @[640px]:w-[280px] max-w-full text-sm"
+                          className="w-full max-w-full text-sm @[640px]:w-[280px]"
                           onValueChange={(next) => update("locale", next)}
                         >
                           {PRESET_LOCALES.map(([value, label]) => (
@@ -1279,12 +1279,12 @@ export function SettingsPanel({
                         searchId="region.browserLanguage"
                         responsiveStack
                       >
-                        <div className="flex flex-col items-start @[640px]:items-end gap-1.5 w-full @[640px]:w-auto">
+                        <div className="flex w-full flex-col items-start gap-1.5 @[640px]:w-auto @[640px]:items-end">
                           <InlineSelect
                             aria-label="网页首选语言"
                             value={browserLangValue}
                             disabled={busy || Boolean(draft.auto_browser_language)}
-                            className="w-full @[640px]:w-[280px] max-w-full text-sm"
+                            className="w-full max-w-full text-sm @[640px]:w-[280px]"
                             onValueChange={(next) => update("browser_language", next)}
                           >
                             {PRESET_BROWSER_LANGUAGES.map(([value, label]) => (
@@ -1361,7 +1361,7 @@ export function SettingsPanel({
                         />
                       </Suspense>
                     ) : (
-                      <p className="text-sm text-muted m-0">当前上下文未连接账号管理服务。</p>
+                      <p className="m-0 text-sm text-muted">当前上下文未连接账号管理服务。</p>
                     )}
                   </>
                 )}
@@ -1459,7 +1459,7 @@ export function SettingsPanel({
                       </ProxySearchTargetBlock>
                     </Suspense>
 
-                    <fieldset disabled={busy} className="m-0 p-0 border-0 min-w-0">
+                    <fieldset disabled={busy} className="m-0 min-w-0 border-0 p-0">
                       <SettingsGroup title="DNS 与出口" ariaLabel="IP 变化规则">
                         <SettingsRow
                           label="加密 DNS"
@@ -1468,16 +1468,16 @@ export function SettingsPanel({
                           searchId="network.dnsUrl"
                           responsiveStack
                         >
-                          <div className="flex flex-col items-start @[640px]:items-end gap-1.5 w-full @[640px]:w-[356px] max-w-full">
+                          <div className="flex w-full max-w-full flex-col items-start gap-1.5 @[640px]:w-[356px] @[640px]:items-end">
                             <input
                               id="settings-dns-url"
                               aria-label="加密 DNS"
                               value={draft.dns_url ?? ""}
                               onChange={(e) => update("dns_url", e.target.value)}
                               spellCheck="false"
-                              className={`${INPUT_BASE} w-full h-8 px-3 text-xs font-mono`}
+                              className={`${INPUT_BASE} h-8 w-full px-3 font-mono text-xs`}
                             />
-                            <div className="flex items-center gap-1.5 flex-wrap">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               {DOH_PRESETS.map((preset) => {
                                 const active = (draft.dns_url ?? "").trim() === preset.url;
                                 return (
@@ -1575,12 +1575,12 @@ export function SettingsPanel({
                       )}
 
                       <section className="settings-group" aria-label="维护与排障工具">
-                        <div className="flex items-center justify-between gap-3 px-1 mb-3 min-h-[22px]">
+                        <div className="mb-3 flex min-h-[22px] items-center justify-between gap-3 px-1">
                           <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                             清理与诊断
                           </h3>
                         </div>
-                        <div className="grid grid-cols-2 max-[680px]:grid-cols-1 gap-4 items-stretch">
+                        <div className="grid grid-cols-2 items-stretch gap-4 max-[680px]:grid-cols-1">
                           {!status.storage_recovery?.required && (
                             <div
                               className={
@@ -1643,7 +1643,7 @@ export function SettingsPanel({
                     {probeFailed && draft.auto_timezone && (
                       <button
                         type="button"
-                        className={`${BTN_TEXT} text-xs mt-1`}
+                        className={`${BTN_TEXT} mt-1 text-xs`}
                         disabled={busy}
                         onClick={() => {
                           setDraft((prev) => ({
@@ -1666,9 +1666,9 @@ export function SettingsPanel({
             <ToneFluidToolbar
               open={showFooter}
               ariaLabel="未保存修改操作栏"
-              className="settings-footer absolute bottom-3 left-1/2 -translate-x-1/2 z-[var(--tone-z-dock,40)] max-w-[calc(100%-32px)]"
+              className="settings-footer absolute bottom-3 left-1/2 z-[var(--tone-z-dock,40)] max-w-[calc(100%-32px)] -translate-x-1/2"
             >
-              <span className="px-1.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] truncate">
+              <span className="truncate px-1.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                 {status.job?.running
                   ? status.job.message
                   : changed
@@ -1717,7 +1717,7 @@ export function SettingsPanel({
               {changed && (
                 <button
                   type="button"
-                  className={`${BTN_PRIMARY} rounded-full min-h-control-sm h-7 px-3.5 py-1 text-xs font-medium`}
+                  className={`${BTN_PRIMARY} h-7 min-h-control-sm rounded-full px-3.5 py-1 text-xs font-medium`}
                   disabled={busy}
                   onClick={() => void save()}
                 >

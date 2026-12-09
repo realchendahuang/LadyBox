@@ -16,14 +16,21 @@ const download = {
 };
 const fixture = await createWorkbench({
   nativeRequest: async (body) => {
-    if (body.action === "chooseUploadFiles") { nativeCalls.push(body); return { fileSelection: "fixture-selection", count: 2 }; }
-    if (body.action === "uploadHostFiles") { nativeCalls.push(body); assert.equal(body.target, "browser"); assert.equal(body.id, chooser); assert.equal(body.selection, "fixture-selection"); return {ok:true}; }
+    if (body.action === "chooseUploadFiles") {
+      nativeCalls.push(body);
+      return { fileSelection: "fixture-selection", count: 2 };
+    }
+    if (body.action === "uploadHostFiles") {
+      nativeCalls.push(body);
+      assert.equal(body.target, "browser");
+      assert.equal(body.id, chooser);
+      assert.equal(body.selection, "fixture-selection");
+      return { ok: true };
+    }
     if (body.action === "saveBrowserDownload") {
       nativeCalls.push(body);
       if (cancelSave) return { canceled: true };
-      saved = [
-        { id, name: "视频.mp4", path: "/Users/test/Downloads/视频.mp4" },
-      ];
+      saved = [{ id, name: "视频.mp4", path: "/Users/test/Downloads/视频.mp4" }];
       return saved[0];
     }
     if (body.action === "browserDownloadAction") {
@@ -44,9 +51,7 @@ await page.route("**/api/browser/tabs", (route) =>
     },
   }),
 );
-await page.route("**/api/browser/files/saved", (route) =>
-  route.fulfill({ json: saved }),
-);
+await page.route("**/api/browser/files/saved", (route) => route.fulfill({ json: saved }));
 await page.route("**/api/browser/files/uploads/**", async (route) => {
   uploads.push({
     name: new URL(route.request().url()).searchParams.get("name"),
@@ -89,31 +94,21 @@ try {
   });
   await page.getByRole("button", { name: "选择本机文件", exact: true }).click();
   await page.getByRole("dialog", { name: "上传本机文件" }).waitFor({ state: "hidden" });
-  assert.ok(nativeCalls.some(call => call.action === "uploadHostFiles"));
-  await poll(() =>
-    nativeCalls.some((call) => call.action === "saveBrowserDownload"),
-  );
+  assert.ok(nativeCalls.some((call) => call.action === "uploadHostFiles"));
+  await poll(() => nativeCalls.some((call) => call.action === "saveBrowserDownload"));
   assert.equal(saved.length, 0, "cancel must not invent a save destination");
   await page.getByRole("button", { name: "浏览器下载", exact: true }).click();
-  await page
-    .getByText("/Users/test/LadyBox/Downloads/video.mp4", { exact: true })
-    .waitFor();
+  await page.getByText("/Users/test/LadyBox/Downloads/video.mp4", { exact: true }).waitFor();
   cancelSave = false;
   await page.getByRole("button", { name: "另存为…", exact: true }).click();
-  await page
-    .getByText("/Users/test/Downloads/视频.mp4", { exact: true })
-    .waitFor();
+  await page.getByText("/Users/test/Downloads/视频.mp4", { exact: true }).waitFor();
   await page
     .getByRole("dialog", { name: "下载文件" })
     .getByRole("button", { name: "打开文件", exact: true })
     .click();
-  await page
-    .getByRole("button", { name: "在文件夹中显示", exact: true })
-    .click();
+  await page.getByRole("button", { name: "在文件夹中显示", exact: true }).click();
   await poll(
-    () =>
-      nativeCalls.filter((call) => call.action === "browserDownloadAction")
-        .length === 2,
+    () => nativeCalls.filter((call) => call.action === "browserDownloadAction").length === 2,
   );
   assert.deepEqual(
     nativeCalls
@@ -137,21 +132,15 @@ try {
     .getByRole("dialog", { name: "上传本机文件" })
     .getByRole("button", { name: "取消上传" })
     .click();
-  await page
-    .getByRole("dialog", { name: "上传本机文件" })
-    .waitFor({ state: "hidden" });
+  await page.getByRole("dialog", { name: "上传本机文件" }).waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "浏览器下载", exact: true }).click();
-  await page
-    .getByText("/Users/test/Downloads/视频.mp4", { exact: true })
-    .waitFor();
+  await page.getByText("/Users/test/Downloads/视频.mp4", { exact: true }).waitFor();
   await page
     .getByRole("dialog", { name: "下载文件" })
     .getByRole("button", { name: "打开文件", exact: true })
     .click();
   await poll(
-    () =>
-      nativeCalls.filter((call) => call.action === "browserDownloadAction")
-        .length === 3,
+    () => nativeCalls.filter((call) => call.action === "browserDownloadAction").length === 3,
   );
   assert.deepEqual(errors, []);
   console.log(

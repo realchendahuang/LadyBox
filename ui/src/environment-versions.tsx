@@ -161,44 +161,44 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
       aria-label="环境版本"
       className="environment-versions settings-group space-y-3"
     >
-      <div className="flex items-center justify-between gap-3 px-1 min-h-[22px]">
+      <div className="flex min-h-[22px] items-center justify-between gap-3 px-1">
         <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
           运行时与工具链
         </h3>
         {data?.controller?.version && (
-          <span className="text-xs font-sans tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-faint,var(--dh-ink-faint))]">
+          <span className="tone-tabular dh-tabular font-sans text-xs text-[var(--tone-ink-faint,var(--dh-ink-faint))] tabular-nums">
             控制服务 v{data.controller.version}
           </span>
         )}
       </div>
 
       <div
-        className={`tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] overflow-hidden ${
-          highlighted ? "ring-2 ring-inset ring-[var(--tone-accent,var(--dh-accent))]/45" : ""
+        className={`tone-card dh-card overflow-hidden border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] ${
+          highlighted ? "ring-2 ring-[var(--tone-accent,var(--dh-accent))]/45 ring-inset" : ""
         }`}
       >
         {/* Integrated Header Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-[var(--tone-border,var(--dh-border))]">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="flex-none w-9 h-9 rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] flex items-center justify-center text-[var(--tone-ink,var(--dh-ink))]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tone-border,var(--dh-border))] px-5 py-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-9 w-9 flex-none items-center justify-center rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] text-[var(--tone-ink,var(--dh-ink))]">
               <Package size={16} strokeWidth={1.5} aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[14px] font-medium text-[var(--tone-ink,var(--dh-ink))]">
                   隔离环境组件
                 </span>
                 <span
-                  className={`${STATUS_BADGE} px-2 py-0.5 rounded-full ${
+                  className={`${STATUS_BADGE} rounded-full px-2 py-0.5 ${
                     componentStatus === "current"
-                      ? "text-[var(--tone-success-ink,var(--dh-success-ink))] bg-[var(--tone-success-soft,var(--dh-success-soft))]"
+                      ? "bg-[var(--tone-success-soft,var(--dh-success-soft))] text-[var(--tone-success-ink,var(--dh-success-ink))]"
                       : componentStatus === "update_required"
-                        ? "text-[var(--tone-warning-ink,var(--dh-warning-ink))] bg-[var(--tone-warning-soft,var(--dh-warning-soft))]"
-                        : "text-[var(--tone-ink-muted,var(--dh-ink-muted))] bg-[var(--tone-bg-muted,var(--dh-bg-muted))]"
+                        ? "bg-[var(--tone-warning-soft,var(--dh-warning-soft))] text-[var(--tone-warning-ink,var(--dh-warning-ink))]"
+                        : "bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
                   }`}
                 >
                   <span
-                    className={`w-1.5 h-1.5 rounded-full ${
+                    className={`h-1.5 w-1.5 rounded-full ${
                       componentStatus === "current"
                         ? "bg-[var(--tone-success,var(--dh-success))]"
                         : componentStatus === "update_required"
@@ -211,14 +211,14 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
                 </span>
               </div>
               {visibleTools.length > 0 && (
-                <div className="mt-0.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums">
+                <div className="tone-tabular dh-tabular mt-0.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
                   {`${visibleTools.length} 项`}
                 </div>
               )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 flex-none">
+          <div className="flex flex-none flex-wrap items-center gap-2">
             <button
               type="button"
               className={`${BTN_QUIET} h-8 px-3`}
@@ -239,7 +239,7 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
             {data?.components?.update_required && (
               <button
                 type="button"
-                className={`${BTN_PRIMARY} min-h-control-md h-8 px-3.5 py-1 text-xs`}
+                className={`${BTN_PRIMARY} h-8 min-h-control-md px-3.5 py-1 text-xs`}
                 disabled={busy || !status.vm_running}
                 onClick={() => update(false)}
               >
@@ -266,7 +266,7 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
 
         {/* 2-Column Bento Toolchain Grid */}
         {visibleTools.length > 0 ? (
-          <div className="grid grid-cols-2 max-[640px]:grid-cols-1 gap-3 p-4">
+          <div className="grid grid-cols-2 gap-3 p-4 max-[640px]:grid-cols-1">
             {visibleTools.map(([key, name, Icon]) => {
               const entry = data?.tools?.[key];
               const rawCurrent = entry?.current?.trim();
@@ -277,37 +277,37 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
                   key={key}
                   className="tone-hover-card dh-hover-card flex items-center gap-3 rounded-[var(--tone-radius-lg,10px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3.5 py-3"
                 >
-                  <div className="flex-none w-8 h-8 rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-fill)] flex items-center justify-center text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+                  <div className="flex h-8 w-8 flex-none items-center justify-center rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-fill)] text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                     <Icon size={14} strokeWidth={1.5} aria-hidden="true" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[13px] font-medium text-[var(--tone-ink,var(--dh-ink))] truncate">
+                      <span className="truncate text-[13px] font-medium text-[var(--tone-ink,var(--dh-ink))]">
                         {name}
                       </span>
                       <span
-                        className="flex-none px-1.5 py-0.5 rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] font-sans text-xs tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+                        className="tone-tabular dh-tabular flex-none rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] px-1.5 py-0.5 font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums"
                         title={entry?.required ? `受管目标：${entry.required}` : undefined}
                       >
                         {requiredText}
                       </span>
                     </div>
-                    <div className="mt-1 flex items-center gap-1.5 min-w-0">
+                    <div className="mt-1 flex min-w-0 items-center gap-1.5">
                       {currentText ? (
                         <>
                           <span
-                            className="w-1.5 h-1.5 rounded-full bg-[var(--tone-success,var(--dh-success))] flex-none"
+                            className="h-1.5 w-1.5 flex-none rounded-full bg-[var(--tone-success,var(--dh-success))]"
                             aria-hidden="true"
                           />
                           <span
-                            className="font-sans text-xs tone-tabular dh-tabular tabular-nums text-[var(--tone-ink,var(--dh-ink))] truncate"
+                            className="tone-tabular dh-tabular truncate font-sans text-xs text-[var(--tone-ink,var(--dh-ink))] tabular-nums"
                             title={rawCurrent}
                           >
                             {currentText}
                           </span>
                         </>
                       ) : (
-                        <span className="text-xs text-[var(--tone-ink-faint,var(--dh-ink-faint))] truncate">
+                        <span className="truncate text-xs text-[var(--tone-ink-faint,var(--dh-ink-faint))]">
                           {key === "proxy"
                             ? setupProxy === false
                               ? "未运行"
@@ -327,7 +327,7 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
           </div>
         ) : (
           <div
-            className="px-5 py-6 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] text-center"
+            className="px-5 py-6 text-center text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
             role="status"
           >
             {loading ? "正在获取组件清单…" : "暂无可展示的工具信息"}

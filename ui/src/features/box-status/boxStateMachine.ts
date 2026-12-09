@@ -316,7 +316,7 @@ export function deriveBoxState({
     const usedBytes = Math.max(0, obs.guest.total_bytes - obs.guest.available_bytes);
     const ballooned = Boolean(
       configuredMemBytes !== null &&
-        configuredMemBytes - obs.guest.total_bytes >= 256 * 1024 * 1024,
+      configuredMemBytes - obs.guest.total_bytes >= 256 * 1024 * 1024,
     );
     const memCapBytes =
       configuredMemBytes !== null && configuredMemBytes > obs.guest.total_bytes

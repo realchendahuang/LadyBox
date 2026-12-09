@@ -57,7 +57,7 @@ function renderDiffLines(rawDiff: string | undefined) {
   }
   const lines = rawDiff.replace(/\r\n/g, "\n").split("\n");
   return (
-    <pre className="tone-code-surface m-0 py-1.5 overflow-x-auto font-mono text-[11px] leading-[1.55]">
+    <pre className="tone-code-surface m-0 overflow-x-auto py-1.5 font-mono text-[11px] leading-[1.55]">
       {lines.map((line, index) => {
         if (
           line.startsWith("diff --git") ||
@@ -123,35 +123,35 @@ export function IdeDiffDrawer({
       exit={{ opacity: 0, width: 0 }}
       transition={{ duration: 0.16, ease: MOTION_EASE }}
       aria-label="Git 改动抽屉"
-      className="ide-diff-drawer border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] max-w-[54%] flex-none border-l flex flex-col min-h-0 overflow-hidden"
+      className="ide-diff-drawer flex min-h-0 max-w-[54%] flex-none flex-col overflow-hidden border border-l border-[var(--tone-border)] bg-[var(--tone-bg-surface)]"
     >
       <ToneGlassBar
         as="div"
         edge="bottom"
-        className="min-h-workbench-header h-workbench-header flex items-center justify-between gap-2 px-3 flex-none select-none"
+        className="flex h-workbench-header min-h-workbench-header flex-none items-center justify-between gap-2 px-3 select-none"
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex min-w-0 items-center gap-2">
           <GitBranch
             size={13}
             strokeWidth={1.5}
-            className="text-muted shrink-0"
+            className="shrink-0 text-muted"
             aria-hidden="true"
           />
-          <span className="text-xs font-medium text-strong font-mono truncate max-w-[130px]">
+          <span className="max-w-[130px] truncate font-mono text-xs font-medium text-strong">
             {diff?.branch || "HEAD"}
           </span>
           {diff && diff.dirty_count > 0 && (
-            <span className="inline-flex items-center gap-1.5 text-xs font-sans tone-tabular tabular-nums shrink-0">
+            <span className="tone-tabular inline-flex shrink-0 items-center gap-1.5 font-sans text-xs tabular-nums">
               <span className="text-muted">{diff.dirty_count} 文件</span>
               <span className="text-[var(--tone-success-ink)]">+{diff.insertions}</span>
               <span className="text-[var(--tone-danger-ink)]">-{diff.deletions}</span>
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1 flex-none">
+        <div className="flex flex-none items-center gap-1">
           <button
             type="button"
-            className={`${BTN_ICON} w-6 h-6 min-h-6 text-muted`}
+            className={`${BTN_ICON} h-6 min-h-6 w-6 text-muted`}
             onClick={onRefresh}
             disabled={loading}
             aria-label="刷新 Git 改动"
@@ -166,7 +166,7 @@ export function IdeDiffDrawer({
           </button>
           <button
             type="button"
-            className={`${BTN_ICON} w-6 h-6 min-h-6 text-muted`}
+            className={`${BTN_ICON} h-6 min-h-6 w-6 text-muted`}
             onClick={onClose}
             aria-label="关闭 Git 改动"
             title="关闭"
@@ -176,11 +176,11 @@ export function IdeDiffDrawer({
         </div>
       </ToneGlassBar>
 
-      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-transparent">
-        <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2 tone-scrollbar">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
+        <div className="tone-scrollbar min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
           {!diff && loading ? (
             <div
-              className="py-10 flex items-center justify-center gap-2 text-xs text-muted"
+              className="flex items-center justify-center gap-2 py-10 text-xs text-muted"
               role="status"
             >
               <LoaderCircle size={14} strokeWidth={1.5} className="spin" aria-hidden="true" />
@@ -202,9 +202,9 @@ export function IdeDiffDrawer({
                 <section
                   key={file.path}
                   aria-label={`改动文件 ${file.path}`}
-                  className="border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-lg overflow-hidden"
+                  className="overflow-hidden rounded-lg border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]"
                 >
-                  <div className="flex items-center justify-between gap-2 px-2.5 py-2 bg-[var(--tone-glass-nested-bg)] border-b border-[var(--tone-glass-nested-border)]">
+                  <div className="flex items-center justify-between gap-2 border-b border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-2.5 py-2">
                     <button
                       type="button"
                       onClick={() =>
@@ -214,34 +214,34 @@ export function IdeDiffDrawer({
                         }))
                       }
                       aria-expanded={!isCollapsed}
-                      className="flex-1 min-w-0 flex items-center gap-1.5 text-left bg-transparent border-0 p-0 cursor-[var(--control-cursor,pointer)]"
+                      className="flex min-w-0 flex-1 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 border-0 bg-transparent p-0 text-left"
                       title={file.path}
                     >
                       {isCollapsed ? (
                         <ChevronRight
                           size={13}
                           strokeWidth={1.5}
-                          className="text-muted shrink-0"
+                          className="shrink-0 text-muted"
                           aria-hidden="true"
                         />
                       ) : (
                         <ChevronDown
                           size={13}
                           strokeWidth={1.5}
-                          className="text-muted shrink-0"
+                          className="shrink-0 text-muted"
                           aria-hidden="true"
                         />
                       )}
                       <span
-                        className={`inline-flex items-center justify-center px-1 min-w-[18px] h-4 rounded-xs border text-[10px] font-mono font-medium shrink-0 ${badge.toneClass}`}
+                        className={`inline-flex h-4 min-w-[18px] shrink-0 items-center justify-center rounded-xs border px-1 font-mono text-[10px] font-medium ${badge.toneClass}`}
                       >
                         {badge.code}
                       </span>
-                      <span className="font-mono text-xs text-strong truncate flex-1">
+                      <span className="flex-1 truncate font-mono text-xs text-strong">
                         {file.path}
                       </span>
                       {!file.binary && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-sans tone-tabular tabular-nums shrink-0">
+                        <span className="tone-tabular inline-flex shrink-0 items-center gap-1 font-sans text-[11px] tabular-nums">
                           {file.insertions > 0 && (
                             <span className="text-[var(--tone-success-ink)]">
                               +{file.insertions}
@@ -255,11 +255,11 @@ export function IdeDiffDrawer({
                     </button>
 
                     {isConfirming ? (
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex shrink-0 items-center gap-1">
                         <button
                           type="button"
                           disabled={isReverting}
-                          className="dh-press inline-flex items-center gap-1 h-6 px-2 rounded-sm border-0 bg-[var(--tone-danger-solid,var(--tone-danger))] text-white text-xs font-medium cursor-[var(--control-cursor,pointer)] disabled:opacity-50 transition-opacity duration-[var(--tone-dur-instant)]"
+                          className="dh-press inline-flex h-6 cursor-[var(--control-cursor,pointer)] items-center gap-1 rounded-sm border-0 bg-[var(--tone-danger-solid,var(--tone-danger))] px-2 text-xs font-medium text-white transition-opacity duration-[var(--tone-dur-instant)] disabled:opacity-50"
                           onClick={() => {
                             setConfirmPath(null);
                             void onRevertFile(file.path);
@@ -287,7 +287,7 @@ export function IdeDiffDrawer({
                       <button
                         type="button"
                         disabled={Boolean(revertingPath)}
-                        className={`${BTN_ICON} w-6 h-6 min-h-6 text-muted hover:text-[var(--tone-danger)] shrink-0`}
+                        className={`${BTN_ICON} h-6 min-h-6 w-6 shrink-0 text-muted hover:text-[var(--tone-danger)]`}
                         aria-label={`放弃改动 ${file.path}`}
                         title="放弃此文件改动"
                         onClick={() => setConfirmPath(file.path)}

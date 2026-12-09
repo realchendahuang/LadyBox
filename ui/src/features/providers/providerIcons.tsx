@@ -332,7 +332,7 @@ export function ProviderIconBadge({
         <Plus size={iconPixelSize} strokeWidth={1.5} />
       ) : monogram ? (
         <span
-          className={`font-semibold leading-none select-none text-[var(--tone-ink-muted,var(--dh-ink-muted))] ${
+          className={`leading-none font-semibold text-[var(--tone-ink-muted,var(--dh-ink-muted))] select-none ${
             boxSize === "xs" ? "text-[10px]" : boxSize === "sm" ? "text-[11px]" : "text-xs"
           }`}
         >
@@ -349,7 +349,7 @@ export function ProviderIconBadge({
 export function OfficialSubscriptionIcon({ size = 16 }: { size?: number }) {
   return (
     <span
-      className="inline-flex items-center justify-center shrink-0 text-[var(--tone-accent,var(--dh-accent))]"
+      className="inline-flex shrink-0 items-center justify-center text-[var(--tone-accent,var(--dh-accent))]"
       aria-hidden="true"
     >
       <Sparkles size={size} strokeWidth={1.5} />

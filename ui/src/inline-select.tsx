@@ -45,8 +45,10 @@ interface ParsedOption {
   group: string | null;
 }
 
-export interface InlineSelectProps
-  extends Omit<HTMLAttributes<HTMLElement>, "onChange" | "children"> {
+export interface InlineSelectProps extends Omit<
+  HTMLAttributes<HTMLElement>,
+  "onChange" | "children"
+> {
   children?: ReactNode;
   value: string | number;
   onValueChange: (value: string) => void;
@@ -280,7 +282,7 @@ export function InlineSelect({
         <Fragment key={`${item.group ?? ""}:${item.value}`}>
           {item.group && item.group !== filtered[index - 1]?.group && (
             <span
-              className="inline-select-group px-2 pt-[5px] pb-0.5 text-[var(--tone-ink-faint)] font-sans text-[length:var(--tone-text-xs)] font-semibold tracking-[0.01em]"
+              className="inline-select-group px-2 pt-[5px] pb-0.5 font-sans text-[length:var(--tone-text-xs)] font-semibold tracking-[0.01em] text-[var(--tone-ink-faint)]"
               aria-hidden="true"
             >
               {item.group}
@@ -295,7 +297,7 @@ export function InlineSelect({
             data-active={index === active || undefined}
             aria-disabled={item.disabled}
             aria-selected={item === selected}
-            className="flex items-center justify-between gap-2 min-h-[28px] px-2.5 py-1 rounded-[10px] break-words cursor-[var(--control-cursor,default)] transition-colors duration-[var(--tone-dur-instant)] aria-[selected=true]:font-medium aria-[selected=true]:text-[var(--tone-ink)] data-[active]:bg-[var(--tone-bg-hover)] aria-[disabled=true]:text-[var(--tone-ink-muted)] aria-[disabled=true]:opacity-60 focus:outline-none"
+            className="flex min-h-[28px] cursor-[var(--control-cursor,default)] items-center justify-between gap-2 rounded-[10px] px-2.5 py-1 break-words transition-colors duration-[var(--tone-dur-instant)] focus:outline-none aria-[disabled=true]:text-[var(--tone-ink-muted)] aria-[disabled=true]:opacity-60 aria-[selected=true]:font-medium aria-[selected=true]:text-[var(--tone-ink)] data-[active]:bg-[var(--tone-bg-hover)]"
             onPointerMove={() => {
               if (!item.disabled && cursor !== item.value) setCursor(item.value);
             }}
@@ -332,7 +334,7 @@ export function InlineSelect({
       className={`inline-select inline-flex flex-col min-w-0 max-w-full text-[var(--tone-ink)] ${className ?? ""}`.trim()}
     >
       {editable ? (
-        <span className="relative flex items-center w-full min-w-0">
+        <span className="relative flex w-full min-w-0 items-center">
           <input
             {...(props as HTMLAttributes<HTMLInputElement>)}
             ref={(node) => {
@@ -346,9 +348,9 @@ export function InlineSelect({
             aria-autocomplete="list"
             autoComplete="off"
             value={stringValue}
-            className={`w-full min-w-0 h-control-md pl-2.5 ${
+            className={`h-control-md w-full min-w-0 pl-2.5 ${
               options.length > 0 ? "pr-8" : "pr-2.5"
-            } border border-[var(--tone-border-control)] rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-input)] text-[var(--tone-ink)] text-base font-normal transition-[border-color,background-color,color,box-shadow] duration-[var(--tone-dur-micro)] hover:enabled:border-[var(--tone-border-hover)] focus-visible:outline-none focus-visible:border-[var(--tone-accent)] focus-visible:shadow-[var(--tone-shadow-focus)] disabled:opacity-45`}
+            } rounded-[var(--tone-radius-md)] border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] text-base font-normal text-[var(--tone-ink)] transition-[border-color,background-color,color,box-shadow] duration-[var(--tone-dur-micro)] focus-visible:border-[var(--tone-accent)] focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none hover:enabled:border-[var(--tone-border-hover)] disabled:opacity-45`}
             onKeyDown={keydown}
             onClick={show}
             onChange={(event) => {
@@ -369,7 +371,7 @@ export function InlineSelect({
                 if (visible) setOpen(false);
                 else show();
               }}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-6 h-6 rounded-[var(--tone-radius-xs)] border-0 bg-transparent text-[var(--tone-ink-muted)] hover:enabled:text-[var(--tone-ink)] hover:enabled:bg-[var(--tone-bg-hover)] cursor-[var(--control-cursor,pointer)] disabled:opacity-35 disabled:cursor-default"
+              className="absolute top-1/2 right-1.5 inline-flex h-6 w-6 -translate-y-1/2 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-[var(--tone-radius-xs)] border-0 bg-transparent text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:cursor-default disabled:opacity-35"
             >
               <ChevronDown
                 size={13}
@@ -397,7 +399,7 @@ export function InlineSelect({
           aria-expanded={visible}
           aria-controls={visible ? id : undefined}
           aria-activedescendant={visible && active >= 0 ? `${id}-${active}` : undefined}
-          className="inline-select-trigger group/select inline-flex items-center justify-between gap-2 w-full min-h-control-md h-control-md px-3 border border-[var(--tone-border-control)] rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-input)] text-[var(--tone-ink)] text-sm font-normal leading-[1.35] cursor-[var(--control-cursor,default)] transition-[border-color,background-color,color,box-shadow] duration-[var(--tone-dur-micro)] hover:enabled:border-[var(--tone-border-hover)] aria-[expanded=true]:border-[var(--tone-accent)] aria-[expanded=true]:shadow-[var(--tone-shadow-focus)] disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:border-[var(--tone-accent)] focus-visible:shadow-[var(--tone-shadow-focus)] [&>span]:truncate [&>svg]:shrink-0 [&>svg]:text-[var(--tone-ink-muted)] [&>svg]:transition-transform [&>svg]:duration-[var(--tone-dur-control)] aria-[expanded=true]:[&>svg]:rotate-180 motion-reduce:[&>svg]:transition-none"
+          className="inline-select-trigger group/select inline-flex h-control-md min-h-control-md w-full cursor-[var(--control-cursor,default)] items-center justify-between gap-2 rounded-[var(--tone-radius-md)] border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] px-3 text-sm leading-[1.35] font-normal text-[var(--tone-ink)] transition-[border-color,background-color,color,box-shadow] duration-[var(--tone-dur-micro)] focus-visible:border-[var(--tone-accent)] focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none hover:enabled:border-[var(--tone-border-hover)] disabled:cursor-default disabled:opacity-45 aria-[expanded=true]:border-[var(--tone-accent)] aria-[expanded=true]:shadow-[var(--tone-shadow-focus)] [&>span]:truncate [&>svg]:shrink-0 [&>svg]:text-[var(--tone-ink-muted)] [&>svg]:transition-transform [&>svg]:duration-[var(--tone-dur-control)] aria-[expanded=true]:[&>svg]:rotate-180 motion-reduce:[&>svg]:transition-none"
           onKeyDown={keydown}
           onClick={() => {
             if (open) setOpen(false);

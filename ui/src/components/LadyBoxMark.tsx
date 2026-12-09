@@ -10,7 +10,7 @@ export function LadyBoxMark({ className }: { className?: string }) {
       className={`relative inline-flex items-center justify-center shrink-0 overflow-hidden rounded-[5px] ring-1 ring-inset ring-black/10 dark:ring-white/12 shadow-[var(--tone-shadow-xs)] ${className ?? "w-[18px] h-[18px]"}`.trim()}
       aria-hidden="true"
     >
-      <img src={logo} alt="" draggable={false} className="w-full h-full object-cover select-none" />
+      <img src={logo} alt="" draggable={false} className="h-full w-full object-cover select-none" />
     </span>
   );
 }

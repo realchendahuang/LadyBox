@@ -47,13 +47,13 @@ export interface SettingsPageHeaderProps {
 /** Top-level settings heading row with unified Tone UI v12 sans typography. */
 export function SettingsPageHeader({ title, actions }: SettingsPageHeaderProps) {
   return (
-    <header className="flex items-end justify-between gap-4 pb-5 border-b border-[var(--tone-border,var(--dh-border))]">
+    <header className="flex items-end justify-between gap-4 border-b border-[var(--tone-border,var(--dh-border))] pb-5">
       <div className="min-w-0">
-        <h2 className="tone-display-heading dh-display-heading font-sans m-0 text-[length:var(--tone-text-2xl,24px)] leading-[1.28] font-semibold tracking-[-0.025em] text-[var(--tone-ink,var(--dh-ink))]">
+        <h2 className="tone-display-heading dh-display-heading m-0 font-sans text-[length:var(--tone-text-2xl,24px)] leading-[1.28] font-semibold tracking-[-0.025em] text-[var(--tone-ink,var(--dh-ink))]">
           {title}
         </h2>
       </div>
-      {actions && <div className="flex items-center gap-2 flex-none pb-0.5">{actions}</div>}
+      {actions && <div className="flex flex-none items-center gap-2 pb-0.5">{actions}</div>}
     </header>
   );
 }
@@ -86,7 +86,7 @@ export function SettingsGroup({
       aria-label={ariaLabel || title || undefined}
     >
       {(title || action) && (
-        <div className="flex items-center justify-between gap-3 px-1 mb-3 min-h-[22px]">
+        <div className="mb-3 flex min-h-[22px] items-center justify-between gap-3 px-1">
           {title ? (
             <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
               {title}
@@ -94,12 +94,12 @@ export function SettingsGroup({
           ) : (
             <span />
           )}
-          {action && <div className="flex items-center gap-2 flex-none">{action}</div>}
+          {action && <div className="flex flex-none items-center gap-2">{action}</div>}
         </div>
       )}
       <div
-        className={`tone-card dh-card border border-[var(--tone-border)] rounded-[20px] bg-[var(--tone-bg-surface)] @container divide-y divide-[var(--tone-border-subtle)] overflow-hidden ${
-          highlighted ? "ring-2 ring-inset ring-[var(--tone-accent,var(--dh-accent))]/45" : ""
+        className={`tone-card dh-card @container divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] ${
+          highlighted ? "ring-2 ring-[var(--tone-accent,var(--dh-accent))]/45 ring-inset" : ""
         }`}
       >
         {children}
@@ -136,12 +136,12 @@ export function SettingsRow({
   const labelNode = htmlFor ? (
     <label
       htmlFor={htmlFor}
-      className="block text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))] leading-[1.4]"
+      className="block text-[13.5px] leading-[1.4] font-medium text-[var(--tone-ink,var(--dh-ink))]"
     >
       {label}
     </label>
   ) : (
-    <span className="block text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))] leading-[1.4]">
+    <span className="block text-[13.5px] leading-[1.4] font-medium text-[var(--tone-ink,var(--dh-ink))]">
       {label}
     </span>
   );
@@ -161,15 +161,15 @@ export function SettingsRow({
       <div className="min-w-0 flex-1">
         {labelNode}
         {meta && (
-          <div className="mt-0.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] leading-[1.5] tone-wrap-phrase dh-wrap-phrase">
+          <div className="tone-wrap-phrase dh-wrap-phrase mt-0.5 text-xs leading-[1.5] text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
             {meta}
           </div>
         )}
       </div>
       <div
-        className={`flex items-center gap-2 flex-none min-w-0 max-w-full ${
+        className={`flex max-w-full min-w-0 flex-none items-center gap-2 ${
           responsiveStack
-            ? "justify-start @[640px]:justify-end w-full @[640px]:w-auto"
+            ? "w-full justify-start @[640px]:w-auto @[640px]:justify-end"
             : "justify-end"
         }`}
       >
@@ -268,13 +268,13 @@ export function SettingsSegmented<T extends string>({
         }}
         onClick={() => selectOption(option.value)}
         onKeyDown={(event) => handleKeyDown(event, index)}
-        className={`tone-pressable dh-press relative z-0 min-h-[26px] px-3 py-0.5 border-0 ${
+        className={`tone-pressable dh-press relative z-0 min-h-[26px] border-0 px-3 py-0.5 ${
           useGlassPill ? "rounded-full" : "rounded-[var(--tone-radius-sm,6px)]"
-        } text-xs leading-[1.25] whitespace-nowrap tone-tabular tabular-nums cursor-[var(--control-cursor,pointer)] transition-colors duration-[var(--tone-dur-micro,110ms)] focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] disabled:opacity-45 disabled:cursor-default ${
+        } tone-tabular cursor-[var(--control-cursor,pointer)] text-xs leading-[1.25] whitespace-nowrap tabular-nums transition-colors duration-[var(--tone-dur-micro,110ms)] focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] focus-visible:outline-none disabled:cursor-default disabled:opacity-45 ${
           selected
             ? isSolidTone
-              ? "text-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))] font-medium"
-              : "text-[var(--tone-ink,var(--dh-ink))] font-medium"
+              ? "font-medium text-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))]"
+              : "font-medium text-[var(--tone-ink,var(--dh-ink))]"
             : "bg-transparent text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:not-disabled:text-[var(--tone-ink,var(--dh-ink))]"
         }`}
       >
@@ -401,10 +401,10 @@ export function SettingsCollapsible({
         data-no-press="true"
         aria-expanded={open}
         onClick={toggle}
-        className="settings-collapsible-trigger w-full flex items-center justify-between gap-3 px-5 min-h-[50px] py-3 border-0 bg-transparent text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))] text-left cursor-[var(--control-cursor,pointer)] hover:bg-[var(--tone-bg-hover)] focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] transition-colors duration-[var(--tone-dur-micro,110ms)]"
+        className="settings-collapsible-trigger flex min-h-[50px] w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-3 border-0 bg-transparent px-5 py-3 text-left text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))] transition-colors duration-[var(--tone-dur-micro,110ms)] hover:bg-[var(--tone-bg-hover)] focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] focus-visible:outline-none"
       >
         <span>{title}</span>
-        <span className="flex items-center gap-2 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums flex-none">
+        <span className="tone-tabular dh-tabular flex flex-none items-center gap-2 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
           {badge}
           <ChevronDown
             size={15}
@@ -450,17 +450,17 @@ export interface SettingsMetricGridProps {
 /** Three-column live telemetry metric strip designed to sit inside a SettingsGroup. */
 export function SettingsMetricGrid({ items }: SettingsMetricGridProps) {
   return (
-    <div className="grid grid-cols-3 max-[560px]:grid-cols-1 divide-x max-[560px]:divide-x-0 max-[560px]:divide-y divide-[var(--tone-border-subtle,var(--dh-border-subtle))]">
+    <div className="grid grid-cols-3 divide-x divide-[var(--tone-border-subtle,var(--dh-border-subtle))] max-[560px]:grid-cols-1 max-[560px]:divide-x-0 max-[560px]:divide-y">
       {items.map((item) => (
-        <div key={item.label} className="px-5 py-4 min-w-0">
+        <div key={item.label} className="min-w-0 px-5 py-4">
           <div className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
             {item.label}
           </div>
-          <div className="mt-1 font-sans text-[21px] leading-tight font-semibold tracking-[-0.02em] text-[var(--tone-ink,var(--dh-ink))] tone-tabular dh-tabular tabular-nums truncate">
+          <div className="tone-tabular dh-tabular mt-1 truncate font-sans text-[21px] leading-tight font-semibold tracking-[-0.02em] text-[var(--tone-ink,var(--dh-ink))] tabular-nums">
             {item.value}
           </div>
           {item.meta && (
-            <div className="mt-0.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums truncate">
+            <div className="tone-tabular dh-tabular mt-0.5 truncate text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
               {item.meta}
             </div>
           )}

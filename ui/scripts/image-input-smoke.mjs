@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-const { chromium } = require(
-  process.env.CAGE_PLAYWRIGHT_MODULE || "playwright",
-);
+const { chromium } = require(process.env.CAGE_PLAYWRIGHT_MODULE || "playwright");
 const browser = await chromium.launch({
   headless: true,
   executablePath: process.env.CAGE_TEST_BROWSER_PATH,
@@ -15,9 +13,11 @@ const origin = process.env.CAGE_UI_URL || "http://127.0.0.1:5173";
 const received = [];
 let release,
   fail = false;
-await page.route("**/api/**", route => route.fulfill({ json: { ok: true } }));
+await page.route("**/api/**", (route) => route.fulfill({ json: { ok: true } }));
 await page.route("**/api/appearance", (route) => route.fulfill({ json: {} }));
-await page.route("**/api/input/paste/start", route => route.fulfill({ json: { available: true, context: "a".repeat(32) } }));
+await page.route("**/api/input/paste/start", (route) =>
+  route.fulfill({ json: { available: true, context: "a".repeat(32) } }),
+);
 await page.route("**/api/input/image", async (route) => {
   received.push(route.request().postDataJSON());
   await new Promise((resolve) => {
@@ -61,9 +61,7 @@ const imageEvent = (selector, type, image = true) =>
         ? await new Promise((resolve) => canvas.toBlob(resolve, "image/png"))
         : new Blob(["not an image"], { type: "text/plain" });
       const data = new DataTransfer();
-      data.items.add(
-        new File([blob], image ? "test.png" : "test.txt", { type: blob.type }),
-      );
+      data.items.add(new File([blob], image ? "test.png" : "test.txt", { type: blob.type }));
       element.dispatchEvent(
         type === "paste"
           ? new ClipboardEvent("paste", {
@@ -104,34 +102,42 @@ try {
       order.push(text);
       return Promise.resolve();
     };
-    rfb.cagePasteText = (text) =>
-      rfb._cageQueueInput(() => rfb._cagePasteText(text));
+    rfb.cagePasteText = (text) => rfb._cageQueueInput(() => rfb._cagePasteText(text));
     let active = true;
-    const input = installRemoteInput({
-      events: rfb,
-      setKeyboardTarget: target => rfb.cageSetKeyboardTarget(target),
-      sendKey: (...key) => rfb.sendKey(...key),
-      focus: () => rfb.focus(),
-      pasteText: text => rfb.cagePasteText(text),
-      runKeyAction: action => rfb._cageQueueInput(() => action((...key) => rfb._cageSendKey(...key))),
-    }, container, {
-      mode: () => "mac",
-      isActive: () => active,
-      insertText: async () => {},
-      onStatus: (text) => {
-        document.getElementById("status").textContent = text;
+    const input = installRemoteInput(
+      {
+        events: rfb,
+        setKeyboardTarget: (target) => rfb.cageSetKeyboardTarget(target),
+        sendKey: (...key) => rfb.sendKey(...key),
+        focus: () => rfb.focus(),
+        pasteText: (text) => rfb.cagePasteText(text),
+        runKeyAction: (action) =>
+          rfb._cageQueueInput(() => action((...key) => rfb._cageSendKey(...key))),
       },
-      onFallback() {},
-      pasteContent: (content) =>
-        rfb.cagePasteContent(
-          content,
-          async (payload) => {
-            await sendImage(payload.files ? await imagePayload(payload.files[0]) : payload, "browser", "tab-1");
-            order.push("image");
-          },
-          () => active && Boolean(rfb.target),
-        ),
-    });
+      container,
+      {
+        mode: () => "mac",
+        isActive: () => active,
+        insertText: async () => {},
+        onStatus: (text) => {
+          document.getElementById("status").textContent = text;
+        },
+        onFallback() {},
+        pasteContent: (content) =>
+          rfb.cagePasteContent(
+            content,
+            async (payload) => {
+              await sendImage(
+                payload.files ? await imagePayload(payload.files[0]) : payload,
+                "browser",
+                "tab-1",
+              );
+              order.push("image");
+            },
+            () => active && Boolean(rfb.target),
+          ),
+      },
+    );
     window.probe = {
       rfb,
       order,
@@ -150,10 +156,7 @@ try {
   await page.waitForFunction(() => probe.order.length === 2);
   assert.deepEqual(await page.evaluate(() => probe.order), ["image", 0xff0d]);
   assert.equal(received[0].target, "browser");
-  assert.equal(
-    Buffer.from(received[0].png, "base64").subarray(1, 4).toString(),
-    "PNG",
-  );
+  assert.equal(Buffer.from(received[0].png, "base64").subarray(1, 4).toString(), "PNG");
   await imageEvent("#remote", "drop");
   await poll(() => received.length === 2);
   release();
@@ -184,11 +187,7 @@ try {
       return error.message === "Input target changed";
     }
   });
-  assert.equal(
-    cancelled,
-    true,
-    "clipboard completion after a target change must cancel",
-  );
+  assert.equal(cancelled, true, "clipboard completion after a target change must cancel");
   await page.evaluate(() => {
     probe.input.dispose();
   });
@@ -210,10 +209,7 @@ try {
   await poll(() => messages.filter((m) => m.type === "input").length === 2);
   assert.deepEqual(
     messages.filter((m) => m.type === "input").map((m) => m.data),
-    [
-      "\x1b[200~'/home/devuser/.local/share/workbench/attachments/image-test.png' \x1b[201~",
-      "\r",
-    ],
+    ["\x1b[200~'/home/devuser/.local/share/workbench/attachments/image-test.png' \x1b[201~", "\r"],
   );
   assert.equal(received[2].target, "terminal");
   fail = true;

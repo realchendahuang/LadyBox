@@ -94,10 +94,10 @@ export function BrowserSitePopover({
   const meta = parseSiteMeta(tab?.url);
   const canInspectSiteCookies = Boolean(
     open &&
-      ready &&
-      tab?.id &&
-      !tab.login &&
-      (meta.kind === "https" || meta.kind === "http" || meta.kind === "local"),
+    ready &&
+    tab?.id &&
+    !tab.login &&
+    (meta.kind === "https" || meta.kind === "http" || meta.kind === "local"),
   );
 
   const cookieSummaryKey = [
@@ -257,7 +257,7 @@ export function BrowserSitePopover({
           event.stopPropagation();
           setOpen((prev) => !prev);
         }}
-        className="inline-flex items-center justify-center w-[22px] h-[22px] rounded-full border-0 bg-transparent hover:enabled:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,pointer)] disabled:opacity-50 shrink-0 focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus)]"
+        className="inline-flex h-[22px] w-[22px] shrink-0 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border-0 bg-transparent transition-colors duration-[var(--tone-dur-instant)] focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none hover:enabled:bg-[var(--tone-bg-hover)] disabled:opacity-50"
       >
         {iconNode}
       </button>
@@ -280,18 +280,18 @@ export function BrowserSitePopover({
             role="dialog"
             aria-label="网站信息"
             style={{ top: pos.top, left: pos.left }}
-            className={`${GLASS_ELEVATED} fixed z-50 w-[300px] max-w-[calc(100vw-24px)] p-3 border-[var(--tone-border-strong)] space-y-2.5 focus:outline-none`}
+            className={`${GLASS_ELEVATED} fixed z-50 w-[300px] max-w-[calc(100vw-24px)] space-y-2.5 border-[var(--tone-border-strong)] p-3 focus:outline-none`}
           >
             {/* Header */}
             <div className="flex items-start gap-2.5">
-              <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] shrink-0">
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)]">
                 {iconNode}
               </span>
               <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-semibold text-[var(--tone-ink)] truncate">
+                <div className="truncate text-[13px] font-semibold text-[var(--tone-ink)]">
                   {meta.hostname || (tab?.incognito ? "无痕新标签页" : "起始页")}
                 </div>
-                <div className="text-[11.5px] text-[var(--tone-ink-muted)] mt-0.5 leading-snug">
+                <div className="mt-0.5 text-[11.5px] leading-snug text-[var(--tone-ink-muted)]">
                   {tab?.login
                     ? "账号独立授权分区 · 完成授权后自动关闭"
                     : tab?.incognito
@@ -310,12 +310,12 @@ export function BrowserSitePopover({
             </div>
 
             {/* Isolation Guarantee Pill */}
-            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--tone-glass-nested-bg)] border border-[var(--tone-glass-nested-border)] text-[11.5px] text-[var(--tone-ink-muted)]">
+            <div className="flex items-center gap-1.5 rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-2.5 py-1.5 text-[11.5px] text-[var(--tone-ink-muted)]">
               <ShieldCheck
                 size={13}
                 strokeWidth={TONE_ICON_STROKE}
                 absoluteStrokeWidth
-                className="text-[var(--tone-success-ink)] shrink-0"
+                className="shrink-0 text-[var(--tone-success-ink)]"
                 aria-hidden="true"
               />
               <span className="truncate">Cookie、缓存与指纹已按当前账号独立隔离</span>
@@ -323,13 +323,13 @@ export function BrowserSitePopover({
 
             {/* Quick Site Cookie Action */}
             {canInspectSiteCookies && (
-              <div className="rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] p-2.5 space-y-2">
+              <div className="space-y-2 rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] p-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--tone-ink)]">
                     <Cookie size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                     <span>当前站点 Cookie</span>
                   </span>
-                  <span className="text-xs font-sans tone-tabular tabular-nums text-[var(--tone-ink-muted)]">
+                  <span className="tone-tabular font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
                     {summaryQuery.isPending
                       ? "读取中…"
                       : summaryQuery.error
@@ -342,7 +342,7 @@ export function BrowserSitePopover({
                   <div className="flex items-center gap-1.5 pt-0.5">
                     <button
                       type="button"
-                      className={`${BTN_QUIET_DANGER} flex-1 h-7 text-xs`}
+                      className={`${BTN_QUIET_DANGER} h-7 flex-1 text-xs`}
                       disabled={clearSiteMutation.isPending}
                       onClick={() => clearSiteMutation.mutate()}
                     >
@@ -361,7 +361,7 @@ export function BrowserSitePopover({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      className={`${BTN_QUIET} flex-1 h-7 text-xs`}
+                      className={`${BTN_QUIET} h-7 flex-1 text-xs`}
                       disabled={
                         clearSiteMutation.isPending ||
                         summaryQuery.isPending ||
@@ -379,10 +379,10 @@ export function BrowserSitePopover({
 
             {/* Footer Link */}
             {onOpenPrivacySettings && (
-              <div className="pt-0.5 border-t border-[var(--tone-border-subtle)]">
+              <div className="border-t border-[var(--tone-border-subtle)] pt-0.5">
                 <button
                   type="button"
-                  className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md border-0 bg-transparent text-xs text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] transition-colors cursor-[var(--control-cursor,pointer)]"
+                  className="flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2 py-1.5 text-xs text-[var(--tone-ink-muted)] transition-colors hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
                   onClick={() => {
                     setOpen(false);
                     onOpenPrivacySettings();

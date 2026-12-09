@@ -131,17 +131,17 @@ export class SectionErrorBoundary extends Component<
       <div
         role="alert"
         data-section-error-boundary={this.props.section}
-        className={`${className} bg-[var(--tone-bg)] items-center justify-center text-[var(--tone-ink)] p-6 overflow-auto`}
+        className={`${className} items-center justify-center overflow-auto bg-[var(--tone-bg)] p-6 text-[var(--tone-ink)]`}
       >
-        <div className="tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] tn-prose-cjk max-w-[440px] w-full p-6 flex flex-col gap-3">
+        <div className="tone-card dh-card tn-prose-cjk flex w-full max-w-[440px] flex-col gap-3 border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-6">
           <div className="flex items-center gap-2.5 text-[var(--tone-danger)]">
             <AlertTriangle size={18} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
-            <h2 className="font-sans m-0 text-[length:var(--tone-text-lg)] leading-[1.3] font-semibold tracking-[-0.015em] text-[var(--tone-ink)]">
+            <h2 className="m-0 font-sans text-[length:var(--tone-text-lg)] leading-[1.3] font-semibold tracking-[-0.015em] text-[var(--tone-ink)]">
               {title}
             </h2>
           </div>
           {this.state.errorMessage && (
-            <p className="m-0 rounded-[var(--tone-radius-md)] bg-[var(--tone-glass-nested-recessed-bg)] border border-[var(--tone-glass-border)] px-2.5 py-2 text-[length:var(--tone-text-xs)] font-mono text-[var(--tone-ink-muted)] break-words">
+            <p className="m-0 rounded-[var(--tone-radius-md)] border border-[var(--tone-glass-border)] bg-[var(--tone-glass-nested-recessed-bg)] px-2.5 py-2 font-mono text-[length:var(--tone-text-xs)] break-words text-[var(--tone-ink-muted)]">
               {this.state.errorMessage}
             </p>
           )}

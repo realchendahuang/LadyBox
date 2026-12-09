@@ -189,7 +189,7 @@ export function AppContent() {
 
   const isLifecycleTransition = Boolean(
     status?.job?.running &&
-      (status.job.kind === "start" || status.job.kind === "stop" || status.job.kind === "restart"),
+    (status.job.kind === "start" || status.job.kind === "stop" || status.job.kind === "restart"),
   );
   const showWelcome = Boolean(
     storageRecovery || !running || !status?.ready || isLifecycleTransition,
@@ -239,9 +239,9 @@ export function AppContent() {
   );
   const accountSignedIn = Boolean(
     claudeProfiles.detectionStatus === "signed_in" ||
-      claudeProfiles.detected?.email ||
-      claudeProfiles.detected?.id ||
-      (claudeProfiles.accounts ?? []).some((acc) => acc.status !== "signed_out"),
+    claudeProfiles.detected?.email ||
+    claudeProfiles.detected?.id ||
+    (claudeProfiles.accounts ?? []).some((acc) => acc.status !== "signed_out"),
   );
   const network = connectionError
     ? { mode: "unknown" as const, label: "外网状态待确认" }
@@ -932,12 +932,12 @@ export function AppContent() {
   return (
     <SafetyChecklistContext.Provider value={() => openSafetyCenter("checks")}>
       <div
-        className={`app bg-[var(--tone-bg)] flex-1 min-w-0 w-full min-h-dvh h-dvh flex flex-col overflow-hidden text-[var(--tone-ink)] text-[length:var(--tone-text-base)] ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}
+        className={`app flex h-dvh min-h-dvh w-full min-w-0 flex-1 flex-col overflow-hidden bg-[var(--tone-bg)] text-[length:var(--tone-text-base)] text-[var(--tone-ink)] ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}
       >
         <div
-          className={`workbench-shell flex flex-col flex-1 h-full min-h-0 ${
+          className={`workbench-shell flex h-full min-h-0 flex-1 flex-col ${
             settingsOpen
-              ? "settings-open [&_.workbench-topbar]:invisible [&_.workbench-topbar]:pointer-events-none [&_.ide-workspace-shell]:invisible [&_.ide-workspace-shell]:pointer-events-none [&_.workbench-main]:invisible [&_.workbench-main]:pointer-events-none"
+              ? "settings-open [&_.ide-workspace-shell]:pointer-events-none [&_.ide-workspace-shell]:invisible [&_.workbench-main]:pointer-events-none [&_.workbench-main]:invisible [&_.workbench-topbar]:pointer-events-none [&_.workbench-topbar]:invisible"
               : ""
           }`}
           inert={settingsOpen || undefined}
@@ -989,11 +989,11 @@ export function AppContent() {
             onStop={handleStopUnified}
           />
 
-          <div className="workbench-body relative flex flex-1 min-h-0 min-w-0">
+          <div className="workbench-body relative flex min-h-0 min-w-0 flex-1">
             {mountIdeWorkspace && (
               <div
-                className={`workbench-main flex flex-col flex-1 min-w-0 min-h-0 ${
-                  showWorkspace ? "" : "absolute inset-0 invisible pointer-events-none -z-10"
+                className={`workbench-main flex min-h-0 min-w-0 flex-1 flex-col ${
+                  showWorkspace ? "" : "pointer-events-none invisible absolute inset-0 -z-10"
                 }`}
                 aria-hidden={!showWorkspace || undefined}
                 inert={!showWorkspace || undefined}
@@ -1016,7 +1016,7 @@ export function AppContent() {
                   fallback={
                     showWorkspace ? (
                       <div
-                        className="flex flex-1 min-h-0 items-center justify-center text-[length:var(--tone-text-sm)] text-[var(--tone-ink-muted)] gap-2"
+                        className="flex min-h-0 flex-1 items-center justify-center gap-2 text-[length:var(--tone-text-sm)] text-[var(--tone-ink-muted)]"
                         role="status"
                       >
                         <LoaderCircle
@@ -1034,7 +1034,7 @@ export function AppContent() {
                   <SectionErrorBoundary
                     section="ide-workspace"
                     title="工作区显示遇到异常"
-                    className="flex flex-1 min-w-0 min-h-0"
+                    className="flex min-h-0 min-w-0 flex-1"
                     resetKeys={[activeConnectionId, ideActiveProject]}
                     onBackToWorkbench={() => setManagementPage("box-status")}
                     backLabel="查看环境状态"
@@ -1115,15 +1115,15 @@ export function AppContent() {
 
             {!showWorkspace && (
               <div
-                className={`workbench-main flex flex-col flex-1 min-w-0 min-h-0 ${
+                className={`workbench-main flex min-h-0 min-w-0 flex-1 flex-col ${
                   showWelcome && !managementPage ? "" : "px-1.5 pb-1.5"
                 }`}
               >
                 <div
                   className={
                     showWelcome && !managementPage
-                      ? "workbench-main-frame relative flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden"
-                      : "workbench-main-frame relative flex flex-col flex-1 min-w-0 min-h-0 rounded-[18px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] overflow-hidden"
+                      ? "workbench-main-frame relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+                      : "workbench-main-frame relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]"
                   }
                 >
                   {browserError && running && !connectionError && (
@@ -1158,14 +1158,14 @@ export function AppContent() {
                     <SectionErrorBoundary
                       section="box-status"
                       title="环境状态页显示遇到异常"
-                      className="flex flex-col flex-1 min-w-0 min-h-0"
+                      className="flex min-h-0 min-w-0 flex-1 flex-col"
                       resetKeys={[activeConnectionId, managementPage]}
                       onBackToWorkbench={() => setManagementPage("")}
                     >
                       <Suspense
                         fallback={
                           <div
-                            className="flex flex-1 min-h-0 items-center justify-center text-xs text-[var(--tone-ink-muted)] gap-2"
+                            className="flex min-h-0 flex-1 items-center justify-center gap-2 text-xs text-[var(--tone-ink-muted)]"
                             role="status"
                           >
                             <LoaderCircle
@@ -1179,7 +1179,7 @@ export function AppContent() {
                           </div>
                         }
                       >
-                        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+                        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
                           <BoxStatusPage
                             status={status}
                             proxy={proxy}
@@ -1217,7 +1217,7 @@ export function AppContent() {
                     <SectionErrorBoundary
                       section="browser-settings"
                       title="浏览器设置显示遇到异常"
-                      className="flex flex-col flex-1 min-w-0 min-h-0"
+                      className="flex min-h-0 min-w-0 flex-1 flex-col"
                       resetKeys={[activeConnectionId, managementPage]}
                       onBackToWorkbench={() => {
                         setManagementPage("");
@@ -1227,7 +1227,7 @@ export function AppContent() {
                       <ToneGlassBar
                         as="div"
                         edge="bottom"
-                        className="dh-chrome-glass-bar flex items-center gap-2 px-4 py-2 flex-none"
+                        className="dh-chrome-glass-bar flex flex-none items-center gap-2 px-4 py-2"
                       >
                         <button
                           id="browser-settings-title"
@@ -1247,11 +1247,11 @@ export function AppContent() {
                           <span>返回工作区</span>
                         </button>
                       </ToneGlassBar>
-                      <div className="relative flex-1 min-h-0">
+                      <div className="relative min-h-0 flex-1">
                         <Suspense
                           fallback={
                             <div
-                              className="flex flex-1 h-full items-center justify-center text-xs text-[var(--tone-ink-muted)] gap-2"
+                              className="flex h-full flex-1 items-center justify-center gap-2 text-xs text-[var(--tone-ink-muted)]"
                               role="status"
                             >
                               <LoaderCircle
@@ -1305,7 +1305,7 @@ export function AppContent() {
                   ) : showIdeRecovery ? (
                     ideStatusQuery.isPending ? (
                       <div
-                        className="flex flex-1 min-h-0 items-center justify-center text-[length:var(--tone-text-sm)] text-[var(--tone-ink-muted)] gap-2"
+                        className="flex min-h-0 flex-1 items-center justify-center gap-2 text-[length:var(--tone-text-sm)] text-[var(--tone-ink-muted)]"
                         role="status"
                       >
                         <LoaderCircle
@@ -1318,13 +1318,13 @@ export function AppContent() {
                         <span>正在载入工作区…</span>
                       </div>
                     ) : (
-                      <div className="flex flex-1 min-h-0 items-center justify-center p-8">
-                        <div className="tone-card dh-card tn-prose-cjk max-w-[440px] w-full rounded-[24px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-6 text-center flex flex-col items-center gap-3.5">
-                          <h1 className="tone-display-heading dh-display-heading font-sans text-[length:var(--tone-text-xl)] leading-[1.3] font-semibold tracking-[-0.02em] text-[var(--tone-ink)] m-0">
+                      <div className="flex min-h-0 flex-1 items-center justify-center p-8">
+                        <div className="tone-card dh-card tn-prose-cjk flex w-full max-w-[440px] flex-col items-center gap-3.5 rounded-[24px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-6 text-center">
+                          <h1 className="tone-display-heading dh-display-heading m-0 font-sans text-[length:var(--tone-text-xl)] leading-[1.3] font-semibold tracking-[-0.02em] text-[var(--tone-ink)]">
                             工作区组件尚未就绪
                           </h1>
                           {ideStatus?.error && (
-                            <p className="tone-wrap-phrase dh-wrap-phrase text-[length:var(--tone-text-caption)] text-[var(--tone-ink-muted)] leading-[1.6] m-0">
+                            <p className="tone-wrap-phrase dh-wrap-phrase m-0 text-[length:var(--tone-text-caption)] leading-[1.6] text-[var(--tone-ink-muted)]">
                               {ideStatus.error}
                             </p>
                           )}
@@ -1381,7 +1381,7 @@ export function AppContent() {
               key="settings-panel-suspense"
               fallback={
                 <section
-                  className="settings-page bg-[var(--tone-bg)] fixed inset-0 z-20 flex"
+                  className="settings-page fixed inset-0 z-20 flex bg-[var(--tone-bg)]"
                   aria-label="设置"
                 />
               }
@@ -1389,7 +1389,7 @@ export function AppContent() {
               <SectionErrorBoundary
                 section="settings"
                 title="设置页面显示遇到异常"
-                className="bg-[var(--tone-bg)] fixed inset-0 z-20 flex"
+                className="fixed inset-0 z-20 flex bg-[var(--tone-bg)]"
                 resetKeys={[activeConnectionId, settingsSection, settingsOpen]}
                 onBackToWorkbench={closeSettings}
                 backLabel="返回工作区"

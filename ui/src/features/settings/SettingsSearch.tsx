@@ -261,7 +261,7 @@ export function SettingsSearch({
         data-no-press="true"
         data-testid="settings-search-open"
         aria-label="搜索设置"
-        className="dh-press flex h-9 w-full items-center justify-between gap-2 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] px-3.5 text-left text-[13px] text-[var(--tone-ink-muted,var(--dh-ink-muted))] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink,var(--dh-ink))] focus-visible:outline-none focus-visible:border-[var(--tone-accent,var(--dh-accent))] focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] cursor-[var(--control-cursor,pointer)]"
+        className="dh-press flex h-9 w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] px-3.5 text-left text-[13px] text-[var(--tone-ink-muted,var(--dh-ink-muted))] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink,var(--dh-ink))] focus-visible:border-[var(--tone-accent,var(--dh-accent))] focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] focus-visible:outline-none"
         onClick={openDialog}
       >
         <span className="flex min-w-0 items-center gap-2">
@@ -296,14 +296,14 @@ export function SettingsSearch({
               aria-modal="true"
               aria-label="搜索设置"
               data-testid={open ? "settings-search-dialog" : undefined}
-              className="w-full max-w-[540px] !rounded-[28px] border-[var(--tone-border-strong,var(--dh-border-strong))] shadow-[var(--tone-shadow-lg,var(--dh-shadow-lg))] overflow-visible"
+              className="w-full max-w-[540px] overflow-visible !rounded-[28px] border-[var(--tone-border-strong,var(--dh-border-strong))] shadow-[var(--tone-shadow-lg,var(--dh-shadow-lg))]"
             >
               <div className="relative z-10 overflow-hidden rounded-[inherit]">
-                <div className="relative flex items-center border-b border-[var(--tone-border,var(--dh-border))] px-4 h-12">
+                <div className="relative flex h-12 items-center border-b border-[var(--tone-border,var(--dh-border))] px-4">
                   <Search
                     size={15}
                     strokeWidth={1.5}
-                    className="shrink-0 text-[var(--tone-ink-muted,var(--dh-ink-muted))] mr-3"
+                    className="mr-3 shrink-0 text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
                     aria-hidden="true"
                   />
                   <input
@@ -313,7 +313,7 @@ export function SettingsSearch({
                     aria-label="搜索设置"
                     placeholder="搜索设置…"
                     data-testid={open ? "settings-search-input" : undefined}
-                    className="flex-1 min-w-0 h-full border-0 bg-transparent text-sm text-[var(--tone-ink,var(--dh-ink))] outline-none placeholder:text-[var(--tone-ink-faint,var(--dh-ink-faint))] [&::-webkit-search-cancel-button]:appearance-none"
+                    className="h-full min-w-0 flex-1 border-0 bg-transparent text-sm text-[var(--tone-ink,var(--dh-ink))] outline-none placeholder:text-[var(--tone-ink-faint,var(--dh-ink-faint))] [&::-webkit-search-cancel-button]:appearance-none"
                     onChange={(event) => {
                       setQuery(event.target.value);
                       setActiveIndex(0);
@@ -325,7 +325,7 @@ export function SettingsSearch({
                       type="button"
                       aria-label="清空搜索"
                       data-testid={open ? "settings-search-clear" : undefined}
-                      className="inline-flex size-6 items-center justify-center rounded-[var(--tone-radius-xs,4px)] border-0 bg-transparent text-[var(--tone-ink-muted,var(--dh-ink-muted))] transition-colors duration-[var(--tone-dur-instant,75ms)] hover:bg-[var(--tone-bg-hover,var(--dh-bg-hover))] hover:text-[var(--tone-ink,var(--dh-ink))] focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))]"
+                      className="inline-flex size-6 items-center justify-center rounded-[var(--tone-radius-xs,4px)] border-0 bg-transparent text-[var(--tone-ink-muted,var(--dh-ink-muted))] transition-colors duration-[var(--tone-dur-instant,75ms)] hover:bg-[var(--tone-bg-hover,var(--dh-bg-hover))] hover:text-[var(--tone-ink,var(--dh-ink))] focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] focus-visible:outline-none"
                       onClick={() => {
                         setQuery("");
                         setActiveIndex(0);
@@ -341,13 +341,13 @@ export function SettingsSearch({
                   ref={listRef}
                   role="listbox"
                   aria-label="搜索结果"
-                  className="max-h-[52vh] overflow-y-auto overflow-x-hidden p-2 flex flex-col gap-0.5 tone-scrollbar"
+                  className="tone-scrollbar flex max-h-[52vh] flex-col gap-0.5 overflow-x-hidden overflow-y-auto p-2"
                 >
                   {results.length === 0 ? (
                     <p
                       role="status"
                       data-testid={open ? "settings-search-empty" : undefined}
-                      className="py-10 text-center text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] m-0"
+                      className="m-0 py-10 text-center text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
                     >
                       未找到相关设置
                     </p>
@@ -364,7 +364,7 @@ export function SettingsSearch({
                           aria-selected={active}
                           data-settings-search-index={index}
                           data-settings-search-result={entry.setting ?? entry.section}
-                          className={`w-full flex items-center justify-between gap-3 rounded-[10px] px-3 py-2 text-left border-0 cursor-[var(--control-cursor,pointer)] transition-colors duration-[var(--tone-dur-instant,75ms)] ${
+                          className={`flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-3 rounded-[10px] border-0 px-3 py-2 text-left transition-colors duration-[var(--tone-dur-instant,75ms)] ${
                             active
                               ? "bg-[var(--tone-bg-selected)] text-[var(--tone-ink,var(--dh-ink))]"
                               : "bg-transparent text-[var(--tone-ink-secondary,var(--dh-ink-secondary))] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink,var(--dh-ink))]"

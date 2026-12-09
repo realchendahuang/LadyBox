@@ -332,7 +332,7 @@ export function BrowserDownloads({
         <ArrowDownToLine size={16} strokeWidth={1.5} />
         {failed && !menu && (
           <span
-            className="browser-download-warning absolute top-[3px] right-[3px] w-[5px] h-[5px] rounded-full bg-[var(--tone-danger)]"
+            className="browser-download-warning absolute top-[3px] right-[3px] h-[5px] w-[5px] rounded-full bg-[var(--tone-danger)]"
             aria-hidden="true"
           />
         )}
@@ -347,12 +347,12 @@ export function BrowserDownloads({
             tabIndex={-1}
             variant="elevated"
             rounded="xl"
-            className={`browser-download-panel ${GLASS_ELEVATED} fixed z-40 top-11 right-2.5 flex flex-col w-[min(340px,calc(100vw-20px))] border-[var(--tone-border-strong)] overflow-hidden focus:outline-none`}
+            className={`browser-download-panel ${GLASS_ELEVATED} fixed top-11 right-2.5 z-40 flex w-[min(340px,calc(100vw-20px))] flex-col overflow-hidden border-[var(--tone-border-strong)] focus:outline-none`}
             role="dialog"
             aria-label="下载文件"
             data-browser-dialog
           >
-            <header className="browser-download-heading flex items-center justify-between flex-none px-3 py-2 pr-2.5 border-b border-[var(--tone-border)]">
+            <header className="browser-download-heading flex flex-none items-center justify-between border-b border-[var(--tone-border)] px-3 py-2 pr-2.5">
               <h2 className="m-0 text-[15px] font-semibold tracking-[-0.015em] text-[var(--tone-ink)]">
                 下载
               </h2>
@@ -371,32 +371,32 @@ export function BrowserDownloads({
                 <X size={15} strokeWidth={1.5} />
               </button>
             </header>
-            <div className="browser-download-list relative max-h-[420px] min-h-0 overflow-auto dh-overscroll-contain px-1.5 py-1">
+            <div className="browser-download-list dh-overscroll-contain relative max-h-[420px] min-h-0 overflow-auto px-1.5 py-1">
               {!items.length && (
                 <div className="browser-download-empty grid justify-items-center gap-1.5 px-3.5 py-6 text-[var(--tone-ink-muted)]">
                   <ArrowDownToLine size={20} strokeWidth={1.5} />
-                  <strong className="text-[var(--tone-ink)] text-sm font-medium">暂无下载</strong>
+                  <strong className="text-sm font-medium text-[var(--tone-ink)]">暂无下载</strong>
                 </div>
               )}
               {items.map((item) => (
                 <article
                   key={item.id}
-                  className="browser-download-item relative flex gap-2.5 p-2 border-b border-[var(--tone-border-subtle)] last:border-b-0 [&_p]:my-0.5 [&_p]:text-xs [&_p]:text-[var(--tone-ink-muted)] [&_p]:break-words"
+                  className="browser-download-item relative flex gap-2.5 border-b border-[var(--tone-border-subtle)] p-2 last:border-b-0 [&_p]:my-0.5 [&_p]:text-xs [&_p]:break-words [&_p]:text-[var(--tone-ink-muted)]"
                 >
                   <FileIcon
                     size={16}
                     strokeWidth={1.5}
-                    className="browser-download-file-icon flex-none mt-0.5 text-[var(--tone-ink-muted)]"
+                    className="browser-download-file-icon mt-0.5 flex-none text-[var(--tone-ink-muted)]"
                     aria-hidden="true"
                   />
-                  <div className="browser-download-content flex-1 min-w-0">
+                  <div className="browser-download-content min-w-0 flex-1">
                     <strong
                       className="block truncate text-sm font-medium text-[var(--tone-ink)]"
                       title={item.name}
                     >
                       {item.name}
                     </strong>
-                    <p className="download-status flex items-baseline gap-1.5 font-sans tone-tabular tabular-nums">
+                    <p className="download-status tone-tabular flex items-baseline gap-1.5 font-sans tabular-nums">
                       <span className="download-state flex-none">
                         {item.localSaved
                           ? "已保存到本机"
@@ -408,7 +408,7 @@ export function BrowserDownloads({
                       </span>
                       {item.path && (
                         <span
-                          className="download-path truncate select-text text-2xs"
+                          className="download-path truncate text-2xs select-text"
                           title={item.path}
                         >
                           {item.path}
@@ -417,7 +417,7 @@ export function BrowserDownloads({
                     </p>
                     {item.state === "downloading" && (
                       <progress
-                        className="block w-full h-[3px] my-1.5 accent-[var(--tone-accent)]"
+                        className="my-1.5 block h-[3px] w-full accent-[var(--tone-accent)]"
                         aria-label={`${item.name} 下载进度`}
                         value={
                           item.totalBytes && item.totalBytes > 0 ? item.receivedBytes : undefined
@@ -436,11 +436,11 @@ export function BrowserDownloads({
                       </p>
                     )}
                     {(item.state === "saved" || item.retryable) && (
-                      <div className="download-actions flex items-center flex-wrap gap-x-2.5 gap-y-1 mt-1">
+                      <div className="download-actions mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
                         {(item.state === "saved" || item.target !== "desktop") && (
                           <button
                             type="button"
-                            className="download-text-action inline-flex items-center gap-1 py-0.5 px-0 min-h-5 border-0 bg-transparent text-strong text-xs cursor-[var(--control-cursor,default)] hover:underline disabled:opacity-45"
+                            className="download-text-action inline-flex min-h-5 cursor-[var(--control-cursor,default)] items-center gap-1 border-0 bg-transparent px-0 py-0.5 text-xs text-strong hover:underline disabled:opacity-45"
                             disabled={Boolean(savingId || retryingId)}
                             onClick={async () => {
                               setSavingId(item.id);
@@ -469,8 +469,8 @@ export function BrowserDownloads({
                               type="button"
                               className={
                                 operation === "open"
-                                  ? "download-text-action inline-flex items-center gap-1 py-0.5 px-0 min-h-5 border-0 bg-transparent text-strong text-xs cursor-[var(--control-cursor,default)] hover:underline"
-                                  : `${BTN_ICON} download-reveal !w-[22px] !h-[22px] !min-h-[22px] ml-auto`
+                                  ? "download-text-action inline-flex min-h-5 cursor-[var(--control-cursor,default)] items-center gap-1 border-0 bg-transparent px-0 py-0.5 text-xs text-strong hover:underline"
+                                  : `${BTN_ICON} download-reveal ml-auto !h-[22px] !min-h-[22px] !w-[22px]`
                               }
                               key={operation}
                               aria-label={label}
@@ -496,7 +496,7 @@ export function BrowserDownloads({
                         {item.retryable && (
                           <button
                             type="button"
-                            className="download-text-action inline-flex items-center gap-1 py-0.5 px-0 min-h-5 border-0 bg-transparent text-strong text-xs cursor-[var(--control-cursor,default)] hover:underline disabled:opacity-45"
+                            className="download-text-action inline-flex min-h-5 cursor-[var(--control-cursor,default)] items-center gap-1 border-0 bg-transparent px-0 py-0.5 text-xs text-strong hover:underline disabled:opacity-45"
                             disabled={!ready || Boolean(savingId || retryingId)}
                             onClick={() => retryMutation.mutate(item)}
                           >

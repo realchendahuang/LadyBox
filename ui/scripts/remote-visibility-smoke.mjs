@@ -65,7 +65,8 @@ try {
   }
   assert.deepEqual(errors, []);
   report.checks.push("real RFB frames", "tabs preserved", "frames resumed");
-  if (!process.env.CAGE_PERF_BASELINE) report.checks.push("hidden frames stopped", "native occlusion paused");
+  if (!process.env.CAGE_PERF_BASELINE)
+    report.checks.push("hidden frames stopped", "native occlusion paused");
   const soakSeconds = Number(process.env.CAGE_PERF_SOAK_SECONDS || 0);
   if (soakSeconds > 0) {
     const session = await page.context().newCDPSession(page);
@@ -74,18 +75,36 @@ try {
     const started = Date.now();
     while ((Date.now() - started) / 1000 < soakSeconds) {
       const beforeResume = report.frames;
-      await page.evaluate(() => { window.cageWindowVisible = true; window.dispatchEvent(new Event("cage-window-visibility")); });
+      await page.evaluate(() => {
+        window.cageWindowVisible = true;
+        window.dispatchEvent(new Event("cage-window-visibility"));
+      });
       await page.getByText("正在连接画面", { exact: true }).waitFor({ state: "hidden" });
       await new Promise((resolve) => setTimeout(resolve, 1000));
       assert.ok(report.frames > beforeResume, "soak: visible display did not resume frames");
-      await page.evaluate(() => { window.cageWindowVisible = false; window.dispatchEvent(new Event("cage-window-visibility")); });
+      await page.evaluate(() => {
+        window.cageWindowVisible = false;
+        window.dispatchEvent(new Event("cage-window-visibility"));
+      });
       await new Promise((resolve) => setTimeout(resolve, 500));
       const hidden = report.frames;
       await new Promise((resolve) => setTimeout(resolve, 8500));
       assert.equal(report.frames, hidden, "soak: frames continued in hidden window");
       const { metrics } = await session.send("Performance.getMetrics");
-      report.soak.push({ seconds: (Date.now() - started) / 1000, ...Object.fromEntries(metrics.filter((x) => ["JSHeapUsedSize", "JSHeapTotalSize", "TaskDuration", "Documents", "Nodes"].includes(x.name)).map((x) => [x.name, x.value])) });
-      if (process.env.CAGE_PERF_REPORT) await fs.writeFile(process.env.CAGE_PERF_REPORT, JSON.stringify(report, null, 2));
+      report.soak.push({
+        seconds: (Date.now() - started) / 1000,
+        ...Object.fromEntries(
+          metrics
+            .filter((x) =>
+              ["JSHeapUsedSize", "JSHeapTotalSize", "TaskDuration", "Documents", "Nodes"].includes(
+                x.name,
+              ),
+            )
+            .map((x) => [x.name, x.value]),
+        ),
+      });
+      if (process.env.CAGE_PERF_REPORT)
+        await fs.writeFile(process.env.CAGE_PERF_REPORT, JSON.stringify(report, null, 2));
     }
     report.checks.push(`${soakSeconds}s repeated display reconnect soak`);
     await session.detach();
@@ -94,7 +113,14 @@ try {
   if (output) await fs.writeFile(output, JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));
 } catch (error) {
-  console.error(JSON.stringify({ report, errors, browserErrors, visible: await page.locator("body").innerText() }));
+  console.error(
+    JSON.stringify({
+      report,
+      errors,
+      browserErrors,
+      visible: await page.locator("body").innerText(),
+    }),
+  );
   throw error;
 } finally {
   await browser.close();

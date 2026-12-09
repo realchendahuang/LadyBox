@@ -334,9 +334,9 @@ export function SafetyPanel({
               <span>实测清单</span>
               {total > 0 && (
                 <span
-                  className={`text-[11px] font-sans tone-tabular tabular-nums ${
+                  className={`tone-tabular font-sans text-[11px] tabular-nums ${
                     failedCount > 0
-                      ? "text-[var(--tone-danger-ink)] font-semibold"
+                      ? "font-semibold text-[var(--tone-danger-ink)]"
                       : "text-[var(--tone-ink-muted)]"
                   }`}
                 >
@@ -467,7 +467,7 @@ export function SafetyPanel({
       ) : (
         <div className="modal-body tn-prose-cjk safety-body flex flex-col gap-4 [&>*]:shrink-0">
           <div
-            className={`safety-summary ${network.mode} rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] flex gap-3.5 items-center px-5 py-3.5`}
+            className={`safety-summary ${network.mode} flex items-center gap-3.5 rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-3.5`}
           >
             {online ? (
               <ShieldCheck
@@ -482,7 +482,7 @@ export function SafetyPanel({
                 size={18}
                 strokeWidth={TONE_ICON_STROKE}
                 absoluteStrokeWidth
-                className="shrink-0 text-[var(--tone-accent)] spin"
+                className="spin shrink-0 text-[var(--tone-accent)]"
                 aria-hidden="true"
               />
             ) : (
@@ -494,14 +494,14 @@ export function SafetyPanel({
                 aria-hidden="true"
               />
             )}
-            <div className="flex-1 min-w-0">
-              <h3 className="text-[var(--tone-ink)] text-[15px] font-semibold tracking-[-0.015em] m-0">
+            <div className="min-w-0 flex-1">
+              <h3 className="m-0 text-[15px] font-semibold tracking-[-0.015em] text-[var(--tone-ink)]">
                 {network.label}
               </h3>
               {(busy
                 ? status.job?.message
                 : status.network_error || (!online && (safety.error || safety.gate?.reason))) && (
-                <p className="dh-wrap-phrase text-xs text-[var(--tone-ink-muted)] m-0 mt-0.5 leading-normal">
+                <p className="dh-wrap-phrase m-0 mt-0.5 text-xs leading-normal text-[var(--tone-ink-muted)]">
                   {busy
                     ? status.job?.message
                     : status.network_error || safety.error || safety.gate?.reason}
@@ -510,7 +510,7 @@ export function SafetyPanel({
             </div>
             <button
               type="button"
-              className={`${BTN_BASE} h-8 px-3.5 text-xs shrink-0`}
+              className={`${BTN_BASE} h-8 shrink-0 px-3.5 text-xs`}
               onClick={() => onSettings("network", "network.exitProbe")}
             >
               <Settings
@@ -533,7 +533,7 @@ export function SafetyPanel({
           <div className="flex flex-col gap-2">
             <div className="safety-section-heading flex items-center gap-2 px-1">
               <h4 className="m-0 text-xs font-medium text-[var(--tone-ink-muted)]">关键检查</h4>
-              <span className="text-xs text-[var(--tone-ink-faint)] flex-1 font-sans tone-tabular tabular-nums">
+              <span className="tone-tabular flex-1 font-sans text-xs text-[var(--tone-ink-faint)] tabular-nums">
                 {total ? `${passed} / ${total} 通过` : "暂无记录"}
                 {report?.created_at
                   ? ` · ${new Date(report.created_at).toLocaleTimeString("zh-CN")}`
@@ -552,7 +552,7 @@ export function SafetyPanel({
               )}
             </div>
             {report && (
-              <div className="safety-checks rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] overflow-hidden divide-y divide-[var(--tone-border-subtle)]">
+              <div className="safety-checks divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
                 {criticalChecks.map((check) => {
                   const Icon =
                     check.state === "passed" ? Check : check.state === "failed" ? X : CircleHelp;
@@ -581,7 +581,7 @@ export function SafetyPanel({
                       key={check.id}
                       open={check.state === "failed"}
                     >
-                      <summary className="grid grid-cols-[16px_1fr_auto_14px] items-center gap-2.5 px-5 py-2.5 cursor-[var(--control-cursor,pointer)] list-none hover:bg-[var(--tone-bg-hover)] transition-colors duration-[60ms] [&::-webkit-details-marker]:hidden">
+                      <summary className="grid cursor-[var(--control-cursor,pointer)] list-none grid-cols-[16px_1fr_auto_14px] items-center gap-2.5 px-5 py-2.5 transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)] [&::-webkit-details-marker]:hidden">
                         <Icon
                           size={14}
                           strokeWidth={TONE_ICON_STROKE}
@@ -589,12 +589,12 @@ export function SafetyPanel({
                           className={iconColor}
                           aria-hidden="true"
                         />
-                        <strong className="text-[var(--tone-ink)] text-[13px] font-medium">
+                        <strong className="text-[13px] font-medium text-[var(--tone-ink)]">
                           {check.title}
                         </strong>
                         <span className={`${STATUS_BADGE} ${statusInk}`}>
                           <span
-                            className={`w-1.5 h-1.5 rounded-full ${dotColor}`}
+                            className={`h-1.5 w-1.5 rounded-full ${dotColor}`}
                             aria-hidden="true"
                           />
                           {check.state === "passed"
@@ -613,14 +613,14 @@ export function SafetyPanel({
                           aria-hidden="true"
                         />
                       </summary>
-                      <div className="px-5 pl-[46px] pb-3 pt-0.5">
-                        <p className="dh-wrap-phrase text-xs text-[var(--tone-ink-muted)] leading-normal m-0 select-text">
+                      <div className="px-5 pt-0.5 pb-3 pl-[46px]">
+                        <p className="dh-wrap-phrase m-0 text-xs leading-normal text-[var(--tone-ink-muted)] select-text">
                           {check.evidence}
                         </p>
                         {check.state !== "passed" && (check.remedy || quickAction) && (
                           <div className="check-remedy mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs leading-normal">
                             {check.remedy && (
-                              <p className="dh-wrap-phrase m-0 text-[var(--tone-ink)] select-text flex-1 min-w-[180px]">
+                              <p className="dh-wrap-phrase m-0 min-w-[180px] flex-1 text-[var(--tone-ink)] select-text">
                                 {check.remedy}
                               </p>
                             )}
@@ -644,7 +644,7 @@ export function SafetyPanel({
             )}
           </div>
           {report?.checks?.some((check) => !check.critical) && (
-            <div className="safety-advisories rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-3.5 grid gap-2.5">
+            <div className="safety-advisories grid gap-2.5 rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-3.5">
               {report.checks
                 .filter((check) => !check.critical)
                 .map((check) => {
@@ -666,9 +666,9 @@ export function SafetyPanel({
                         className={advisoryIconClass}
                         aria-hidden="true"
                       />
-                      <div className="flex-1 min-w-0">
-                        <p className="m-0 select-text text-[var(--tone-ink-secondary)]">
-                          <strong className="text-[var(--tone-ink)] font-medium">
+                      <div className="min-w-0 flex-1">
+                        <p className="m-0 text-[var(--tone-ink-secondary)] select-text">
+                          <strong className="font-medium text-[var(--tone-ink)]">
                             {check.title}：
                           </strong>
                           {check.evidence}
@@ -676,7 +676,7 @@ export function SafetyPanel({
                         {(check.remedy || advisoryAction) && (
                           <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
                             {check.remedy && (
-                              <p className="m-0 text-[var(--tone-ink)] select-text flex-1 min-w-[180px]">
+                              <p className="m-0 min-w-[180px] flex-1 text-[var(--tone-ink)] select-text">
                                 {check.remedy}
                               </p>
                             )}
@@ -703,7 +703,7 @@ export function SafetyPanel({
             <summary className="cursor-[var(--control-cursor,pointer)] text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]">
               外部站点自检
             </summary>
-            <div className="safety-sources flex items-center gap-2 flex-wrap mt-2">
+            <div className="safety-sources mt-2 flex flex-wrap items-center gap-2">
               {EXTERNAL_TOOLS.map((site) => (
                 <button
                   key={site.url}

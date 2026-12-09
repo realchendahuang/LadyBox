@@ -197,7 +197,7 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
             选择本机文件
             <input
               type="file"
-              className="w-full text-sm text-[var(--tone-ink)] file:mr-2.5 file:px-3 file:py-1 file:border file:border-[var(--tone-glass-nested-border)] file:rounded-pill file:bg-[var(--tone-glass-nested-bg)] file:text-[var(--tone-ink)] file:text-xs hover:file:bg-[var(--tone-glass-nested-fill)]"
+              className="w-full text-sm text-[var(--tone-ink)] file:mr-2.5 file:rounded-pill file:border file:border-[var(--tone-glass-nested-border)] file:bg-[var(--tone-glass-nested-bg)] file:px-3 file:py-1 file:text-xs file:text-[var(--tone-ink)] hover:file:bg-[var(--tone-glass-nested-fill)]"
               multiple={request.multiple}
               disabled={Boolean(progress)}
               onChange={(event) => void select(Array.from(event.target.files || []))}
@@ -206,7 +206,7 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
         )}
         {progress && (
           <>
-            <p role="status" className="font-sans tone-tabular tabular-nums">
+            <p role="status" className="tone-tabular font-sans tabular-nums">
               {progress}
               {nativeAvailable() ? "" : ` · ${percent}%`}
             </p>

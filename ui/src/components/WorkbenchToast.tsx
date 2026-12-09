@@ -16,7 +16,7 @@ export function WorkbenchToast({ message, onDismiss }: WorkbenchToastProps) {
 
   return (
     <div
-      className="workbench-toast-host fixed bottom-[calc(1rem+var(--tone-safe-bottom,0px))] right-[calc(1rem+var(--dh-native-browser-toast-inset-right,0px))] z-[var(--tone-z-toast,70)] pointer-events-none flex justify-end max-w-[min(420px,calc(100vw-32px-var(--dh-native-browser-toast-inset-right,0px)))] transition-[right] duration-150"
+      className="workbench-toast-host pointer-events-none fixed right-[calc(1rem+var(--dh-native-browser-toast-inset-right,0px))] bottom-[calc(1rem+var(--tone-safe-bottom,0px))] z-[var(--tone-z-toast,70)] flex max-w-[min(420px,calc(100vw-32px-var(--dh-native-browser-toast-inset-right,0px)))] justify-end transition-[right] duration-150"
       aria-live="polite"
     >
       <AnimatePresence mode="wait" initial={false}>
@@ -35,7 +35,7 @@ export function WorkbenchToast({ message, onDismiss }: WorkbenchToastProps) {
             onPointerUp={glint.onPointerUp}
             onPointerCancel={glint.onPointerCancel}
             onPointerLeave={glint.onPointerLeave}
-            className="workbench-toast tone-glass-floating tone-floating-bar dh-floating-bar tone-glass-interactive dh-glass-interactive pointer-events-auto inline-flex items-center gap-2 border px-3.5 py-2 text-[var(--tone-ink)] text-[length:var(--tone-text-sm)] has-[.safety-checklist-link]:flex-wrap"
+            className="workbench-toast tone-glass-floating tone-floating-bar dh-floating-bar tone-glass-interactive dh-glass-interactive pointer-events-auto inline-flex items-center gap-2 border px-3.5 py-2 text-[length:var(--tone-text-sm)] text-[var(--tone-ink)] has-[.safety-checklist-link]:flex-wrap"
           >
             <span className="min-w-0 leading-[1.4]">
               <SafetyMessage message={message} />
@@ -44,7 +44,7 @@ export function WorkbenchToast({ message, onDismiss }: WorkbenchToastProps) {
               type="button"
               onClick={onDismiss}
               aria-label="关闭提示"
-              className="tone-touch-target dh-touch-target inline-flex items-center justify-center w-4 h-4 -mr-1 rounded-full border-0 bg-transparent text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] hover:bg-[var(--tone-glass-nested-bg)] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,default)] shrink-0"
+              className="tone-touch-target dh-touch-target -mr-1 inline-flex h-4 w-4 shrink-0 cursor-[var(--control-cursor,default)] items-center justify-center rounded-full border-0 bg-transparent text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-glass-nested-bg)] hover:text-[var(--tone-ink)]"
             >
               <X size={11} strokeWidth={TONE_ICON_STROKE} absoluteStrokeWidth aria-hidden="true" />
             </button>

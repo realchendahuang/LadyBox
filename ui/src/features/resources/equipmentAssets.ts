@@ -1,9 +1,9 @@
-import cpuCoreAnim from "../../assets/equipment/cpu_core.webp";
 import cpuCorePoster from "../../assets/equipment/cpu_core-poster.webp";
-import memoryVesselAnim from "../../assets/equipment/memory_vessel.webp";
+import cpuCoreAnim from "../../assets/equipment/cpu_core.webp";
 import memoryVesselPoster from "../../assets/equipment/memory_vessel-poster.webp";
-import storageVaultAnim from "../../assets/equipment/storage_vault.webp";
+import memoryVesselAnim from "../../assets/equipment/memory_vessel.webp";
 import storageVaultPoster from "../../assets/equipment/storage_vault-poster.webp";
+import storageVaultAnim from "../../assets/equipment/storage_vault.webp";
 
 export type EquipmentSpriteId = "memory_vessel" | "cpu_core" | "storage_vault";
 

@@ -60,13 +60,13 @@ export function ProviderCard({
     <article
       data-provider-id={provider.id}
       data-active={active ? "true" : undefined}
-      className={`tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] tone-hover-card dh-hover-card rounded-[var(--tone-radius-xl,12px)] p-4 flex flex-col gap-3 min-w-0 transition-[border-color] duration-[var(--tone-dur-micro,110ms)] ${
+      className={`tone-card dh-card tone-hover-card dh-hover-card flex min-w-0 flex-col gap-3 rounded-[var(--tone-radius-xl,12px)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4 transition-[border-color] duration-[var(--tone-dur-micro,110ms)] ${
         active ? "!border-[var(--tone-border-strong,var(--dh-border-strong))]" : ""
       }`}
     >
       {/* Row 1: Identity + active pill + network route badge */}
-      <div className="flex items-start justify-between gap-2.5 min-w-0">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+      <div className="flex min-w-0 items-start justify-between gap-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <ProviderIconBadge
             iconKey={provider.icon_key}
             presetId={provider.preset_id}
@@ -76,17 +76,17 @@ export function ProviderCard({
             active={active}
           />
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 min-w-0">
+            <div className="flex min-w-0 items-center gap-1.5">
               <h4
-                className="m-0 text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))] truncate leading-[1.35]"
+                className="m-0 truncate text-[13.5px] leading-[1.35] font-medium text-[var(--tone-ink,var(--dh-ink))]"
                 title={provider.name}
               >
                 {provider.name}
               </h4>
               {active && (
-                <span className="shrink-0 inline-flex items-center gap-1.5 h-[20px] px-2 rounded-full bg-[var(--tone-success-soft,var(--dh-success-soft))] text-[var(--tone-success-ink,var(--dh-success-ink))] text-[11px] font-medium leading-none">
+                <span className="inline-flex h-[20px] shrink-0 items-center gap-1.5 rounded-full bg-[var(--tone-success-soft,var(--dh-success-soft))] px-2 text-[11px] leading-none font-medium text-[var(--tone-success-ink,var(--dh-success-ink))]">
                   <span
-                    className="w-1.5 h-1.5 rounded-full bg-[var(--tone-success,var(--dh-success))]"
+                    className="h-1.5 w-1.5 rounded-full bg-[var(--tone-success,var(--dh-success))]"
                     aria-hidden="true"
                   />
                   使用中
@@ -94,7 +94,7 @@ export function ProviderCard({
               )}
             </div>
             <div
-              className="mt-0.5 text-xs font-mono text-[var(--tone-ink-muted,var(--dh-ink-muted))] truncate leading-[1.35]"
+              className="mt-0.5 truncate font-mono text-xs leading-[1.35] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
               title={provider.base_url}
             >
               {parsedUrl.hostLabel || provider.base_url}
@@ -103,7 +103,7 @@ export function ProviderCard({
         </div>
 
         <span
-          className={`shrink-0 inline-flex items-center h-5 px-2 rounded-full text-[11px] font-medium leading-none ${
+          className={`inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[11px] leading-none font-medium ${
             networkBadge.isLocal
               ? "bg-[var(--tone-info-soft,var(--dh-info-soft))] text-[var(--tone-info-ink,var(--dh-info-ink))]"
               : "bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
@@ -114,12 +114,12 @@ export function ProviderCard({
       </div>
 
       {/* Row 2: Model mapping pills + Key status & probe result */}
-      <div className="flex flex-col gap-2 min-w-0">
+      <div className="flex min-w-0 flex-col gap-2">
         {(provider.default_model || overrideCount > 0) && (
-          <div className="flex items-center flex-wrap gap-1.5 min-w-0">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {provider.default_model && (
               <span
-                className="inline-flex items-center max-w-full px-1.5 py-0.5 rounded-[var(--tone-radius-xs,4px)] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] border border-[var(--tone-border-subtle,var(--dh-border-subtle))] font-mono text-[11px] text-[var(--tone-ink,var(--dh-ink))] truncate"
+                className="inline-flex max-w-full items-center truncate rounded-[var(--tone-radius-xs,4px)] border border-[var(--tone-border-subtle,var(--dh-border-subtle))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] px-1.5 py-0.5 font-mono text-[11px] text-[var(--tone-ink,var(--dh-ink))]"
                 title={`默认模型：${provider.default_model}`}
               >
                 {provider.default_model}
@@ -127,7 +127,7 @@ export function ProviderCard({
             )}
             {overrideCount > 0 && (
               <span
-                className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-[var(--tone-radius-xs,4px)] bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[11px] font-sans text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums"
+                className="tone-tabular dh-tabular inline-flex shrink-0 items-center rounded-[var(--tone-radius-xs,4px)] bg-[var(--tone-bg-muted,var(--dh-bg-muted))] px-1.5 py-0.5 font-sans text-[11px] text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums"
                 title="已配置 Opus / Sonnet / Haiku / 轻量快速模型映射"
               >
                 +{overrideCount} 档映射
@@ -136,17 +136,17 @@ export function ProviderCard({
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2 min-w-0 text-xs">
-          <span className="inline-flex items-center gap-1.5 min-w-0 text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+        <div className="flex min-w-0 items-center justify-between gap-2 text-xs">
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
             <span
-              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                 provider.has_api_key
                   ? "bg-[var(--tone-success,var(--dh-success))]"
                   : "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]/60"
               }`}
               aria-hidden="true"
             />
-            <span className="truncate font-sans tone-tabular tabular-nums">
+            <span className="tone-tabular truncate font-sans tabular-nums">
               {provider.has_api_key
                 ? provider.api_key_preview
                   ? `密钥 ${provider.api_key_preview}`
@@ -159,7 +159,7 @@ export function ProviderCard({
 
           {testResult && (
             <span
-              className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-sans font-medium tone-tabular dh-tabular tabular-nums max-w-[54%] truncate ${
+              className={`tone-tabular dh-tabular inline-flex max-w-[54%] shrink-0 items-center gap-1 truncate rounded-full px-2 py-0.5 font-sans text-[11px] font-medium tabular-nums ${
                 testResult.ok
                   ? "bg-[var(--tone-success-soft,var(--dh-success-soft))] text-[var(--tone-success-ink,var(--dh-success-ink))]"
                   : "bg-[var(--tone-danger-soft,var(--dh-danger-soft))] text-[var(--tone-danger-ink,var(--dh-danger-ink))]"
@@ -174,7 +174,7 @@ export function ProviderCard({
               ) : (
                 <>
                   <span
-                    className="w-1.5 h-1.5 rounded-full bg-[var(--tone-danger,var(--dh-danger))] shrink-0"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--tone-danger,var(--dh-danger))]"
                     aria-hidden="true"
                   />
                   <span className="truncate">
@@ -188,7 +188,7 @@ export function ProviderCard({
       </div>
 
       {/* Row 3: Action bar */}
-      <div className="mt-auto pt-2.5 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] flex items-center justify-between gap-2">
+      <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] pt-2.5">
         {!active ? (
           <button
             type="button"
@@ -235,7 +235,7 @@ export function ProviderCard({
 
           <button
             type="button"
-            className={`${BTN_ICON} hover:enabled:text-[var(--tone-danger,var(--dh-danger))] hover:enabled:bg-[var(--tone-danger-soft,var(--dh-danger-soft))]`}
+            className={`${BTN_ICON} hover:enabled:bg-[var(--tone-danger-soft,var(--dh-danger-soft))] hover:enabled:text-[var(--tone-danger,var(--dh-danger))]`}
             disabled={busy}
             onClick={() => onDelete(provider)}
             aria-label={`删除 ${provider.name}`}

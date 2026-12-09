@@ -45,9 +45,9 @@ export class DiagnosticBoundary extends Component<
   override render(): ReactNode {
     if (!this.state.failed) return this.props.children;
     return (
-      <div className="diagnostic-fallback-viewport fixed inset-0 z-50 min-h-dvh h-dvh w-full overflow-y-auto bg-[var(--dh-bg)] text-[var(--dh-ink)] text-[length:var(--dh-text-base)] px-4 py-10">
-        <main className="diagnostic-fallback dh-card tn-prose-cjk p-7 max-w-[560px] mx-auto grid gap-3.5 shadow-[var(--dh-specular-top),var(--dh-shadow-lg)]">
-          <h2 className="dh-display-heading font-sans m-0 text-[length:var(--dh-text-xl)] leading-[1.3] font-semibold tracking-[-0.02em] text-[var(--dh-ink)]">
+      <div className="diagnostic-fallback-viewport fixed inset-0 z-50 h-dvh min-h-dvh w-full overflow-y-auto bg-[var(--dh-bg)] px-4 py-10 text-[length:var(--dh-text-base)] text-[var(--dh-ink)]">
+        <main className="diagnostic-fallback dh-card tn-prose-cjk mx-auto grid max-w-[560px] gap-3.5 p-7 shadow-[var(--dh-specular-top),var(--dh-shadow-lg)]">
+          <h2 className="dh-display-heading m-0 font-sans text-[length:var(--dh-text-xl)] leading-[1.3] font-semibold tracking-[-0.02em] text-[var(--dh-ink)]">
             工作台显示遇到异常
           </h2>
           <Suspense fallback={null}>

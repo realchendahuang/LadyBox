@@ -9,18 +9,47 @@ const current = "未能连接隔离环境会话服务，请确认环境已启动
 const longError = (current + "。").repeat(4);
 const evidence = [];
 for (const platform of ["darwin"]) {
-  let message = original, httpFailure = false, pending = false, release, requests = 0;
+  let message = original,
+    httpFailure = false,
+    pending = false,
+    release,
+    requests = 0;
   const fixture = await createWorkbench({
     url: process.env.CAGE_UI_URL || "http://127.0.0.1:5217",
-    clientContext: { mode: "local", connection_id: "local", client_platform: platform, server_platform: platform, connection: { state: "disconnected" } },
+    clientContext: {
+      mode: "local",
+      connection_id: "local",
+      client_platform: platform,
+      server_platform: platform,
+      connection: { state: "disconnected" },
+    },
     beforeNavigate: async (_page, state) => {
       state.status.ready = state.status.vm_running = true;
     },
-    cliRequest: async route => {
+    cliRequest: async (route) => {
       requests++;
-      if (pending) await new Promise(resolve => { release = resolve; });
-      if (httpFailure) return route.fulfill({ status: 503, contentType: "text/plain; charset=utf-8", body: message });
-      return route.fulfill({ json: { sessions: [{ id: "error-history", title: "保留的历史会话", workspace: "/Users/shihao/.ladybox-workspace" }], notice: message } });
+      if (pending)
+        await new Promise((resolve) => {
+          release = resolve;
+        });
+      if (httpFailure)
+        return route.fulfill({
+          status: 503,
+          contentType: "text/plain; charset=utf-8",
+          body: message,
+        });
+      return route.fulfill({
+        json: {
+          sessions: [
+            {
+              id: "error-history",
+              title: "保留的历史会话",
+              workspace: "/Users/shihao/.ladybox-workspace",
+            },
+          ],
+          notice: message,
+        },
+      });
     },
   });
   const { page, browser, errors } = fixture;
@@ -31,25 +60,47 @@ for (const platform of ["darwin"]) {
     const retry = card.getByRole("button", { name: "重新读取会话", exact: true });
     await page.getByRole("button", { name: "保留的历史会话", exact: true }).waitFor();
     await retry.waitFor();
-    await page.locator(".sidebar-scroll").screenshot({ path: `${output}/${platform}-legacy-message.png` });
+    await page
+      .locator(".sidebar-scroll")
+      .screenshot({ path: `${output}/${platform}-legacy-message.png` });
 
-    for (const [theme, sidebarWidth, fontSize, error] of [["light", 248, 14, current], ["dark", 220, 14, longError], ["light", 248, 28, current]]) {
+    for (const [theme, sidebarWidth, fontSize, error] of [
+      ["light", 248, 14, current],
+      ["dark", 220, 14, longError],
+      ["light", 248, 28, current],
+    ]) {
       message = error;
       await page.emulateMedia({ colorScheme: theme });
-      await page.evaluate(({sidebarWidth, fontSize}) => {
-        document.documentElement.style.setProperty("--sidebar-width", `${sidebarWidth}px`);
-        document.documentElement.style.setProperty("font-size", `${fontSize}px`);
-      }, {sidebarWidth, fontSize});
+      await page.evaluate(
+        ({ sidebarWidth, fontSize }) => {
+          document.documentElement.style.setProperty("--sidebar-width", `${sidebarWidth}px`);
+          document.documentElement.style.setProperty("font-size", `${fontSize}px`);
+        },
+        { sidebarWidth, fontSize },
+      );
       await retry.click();
       await alert.getByText(error, { exact: true }).waitFor();
-      await page.waitForFunction(() => document.querySelector(".sidebar-session-error > button")?.disabled === false);
-      const layout = await card.evaluate(element => {
-        const box = node => { const r = node.getBoundingClientRect(); return { top:r.top, bottom:r.bottom, left:r.left, right:r.right }; };
-        const button = element.querySelector("button"), paragraph = element.querySelector("p");
-        return { card:box(element), paragraph:box(paragraph), button:box(button),
-          project:box(element.nextElementSibling), width:element.clientWidth, scrollWidth:element.scrollWidth,
-          buttonHeight:button.clientHeight, buttonScrollHeight:button.scrollHeight,
-          text:paragraph.textContent };
+      await page.waitForFunction(
+        () => document.querySelector(".sidebar-session-error > button")?.disabled === false,
+      );
+      const layout = await card.evaluate((element) => {
+        const box = (node) => {
+          const r = node.getBoundingClientRect();
+          return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+        };
+        const button = element.querySelector("button"),
+          paragraph = element.querySelector("p");
+        return {
+          card: box(element),
+          paragraph: box(paragraph),
+          button: box(button),
+          project: box(element.nextElementSibling),
+          width: element.clientWidth,
+          scrollWidth: element.scrollWidth,
+          buttonHeight: button.clientHeight,
+          buttonScrollHeight: button.scrollHeight,
+          text: paragraph.textContent,
+        };
       });
       assert.ok(layout.button.top >= layout.paragraph.bottom + 8, "retry overlaps the explanation");
       assert.ok(layout.project.top >= layout.card.bottom, "error covers project controls");
@@ -58,10 +109,13 @@ for (const platform of ["darwin"]) {
       assert.equal(layout.text, error, "long error was truncated");
       // A large-font card can be taller than the scroll viewport. Increase only
       // the capture height so the artifact contains the entire card.
-      if (fontSize === 28) await page.setViewportSize({ width:1280, height:1400 });
+      if (fontSize === 28) await page.setViewportSize({ width: 1280, height: 1400 });
       await card.screenshot({ path: `${output}/${platform}-${theme}-${fontSize}.png` });
-      if (fontSize === 14 && theme === "light") await page.locator(".sidebar-scroll").screenshot({ path: `${output}/${platform}-after.png` });
-      if (fontSize === 28) await page.setViewportSize({ width:1280, height:850 });
+      if (fontSize === 14 && theme === "light")
+        await page
+          .locator(".sidebar-scroll")
+          .screenshot({ path: `${output}/${platform}-after.png` });
+      if (fontSize === 28) await page.setViewportSize({ width: 1280, height: 850 });
       evidence.push({ platform, theme, sidebarWidth, fontSize, layout });
     }
 
@@ -70,8 +124,14 @@ for (const platform of ["darwin"]) {
     httpFailure = true;
     await retry.click();
     await alert.getByText(message, { exact: true }).waitFor();
-    await page.waitForFunction(() => document.querySelector(".sidebar-session-error > button")?.disabled === false);
-    assert.equal(await page.getByRole("button", { name: "保留的历史会话", exact: true }).count(), 1, "HTTP failure discarded saved history");
+    await page.waitForFunction(
+      () => document.querySelector(".sidebar-session-error > button")?.disabled === false,
+    );
+    assert.equal(
+      await page.getByRole("button", { name: "保留的历史会话", exact: true }).count(),
+      1,
+      "HTTP failure discarded saved history",
+    );
 
     pending = true;
     await retry.focus();
@@ -93,7 +153,12 @@ for (const platform of ["darwin"]) {
     await page.getByRole("button", { name: "保留的历史会话", exact: true }).waitFor();
     assert.equal(await card.count(), 0, "successful reload restored a stale error");
     assert.deepEqual(errors, []);
-    console.log(`${platform}: notice/HTTP failure, long text, narrow sidebar, dark theme, 200% text, keyboard retry and recovery passed`);
-  } finally { release?.(); await browser.close(); }
+    console.log(
+      `${platform}: notice/HTTP failure, long text, narrow sidebar, dark theme, 200% text, keyboard retry and recovery passed`,
+    );
+  } finally {
+    release?.();
+    await browser.close();
+  }
 }
 await writeFile(`${output}/result.json`, JSON.stringify(evidence, null, 2));

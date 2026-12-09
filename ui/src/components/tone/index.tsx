@@ -240,8 +240,9 @@ function clarityToFrost(clarity: ToneGlassClarity | undefined): number {
   return CLARITY_TO_FROST[clarity ?? "regular"] ?? 33;
 }
 
-export interface ToneGlassSurfaceProps<E extends HTMLElement = HTMLDivElement>
-  extends HTMLAttributes<E> {
+export interface ToneGlassSurfaceProps<
+  E extends HTMLElement = HTMLDivElement,
+> extends HTMLAttributes<E> {
   as?: "div" | "nav" | "header" | "section" | "aside" | "footer";
   tier?: ToneGlassTier;
   variant?: ToneGlassVariant;

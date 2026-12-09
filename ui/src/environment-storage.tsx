@@ -453,37 +453,37 @@ export function EnvironmentStorage({
 
   const statusBadge = recovery?.required ? (
     <span
-      className={`${STATUS_BADGE} px-2 py-0.5 rounded-full text-[var(--tone-danger-ink,var(--dh-danger-ink))] bg-[var(--tone-danger-soft,var(--dh-danger-soft))]`}
+      className={`${STATUS_BADGE} rounded-full bg-[var(--tone-danger-soft,var(--dh-danger-soft))] px-2 py-0.5 text-[var(--tone-danger-ink,var(--dh-danger-ink))]`}
     >
       <ShieldAlert size={11} strokeWidth={1.5} aria-hidden="true" />
       需要恢复
     </span>
   ) : !location ? (
     <span
-      className={`${STATUS_BADGE} px-2 py-0.5 rounded-full text-[var(--tone-ink-muted,var(--dh-ink-muted))] bg-[var(--tone-bg-muted,var(--dh-bg-muted))]`}
+      className={`${STATUS_BADGE} rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] px-2 py-0.5 text-[var(--tone-ink-muted,var(--dh-ink-muted))]`}
     >
       <span
-        className="w-1.5 h-1.5 rounded-full bg-[var(--tone-ink-faint,var(--dh-ink-faint))]"
+        className="h-1.5 w-1.5 rounded-full bg-[var(--tone-ink-faint,var(--dh-ink-faint))]"
         aria-hidden="true"
       />
       读取中
     </span>
   ) : location.has_environment ? (
     <span
-      className={`${STATUS_BADGE} px-2 py-0.5 rounded-full text-[var(--tone-success-ink,var(--dh-success-ink))] bg-[var(--tone-success-soft,var(--dh-success-soft))]`}
+      className={`${STATUS_BADGE} rounded-full bg-[var(--tone-success-soft,var(--dh-success-soft))] px-2 py-0.5 text-[var(--tone-success-ink,var(--dh-success-ink))]`}
     >
       <span
-        className="w-1.5 h-1.5 rounded-full bg-[var(--tone-success,var(--dh-success))]"
+        className="h-1.5 w-1.5 rounded-full bg-[var(--tone-success,var(--dh-success))]"
         aria-hidden="true"
       />
       已有环境数据
     </span>
   ) : (
     <span
-      className={`${STATUS_BADGE} px-2 py-0.5 rounded-full text-[var(--tone-ink-muted,var(--dh-ink-muted))] bg-[var(--tone-bg-muted,var(--dh-bg-muted))]`}
+      className={`${STATUS_BADGE} rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] px-2 py-0.5 text-[var(--tone-ink-muted,var(--dh-ink-muted))]`}
     >
       <span
-        className="w-1.5 h-1.5 rounded-full bg-[var(--tone-ink-faint,var(--dh-ink-faint))]"
+        className="h-1.5 w-1.5 rounded-full bg-[var(--tone-ink-faint,var(--dh-ink-faint))]"
         aria-hidden="true"
       />
       尚未创建
@@ -499,7 +499,7 @@ export function EnvironmentStorage({
         action={statusBadge}
       >
         {recovery?.required ? (
-          <div className="p-5 space-y-3">
+          <div className="space-y-3 p-5">
             <p role="alert" className={`${ERROR_BANNER} mt-0`}>
               <SafetyMessage message={recovery.error} />
             </p>
@@ -521,10 +521,10 @@ export function EnvironmentStorage({
           <>
             <div className="flex items-center gap-6 p-5 max-[640px]:flex-col max-[640px]:items-stretch">
               {/* Illustrated Storage Chamber */}
-              <div className="relative flex-none flex items-center justify-center w-[156px] h-[140px] max-[640px]:w-full rounded-[var(--tone-radius-lg,10px)] border border-[var(--tone-border-subtle,var(--dh-border-subtle))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] overflow-hidden select-none">
+              <div className="relative flex h-[140px] w-[156px] flex-none items-center justify-center overflow-hidden rounded-[var(--tone-radius-lg,10px)] border border-[var(--tone-border-subtle,var(--dh-border-subtle))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] select-none max-[640px]:w-full">
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute w-[126px] h-[126px] rounded-full blur-2xl opacity-25"
+                  className="pointer-events-none absolute h-[126px] w-[126px] rounded-full opacity-25 blur-2xl"
                   style={{
                     background:
                       "radial-gradient(circle, color-mix(in srgb, var(--tone-accent, var(--dh-accent)) 32%, transparent) 0%, color-mix(in srgb, var(--tone-success, var(--dh-success)) 18%, transparent) 55%, transparent 74%)",
@@ -541,13 +541,13 @@ export function EnvironmentStorage({
                       : undefined
                   }
                   transition={SPRING_SNAPPY}
-                  className="relative z-10 flex items-center justify-center w-[132px] h-[124px] p-0 border-0 bg-transparent cursor-[var(--control-cursor,default)] focus-visible:rounded-xl"
+                  className="relative z-10 flex h-[124px] w-[132px] cursor-[var(--control-cursor,default)] items-center justify-center border-0 bg-transparent p-0 focus-visible:rounded-xl"
                 >
                   <img
                     src={vaultImgSrc}
                     alt="环境存储"
                     draggable={false}
-                    className={`w-[126px] h-[120px] object-contain ${
+                    className={`h-[120px] w-[126px] object-contain ${
                       animateSprites ? "equipment-float" : ""
                     }`}
                   />
@@ -555,14 +555,14 @@ export function EnvironmentStorage({
               </div>
 
               {/* Storage path + Migration bar */}
-              <div className="flex-1 min-w-0 space-y-4">
+              <div className="min-w-0 flex-1 space-y-4">
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                     <HardDrive size={13} strokeWidth={1.5} aria-hidden="true" />
                     <span>当前目录</span>
                   </div>
                   <div className="rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-border,var(--dh-border))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] px-3 py-2">
-                    <code className="font-mono text-xs text-[var(--tone-ink,var(--dh-ink))] break-all select-text">
+                    <code className="font-mono text-xs break-all text-[var(--tone-ink,var(--dh-ink))] select-text">
                       {location?.directory || "读取中…"}
                     </code>
                   </div>
@@ -579,7 +579,7 @@ export function EnvironmentStorage({
                     <input
                       id="storage-target-input"
                       aria-label="新存储位置"
-                      className={`${INPUT_BASE} flex-1 min-w-[180px] h-8 px-3 text-xs font-mono`}
+                      className={`${INPUT_BASE} h-8 min-w-[180px] flex-1 px-3 font-mono text-xs`}
                       value={directory}
                       onChange={(event) => {
                         setDirectory(event.target.value);
@@ -611,7 +611,7 @@ export function EnvironmentStorage({
                       type="button"
                       className={
                         canApply
-                          ? `${BTN_PRIMARY} min-h-control-md h-8 px-3.5 py-1 text-xs`
+                          ? `${BTN_PRIMARY} h-8 min-h-control-md px-3.5 py-1 text-xs`
                           : `${BTN_QUIET} h-8 px-3`
                       }
                       disabled={!canApply}
@@ -641,38 +641,38 @@ export function EnvironmentStorage({
             {location && (
               <section
                 aria-label="磁盘空间统计"
-                className="grid grid-cols-3 max-[640px]:grid-cols-1 divide-x max-[640px]:divide-x-0 max-[640px]:divide-y divide-[var(--tone-border-subtle,var(--dh-border-subtle))] border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))]"
+                className="grid grid-cols-3 divide-x divide-[var(--tone-border-subtle,var(--dh-border-subtle))] border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] max-[640px]:grid-cols-1 max-[640px]:divide-x-0 max-[640px]:divide-y"
               >
-                <div className="px-5 py-3.5 min-w-0 space-y-1">
+                <div className="min-w-0 space-y-1 px-5 py-3.5">
                   <div className="flex items-center justify-between gap-2 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                     <span>磁盘配额上限</span>
-                    <span className="font-sans tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-faint,var(--dh-ink-faint))]">
+                    <span className="tone-tabular dh-tabular font-sans text-[var(--tone-ink-faint,var(--dh-ink-faint))] tabular-nums">
                       {totalQuotaGiB} GB
                     </span>
                   </div>
-                  <div className="text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))] tone-tabular dh-tabular tabular-nums truncate">
+                  <div className="tone-tabular dh-tabular truncate text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))] tabular-nums">
                     系统 {systemDiskGiB} GB · 数据盘 {userdataDiskGiB} GB
                   </div>
                 </div>
 
-                <div className="px-5 py-3.5 min-w-0 space-y-1">
+                <div className="min-w-0 space-y-1 px-5 py-3.5">
                   <div className="flex items-center justify-between gap-2 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                     <span>{usedBytes !== null ? "磁盘空间占用" : "持久数据卷"}</span>
                     {diskUsedPct !== null && (
-                      <span className="font-sans tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-faint,var(--dh-ink-faint))]">
+                      <span className="tone-tabular dh-tabular font-sans text-[var(--tone-ink-faint,var(--dh-ink-faint))] tabular-nums">
                         {diskUsedPct}%
                       </span>
                     )}
                   </div>
                   {usedBytes !== null ? (
                     <>
-                      <div className="text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))] tone-tabular dh-tabular tabular-nums truncate">
+                      <div className="tone-tabular dh-tabular truncate text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))] tabular-nums">
                         {totalBytes !== null
                           ? `已用 ${formatStorageBytes(usedBytes)} / ${formatStorageBytes(totalBytes)}`
                           : `已用 ${formatStorageBytes(usedBytes)}`}
                       </div>
                       {diskUsedPct !== null && (
-                        <div className="h-1.5 w-full rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] overflow-hidden">
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))]">
                           <div
                             className="h-full rounded-full bg-[var(--tone-primary,var(--dh-primary))]"
                             style={{ width: `${diskUsedPct}%` }}
@@ -680,14 +680,14 @@ export function EnvironmentStorage({
                         </div>
                       )}
                       {availableBytes !== null && (
-                        <div className="text-xs text-[var(--tone-ink-faint,var(--dh-ink-faint))] tone-tabular dh-tabular tabular-nums">
+                        <div className="tone-tabular dh-tabular text-xs text-[var(--tone-ink-faint,var(--dh-ink-faint))] tabular-nums">
                           可用 {formatStorageBytes(availableBytes)}
                         </div>
                       )}
                     </>
                   ) : (
                     <>
-                      <div className="text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))] truncate">
+                      <div className="truncate text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))]">
                         {location.has_environment
                           ? dataDiskName
                             ? `数据盘 · ${dataDiskName}`
@@ -695,7 +695,7 @@ export function EnvironmentStorage({
                           : "未分配"}
                       </div>
                       {availableBytes !== null && (
-                        <div className="text-xs text-[var(--tone-ink-faint,var(--dh-ink-faint))] leading-[1.45] tone-tabular dh-tabular tabular-nums">
+                        <div className="tone-tabular dh-tabular text-xs leading-[1.45] text-[var(--tone-ink-faint,var(--dh-ink-faint))] tabular-nums">
                           可用 {formatStorageBytes(availableBytes)}
                         </div>
                       )}
@@ -703,16 +703,16 @@ export function EnvironmentStorage({
                   )}
                 </div>
 
-                <div className="px-5 py-3.5 min-w-0 space-y-1">
+                <div className="min-w-0 space-y-1 px-5 py-3.5">
                   <div className="flex items-center justify-between gap-2 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                     <span>快照占用</span>
                     {snapshotsQuery.data?.supported && (
-                      <span className="font-sans tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-faint,var(--dh-ink-faint))]">
+                      <span className="tone-tabular dh-tabular font-sans text-[var(--tone-ink-faint,var(--dh-ink-faint))] tabular-nums">
                         {snapshotCount} 份
                       </span>
                     )}
                   </div>
-                  <div className="text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))] tone-tabular dh-tabular tabular-nums truncate">
+                  <div className="tone-tabular dh-tabular truncate text-[13.5px] font-medium text-[var(--tone-ink,var(--dh-ink))] tabular-nums">
                     {snapshotsQuery.data?.supported
                       ? snapshotCount > 0
                         ? allCowSnapshots
@@ -743,7 +743,7 @@ export function EnvironmentStorage({
                 </span>
                 <button
                   type="button"
-                  className={`${BTN_PRIMARY} min-h-control-sm h-7 px-3 text-xs shrink-0`}
+                  className={`${BTN_PRIMARY} h-7 min-h-control-sm shrink-0 px-3 text-xs`}
                   disabled={busy}
                   onClick={() => void onStartEnvironment()}
                 >
@@ -756,7 +756,7 @@ export function EnvironmentStorage({
             {status.environment_identity_directory &&
               status.environment_identity_directory !== status.environment_directory && (
                 <SettingsRow label="原工作目录">
-                  <code className="font-mono text-xs text-muted break-all">
+                  <code className="font-mono text-xs break-all text-muted">
                     {status.environment_identity_directory}
                   </code>
                 </SettingsRow>
@@ -764,7 +764,7 @@ export function EnvironmentStorage({
 
             {location?.backup && (
               <SettingsRow label="迁移备份">
-                <code className="font-mono text-xs text-muted break-all">{location.backup}</code>
+                <code className="font-mono text-xs break-all text-muted">{location.backup}</code>
               </SettingsRow>
             )}
           </>
@@ -774,15 +774,15 @@ export function EnvironmentStorage({
       {/* Environment Snapshots */}
       {snapshotsQuery.data?.supported && (
         <SettingsGroup title="环境快照" ariaLabel="环境快照" searchId="resources.snapshots">
-          <div className="px-4 py-3.5 flex flex-col gap-3">
-            <p className="m-0 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] leading-[1.5]">
+          <div className="flex flex-col gap-3 px-4 py-3.5">
+            <p className="m-0 text-xs leading-[1.5] text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
               记录当前隔离环境磁盘状态以便随时回滚，操作不影响宿主机项目源码。
             </p>
-            <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="flex flex-wrap items-center gap-1.5">
               <input
                 type="text"
                 aria-label="快照备注名称"
-                className={`${INPUT_BASE} flex-1 min-w-[160px] h-8 px-3 text-xs`}
+                className={`${INPUT_BASE} h-8 min-w-[160px] flex-1 px-3 text-xs`}
                 value={snapshotLabel}
                 onChange={(e) => setSnapshotLabel(e.target.value)}
                 onKeyDown={(e) => {
@@ -816,12 +816,12 @@ export function EnvironmentStorage({
             {snapshotNotice && (
               <p
                 role="status"
-                className="text-xs text-[var(--tone-success-ink,var(--dh-success-ink))] m-0"
+                className="m-0 text-xs text-[var(--tone-success-ink,var(--dh-success-ink))]"
               >
                 {snapshotNotice}
               </p>
             )}
-            <div className="flex flex-col divide-y divide-[var(--tone-glass-nested-border)] border border-[var(--tone-glass-nested-border)] rounded-[var(--tone-radius-lg,10px)] bg-[var(--tone-glass-nested-bg)] overflow-hidden">
+            <div className="flex flex-col divide-y divide-[var(--tone-glass-nested-border)] overflow-hidden rounded-[var(--tone-radius-lg,10px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)]">
               {(snapshotsQuery.data.snapshots || []).map((snap) => {
                 const restoringThis =
                   restoreSnapshotMutation.isPending &&
@@ -831,18 +831,18 @@ export function EnvironmentStorage({
                 return (
                   <div
                     key={snap.id}
-                    className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                    className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
                   >
                     <div className="min-w-0">
-                      <div className="font-medium text-[var(--tone-ink,var(--dh-ink))] truncate">
+                      <div className="truncate font-medium text-[var(--tone-ink,var(--dh-ink))]">
                         {snap.label}
                       </div>
-                      <div className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums">
+                      <div className="tone-tabular dh-tabular text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
                         {new Date(snap.created_at).toLocaleString("zh-CN")} ·{" "}
                         {formatSnapshotSize(snap.size_bytes, snap.method)}
                       </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
                         className={`${BTN_QUIET} h-7 px-2 text-xs`}
@@ -913,7 +913,7 @@ export function EnvironmentStorage({
                 );
               })}
               {!snapshotsQuery.data.snapshots?.length && (
-                <p className="m-0 py-3 px-3 text-xs text-muted text-center">暂无快照</p>
+                <p className="m-0 px-3 py-3 text-center text-xs text-muted">暂无快照</p>
               )}
             </div>
           </div>
@@ -921,7 +921,7 @@ export function EnvironmentStorage({
       )}
 
       {storageJob && job?.running && (
-        <p role="status" className="text-xs text-muted m-0 break-words">
+        <p role="status" className="m-0 text-xs break-words text-muted">
           {job.message}
         </p>
       )}

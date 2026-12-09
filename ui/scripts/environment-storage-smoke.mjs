@@ -4,7 +4,13 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 const platform = "darwin";
 const { browser, page, state, errors } = await createWorkbench({
   viewport: { width: Number(process.env.CAGE_STORAGE_WIDTH || 1280), height: 850 },
-  clientContext: { mode: "local", connection_id: "local", client_platform: platform, server_platform: platform, connection: { state: "disconnected" } },
+  clientContext: {
+    mode: "local",
+    connection_id: "local",
+    client_platform: platform,
+    server_platform: platform,
+    connection: { state: "disconnected" },
+  },
 });
 try {
   state.status.local_vm_storage = true;
@@ -18,9 +24,20 @@ try {
     const input = route.request().postDataJSON();
     writes.push(input);
     const rejected = input.directory.endsWith("occupied");
-    const job = { kind: "storage", id: String(writes.length), running: !rejected && input.migrate, error: rejected ? "目录必须为空" : "", message: "正在复制并校验虚拟磁盘，请保持 LadyBox 开启。" };
+    const job = {
+      kind: "storage",
+      id: String(writes.length),
+      running: !rejected && input.migrate,
+      error: rejected ? "目录必须为空" : "",
+      message: "正在复制并校验虚拟磁盘，请保持 LadyBox 开启。",
+    };
     state.status.job = job;
-    if (!rejected && !job.running) location = { ...location, directory: input.directory, backup: location.has_environment ? location.directory : "" };
+    if (!rejected && !job.running)
+      location = {
+        ...location,
+        directory: input.directory,
+        backup: location.has_environment ? location.directory : "",
+      };
     return route.fulfill({ json: job });
   });
   await page.getByRole("button", { name: "选择环境存储位置" }).click();
@@ -32,7 +49,10 @@ try {
   assert.equal(await target.inputValue(), "");
   state.chosenFolder = destination;
   await picker.click();
-  await page.waitForFunction((path) => [...document.querySelectorAll("input")].some((input) => input.value === path), destination);
+  await page.waitForFunction(
+    (path) => [...document.querySelectorAll("input")].some((input) => input.value === path),
+    destination,
+  );
   await panel.getByRole("button", { name: "使用此位置" }).click();
   await panel.getByText(destination, { exact: true }).waitFor();
   assert.equal(writes[0].migrate, false);
@@ -63,7 +83,10 @@ try {
     await panel.getByRole("heading", { name: "本机环境存储" }).scrollIntoViewIfNeeded();
     await page.screenshot({ path: process.env.CAGE_STORAGE_SCREENSHOT });
   }
-  assert.ok(geometry.statusTop >= geometry.buttonsBottom + 8, `Migration status overlaps actions: ${JSON.stringify(geometry)}`);
+  assert.ok(
+    geometry.statusTop >= geometry.buttonsBottom + 8,
+    `Migration status overlaps actions: ${JSON.stringify(geometry)}`,
+  );
   for (const button of await actions.getByRole("button").all()) {
     assert.equal(await button.isDisabled(), true);
     assert.equal(await button.evaluate((element) => getComputedStyle(element).opacity), "1");
@@ -73,11 +96,15 @@ try {
   location = { ...location, directory: writes.at(-1).directory, backup: location.directory };
   state.status.job = { ...state.status.job, running: false };
   await panel.getByText(migrated, { exact: true }).waitFor();
-  await page.waitForFunction(() => !document.querySelector('.environment-storage input').disabled);
+  await page.waitForFunction(() => !document.querySelector(".environment-storage input").disabled);
   assert.equal(await progress.count(), 0);
   assert.equal(writes.at(-1).migrate, true);
   assert.equal(writes.at(-1).previous, destination);
   assert.equal(await panel.locator("code").textContent(), destination);
   assert.deepEqual(errors, []);
-  console.log(`Storage selection, picker cancellation, migration confirmation, running layout, failure and backup location passed (${platform}, ${process.env.CAGE_TEST_BROWSER || "chromium"}, ${page.viewportSize().width}px; status gap ${geometry.statusTop - geometry.buttonsBottom}px)`);
-} finally { await browser.close(); }
+  console.log(
+    `Storage selection, picker cancellation, migration confirmation, running layout, failure and backup location passed (${platform}, ${process.env.CAGE_TEST_BROWSER || "chromium"}, ${page.viewportSize().width}px; status gap ${geometry.statusTop - geometry.buttonsBottom}px)`,
+  );
+} finally {
+  await browser.close();
+}

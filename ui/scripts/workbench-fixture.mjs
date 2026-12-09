@@ -17,12 +17,20 @@ export async function createWorkbench({
   startupFailure = false,
   waitForReady = true,
   initialization = { required: false },
-  clientContext = { mode: "local", connection_id: "local", client_platform: "darwin", server_platform: "darwin", connection: { state: "disconnected" } },
+  clientContext = {
+    mode: "local",
+    connection_id: "local",
+    client_platform: "darwin",
+    server_platform: "darwin",
+    connection: { state: "disconnected" },
+  },
 } = {}) {
-  const engines = require(
-    process.env.CAGE_PLAYWRIGHT_MODULE || "playwright",
-  );
-  const browser = await engines[process.env.CAGE_TEST_BROWSER || "chromium"].launch({ headless: true, executablePath: process.env.CAGE_TEST_BROWSER_PATH, ...launchOptions });
+  const engines = require(process.env.CAGE_PLAYWRIGHT_MODULE || "playwright");
+  const browser = await engines[process.env.CAGE_TEST_BROWSER || "chromium"].launch({
+    headless: true,
+    executablePath: process.env.CAGE_TEST_BROWSER_PATH,
+    ...launchOptions,
+  });
   const context = await browser.newContext({ viewport, recordVideo, deviceScaleFactor });
   const page = await context.newPage();
   const errors = [];
@@ -64,7 +72,9 @@ export async function createWorkbench({
     sequence: 0,
   };
   await page.exposeFunction("chooseTestFolder", () => state.chosenFolder);
-  await page.exposeFunction("requestNativeForTest", async (body) => nativeRequest ? nativeRequest(body) : null);
+  await page.exposeFunction("requestNativeForTest", async (body) =>
+    nativeRequest ? nativeRequest(body) : null,
+  );
   await page.addInitScript(() => {
     window.webkit = {
       messageHandlers: {
@@ -79,20 +89,23 @@ export async function createWorkbench({
       },
     };
   });
-  if (mockWebSockets) await page.routeWebSocket("**/api/**", (socket) => {
-    if (socket.url().includes("/terminals/")) {
-      state.terminalConnections++;
-      socket.send(
-        Buffer.from(
-          "\r\n\u001b[1mCage\u001b[0m  ·  Linux terminal\r\n\r\n~/Projects/design-lab  $ ",
-        ),
-      );
-    } else socket.close();
-  });
+  if (mockWebSockets)
+    await page.routeWebSocket("**/api/**", (socket) => {
+      if (socket.url().includes("/terminals/")) {
+        state.terminalConnections++;
+        socket.send(
+          Buffer.from(
+            "\r\n\u001b[1mCage\u001b[0m  ·  Linux terminal\r\n\r\n~/Projects/design-lab  $ ",
+          ),
+        );
+      } else socket.close();
+    });
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.replace("/api", "");
-    const body = request.headers()["content-type"]?.includes("application/json") ? request.postDataJSON() : undefined;
+    const body = request.headers()["content-type"]?.includes("application/json")
+      ? request.postDataJSON()
+      : undefined;
     state.requests.push({ path, method: request.method(), body });
     if (clientRequest && path.startsWith("/client/")) return clientRequest(route, path, body);
     if (path === "/client/context") return route.fulfill({ json: clientContext });
@@ -101,14 +114,19 @@ export async function createWorkbench({
       if (body?.action === "complete") state.initialization.required = false;
       return route.fulfill({ json: state.initialization });
     }
-    if (browserRequest && path.startsWith("/browser/") && path !== "/browser/events") return browserRequest(route, path, body);
+    if (browserRequest && path.startsWith("/browser/") && path !== "/browser/events")
+      return browserRequest(route, path, body);
     if (path.startsWith("/cli/")) {
       if (cliRequest) return cliRequest(route, path, body);
       const account = path.match(/^\/cli\/sessions\/([^/]+)\/account$/);
-      if (account) return route.fulfill({ json: { session: { id: account[1] }, supported: false, candidates: [] } });
+      if (account)
+        return route.fulfill({
+          json: { session: { id: account[1] }, supported: false, candidates: [] },
+        });
       return route.fulfill({ json: { sessions: [], notice: "" } });
     }
-    if (startupFailure && path === "/status") return route.fulfill({ status: 503, body: "测试：控制服务暂不可用" });
+    if (startupFailure && path === "/status")
+      return route.fulfill({ status: 503, body: "测试：控制服务暂不可用" });
     let result = {};
     if (path === "/appearance") {
       if (request.method() === "POST") {
@@ -141,45 +159,92 @@ export async function createWorkbench({
         state_label: state.status.vm_running ? "已联网" : "待启动环境",
         network_open: Boolean(state.status.vm_running),
       };
-    else if (path === "/settings" && request.method() === "GET")
-      result = state.settings;
-    else if (path === "/status")
-      result = { ...state.status, workspace: state.settings.workspace };
+    else if (path === "/settings" && request.method() === "GET") result = state.settings;
+    else if (path === "/status") result = { ...state.status, workspace: state.settings.workspace };
     else if (path === "/projects/remove") {
       if (!body.workspace) return route.fulfill({ status: 400, body: "请选择已添加的项目" });
-      if (state.failRemove || state.terminals.some(terminal => terminal.workspace === body.workspace && !terminal.closed) || state.tabs.some(tab => tab.kind === "editor" && tab.workspace === body.workspace)) return route.fulfill({ status: 409, contentType: "text/plain; charset=utf-8", body: "请先关闭此项目的终端和编辑器，再移除项目" });
-      const members = state.status.project_groups?.find(group => group.workspace === body.workspace)?.folders || [body.workspace];
-      state.status.projects = state.status.projects.filter(path => !members.includes(path));
-      if (state.status.project_groups) state.status.project_groups = state.status.project_groups.filter(group => !members.includes(group.workspace));
-      if (state.settings.workspace === body.workspace) state.settings.workspace = state.status.projects[0] || "";
+      if (
+        state.failRemove ||
+        state.terminals.some(
+          (terminal) => terminal.workspace === body.workspace && !terminal.closed,
+        ) ||
+        state.tabs.some((tab) => tab.kind === "editor" && tab.workspace === body.workspace)
+      )
+        return route.fulfill({
+          status: 409,
+          contentType: "text/plain; charset=utf-8",
+          body: "请先关闭此项目的终端和编辑器，再移除项目",
+        });
+      const members = state.status.project_groups?.find(
+        (group) => group.workspace === body.workspace,
+      )?.folders || [body.workspace];
+      state.status.projects = state.status.projects.filter((path) => !members.includes(path));
+      if (state.status.project_groups)
+        state.status.project_groups = state.status.project_groups.filter(
+          (group) => !members.includes(group.workspace),
+        );
+      if (state.settings.workspace === body.workspace)
+        state.settings.workspace = state.status.projects[0] || "";
       result = { workspace: state.settings.workspace };
-    }
-    else if (path === "/projects/save") {
-      if (state.failJob) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "项目文件夹连接失败，原项目保持不变" });
-      if (!body.name?.trim() || !body.folders?.length) return route.fulfill({status:400, body:"请填写项目名称并添加文件夹"});
+    } else if (path === "/projects/save") {
+      if (state.failJob)
+        return route.fulfill({
+          status: 400,
+          contentType: "text/plain; charset=utf-8",
+          body: "项目文件夹连接失败，原项目保持不变",
+        });
+      if (!body.name?.trim() || !body.folders?.length)
+        return route.fulfill({ status: 400, body: "请填写项目名称并添加文件夹" });
       const workspace = body.workspace || body.folders[0];
-      if (body.workspace && !body.folders.includes(body.workspace)) return route.fulfill({status:400, body:"请保留默认文件夹"});
-      const groups = state.status.project_groups || state.status.projects.map(path => ({workspace:path, name:path.split("/").at(-1), folders:[path]}));
-      const previous = groups.find(group => group.workspace === workspace);
-      if (previous?.folders.some(path => !body.folders.includes(path)) && (state.terminals.some(t => previous.folders.includes(t.workspace) && !t.closed) || state.tabs.some(t => t.kind === "editor" && previous.folders.includes(t.workspace)))) return route.fulfill({status:409, body:"请先关闭此项目的终端和编辑器"});
+      if (body.workspace && !body.folders.includes(body.workspace))
+        return route.fulfill({ status: 400, body: "请保留默认文件夹" });
+      const groups =
+        state.status.project_groups ||
+        state.status.projects.map((path) => ({
+          workspace: path,
+          name: path.split("/").at(-1),
+          folders: [path],
+        }));
+      const previous = groups.find((group) => group.workspace === workspace);
+      if (
+        previous?.folders.some((path) => !body.folders.includes(path)) &&
+        (state.terminals.some((t) => previous.folders.includes(t.workspace) && !t.closed) ||
+          state.tabs.some((t) => t.kind === "editor" && previous.folders.includes(t.workspace)))
+      )
+        return route.fulfill({ status: 409, body: "请先关闭此项目的终端和编辑器" });
       const folders = [...new Set(body.folders)];
-      state.status.project_groups = [...groups.filter(group => group.workspace !== workspace && !folders.includes(group.workspace)), {workspace, name:body.name.trim(), folders}];
-      const removed = (previous?.folders || []).filter(path => !folders.includes(path));
-      state.status.projects = [...new Set([...state.status.projects.filter(path => !removed.includes(path)), ...folders])];
+      state.status.project_groups = [
+        ...groups.filter(
+          (group) => group.workspace !== workspace && !folders.includes(group.workspace),
+        ),
+        { workspace, name: body.name.trim(), folders },
+      ];
+      const removed = (previous?.folders || []).filter((path) => !folders.includes(path));
+      state.status.projects = [
+        ...new Set([
+          ...state.status.projects.filter((path) => !removed.includes(path)),
+          ...folders,
+        ]),
+      ];
       if (removed.includes(state.settings.workspace)) state.settings.workspace = workspace;
-      result = {workspace, name:body.name.trim(), folders};
-    }
-    else if (path === "/projects/open") {
-      if (state.failJob) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "项目文件夹连接失败，原项目保持不变" });
-      if (!body.add && !state.status.projects.includes(body.workspace)) return route.fulfill({ status: 400, body: "请选择已授权的项目" });
-      if (body.add && !state.status.projects.includes(body.workspace)) state.status.projects.push(body.workspace);
+      result = { workspace, name: body.name.trim(), folders };
+    } else if (path === "/projects/open") {
+      if (state.failJob)
+        return route.fulfill({
+          status: 400,
+          contentType: "text/plain; charset=utf-8",
+          body: "项目文件夹连接失败，原项目保持不变",
+        });
+      if (!body.add && !state.status.projects.includes(body.workspace))
+        return route.fulfill({ status: 400, body: "请选择已授权的项目" });
+      if (body.add && !state.status.projects.includes(body.workspace))
+        state.status.projects.push(body.workspace);
       if (body.activate) {
         state.settings.workspace = body.workspace;
         state.status.environment_workspace = body.workspace === state.status.environment_directory;
       }
       result = { workspace: body.workspace };
-    }
-    else if (path === "/settings") {
+    } else if (path === "/settings") {
       state.saves.push(body);
       if (state.failSave)
         return route.fulfill({
@@ -195,9 +260,7 @@ export async function createWorkbench({
         if (switching) {
           if (!state.status.projects.includes(body.workspace))
             state.status.projects.push(body.workspace);
-          state.status.environment_workspace = body.workspace.endsWith(
-            "/.ladybox-workspace",
-          );
+          state.status.environment_workspace = body.workspace.endsWith("/.ladybox-workspace");
         }
       }
       state.status.job = {
@@ -228,34 +291,37 @@ export async function createWorkbench({
     else if (path === "/browser/split") {
       state.split = body.left ? { left: body.left, right: body.right, fraction: 0.5 } : null;
       result = { split: state.split };
-    }
-    else if (path === "/browser/events")
+    } else if (path === "/browser/events")
       return route.fulfill({
         contentType: "text/event-stream",
         body: ": fixture\n\n",
       });
     else if (path === "/browser/preferences") {
       if (request.method() === "POST") {
-        if (state.failSave) return route.fulfill({ status: 500, body: "浏览器设置保存失败，请重试" });
+        if (state.failSave)
+          return route.fulfill({ status: 500, body: "浏览器设置保存失败，请重试" });
         state.settings.browser_home_url = body.browser_home_url;
       }
       result = { browser_home_url: state.settings.browser_home_url };
-    }
-    else if (path === "/browser/settings") {
-      let tab = state.tabs.find(tab => tab.kind === "browser-settings");
-      if (!tab) { tab = { id: "browser-settings", kind: "browser-settings", title: "设置", url: "ladybox://settings#general" }; state.tabs.push(tab); }
-      tab.url = "ladybox://settings#" + (body?.mode || "general"); state.active = tab.id; result = tab;
-    }
-    else if (path === "/browser/extensions") result = { items: [] };
+    } else if (path === "/browser/settings") {
+      let tab = state.tabs.find((tab) => tab.kind === "browser-settings");
+      if (!tab) {
+        tab = {
+          id: "browser-settings",
+          kind: "browser-settings",
+          title: "设置",
+          url: "ladybox://settings#general",
+        };
+        state.tabs.push(tab);
+      }
+      tab.url = "ladybox://settings#" + (body?.mode || "general");
+      state.active = tab.id;
+      result = tab;
+    } else if (path === "/browser/extensions") result = { items: [] };
     else if (path === "/vnc-credentials") result = { password: "fixture-only" };
-    else if (path === "/terminals" && request.method() === "GET")
-      result = state.terminals;
+    else if (path === "/terminals" && request.method() === "GET") result = state.terminals;
     else if (path === "/terminals") {
-      if (
-        !state.status.projects.includes(
-          body?.workspace || state.settings.workspace,
-        )
-      )
+      if (!state.status.projects.includes(body?.workspace || state.settings.workspace))
         return route.fulfill({
           status: 400,
           body: "请先通过打开项目添加该文件夹",
@@ -267,13 +333,8 @@ export async function createWorkbench({
       };
       state.terminals.push(tab);
       result = tab;
-    } else if (
-      path.startsWith("/terminals/") &&
-      request.method() === "DELETE"
-    ) {
-      state.terminals = state.terminals.filter(
-        (tab) => tab.id !== path.split("/").at(-1),
-      );
+    } else if (path.startsWith("/terminals/") && request.method() === "DELETE") {
+      state.terminals = state.terminals.filter((tab) => tab.id !== path.split("/").at(-1));
     } else if (path === "/browser/new" || path === "/browser/editor") {
       const workspace = body?.workspace || state.settings.workspace;
       if (path.endsWith("editor") && !state.status.projects.includes(workspace))
@@ -283,9 +344,7 @@ export async function createWorkbench({
         });
       let tab =
         path.endsWith("editor") &&
-        state.tabs.find(
-          (tab) => tab.kind === "editor" && tab.workspace === workspace,
-        );
+        state.tabs.find((tab) => tab.kind === "editor" && tab.workspace === workspace);
       if (!tab) {
         tab = {
           id: "web-" + ++state.sequence,
@@ -319,11 +378,24 @@ export async function createWorkbench({
   });
   if (beforeNavigate) await beforeNavigate(page, state);
   await page.goto(url || process.env.CAGE_UI_URL || "http://127.0.0.1:5198");
-  if (waitForReady && !startupFailure && !state.status.vm_running && clientContext.mode !== "none") await page.getByRole("heading", { name: state.initialization.required ? state.initialization.started ? "安装并检查客机环境" : "为 LadyBox 准备独立环境" : "先启动 LadyBox 环境" }).waitFor();
+  if (waitForReady && !startupFailure && !state.status.vm_running && clientContext.mode !== "none")
+    await page
+      .getByRole("heading", {
+        name: state.initialization.required
+          ? state.initialization.started
+            ? "安装并检查客机环境"
+            : "为 LadyBox 准备独立环境"
+          : "先启动 LadyBox 环境",
+      })
+      .waitFor();
   return { browser, context, page, state, errors };
 }
 
 export async function chooseInline(picker, value) {
   await picker.click();
-  await picker.page().getByRole("option").and(picker.page().locator(`[data-value=${JSON.stringify(String(value))}]`)).click();
+  await picker
+    .page()
+    .getByRole("option")
+    .and(picker.page().locator(`[data-value=${JSON.stringify(String(value))}]`))
+    .click();
 }

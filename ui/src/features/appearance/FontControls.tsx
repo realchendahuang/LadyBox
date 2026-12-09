@@ -34,7 +34,7 @@ export const CODE_FONT_SUGGESTIONS = [
 /** Labelled two-column appearance setting row. */
 export function SettingRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="appearance-row flex items-center justify-between gap-4 py-3 border-b border-[var(--tone-border-subtle,var(--dh-border-subtle))]">
+    <div className="appearance-row flex items-center justify-between gap-4 border-b border-[var(--tone-border-subtle,var(--dh-border-subtle))] py-3">
       <div className="min-w-0">
         <span className="text-base font-medium text-[var(--tone-ink,var(--dh-ink))]">{label}</span>
       </div>
@@ -82,7 +82,7 @@ export function FontSizeInput({ label, value, min, max = 22, onChange }: FontSiz
         aria-label={`减小${label}`}
         disabled={value <= min}
         onClick={() => stepBy(-1)}
-        className={`${BTN_ICON} tone-glass-lens tone-glass-interactive w-7 h-7 min-h-7 p-0 rounded-[var(--tone-radius-md,8px)]`}
+        className={`${BTN_ICON} tone-glass-lens tone-glass-interactive h-7 min-h-7 w-7 rounded-[var(--tone-radius-md,8px)] p-0`}
       >
         <Minus size={12} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
       </button>
@@ -94,7 +94,7 @@ export function FontSizeInput({ label, value, min, max = 22, onChange }: FontSiz
           min={min}
           max={max}
           step={1}
-          className={`${INPUT_BASE} w-full h-7 pl-2 pr-6 text-right text-sm font-sans tone-tabular dh-tabular tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
+          className={`${INPUT_BASE} tone-tabular dh-tabular h-7 w-full [appearance:textfield] pr-6 pl-2 text-right font-sans text-sm tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
           value={text}
           onChange={(event) => {
             setText(event.target.value);
@@ -124,7 +124,7 @@ export function FontSizeInput({ label, value, min, max = 22, onChange }: FontSiz
         aria-label={`增大${label}`}
         disabled={value >= max}
         onClick={() => stepBy(1)}
-        className={`${BTN_ICON} tone-glass-lens tone-glass-interactive w-7 h-7 min-h-7 p-0 rounded-[var(--tone-radius-md,8px)]`}
+        className={`${BTN_ICON} tone-glass-lens tone-glass-interactive h-7 min-h-7 w-7 rounded-[var(--tone-radius-md,8px)] p-0`}
       >
         <Plus size={12} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
       </button>
@@ -172,7 +172,7 @@ export function FontFamilySelect({
   };
 
   return (
-    <div className="flex flex-col items-end gap-1 min-w-0 max-w-full">
+    <div className="flex max-w-full min-w-0 flex-col items-end gap-1">
       <InlineSelect
         editable
         aria-label={ariaLabel}
@@ -189,7 +189,7 @@ export function FontFamilySelect({
         ))}
       </InlineSelect>
       {error && (
-        <small role="alert" className="theme-font-error text-danger text-xs font-normal">
+        <small role="alert" className="theme-font-error text-xs font-normal text-danger">
           {error}
         </small>
       )}

@@ -143,7 +143,7 @@ export function AppearanceSettings() {
     <div className="appearance-settings space-y-8">
       <SettingsPageHeader title="外观与字体" actions={saveIndicator} />
 
-      <fieldset disabled={loading} className="appearance-fields m-0 p-0 border-0 min-w-0 space-y-7">
+      <fieldset disabled={loading} className="appearance-fields m-0 min-w-0 space-y-7 border-0 p-0">
         <SettingsGroup title="主题与材质">
           <SettingsRow
             label="外观模式"
@@ -260,7 +260,7 @@ export function AppearanceSettings() {
             <fieldset
               aria-label="强调色"
               disabled={!isDefaultCodexTheme}
-              className="inline-flex flex-wrap items-center gap-1.5 m-0 p-0 border-0 disabled:opacity-50"
+              className="m-0 inline-flex flex-wrap items-center gap-1.5 border-0 p-0 disabled:opacity-50"
             >
               {DH_ACCENT_OPTIONS.map((option) => {
                 const selected = appearance.dhAccent === option.value;
@@ -273,7 +273,7 @@ export function AppearanceSettings() {
                     title={option.label}
                     disabled={!isDefaultCodexTheme}
                     onClick={() => patch({ dhAccent: option.value })}
-                    className={`tone-pressable dh-press inline-flex items-center gap-1.5 h-7 px-3 rounded-full text-xs font-medium cursor-[var(--control-cursor,pointer)] transition-[border-color,background-color,color,box-shadow] duration-[var(--tone-dur-micro,110ms)] focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] ${
+                    className={`tone-pressable dh-press inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-[border-color,background-color,color,box-shadow] duration-[var(--tone-dur-micro,110ms)] focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] focus-visible:outline-none ${
                       selected
                         ? "border border-[var(--tone-primary,var(--dh-primary))] bg-[var(--tone-bg-surface)] text-[var(--tone-ink,var(--dh-ink))] shadow-[var(--tone-shadow-xs)]"
                         : "border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink,var(--dh-ink))]"
@@ -281,7 +281,7 @@ export function AppearanceSettings() {
                   >
                     <span
                       data-dh-accent={option.value}
-                      className="inline-block w-2.5 h-2.5 rounded-full bg-[var(--dh-accent)] ring-1 ring-inset ring-black/10 dark:ring-white/20 shrink-0"
+                      className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--dh-accent)] ring-1 ring-black/10 ring-inset dark:ring-white/20"
                       aria-hidden="true"
                     />
                     <span>{option.label}</span>
@@ -386,17 +386,17 @@ export function AppearanceSettings() {
             />
           </SettingsRow>
 
-          <div className="px-5 py-4 bg-[var(--tone-bg-subtle)]">
-            <div className="flex items-center justify-between gap-2 mb-2">
+          <div className="bg-[var(--tone-bg-subtle)] px-5 py-4">
+            <div className="mb-2 flex items-center justify-between gap-2">
               <span className="text-2xs font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                 排版预览
               </span>
-              <span className="text-2xs font-mono tone-tabular tabular-nums text-[var(--tone-ink-faint,var(--dh-ink-faint))]">
+              <span className="tone-tabular font-mono text-2xs text-[var(--tone-ink-faint,var(--dh-ink-faint))] tabular-nums">
                 对话 {appearance.claudeFontSize}px · 代码 {appearance.codeFontSize}px
               </span>
             </div>
             <div
-              className="rounded-[14px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-3.5 space-y-2"
+              className="space-y-2 rounded-[14px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-3.5"
               style={{
                 fontFamily: resolveClaudeFontFamily(claudeFontValue, uiFontValue),
                 fontSize: `${appearance.claudeFontSize}px`,
@@ -406,7 +406,7 @@ export function AppearanceSettings() {
                 代码编辑与 Claude 对话排版实时同步。
               </p>
               <pre
-                className="tone-code-surface m-0 px-3 py-2 rounded-[10px] text-[var(--tone-ink,var(--dh-ink))] overflow-x-auto leading-[1.5]"
+                className="tone-code-surface m-0 overflow-x-auto rounded-[10px] px-3 py-2 leading-[1.5] text-[var(--tone-ink,var(--dh-ink))]"
                 style={{
                   fontFamily: resolveCodeFontFamily(codeFontValue),
                   fontSize: `${appearance.codeFontSize}px`,

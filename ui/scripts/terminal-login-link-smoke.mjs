@@ -11,20 +11,24 @@ for (const [format, base] of [
   const opened = [];
   const { browser, page, errors } = await createWorkbench({ mockWebSockets: false });
   try {
-    await page.route("**/api/terminals/*/login-link", route => {
+    await page.route("**/api/terminals/*/login-link", (route) => {
       opened.push(route.request().postDataJSON());
       return route.fulfill({ json: { id: "login-tab" } });
     });
-    await page.routeWebSocket("**/api/**", socket => {
+    await page.routeWebSocket("**/api/**", (socket) => {
       if (!socket.url().includes("/terminals/")) return socket.close();
-      socket.send(Buffer.from(format === "printed" ? url : `\x1b]8;;${url}\x07Open Claude\x1b]8;;\x07`));
+      socket.send(
+        Buffer.from(format === "printed" ? url : `\x1b]8;;${url}\x07Open Claude\x1b]8;;\x07`),
+      );
     });
     await page.reload();
     await page.getByRole("button", { name: "启动 LadyBox 环境", exact: true }).click();
     await page.getByRole("button", { name: "新建终端", exact: true }).first().click();
     await page.getByRole("menuitem", { name: "普通终端", exact: true }).click();
     const row = page.locator(".xterm-rows > div").first();
-    await row.filter({ hasText: format === "printed" ? new URL(url).host : "Open Claude" }).waitFor();
+    await row
+      .filter({ hasText: format === "printed" ? new URL(url).host : "Open Claude" })
+      .waitFor();
     const rect = await row.boundingBox();
     await page.mouse.move(rect.x + 20, rect.y + rect.height / 2);
     await page.waitForFunction(() => !!document.querySelector(".xterm-cursor-pointer"));
@@ -35,6 +39,8 @@ for (const [format, base] of [
     assert.deepEqual(opened, [{ url }]);
     assert.equal(page.context().pages().length, 1);
     assert.deepEqual(errors, []);
-  } finally { await browser.close(); }
+  } finally {
+    await browser.close();
+  }
 }
 console.log("Printed and OSC 8 authorization links open the guest login tab on click.");

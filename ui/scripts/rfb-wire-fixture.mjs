@@ -1,35 +1,63 @@
-import http from "node:http";
 import { createHash } from "node:crypto";
+import http from "node:http";
 
 // A bounded RFB display over real browser WebSockets. Playwright's WebSocket
 // replacement lacks the prototype properties checked by the shipped noVNC.
 export async function startDisplay(upstream, { frameInterval = 50, sharedClipboard = false } = {}) {
-  const stats = { connections: 0, closed: 0, frames: 0, clipboardConnections: 0, clipboardUpdates: [], keys: [] };
+  const stats = {
+    connections: 0,
+    closed: 0,
+    frames: 0,
+    clipboardConnections: 0,
+    clipboardUpdates: [],
+    keys: [],
+  };
   const sockets = new Set();
   const displays = new Set();
   const clipboardWriters = new Set();
-  const sharedWriters = new Set(), sharedSockets = new Set();
+  const sharedWriters = new Set(),
+    sharedSockets = new Set();
   const terminalWriters = new Set();
-  let width = 640, height = 480, framesPaused = false;
+  let width = 640,
+    height = 480,
+    framesPaused = false;
   const server = http.createServer((req, res) => {
     if (req.url.startsWith("/api/")) {
-      res.writeHead(503); res.end("Unmocked fixture request"); return;
+      res.writeHead(503);
+      res.end("Unmocked fixture request");
+      return;
     }
     const target = new URL(req.url, upstream);
     const proxy = http.get(target, (response) => {
       res.writeHead(response.statusCode, response.headers);
       response.pipe(res);
     });
-    proxy.on("error", () => { res.writeHead(502); res.end(); });
+    proxy.on("error", () => {
+      res.writeHead(502);
+      res.end();
+    });
   });
   server.on("upgrade", (req, socket) => {
-    const shared = sharedClipboard && new URL(req.url,upstream).pathname === "/api/clipboard";
-    const terminal = sharedClipboard && /^\/api\/terminals\/[^/]+\/stream$/.test(new URL(req.url, upstream).pathname);
-    if (!shared && !terminal && !["/api/vnc", "/api/claude-desktop/vnc"].includes(new URL(req.url, upstream).pathname)) { socket.destroy(); return; }
+    const shared = sharedClipboard && new URL(req.url, upstream).pathname === "/api/clipboard";
+    const terminal =
+      sharedClipboard &&
+      /^\/api\/terminals\/[^/]+\/stream$/.test(new URL(req.url, upstream).pathname);
+    if (
+      !shared &&
+      !terminal &&
+      !["/api/vnc", "/api/claude-desktop/vnc"].includes(new URL(req.url, upstream).pathname)
+    ) {
+      socket.destroy();
+      return;
+    }
     sockets.add(socket);
     stats.connections++;
-    const key = createHash("sha1").update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`);
+    const key = createHash("sha1")
+      .update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+      .digest("base64");
+    socket.write(
+      `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`,
+    );
     const send = (payload, opcode = 2) => {
       if (socket.destroyed) return;
       const length = payload.length;
@@ -40,46 +68,76 @@ export async function startDisplay(upstream, { frameInterval = 50, sharedClipboa
       if (header.length === 10) header.writeBigUInt64BE(BigInt(length), 2);
       socket.write(Buffer.concat([header, payload]));
     };
-    const sharedWrite = value => send(Buffer.from(JSON.stringify(value)),1);
-    const terminalWrite = text => send(Buffer.from(text));
+    const sharedWrite = (value) => send(Buffer.from(JSON.stringify(value)), 1);
+    const terminalWrite = (text) => send(Buffer.from(text));
     if (terminal) terminalWriters.add(terminalWrite);
     if (shared) {
-      stats.clipboardConnections++; sharedWriters.add(sharedWrite); sharedSockets.add(socket);
-      sharedWrite({ hello: { version: 1, os: "linux", session: "fixture-session", formats: ["text", "png", "files"], available: true } });
+      stats.clipboardConnections++;
+      sharedWriters.add(sharedWrite);
+      sharedSockets.add(socket);
+      sharedWrite({
+        hello: {
+          version: 1,
+          os: "linux",
+          session: "fixture-session",
+          formats: ["text", "png", "files"],
+          available: true,
+        },
+      });
     }
     const clipboard = (text) => {
-      const bytes = Buffer.from(text, "latin1"), message = Buffer.alloc(8 + bytes.length);
+      const bytes = Buffer.from(text, "latin1"),
+        message = Buffer.alloc(8 + bytes.length);
       message[0] = 3;
       message.writeUInt32BE(bytes.length, 4);
       bytes.copy(message, 8);
       send(message);
     };
-    let wire = Buffer.alloc(0), rfb = Buffer.alloc(0), phase = 0, timer, frame;
+    let wire = Buffer.alloc(0),
+      rfb = Buffer.alloc(0),
+      phase = 0,
+      timer,
+      frame;
     const makeFrame = () => {
       frame = Buffer.alloc(16 + width * height * 4);
-      frame.writeUInt16BE(1, 2); frame.writeUInt16BE(width, 8); frame.writeUInt16BE(height, 10);
+      frame.writeUInt16BE(1, 2);
+      frame.writeUInt16BE(width, 8);
+      frame.writeUInt16BE(height, 10);
     };
     const resize = () => {
       const update = Buffer.alloc(16);
-      update.writeUInt16BE(1, 2); update.writeUInt16BE(width, 8); update.writeUInt16BE(height, 10);
+      update.writeUInt16BE(1, 2);
+      update.writeUInt16BE(width, 8);
+      update.writeUInt16BE(height, 10);
       update.writeInt32BE(-223, 12); // RFB DesktopSize pseudo-encoding.
       send(update);
       makeFrame();
     };
     const consume = (data) => {
       rfb = Buffer.concat([rfb, data]);
-      if (phase === 0 && rfb.length >= 12) { rfb = rfb.subarray(12); phase = 1; send(Buffer.from([1, 1])); }
-      if (phase === 1 && rfb.length >= 1) { rfb = rfb.subarray(1); phase = 2; send(Buffer.alloc(4)); }
+      if (phase === 0 && rfb.length >= 12) {
+        rfb = rfb.subarray(12);
+        phase = 1;
+        send(Buffer.from([1, 1]));
+      }
+      if (phase === 1 && rfb.length >= 1) {
+        rfb = rfb.subarray(1);
+        phase = 2;
+        send(Buffer.alloc(4));
+      }
       if (phase === 2 && rfb.length >= 1) {
         rfb = rfb.subarray(1);
         phase = 3;
         const name = Buffer.from("LadyBox test display");
         const init = Buffer.alloc(24 + name.length);
-        init.writeUInt16BE(width, 0); init.writeUInt16BE(height, 2);
+        init.writeUInt16BE(width, 0);
+        init.writeUInt16BE(height, 2);
         init.set([32, 24, 0, 1], 4);
         for (const offset of [8, 10, 12]) init.writeUInt16BE(255, offset);
         init.set([16, 8, 0], 14);
-        init.writeUInt32BE(name.length, 20); name.copy(init, 24); send(init);
+        init.writeUInt32BE(name.length, 20);
+        name.copy(init, 24);
+        send(init);
         const fence = Buffer.alloc(9);
         fence[0] = 248;
         fence.writeUInt32BE(0x80000000, 4);
@@ -90,7 +148,8 @@ export async function startDisplay(upstream, { frameInterval = 50, sharedClipboa
         timer = setInterval(() => {
           if (framesPaused || socket.writableLength > frame.length * 2) return;
           frame.fill(stats.frames % 255, 16);
-          send(frame); stats.frames++;
+          send(frame);
+          stats.frames++;
         }, frameInterval);
       }
       if (phase === 3) {
@@ -107,11 +166,14 @@ export async function startDisplay(upstream, { frameInterval = 50, sharedClipboa
             if (rfb.length < 9) return;
             length = 9 + rfb[8];
           }
-          if (!length) { socket.destroy(); return; }
+          if (!length) {
+            socket.destroy();
+            return;
+          }
           if (rfb.length < length) return;
           if (type === 5) stats.pointer = { x: rfb.readUInt16BE(3), y: rfb.readUInt16BE(5) };
           if (type === 4) stats.keys.push({ down: Boolean(rfb[1]), symbol: rfb.readUInt32BE(4) });
-          if (type === 248 && (rfb.readUInt32BE(4) & 0x80000000)) {
+          if (type === 248 && rfb.readUInt32BE(4) & 0x80000000) {
             const response = Buffer.from(rfb.subarray(0, length));
             response.writeUInt32BE(rfb.readUInt32BE(4) & 3, 4);
             send(response);
@@ -123,17 +185,34 @@ export async function startDisplay(upstream, { frameInterval = 50, sharedClipboa
     socket.on("data", (data) => {
       wire = Buffer.concat([wire, data]);
       while (wire.length >= 2) {
-        const opcode = wire[0] & 15, masked = Boolean(wire[1] & 128);
-        let length = wire[1] & 127, offset = 2;
-        if (length === 126) { if (wire.length < 4) return; length = wire.readUInt16BE(2); offset = 4; }
-        if (length === 127) { if (wire.length < 10) return; length = Number(wire.readBigUInt64BE(2)); offset = 10; }
-        if (length > 65536) { socket.destroy(); return; }
+        const opcode = wire[0] & 15,
+          masked = Boolean(wire[1] & 128);
+        let length = wire[1] & 127,
+          offset = 2;
+        if (length === 126) {
+          if (wire.length < 4) return;
+          length = wire.readUInt16BE(2);
+          offset = 4;
+        }
+        if (length === 127) {
+          if (wire.length < 10) return;
+          length = Number(wire.readBigUInt64BE(2));
+          offset = 10;
+        }
+        if (length > 65536) {
+          socket.destroy();
+          return;
+        }
         const maskBytes = masked ? 4 : 0;
         if (wire.length < offset + maskBytes + length) return;
         const payload = Buffer.from(wire.subarray(offset + maskBytes, offset + maskBytes + length));
         if (masked) for (let i = 0; i < length; i++) payload[i] ^= wire[offset + (i % 4)];
         wire = wire.subarray(offset + maskBytes + length);
-        if (opcode === 8) { send(payload, 8); socket.end(); return; }
+        if (opcode === 8) {
+          send(payload, 8);
+          socket.end();
+          return;
+        }
         if (opcode === 9) send(payload, 10);
         if (shared && opcode === 1) {
           const value = JSON.parse(payload.toString());
@@ -143,7 +222,16 @@ export async function startDisplay(upstream, { frameInterval = 50, sharedClipboa
       }
     });
     socket.on("error", () => {});
-    socket.on("close", () => { clearInterval(timer); displays.delete(resize); clipboardWriters.delete(clipboard); sharedWriters.delete(sharedWrite); terminalWriters.delete(terminalWrite); sharedSockets.delete(socket); sockets.delete(socket); stats.closed++; });
+    socket.on("close", () => {
+      clearInterval(timer);
+      displays.delete(resize);
+      clipboardWriters.delete(clipboard);
+      sharedWriters.delete(sharedWrite);
+      terminalWriters.delete(terminalWrite);
+      sharedSockets.delete(socket);
+      sockets.delete(socket);
+      stats.closed++;
+    });
     if (terminal) terminalWrite("Terminal clipboard ready\r\n$ ");
     else if (!shared) send(Buffer.from("RFB 003.008\n"));
   });
@@ -151,12 +239,26 @@ export async function startDisplay(upstream, { frameInterval = 50, sharedClipboa
   return {
     url: `http://127.0.0.1:${server.address().port}`,
     stats,
-    pauseFrames(paused) { framesPaused = paused; },
-    clipboard(text) { for (const write of clipboardWriters) write(text); },
-    sharedClipboard(value) { for (const write of sharedWriters) write(value); },
-    terminalOutput(text) { for (const write of terminalWriters) write(text); },
-    disconnectClipboard() { for (const socket of sharedSockets) socket.destroy(); },
-    resize(size) { width = size.width; height = size.height; for (const resize of displays) resize(); },
+    pauseFrames(paused) {
+      framesPaused = paused;
+    },
+    clipboard(text) {
+      for (const write of clipboardWriters) write(text);
+    },
+    sharedClipboard(value) {
+      for (const write of sharedWriters) write(value);
+    },
+    terminalOutput(text) {
+      for (const write of terminalWriters) write(text);
+    },
+    disconnectClipboard() {
+      for (const socket of sharedSockets) socket.destroy();
+    },
+    resize(size) {
+      width = size.width;
+      height = size.height;
+      for (const resize of displays) resize();
+    },
     close: async () => {
       for (const socket of sockets) socket.destroy();
       server.closeAllConnections();

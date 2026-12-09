@@ -272,10 +272,10 @@ export function ThemeLibrary({
 
   return (
     <section
-      className="theme-library mt-4 pt-4 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))]"
+      className="theme-library mt-4 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] pt-4"
       aria-label="我的主题"
     >
-      <div className="theme-library-heading flex justify-between items-center gap-3 flex-wrap mb-3">
+      <div className="theme-library-heading mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h4 className="m-0 text-sm font-medium text-[var(--tone-ink,var(--dh-ink))]">我的主题</h4>
         </div>
@@ -317,7 +317,7 @@ export function ThemeLibrary({
           }
         }}
       />
-      <div className="theme-library-fields grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2">
+      <div className="theme-library-fields grid grid-cols-1 gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
         <InlineSelect
           aria-label="已保存的主题"
           value={currentKey}
@@ -366,9 +366,9 @@ export function ThemeLibrary({
         </button>
       </div>
       {current && (
-        <div className="theme-library-manage flex items-center gap-2 mt-2.5 flex-wrap">
+        <div className="theme-library-manage mt-2.5 flex flex-wrap items-center gap-2">
           {dirty && (
-            <span className="flex-1 min-w-[120px] text-muted text-xs">当前配色有未保存修改</span>
+            <span className="min-w-[120px] flex-1 text-xs text-muted">当前配色有未保存修改</span>
           )}
           {dirty && (
             <button
@@ -399,7 +399,7 @@ export function ThemeLibrary({
         </div>
       )}
       {notice && (
-        <p className="theme-library-notice text-success text-xs mt-2.5 mb-0" role="status">
+        <p className="theme-library-notice mt-2.5 mb-0 text-xs text-success" role="status">
           {notice}
         </p>
       )}

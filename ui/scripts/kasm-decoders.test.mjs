@@ -34,10 +34,20 @@ function encodeCompactLen(len) {
 
 function qoiHeader(width, height, channels = 3, colorspace = 1) {
   return [
-    0x71, 0x6f, 0x69, 0x66,
-    (width >>> 24) & 0xff, (width >>> 16) & 0xff, (width >>> 8) & 0xff, width & 0xff,
-    (height >>> 24) & 0xff, (height >>> 16) & 0xff, (height >>> 8) & 0xff, height & 0xff,
-    channels, colorspace,
+    0x71,
+    0x6f,
+    0x69,
+    0x66,
+    (width >>> 24) & 0xff,
+    (width >>> 16) & 0xff,
+    (width >>> 8) & 0xff,
+    width & 0xff,
+    (height >>> 24) & 0xff,
+    (height >>> 16) & 0xff,
+    (height >>> 8) & 0xff,
+    height & 0xff,
+    channels,
+    colorspace,
   ];
 }
 
@@ -60,25 +70,34 @@ test("decodeQOI handles RGB, RGBA, RUN, DIFF, LUMA, and INDEX opcodes", () => {
   // 7: (1,2,3,128) -> RGBA (0xFF, 1, 2, 3, 128)
   const qoi = Uint8Array.from([
     ...qoiHeader(4, 2, 3, 1),
-    0xc0,                   // px 0: (0,0,0,255)
-    0x4d,                   // px 1: DIFF (-2,+1,-1) => (254, 1, 255, 255)
-    0xfe, 10, 20, 30,       // px 2: RGB (10, 20, 30, 255)
-    0xc1,                   // px 3,4: RUN 2 => (10, 20, 30, 255) x2
-    0xa5, 0xd8,             // px 5: LUMA => (20, 25, 35, 255)
-    45,                     // px 6: INDEX[45] => (254, 1, 255, 255)
-    0xff, 1, 2, 3, 128,     // px 7: RGBA => (1, 2, 3, 128)
-    0, 0, 0, 0, 0, 0, 0, 1, // end padding
+    0xc0, // px 0: (0,0,0,255)
+    0x4d, // px 1: DIFF (-2,+1,-1) => (254, 1, 255, 255)
+    0xfe,
+    10,
+    20,
+    30, // px 2: RGB (10, 20, 30, 255)
+    0xc1, // px 3,4: RUN 2 => (10, 20, 30, 255) x2
+    0xa5,
+    0xd8, // px 5: LUMA => (20, 25, 35, 255)
+    45, // px 6: INDEX[45] => (254, 1, 255, 255)
+    0xff,
+    1,
+    2,
+    3,
+    128, // px 7: RGBA => (1, 2, 3, 128)
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1, // end padding
   ]);
 
   const expected = Uint8Array.from([
-    0, 0, 0, 255,
-    254, 1, 255, 255,
-    10, 20, 30, 255,
-    10, 20, 30, 255,
-    10, 20, 30, 255,
-    20, 25, 35, 255,
-    254, 1, 255, 255,
-    1, 2, 3, 128,
+    0, 0, 0, 255, 254, 1, 255, 255, 10, 20, 30, 255, 10, 20, 30, 255, 10, 20, 30, 255, 20, 25, 35,
+    255, 254, 1, 255, 255, 1, 2, 3, 128,
   ]);
 
   const rgba = decodeQOI(qoi);
@@ -95,11 +114,7 @@ test("decodeQOI handles RGB, RGBA, RUN, DIFF, LUMA, and INDEX opcodes", () => {
 test("TightDecoder decodes WebP (0x0B) and QOI (0x0C) subencodings including fragmented reads", () => {
   const decoder = new TightDecoder();
   const webpBytes = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00]);
-  const packet = Uint8Array.from([
-    0x0b << 4,
-    ...encodeCompactLen(webpBytes.length),
-    ...webpBytes,
-  ]);
+  const packet = Uint8Array.from([0x0b << 4, ...encodeCompactLen(webpBytes.length), ...webpBytes]);
 
   let delivered = null;
   const display = {
@@ -130,15 +145,24 @@ test("TightDecoder decodes WebP (0x0B) and QOI (0x0C) subencodings including fra
   // QOI subencoding (0x0C)
   const qoi = Uint8Array.from([
     ...qoiHeader(2, 1),
-    0xfe, 11, 22, 33,
-    0xfe, 44, 55, 66,
-    0, 0, 0, 0, 0, 0, 0, 1,
+    0xfe,
+    11,
+    22,
+    33,
+    0xfe,
+    44,
+    55,
+    66,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
   ]);
-  const qoiPacket = Uint8Array.from([
-    0x0c << 4,
-    ...encodeCompactLen(qoi.length),
-    ...qoi,
-  ]);
+  const qoiPacket = Uint8Array.from([0x0c << 4, ...encodeCompactLen(qoi.length), ...qoi]);
   let blitted = null;
   const qoiDisplay = {
     imageRect() {
@@ -146,7 +170,12 @@ test("TightDecoder decodes WebP (0x0B) and QOI (0x0C) subencodings including fra
     },
     blitImage(x, y, width, height, rgba, offset, fromQueue) {
       blitted = {
-        x, y, width, height, offset, fromQueue,
+        x,
+        y,
+        width,
+        height,
+        offset,
+        fromQueue,
         rgba: Uint8Array.from(rgba.subarray(0, width * height * 4)),
       };
     },
@@ -241,7 +270,11 @@ test("RFB._normalMsg cleanly consumes KasmVNC 1.5.2 server notifications", async
         return bytes[offset++];
       },
       rQshift32() {
-        const v = ((bytes[offset] << 24) >>> 0) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3];
+        const v =
+          ((bytes[offset] << 24) >>> 0) |
+          (bytes[offset + 1] << 16) |
+          (bytes[offset + 2] << 8) |
+          bytes[offset + 3];
         offset += 4;
         return v;
       },
@@ -279,7 +312,13 @@ test("RFB._normalMsg cleanly consumes KasmVNC 1.5.2 server notifications", async
     for (const item of items) {
       const mimeBytes = Array.from(Buffer.from(item.mime, "utf8"));
       const dataBytes = Array.from(item.data);
-      out.push(...u32(item.id), mimeBytes.length, ...mimeBytes, ...u32(dataBytes.length), ...dataBytes);
+      out.push(
+        ...u32(item.id),
+        mimeBytes.length,
+        ...mimeBytes,
+        ...u32(dataBytes.length),
+        ...dataBytes,
+      );
     }
     return Uint8Array.from(out);
   };
@@ -321,20 +360,44 @@ test("RFB._normalMsg cleanly consumes KasmVNC 1.5.2 server notifications", async
     { id: 2, mime: "text/plain", data: Buffer.from("Host剪贴板_Hello世界\r\n第二行\0", "utf8") },
   ]);
   const videoEncoders = Uint8Array.from([
-    184, 2,
-    ...u32(1), ...u32(10), ...u32(50), 2, ...u32(0), ...u32(1),
-    ...u32(2), ...u32(1), ...u32(9), 0,
+    184,
+    2,
+    ...u32(1),
+    ...u32(10),
+    ...u32(50),
+    2,
+    ...u32(0),
+    ...u32(1),
+    ...u32(2),
+    ...u32(1),
+    ...u32(9),
+    0,
   ]);
   const stream = Uint8Array.from([
-    178, 0, 0, 0, ...u32(statsPayload.length), ...statsPayload,
+    178,
+    0,
+    0,
+    0,
+    ...u32(statsPayload.length),
+    ...statsPayload,
     179,
     ...binaryClip,
     ...videoEncoders,
     185,
     187,
-    253, ...u32(user.length), ...user,
-    254, ...u32(user.length), ...user,
-    186, 1, 0, 0, 0, ...u32(reason.length), ...reason,
+    253,
+    ...u32(user.length),
+    ...user,
+    254,
+    ...u32(user.length),
+    ...user,
+    186,
+    1,
+    0,
+    0,
+    0,
+    ...u32(reason.length),
+    ...reason,
   ]);
   const sock = makeReadSock(stream);
   const { fake: fakeRfb, events, getFailed } = makeFakeRfb(sock);
@@ -399,9 +462,15 @@ test("RFB._normalMsg cleanly consumes KasmVNC 1.5.2 server notifications", async
     const dummyZlib = [0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01];
     const extLen = -(4 + dummyZlib.length); // negative length indicates extended clipboard
     const extProvideNonText = Uint8Array.from([
-      3, 0, 0, 0,
+      3,
+      0,
+      0,
+      0,
       ...u32(extLen >>> 0),
-      0x10, 0x00, 0x00, 0x04, // action=Provide (1<<28), format=HTML (1<<2, no Text bit)
+      0x10,
+      0x00,
+      0x00,
+      0x04, // action=Provide (1<<28), format=HTML (1<<2, no Text bit)
       ...dummyZlib,
       179, // trailing message must remain aligned
     ]);
@@ -413,9 +482,15 @@ test("RFB._normalMsg cleanly consumes KasmVNC 1.5.2 server notifications", async
     assert.equal(getNonTextFailed(), null);
 
     const extProvideViewOnly = Uint8Array.from([
-      3, 0, 0, 0,
+      3,
+      0,
+      0,
+      0,
       ...u32(extLen >>> 0),
-      0x10, 0x00, 0x00, 0x01, // action=Provide, format=Text
+      0x10,
+      0x00,
+      0x00,
+      0x01, // action=Provide, format=Text
       ...dummyZlib,
       185, // trailing KeepAlive must remain aligned
     ]);
@@ -563,7 +638,12 @@ test("RFB._cageSinkTakes keeps macOS line-unit wheel events on pixel sink", asyn
     // both _cageSinkTakes and _cagePixelWheel must bypass the pixel scroll sink.
     setPlatform("MacIntel");
     assert.equal(
-      RFB.prototype._cageSinkTakes.call(makeWheelRfb(), { deltaMode: 0, deltaX: 0, deltaY: -8, ctrlKey: true }),
+      RFB.prototype._cageSinkTakes.call(makeWheelRfb(), {
+        deltaMode: 0,
+        deltaX: 0,
+        deltaY: -8,
+        ctrlKey: true,
+      }),
       false,
     );
 

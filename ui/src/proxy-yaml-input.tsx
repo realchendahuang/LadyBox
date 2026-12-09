@@ -157,7 +157,7 @@ export function ProxyYAMLInput({
       <button
         type="button"
         data-dragging={dragging ? "true" : undefined}
-        className={`proxy-yaml-dropzone tone-dropzone dh-dropzone flex items-center w-full gap-2.5 px-3.5 py-3 text-left whitespace-normal cursor-[var(--control-cursor,default)] disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] ${
+        className={`proxy-yaml-dropzone tone-dropzone dh-dropzone flex w-full cursor-[var(--control-cursor,default)] items-center gap-2.5 px-3.5 py-3 text-left whitespace-normal focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] focus-visible:outline-none disabled:cursor-default disabled:opacity-45 ${
           dragging
             ? "border-solid"
             : "hover:enabled:border-[var(--tone-border-hover,var(--dh-border-hover))]"
@@ -169,7 +169,7 @@ export function ProxyYAMLInput({
         onClick={() => input.current?.click()}
       >
         <span
-          className="proxy-yaml-icon grid place-items-center flex-none w-7 h-7 text-[var(--tone-ink-muted,var(--dh-ink-muted))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] rounded-[var(--tone-radius-sm,6px)]"
+          className="proxy-yaml-icon grid h-7 w-7 flex-none place-items-center rounded-[var(--tone-radius-sm,6px)] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
           aria-hidden="true"
         >
           {reading ? (
@@ -184,8 +184,8 @@ export function ProxyYAMLInput({
             <Upload size={16} strokeWidth={1.5} />
           )}
         </span>
-        <span className="proxy-yaml-file flex-1 min-w-0 leading-[1.4]">
-          <strong className="block text-sm font-medium text-[var(--tone-ink,var(--dh-ink))] break-words">
+        <span className="proxy-yaml-file min-w-0 flex-1 leading-[1.4]">
+          <strong className="block text-sm font-medium break-words text-[var(--tone-ink,var(--dh-ink))]">
             {dragging
               ? "松开读取配置"
               : reading
@@ -196,14 +196,14 @@ export function ProxyYAMLInput({
           </strong>
         </span>
         <span
-          className="proxy-yaml-choose flex-none px-2 py-[3px] border border-[var(--tone-border,var(--dh-border))] rounded-[var(--tone-radius-xs,4px)] bg-[var(--tone-bg-surface,var(--dh-bg-surface))] text-xs text-[var(--tone-ink,var(--dh-ink))]"
+          className="proxy-yaml-choose flex-none rounded-[var(--tone-radius-xs,4px)] border border-[var(--tone-border,var(--dh-border))] bg-[var(--tone-bg-surface,var(--dh-bg-surface))] px-2 py-[3px] text-xs text-[var(--tone-ink,var(--dh-ink))]"
           aria-hidden="true"
         >
           {selected ? "更换文件" : "选择文件"}
         </span>
       </button>
       <p
-        className="proxy-yaml-status my-1 mb-2 text-xs leading-[1.45] text-[var(--tone-ink-muted,var(--dh-ink-muted))] font-sans tone-tabular dh-tabular tabular-nums empty:hidden"
+        className="proxy-yaml-status tone-tabular dh-tabular my-1 mb-2 font-sans text-xs leading-[1.45] text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums empty:hidden"
         role="status"
       >
         {reading ? "正在读取…" : selected ? `${fileSize} · ${edited ? "已编辑" : "已读取"}` : ""}
@@ -214,16 +214,16 @@ export function ProxyYAMLInput({
           className="proxy-yaml-error my-1 mb-2 flex items-start gap-[5px] text-xs leading-[1.45] text-[var(--tone-danger-ink,var(--dh-danger-ink))]"
           role="alert"
         >
-          <AlertCircle size={14} strokeWidth={1.5} className="shrink-0 mt-0.5" aria-hidden="true" />
+          <AlertCircle size={14} strokeWidth={1.5} className="mt-0.5 shrink-0" aria-hidden="true" />
           {error}
         </p>
       )}
-      <label className="flex flex-col gap-[5px] text-xs font-medium text-[var(--tone-ink,var(--dh-ink))] mb-3">
+      <label className="mb-3 flex flex-col gap-[5px] text-xs font-medium text-[var(--tone-ink,var(--dh-ink))]">
         {selected ? "配置内容" : "或粘贴配置"}
         <textarea
           aria-label="节点 YAML"
           rows={5}
-          className={`${TEXTAREA_BASE} font-mono text-xs p-2.5`}
+          className={`${TEXTAREA_BASE} p-2.5 font-mono text-xs`}
           value={content}
           disabled={disabled || reading}
           onChange={(event) => {

@@ -1,18 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { presets, themeCatalog, parseThemeDocument, sameTheme } from "../src/appearance-state.mjs";
 import { chooseInline, createWorkbench } from "./workbench-fixture.mjs";
-import {
-  presets,
-  themeCatalog,
-  parseThemeDocument,
-  sameTheme,
-} from "../src/appearance-state.mjs";
 const output = fileURLToPath(
-  new URL(
-    "../../docs/test-reports/2026-11-02-builtin-themes/",
-    import.meta.url,
-  ),
+  new URL("../../docs/test-reports/2026-11-02-builtin-themes/", import.meta.url),
 );
 await fs.mkdir(output, { recursive: true });
 let exported;
@@ -28,13 +20,14 @@ const open = async () => {
   await page.getByRole("button", { name: "外观", exact: true }).click();
   await page.getByRole("heading", { name: "外观", exact: true }).waitFor();
 };
-const saved = () =>
-  page.waitForFunction(() => !document.querySelector(".appearance-save-state"));
+const saved = () => page.waitForFunction(() => !document.querySelector(".appearance-save-state"));
 const select = async (variant, id) => {
-  await chooseInline(page
-    .getByLabel((variant === "light" ? "浅色" : "深色") + "主题预设", {
+  await chooseInline(
+    page.getByLabel((variant === "light" ? "浅色" : "深色") + "主题预设", {
       exact: true,
-    }), id);
+    }),
+    id,
+  );
   await saved();
 };
 const shot = async (name) => {
@@ -48,17 +41,13 @@ try {
   await page.emulateMedia({ colorScheme: "light" });
   await open();
   for (const variant of ["light", "dark"]) {
-    const picker = page.getByLabel(
-      (variant === "light" ? "浅色" : "深色") + "主题预设",
-      { exact: true },
-    );
+    const picker = page.getByLabel((variant === "light" ? "浅色" : "深色") + "主题预设", {
+      exact: true,
+    });
     await picker.click();
     const list = page.getByRole("listbox");
     assert.equal(await list.locator(".inline-select-group").count(), 4);
-    assert.equal(
-      await list.getByRole("option").count(),
-      Object.keys(presets[variant]).length,
-    );
+    assert.equal(await list.getByRole("option").count(), Object.keys(presets[variant]).length);
     await picker.press("Escape");
     // Every palette goes through the real picker, not just the model helper.
     for (const id of Object.keys(presets[variant])) {
@@ -73,9 +62,7 @@ try {
   await select("dark", "vscode-modern");
   assert.equal(
     await page.evaluate(
-      () =>
-        getComputedStyle(document.querySelector(".settings-sidebar"))
-          .backgroundColor,
+      () => getComputedStyle(document.querySelector(".settings-sidebar")).backgroundColor,
     ),
     "rgb(248, 248, 248)",
   );
@@ -93,10 +80,7 @@ try {
   );
   await select("light", "color-vision");
   await select("dark", "color-vision");
-  assert.equal(
-    await page.evaluate(() => document.documentElement.dataset.translucent),
-    "false",
-  );
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.translucent), "false");
   for (const label of ["浅色主题状态配色预览", "深色主题状态配色预览"]) {
     const preview = page.getByLabel(label, { exact: true });
     for (const text of ["成功", "警告", "错误"])
@@ -138,10 +122,7 @@ try {
   await page.getByRole("button", { name: "导出主题", exact: true }).click();
   await page.getByRole("status").filter({ hasText: "主题已导出" }).waitFor();
   assert.ok(sameTheme(parseThemeDocument(exported.text), snapshot));
-  await fs.writeFile(
-    output + "accessible-export.cage-theme.json",
-    exported.text,
-  );
+  await fs.writeFile(output + "accessible-export.cage-theme.json", exported.text);
   await page.reload();
   await open();
   assert.equal(
@@ -153,31 +134,19 @@ try {
     state.appearance.customThemes[0].id,
   );
   assert.ok(sameTheme(state.appearance, snapshot));
-  checks.push(
-    "蓝橙状态图标与文字、高对比不透明窗口、跨预设清除旧覆盖、命名保存/导出/刷新读回",
-  );
+  checks.push("蓝橙状态图标与文字、高对比不透明窗口、跨预设清除旧覆盖、命名保存/导出/刷新读回");
   await page.setViewportSize({ width: 820, height: 558 });
   await shot("builtin-minimum");
-  assert.equal(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth > innerWidth,
-    ),
-    false,
-  );
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await page.getByRole("button", { name: "返回工作台", exact: true }).click();
-  await page
-    .getByRole("button", { name: "启动 LadyBox 环境", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "新建终端", exact: true })
-    .first()
-    .click();
+  await page.getByRole("button", { name: "启动 LadyBox 环境", exact: true }).click();
+  await page.getByRole("button", { name: "新建终端", exact: true }).first().click();
   await page.getByRole("menuitem", { name: "普通终端", exact: true }).click();
   await page.getByRole("tab", { name: "终端 1", exact: true }).waitFor();
   await page.waitForFunction(
     () =>
-      getComputedStyle(document.querySelector(".xterm-scrollable-element"))
-        .backgroundColor === "rgb(255, 255, 255)",
+      getComputedStyle(document.querySelector(".xterm-scrollable-element")).backgroundColor ===
+      "rgb(255, 255, 255)",
   );
   const connections = state.terminalConnections;
   await open();
@@ -187,8 +156,8 @@ try {
   await page.getByRole("button", { name: "返回工作台", exact: true }).click();
   await page.waitForFunction(
     () =>
-      getComputedStyle(document.querySelector(".xterm-scrollable-element"))
-        .backgroundColor === "rgb(18, 27, 36)",
+      getComputedStyle(document.querySelector(".xterm-scrollable-element")).backgroundColor ===
+      "rgb(18, 27, 36)",
   );
   assert.equal(state.terminalConnections, connections);
   await page.setViewportSize({ width: 1280, height: 850 });
@@ -199,9 +168,7 @@ try {
   checks.push("820px 无横向溢出；明暗切换实时更新已有终端，连接保持");
   assert.deepEqual(errors, []);
   assert.ok(
-    !state.requests.some(
-      (request) => request.path === "/settings" && request.method === "POST",
-    ),
+    !state.requests.some((request) => request.path === "/settings" && request.method === "POST"),
   );
   const result = {
     passed: true,

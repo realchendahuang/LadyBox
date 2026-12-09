@@ -3,12 +3,17 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 
 const calls = [];
 const view = {
-  mode: "local", desktop_gateway: true, connection_id: "test-local-view",
+  mode: "local",
+  desktop_gateway: true,
+  connection_id: "test-local-view",
   connection: { state: "connected" },
 };
 const { page, browser, errors } = await createWorkbench({
   clientContext: view,
-  nativeRequest: async (request) => { calls.push(request); return null; },
+  nativeRequest: async (request) => {
+    calls.push(request);
+    return null;
+  },
 });
 const quit = () => page.evaluate(() => window.cageNativeAction("quit"));
 const exits = () => calls.filter(({ action }) => action === "quitNow").length;
@@ -28,7 +33,9 @@ try {
   assert.equal(exits(), 0);
   await quit();
   await dialog.getByRole("button", { name: "仅退出桌面应用" }).click();
-  await page.waitForFunction(async () => (await window.testDesktopExits()) === 1, null, { timeout: 5000 });
+  await page.waitForFunction(async () => (await window.testDesktopExits()) === 1, null, {
+    timeout: 5000,
+  });
   assert.equal(exits(), 1);
 
   // Initial context cannot be loaded on reopening the page.

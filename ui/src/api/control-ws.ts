@@ -681,13 +681,13 @@ export function dispatchControlEnvelope(
         const matchedStartJob = Boolean(currentStart.id && incomingJob?.id === currentStart.id);
         const supersededByOtherJob = Boolean(
           incomingJob?.id &&
-            (!currentStart.id || incomingJob.id !== currentStart.id) &&
-            (incomingJob.running || incomingJob.id !== prevJobId),
+          (!currentStart.id || incomingJob.id !== currentStart.id) &&
+          (incomingJob.running || incomingJob.id !== prevJobId),
         );
         const vmChangedWithoutStart = Boolean(
           prevCached &&
-            Boolean(prevCached.vm_running) !== incomingVmRunning &&
-            !(incomingJob?.running && incomingJob.kind === "start"),
+          Boolean(prevCached.vm_running) !== incomingVmRunning &&
+          !(incomingJob?.running && incomingJob.kind === "start"),
         );
         if (matchedStartJob || supersededByOtherJob || vmChangedWithoutStart) {
           workbench.setStartRequest(null);
@@ -704,8 +704,8 @@ export function dispatchControlEnvelope(
         | undefined;
       const jobFinished = Boolean(
         nextJob &&
-          !nextJob.running &&
-          (prevJob?.running || (nextJob.id && nextJob.id !== prevJob?.id)),
+        !nextJob.running &&
+        (prevJob?.running || (nextJob.id && nextJob.id !== prevJob?.id)),
       );
       if (
         prevCached &&

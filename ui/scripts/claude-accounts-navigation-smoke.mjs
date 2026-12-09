@@ -6,19 +6,48 @@ const capture = process.env.CAGE_TEST_CAPTURE;
 if (capture) await mkdir(capture, { recursive: true });
 for (const platform of ["darwin"]) {
   const { page, state, browser, errors } = await createWorkbench({
-    clientContext: { mode: "local", connection_id: "local", client_platform: platform,
-      server_platform: platform, connection: { state: "disconnected" } },
+    clientContext: {
+      mode: "local",
+      connection_id: "local",
+      client_platform: platform,
+      server_platform: platform,
+      connection: { state: "disconnected" },
+    },
     beforeNavigate: async (page, state) => {
-      await page.addInitScript(value => Object.defineProperty(navigator, "platform", { get: () => value }),
-        "MacIntel");
+      await page.addInitScript(
+        (value) => Object.defineProperty(navigator, "platform", { get: () => value }),
+        "MacIntel",
+      );
       state.status.ready = state.status.vm_running = true;
-      state.tabs = [{ id: "existing-web", kind: "web", title: "原有网页", url: "https://example.test/" }];
+      state.tabs = [
+        { id: "existing-web", kind: "web", title: "原有网页", url: "https://example.test/" },
+      ];
       state.active = "existing-web";
-      state.terminals = [{ id: "existing-terminal", kind: "shell", title: "原有终端", workspace: state.settings.workspace }];
-      await page.route("**/api/claude-accounts*", route => route.fulfill({ json: {
-        accounts: [{ id: "navigation-account", email: "test@example.invalid", label: "测试账号", enabled: true, status: "ready" }],
-        detection_status: "ready", scheduling: { mode: "balanced" },
-      } }));
+      state.terminals = [
+        {
+          id: "existing-terminal",
+          kind: "shell",
+          title: "原有终端",
+          workspace: state.settings.workspace,
+        },
+      ];
+      await page.route("**/api/claude-accounts*", (route) =>
+        route.fulfill({
+          json: {
+            accounts: [
+              {
+                id: "navigation-account",
+                email: "test@example.invalid",
+                label: "测试账号",
+                enabled: true,
+                status: "ready",
+              },
+            ],
+            detection_status: "ready",
+            scheduling: { mode: "balanced" },
+          },
+        }),
+      );
     },
   });
   try {
@@ -34,7 +63,8 @@ for (const platform of ["darwin"]) {
       assert.ok(await sidebar.isVisible());
       assert.equal(await page.getByRole("dialog").count(), 0);
       assert.equal(await page.locator(".workbench-shell").getAttribute("inert"), null);
-      const bounds = await accountPage.boundingBox(), side = await sidebar.boundingBox();
+      const bounds = await accountPage.boundingBox(),
+        side = await sidebar.boundingBox();
       assert.ok(bounds.x >= side.x + side.width - 1, "account page must stay beside the sidebar");
       assert.ok(await page.locator(".workspace").isHidden());
     };
@@ -51,11 +81,15 @@ for (const platform of ["darwin"]) {
     await openAccounts();
     await terminal.click();
     await accountPage.waitFor({ state: "hidden" });
-    assert.equal(state.terminalConnections, connections, "page switching must preserve the terminal connection");
+    assert.equal(
+      state.terminalConnections,
+      connections,
+      "page switching must preserve the terminal connection",
+    );
     await openAccounts();
     await nav.getByRole("button", { name: "打开浏览器", exact: true }).click();
     await page.locator(".address-bar input").first().waitFor();
-    assert.equal(state.requests.filter(request => request.path === "/browser/new").length, 0);
+    assert.equal(state.requests.filter((request) => request.path === "/browser/new").length, 0);
     await openAccounts();
     await page.getByRole("button", { name: "设置", exact: true }).click();
     await page.getByRole("navigation", { name: "设置分组" }).waitFor();
@@ -67,9 +101,16 @@ for (const platform of ["darwin"]) {
     if (capture) await page.screenshot({ path: `${capture}/${platform}.png` });
     await page.keyboard.press(platform === "darwin" ? "Meta+w" : "Control+w");
     await accountPage.waitFor({ state: "hidden" });
-    assert.equal(state.requests.filter(request => /\/close$/.test(request.path)).length, 0,
-      "closing the account page must preserve the previous terminal and browser");
+    assert.equal(
+      state.requests.filter((request) => /\/close$/.test(request.path)).length,
+      0,
+      "closing the account page must preserve the previous terminal and browser",
+    );
     assert.deepEqual(errors, []);
-    console.log(`${platform}: main-area account page, visible sidebar, active navigation, retained browser/terminal, settings return and collapse/expand passed`);
-  } finally { await browser.close(); }
+    console.log(
+      `${platform}: main-area account page, visible sidebar, active navigation, retained browser/terminal, settings return and collapse/expand passed`,
+    );
+  } finally {
+    await browser.close();
+  }
 }

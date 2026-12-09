@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { createRequire } from "node:module";
 
 const run = promisify(execFile);
 const target = process.argv[2];
@@ -22,31 +22,59 @@ try {
   const { stdout } = await run(cage, ["desktop", "--json"], { env });
   const entry = JSON.parse(stdout);
   assert.equal(entry.status, "ready");
-  assert.equal(entry.controller.version, (await fs.readFile(new URL("../../VERSION", import.meta.url), "utf8")).trim());
-  browser = await chromium.launch({ headless: true, executablePath: process.env.CAGE_TEST_BROWSER_PATH });
+  assert.equal(
+    entry.controller.version,
+    (await fs.readFile(new URL("../../VERSION", import.meta.url), "utf8")).trim(),
+  );
+  browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.CAGE_TEST_BROWSER_PATH,
+  });
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(entry.url);
   await page.getByRole("heading", { name: "为 LadyBox 准备独立环境", exact: true }).waitFor();
   const initial = await page.evaluate(async () => (await fetch("/api/client/local-status")).json());
-  assert.ok(initial.known && initial.service_running && !initial.running, "opening the local home must not boot the VM");
-  assert.equal(await page.getByRole("heading",{name:"选择工作环境"}).count(),0);
-  if (evidence) await page.screenshot({ path:path.join(evidence,"desktop-first-open.png") });
-  const nav = page.getByRole("navigation", {name:"主导航"});
+  assert.ok(
+    initial.known && initial.service_running && !initial.running,
+    "opening the local home must not boot the VM",
+  );
+  assert.equal(await page.getByRole("heading", { name: "选择工作环境" }).count(), 0);
+  if (evidence) await page.screenshot({ path: path.join(evidence, "desktop-first-open.png") });
+  const nav = page.getByRole("navigation", { name: "主导航" });
   assert.equal(await nav.count(), 0, "fresh profile must not mount workbench navigation");
-  await page.getByRole("button",{name:"只连接 SSH 主机",exact:true}).click();
-  await page.getByRole("complementary",{name:"SSH 主机"}).waitFor();
-  if (evidence) await page.screenshot({ path:path.join(evidence,"local-ssh-sidebar.png") });
-  await page.getByRole("button",{name:"返回工作台侧栏"}).click();
+  await page.getByRole("button", { name: "只连接 SSH 主机", exact: true }).click();
+  await page.getByRole("complementary", { name: "SSH 主机" }).waitFor();
+  if (evidence) await page.screenshot({ path: path.join(evidence, "local-ssh-sidebar.png") });
+  await page.getByRole("button", { name: "返回工作台侧栏" }).click();
   assert.equal(new URL(page.url()).hash, "", "launch ticket was not removed");
   await page.getByRole("button", { name: "下一步：配置代理", exact: true }).click();
-  await page.getByRole("heading",{name:"连接你的网络代理",exact:true}).waitFor();
-  assert.ok(await page.getByRole("button",{name:"开始安装",exact:true}).isDisabled(), "proxy must be applied before installation");
+  await page.getByRole("heading", { name: "连接你的网络代理", exact: true }).waitFor();
+  assert.ok(
+    await page.getByRole("button", { name: "开始安装", exact: true }).isDisabled(),
+    "proxy must be applied before installation",
+  );
   await page.getByText("添加来源", { exact: true }).first().waitFor();
-  if(evidence) await page.screenshot({ path:path.join(evidence,"initialization-proxy.png") });
+  if (evidence) await page.screenshot({ path: path.join(evidence, "initialization-proxy.png") });
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ checks: ["standalone initialization directly on first launch", "VM stopped throughout", "no workbench navigation before initialization", "SSH-only alternative", "proxy required before installation", packaged ? "packaged helper bootstrap" : "development helper bootstrap", "real session and APIs", "embedded production UI loaded", "private profile onboarding", "launch ticket removed"], version: entry.controller.version }));
+  console.log(
+    JSON.stringify({
+      checks: [
+        "standalone initialization directly on first launch",
+        "VM stopped throughout",
+        "no workbench navigation before initialization",
+        "SSH-only alternative",
+        "proxy required before installation",
+        packaged ? "packaged helper bootstrap" : "development helper bootstrap",
+        "real session and APIs",
+        "embedded production UI loaded",
+        "private profile onboarding",
+        "launch ticket removed",
+      ],
+      version: entry.controller.version,
+    }),
+  );
 } finally {
   await browser?.close();
   await run(cage, ["prepare-update", "--json"], { env });

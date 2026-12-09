@@ -121,10 +121,10 @@ export function ClientRoot({ children }: ClientRootProps) {
 
   const isLocalConnected = Boolean(
     context &&
-      context.mode === "local" &&
-      !context.candidate &&
-      !error &&
-      (!context.desktop_gateway || context.connection?.state === "connected"),
+    context.mode === "local" &&
+    !context.candidate &&
+    !error &&
+    (!context.desktop_gateway || context.connection?.state === "connected"),
   );
   const isHealthyLocalConnected = isLocalConnected && wsConnected && !hasConnectionError;
 
@@ -174,10 +174,10 @@ export function ClientRoot({ children }: ClientRootProps) {
   }, [windowVisible, sessionReady, isHealthyLocalConnected, refresh]);
 
   return (
-    <div className="client-shell min-h-dvh h-dvh flex flex-col min-w-0 bg-[var(--tone-bg,var(--dh-bg))] text-[var(--tone-ink,var(--dh-ink))]">
+    <div className="client-shell flex h-dvh min-h-dvh min-w-0 flex-col bg-[var(--tone-bg,var(--dh-bg))] text-[var(--tone-ink,var(--dh-ink))]">
       {error && (
         <div
-          className={`${ERROR_BANNER} client-error flex items-center gap-2.5 justify-between m-2.5 [:root[data-macos-titlebar='inline']_&]:mt-11 text-sm`}
+          className={`${ERROR_BANNER} client-error m-2.5 flex items-center justify-between gap-2.5 text-sm [:root[data-macos-titlebar='inline']_&]:mt-11`}
           role="alert"
         >
           {error}
@@ -192,7 +192,7 @@ export function ClientRoot({ children }: ClientRootProps) {
         </LocalEnvironment>
       ) : (
         !error && (
-          <div className="client-loading flex-1 flex items-center justify-center gap-2.5 bg-[var(--tone-bg,var(--dh-bg))] text-[var(--tone-ink-muted,var(--dh-ink-muted))] text-base">
+          <div className="client-loading flex flex-1 items-center justify-center gap-2.5 bg-[var(--tone-bg,var(--dh-bg))] text-base text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
             <LoaderCircle className="spin" size={18} strokeWidth={1.5} aria-hidden="true" />
             正在连接 LadyBox…
           </div>
@@ -339,7 +339,7 @@ function LocalEnvironment({ context, refresh, children }: LocalEnvironmentProps)
   }, [autoConnect]);
 
   if (ready) {
-    return <div className="client-workbench flex-1 min-h-0 flex">{children}</div>;
+    return <div className="client-workbench flex min-h-0 flex-1">{children}</div>;
   }
 
   const candidateMessage = strField(candidate?.connection, "message");
@@ -354,7 +354,7 @@ function LocalEnvironment({ context, refresh, children }: LocalEnvironmentProps)
   if (waitingForLocal) {
     return (
       <div
-        className="client-loading flex-1 flex items-center justify-center gap-2.5 bg-[var(--tone-bg,var(--dh-bg))] text-[var(--tone-ink-muted,var(--dh-ink-muted))] text-base"
+        className="client-loading flex flex-1 items-center justify-center gap-2.5 bg-[var(--tone-bg,var(--dh-bg))] text-base text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
         role="status"
       >
         <LoaderCircle className="spin" size={18} strokeWidth={1.5} aria-hidden="true" />
@@ -364,14 +364,14 @@ function LocalEnvironment({ context, refresh, children }: LocalEnvironmentProps)
   }
 
   return (
-    <main className="environment-picker bg-[var(--tone-bg)] tn-prose-cjk flex-1 min-w-0 overflow-auto grid place-items-center py-6 px-5">
-      <div className="tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] w-[min(100%,460px)] px-7 py-[26px] rounded-[var(--tone-radius-2xl,16px)]">
-        <img className="environment-logo w-8 h-8 object-contain mb-3" src={logo} alt="" />
-        <h1 className="text-[20px] font-semibold tracking-[-0.02em] mt-0 mb-1.5 text-[var(--tone-ink,var(--dh-ink))]">
+    <main className="environment-picker tn-prose-cjk grid min-w-0 flex-1 place-items-center overflow-auto bg-[var(--tone-bg)] px-5 py-6">
+      <div className="tone-card dh-card w-[min(100%,460px)] rounded-[var(--tone-radius-2xl,16px)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-7 py-[26px]">
+        <img className="environment-logo mb-3 h-8 w-8 object-contain" src={logo} alt="" />
+        <h1 className="mt-0 mb-1.5 text-[20px] font-semibold tracking-[-0.02em] text-[var(--tone-ink,var(--dh-ink))]">
           {localLost ? "重新连接本机工作台" : "本机工作台连接未完成"}
         </h1>
         {localStatus?.known && localStatus.available === false && !localStatus.service_running && (
-          <p className="text-sm leading-normal mt-0 mb-3.5 text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+          <p className="mt-0 mb-3.5 text-sm leading-normal text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
             本机运行组件不可用。
           </p>
         )}
@@ -380,7 +380,7 @@ function LocalEnvironment({ context, refresh, children }: LocalEnvironmentProps)
             {displayError}
           </p>
         )}
-        <div className="environment-actions flex items-center flex-wrap gap-2 mt-3">
+        <div className="environment-actions mt-3 flex flex-wrap items-center gap-2">
           <button
             type="button"
             className={`${BTN_PRIMARY} inline-flex items-center justify-center gap-1.5`}

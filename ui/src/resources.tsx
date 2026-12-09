@@ -127,10 +127,10 @@ export function ResourceSettings({
   const data = resourcesQuery.data ?? null;
   const ready = Boolean(
     data &&
-      Number.isFinite(data.recommended_memory_bytes) &&
-      Number.isFinite(data.recommended_cpus) &&
-      Number.isFinite(data.memory_gib) &&
-      Number.isFinite(data.cpus),
+    Number.isFinite(data.recommended_memory_bytes) &&
+    Number.isFinite(data.recommended_cpus) &&
+    Number.isFinite(data.memory_gib) &&
+    Number.isFinite(data.cpus),
   );
 
   useEffect(() => {
@@ -243,13 +243,13 @@ export function ResourceSettings({
   const rawObservation = data?.observation;
   const hasValidGuest = Boolean(
     rawObservation?.guest &&
-      Number.isFinite(rawObservation.guest.total_bytes - rawObservation.guest.available_bytes) &&
-      rawObservation.guest.total_bytes > 0,
+    Number.isFinite(rawObservation.guest.total_bytes - rawObservation.guest.available_bytes) &&
+    rawObservation.guest.total_bytes > 0,
   );
   const hasValidCpu = Boolean(
     rawObservation &&
-      typeof rawObservation.cpu_percent === "number" &&
-      Number.isFinite(rawObservation.cpu_percent),
+    typeof rawObservation.cpu_percent === "number" &&
+    Number.isFinite(rawObservation.cpu_percent),
   );
   if (!status.vm_running || !data?.running) {
     lastValidObservationRef.current = null;
@@ -273,10 +273,10 @@ export function ResourceSettings({
   const busy = starting || Boolean(status.job?.running);
   const dirty = Boolean(
     draft &&
-      ready &&
-      data &&
-      (draft.automatic !== Boolean(data.automatic) ||
-        (!draft.automatic && (draft.memory_gib !== data.memory_gib || draft.cpus !== data.cpus))),
+    ready &&
+    data &&
+    (draft.automatic !== Boolean(data.automatic) ||
+      (!draft.automatic && (draft.memory_gib !== data.memory_gib || draft.cpus !== data.cpus))),
   );
 
   useEffect(() => {
@@ -323,10 +323,10 @@ export function ResourceSettings({
       : null;
   const ballooned = Boolean(
     usedMemBytes !== null &&
-      guest &&
-      configuredMemBytes !== null &&
-      guest.total_bytes > 0 &&
-      configuredMemBytes - guest.total_bytes >= 256 * 1024 * 1024,
+    guest &&
+    configuredMemBytes !== null &&
+    guest.total_bytes > 0 &&
+    configuredMemBytes - guest.total_bytes >= 256 * 1024 * 1024,
   );
   const memCapBytes =
     configuredMemBytes && guest && configuredMemBytes > guest.total_bytes
@@ -346,12 +346,12 @@ export function ResourceSettings({
   return (
     <div className="resource-settings tn-prose-cjk space-y-7">
       <section className="settings-group" aria-label="计算资源">
-        <div className="flex items-center justify-between gap-2 px-1 mb-3 min-h-[22px]">
+        <div className="mb-3 flex min-h-[22px] items-center justify-between gap-2 px-1">
           <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
             算力配置
           </h3>
           {data?.runtime && (
-            <span className="text-2xs font-mono uppercase tracking-[0.04em] text-[var(--tone-ink-faint,var(--dh-ink-faint))]">
+            <span className="font-mono text-2xs tracking-[0.04em] text-[var(--tone-ink-faint,var(--dh-ink-faint))] uppercase">
               {data.runtime}
             </span>
           )}
@@ -401,7 +401,7 @@ export function ResourceSettings({
             <div className="inline-flex items-center gap-2.5">
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--tone-success-ink,var(--dh-success-ink))]">
                 <span
-                  className="w-1.5 h-1.5 rounded-full bg-[var(--tone-success,var(--dh-success))] shrink-0"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--tone-success,var(--dh-success))]"
                   aria-hidden="true"
                 />
                 <Activity size={12} strokeWidth={1.5} aria-hidden="true" />
@@ -410,7 +410,7 @@ export function ResourceSettings({
               {onStopEnvironment && (
                 <button
                   type="button"
-                  className="tone-press dh-press inline-flex items-center gap-1 h-7 px-3 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:border-[var(--tone-danger-border)] hover:enabled:text-[var(--tone-danger-ink)] text-xs font-medium text-[var(--tone-ink,var(--dh-ink))] transition-colors cursor-[var(--control-cursor,default)] disabled:opacity-45 disabled:cursor-default"
+                  className="tone-press dh-press inline-flex h-7 cursor-[var(--control-cursor,default)] items-center gap-1 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] px-3 text-xs font-medium text-[var(--tone-ink,var(--dh-ink))] transition-colors hover:enabled:border-[var(--tone-danger-border)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)] disabled:cursor-default disabled:opacity-45"
                   disabled={Boolean(status.job?.running)}
                   title="手动停止虚拟机，释放内存与 CPU"
                   onClick={() => void onStopEnvironment()}
@@ -422,24 +422,24 @@ export function ResourceSettings({
             </div>
           }
         >
-          <div className="grid grid-cols-3 max-[640px]:grid-cols-1 divide-x max-[640px]:divide-x-0 max-[640px]:divide-y divide-[var(--tone-border-subtle,var(--dh-border-subtle))]">
-            <div className="px-5 py-4 min-w-0 space-y-2">
+          <div className="grid grid-cols-3 divide-x divide-[var(--tone-border-subtle,var(--dh-border-subtle))] max-[640px]:grid-cols-1 max-[640px]:divide-x-0 max-[640px]:divide-y">
+            <div className="min-w-0 space-y-2 px-5 py-4">
               <div className="flex items-center justify-between gap-2 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                 <span>内存用量</span>
                 {memPct !== null && (
-                  <span className="font-sans tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-faint,var(--dh-ink-faint))]">
+                  <span className="tone-tabular dh-tabular font-sans text-[var(--tone-ink-faint,var(--dh-ink-faint))] tabular-nums">
                     {memPct}%
                   </span>
                 )}
               </div>
-              <div className="font-sans text-[19px] leading-tight font-semibold tracking-[-0.02em] text-[var(--tone-ink,var(--dh-ink))] tone-tabular dh-tabular tabular-nums truncate">
+              <div className="tone-tabular dh-tabular truncate font-sans text-[19px] leading-tight font-semibold tracking-[-0.02em] text-[var(--tone-ink,var(--dh-ink))] tabular-nums">
                 {usedMemBytes !== null && guest
                   ? ballooned
                     ? `已用 ${formatGb(usedMemBytes)}`
                     : `${formatGb(usedMemBytes)} / ${formatGb(guest.total_bytes)}`
                   : "采样中…"}
               </div>
-              <div className="h-1.5 w-full rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] overflow-hidden">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))]">
                 <m.div
                   className="h-full rounded-full bg-[var(--tone-primary,var(--dh-primary))]"
                   animate={{ width: `${memPct ?? 0}%` }}
@@ -448,7 +448,7 @@ export function ResourceSettings({
               </div>
               {ballooned && guest && configuredMemBytes && (
                 <div
-                  className="text-xs text-[var(--tone-ink-faint,var(--dh-ink-faint))] font-sans tone-tabular dh-tabular tabular-nums leading-[1.45]"
+                  className="tone-tabular dh-tabular font-sans text-xs leading-[1.45] text-[var(--tone-ink-faint,var(--dh-ink-faint))] tabular-nums"
                   title={`已用 ${formatGb(usedMemBytes ?? undefined)} / 当前弹性池 ${formatGb(guest.total_bytes)}（上限 ${formatGb(configuredMemBytes)}）`}
                 >
                   当前弹性池 {formatGb(guest.total_bytes)}（上限 {formatGb(configuredMemBytes)}）
@@ -456,19 +456,19 @@ export function ResourceSettings({
               )}
             </div>
 
-            <div className="px-5 py-4 min-w-0 space-y-2">
+            <div className="min-w-0 space-y-2 px-5 py-4">
               <div className="flex items-center justify-between gap-2 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                 <span>CPU 负载</span>
                 {observation?.cpus && (
-                  <span className="font-sans tone-tabular dh-tabular tabular-nums text-[var(--tone-ink-faint,var(--dh-ink-faint))]">
+                  <span className="tone-tabular dh-tabular font-sans text-[var(--tone-ink-faint,var(--dh-ink-faint))] tabular-nums">
                     {observation.cpus} 核
                   </span>
                 )}
               </div>
-              <div className="font-sans text-[19px] leading-tight font-semibold tracking-[-0.02em] text-[var(--tone-ink,var(--dh-ink))] tone-tabular dh-tabular tabular-nums truncate">
+              <div className="tone-tabular dh-tabular truncate font-sans text-[19px] leading-tight font-semibold tracking-[-0.02em] text-[var(--tone-ink,var(--dh-ink))] tabular-nums">
                 {cpuPct !== null ? `${cpuPct}%` : "采样中…"}
               </div>
-              <div className="h-1.5 w-full rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] overflow-hidden">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))]">
                 <m.div
                   className="h-full rounded-full bg-[var(--tone-accent,var(--dh-accent))]"
                   animate={{ width: `${cpuPct ?? 0}%` }}
@@ -477,11 +477,11 @@ export function ResourceSettings({
               </div>
             </div>
 
-            <div className="px-5 py-4 min-w-0 space-y-2">
+            <div className="min-w-0 space-y-2 px-5 py-4">
               <div className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                 当前生效配额
               </div>
-              <div className="font-sans text-[19px] leading-tight font-semibold tracking-[-0.02em] text-[var(--tone-ink,var(--dh-ink))] tone-tabular dh-tabular tabular-nums truncate">
+              <div className="tone-tabular dh-tabular truncate font-sans text-[19px] leading-tight font-semibold tracking-[-0.02em] text-[var(--tone-ink,var(--dh-ink))] tabular-nums">
                 {[
                   formatGb(data.configured_memory_bytes),
                   Number.isFinite(data.configured_cpus) ? `${data.configured_cpus} 核` : "",
@@ -499,7 +499,7 @@ export function ResourceSettings({
 
           {(guest?.oom_kills ?? 0) > 0 && (
             <p
-              className="m-0 px-5 py-2.5 text-xs text-[var(--tone-warning-ink,var(--dh-warning-ink))] font-sans tone-tabular dh-tabular tabular-nums"
+              className="tone-tabular dh-tabular m-0 px-5 py-2.5 font-sans text-xs text-[var(--tone-warning-ink,var(--dh-warning-ink))] tabular-nums"
               role="status"
             >
               累计因内存不足被中止 {guest?.oom_kills} 次

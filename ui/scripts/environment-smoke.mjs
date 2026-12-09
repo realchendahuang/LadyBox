@@ -3,10 +3,7 @@ import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
-const output = new URL(
-  "../../docs/test-reports/2026-10-31-environment/",
-  import.meta.url,
-);
+const output = new URL("../../docs/test-reports/2026-10-31-environment/", import.meta.url);
 await fs.mkdir(output, { recursive: true });
 const { browser, page, state, errors } = await createWorkbench();
 const shot = (name) =>
@@ -19,23 +16,14 @@ try {
     await page.getByRole("button", { name: "添加项目", exact: true }).isDisabled(),
     true,
   );
-  assert.equal(
-    await page.getByRole("button", { name: /^打开浏览器/ }).isDisabled(),
-    true,
-  );
+  assert.equal(await page.getByRole("button", { name: /^打开浏览器/ }).isDisabled(), true);
   assert.equal(await page.locator(".environment-shield.healthy").count(), 0);
   assert.equal(await page.locator(".recent-projects").count(), 0);
   await shot("stopped");
-  await page
-    .getByRole("button", { name: "启动 LadyBox 环境", exact: true })
-    .click();
+  await page.getByRole("button", { name: "启动 LadyBox 环境", exact: true }).click();
   await page.getByRole("heading", { name: "LadyBox 环境已就绪" }).waitFor();
   await page.getByText("环境运行正常", { exact: true }).waitFor();
-  assert.ok(
-    (await page
-      .getByRole("img", { name: "环境运行正常，网络检查通过" })
-      .count()) >= 2,
-  );
+  assert.ok((await page.getByRole("img", { name: "环境运行正常，网络检查通过" }).count()) >= 2);
   assert.equal(state.saves.length, 0);
   const links = await page
     .getByRole("navigation", { name: "主导航" })
@@ -48,28 +36,21 @@ try {
   await page.getByLabel("网页地址或搜索").waitFor();
   await page.waitForFunction(
     () =>
-      document.querySelector('[aria-label="网页地址或搜索"]')?.value ===
-      "https://www.bing.com/",
+      document.querySelector('[aria-label="网页地址或搜索"]')?.value === "https://www.bing.com/",
   );
   assert.equal(state.tabs[0].url, "https://www.bing.com/");
   const addressInput = page.getByLabel("网页地址或搜索", { exact: true });
   await addressInput.fill("ladybox://settings");
   await addressInput.press("Enter");
   await page.getByLabel("新标签页地址", { exact: true }).fill("https://example.com/start");
-  assert.equal(
-    await page.getByRole("button", { name: "保存并重启", exact: true }).count(),
-    0,
-  );
+  assert.equal(await page.getByRole("button", { name: "保存并重启", exact: true }).count(), 0);
   const starts = state.requests.filter((r) => r.path === "/start").length;
   await shot("settings");
   await page.getByRole("button", { name: "保存地址", exact: true }).click();
   await page.getByText("已保存", { exact: true }).waitFor();
   await page.getByRole("button", { name: "关闭 设置", exact: true }).click();
   assert.equal(state.settings.browser_home_url, "https://example.com/start");
-  assert.equal(
-    state.requests.filter((r) => r.path === "/start").length,
-    starts,
-  );
+  assert.equal(state.requests.filter((r) => r.path === "/start").length, starts);
   await page.reload();
   await page.getByRole("heading", { name: "LadyBox 环境已就绪" }).waitFor();
   await page.getByRole("button", { name: /^打开浏览器/ }).click();
@@ -90,21 +71,11 @@ try {
   assert.equal(await page.locator(".environment-shield.healthy").count(), 0);
   await page.setViewportSize({ width: 820, height: 558 });
   await shot("minimum");
-  assert.equal(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth > innerWidth,
-    ),
-    false,
-  );
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await page.getByRole("button", { name: "收起侧栏" }).click();
   await page.setViewportSize({ width: 375, height: 812 });
   await shot("compact");
-  assert.equal(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth > innerWidth,
-    ),
-    false,
-  );
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   assert.deepEqual(errors, []);
   const result = {
     passed: true,
@@ -118,10 +89,7 @@ try {
     ],
     scope: "Playwright + mock API; VM behavior is verified separately.",
   };
-  await fs.writeFile(
-    new URL("smoke-result.json", output),
-    JSON.stringify(result, null, 2),
-  );
+  await fs.writeFile(new URL("smoke-result.json", output), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));
 } finally {
   await browser.close();

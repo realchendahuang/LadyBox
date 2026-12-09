@@ -186,20 +186,20 @@ export function BrowserSettingsPage({
 
   return (
     <section
-      className="browser-settings-page bg-[var(--tone-bg)] tn-prose-cjk @container/browser absolute inset-0 flex text-[var(--tone-ink)] text-base overflow-hidden"
+      className="browser-settings-page tn-prose-cjk @container/browser absolute inset-0 flex overflow-hidden bg-[var(--tone-bg)] text-base text-[var(--tone-ink)]"
       aria-label="浏览器设置"
     >
-      <aside className="w-[228px] flex-none flex flex-col px-3 py-4 gap-3 select-none overflow-y-auto tone-scrollbar @max-[720px]/browser:hidden">
+      <aside className="tone-scrollbar flex w-[228px] flex-none flex-col gap-3 overflow-y-auto px-3 py-4 select-none @max-[720px]/browser:hidden">
         <div className="px-2">
           <h1 className="m-0 text-[19px] leading-[1.3] font-semibold tracking-[-0.025em] text-[var(--tone-ink)]">
             浏览器设置
           </h1>
         </div>
 
-        <label className="browser-settings-search border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] flex items-center gap-2 h-8 rounded-md px-2.5 text-[var(--tone-ink-muted)] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] hover:!border-[var(--tone-border-hover)] focus-within:!border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)]">
+        <label className="browser-settings-search flex h-8 items-center gap-2 rounded-md border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] px-2.5 text-[var(--tone-ink-muted)] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] focus-within:!border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)] hover:!border-[var(--tone-border-hover)]">
           <Search size={13.5} strokeWidth={TONE_ICON_STROKE} />
           <input
-            className="w-full min-w-0 border-0 bg-transparent p-0 text-[var(--tone-ink)] text-xs outline-none placeholder:text-[var(--tone-ink-faint)]"
+            className="w-full min-w-0 border-0 bg-transparent p-0 text-xs text-[var(--tone-ink)] outline-none placeholder:text-[var(--tone-ink-faint)]"
             aria-label="搜索浏览器设置"
             placeholder="搜索设置"
             value={query}
@@ -220,9 +220,9 @@ export function BrowserSettingsPage({
                 <button
                   type="button"
                   key={id}
-                  className={`relative z-0 flex items-center justify-start gap-2.5 h-8 px-2.5 border-0 rounded-md text-left text-[13px] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,pointer)] ${
+                  className={`relative z-0 flex h-8 cursor-[var(--control-cursor,pointer)] items-center justify-start gap-2.5 rounded-md border-0 px-2.5 text-left text-[13px] transition-colors duration-[var(--tone-dur-instant)] ${
                     selected
-                      ? "text-[var(--tone-ink)] font-medium"
+                      ? "font-medium text-[var(--tone-ink)]"
                       : "bg-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
                   }`}
                   aria-label={title}
@@ -246,7 +246,7 @@ export function BrowserSettingsPage({
                   <span className="relative z-10 truncate">{title}</span>
                   {id === "general" && home !== savedHome && (
                     <span
-                      className="settings-unsaved-dot relative z-10 w-1.5 h-1.5 rounded-full bg-[var(--tone-accent)] ml-auto"
+                      className="settings-unsaved-dot relative z-10 ml-auto h-1.5 w-1.5 rounded-full bg-[var(--tone-accent)]"
                       title="有未保存的更改"
                     />
                   )}
@@ -257,9 +257,9 @@ export function BrowserSettingsPage({
         </LayoutGroup>
       </aside>
 
-      <div className="flex-1 min-w-0 min-h-0 flex flex-col p-2 pl-0 @max-[720px]/browser:p-2">
-        <div className="tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-[var(--tone-radius-2xl,16px)] relative flex-1 min-h-0 flex flex-col overflow-hidden">
-          <div className="browser-settings-compact-nav hidden @max-[720px]/browser:flex items-center gap-2 px-4 py-2.5 border-b border-[var(--tone-border)]">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col p-2 pl-0 @max-[720px]/browser:p-2">
+        <div className="tone-card dh-card relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--tone-radius-2xl,16px)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
+          <div className="browser-settings-compact-nav hidden items-center gap-2 border-b border-[var(--tone-border)] px-4 py-2.5 @max-[720px]/browser:flex">
             <InlineSelect
               aria-label="浏览器设置分类"
               value={section}
@@ -275,14 +275,14 @@ export function BrowserSettingsPage({
           </div>
 
           <div
-            className="browser-settings-content flex-1 min-h-0 overflow-y-auto tone-scrollbar px-8 py-6 max-[640px]:px-4"
+            className="browser-settings-content tone-scrollbar min-h-0 flex-1 overflow-y-auto px-8 py-6 max-[640px]:px-4"
             ref={contentRef}
           >
             <div className="mx-auto w-full max-w-[760px] space-y-6">
               {visible.length === 0 && (
-                <div className="browser-settings-no-results flex flex-col items-center justify-center py-12 text-center text-[var(--tone-ink-muted)] gap-2">
+                <div className="browser-settings-no-results flex flex-col items-center justify-center gap-2 py-12 text-center text-[var(--tone-ink-muted)]">
                   <Search size={18} strokeWidth={TONE_ICON_STROKE} />
-                  <h2 className="text-base font-semibold tracking-[-0.015em] text-[var(--tone-ink)] m-0">
+                  <h2 className="m-0 text-base font-semibold tracking-[-0.015em] text-[var(--tone-ink)]">
                     没有找到相关设置
                   </h2>
                 </div>
@@ -294,7 +294,7 @@ export function BrowserSettingsPage({
                   className="browser-settings-section min-w-0 space-y-4"
                   aria-label={item.title}
                 >
-                  <h2 className="m-0 text-[20px] font-semibold tracking-[-0.02em] text-[var(--tone-ink)] pb-3 border-b border-[var(--tone-border)]">
+                  <h2 className="m-0 border-b border-[var(--tone-border)] pb-3 text-[20px] font-semibold tracking-[-0.02em] text-[var(--tone-ink)]">
                     {item.title}
                   </h2>
 
@@ -306,7 +306,7 @@ export function BrowserSettingsPage({
                         responsiveStack
                       >
                         <form
-                          className="browser-setting-form flex flex-col items-start @[640px]:items-end gap-2 w-full @[640px]:w-[360px]"
+                          className="browser-setting-form flex w-full flex-col items-start gap-2 @[640px]:w-[360px] @[640px]:items-end"
                           onKeyDown={(event) => {
                             if (event.key === "Enter" && isImeComposing(event)) {
                               event.preventDefault();
@@ -314,11 +314,11 @@ export function BrowserSettingsPage({
                           }}
                           onSubmit={save}
                         >
-                          <div className="flex items-center gap-2 w-full">
+                          <div className="flex w-full items-center gap-2">
                             <input
                               id="standalone-home-url"
                               type="url"
-                              className={`${INPUT_BASE} flex-1 min-w-0 h-8 px-3 text-xs font-mono`}
+                              className={`${INPUT_BASE} h-8 min-w-0 flex-1 px-3 font-mono text-xs`}
                               aria-label="新标签页地址"
                               required
                               maxLength={8192}
@@ -333,7 +333,7 @@ export function BrowserSettingsPage({
                             />
                             <button
                               type="submit"
-                              className={`${BTN_SM_PRIMARY} h-8 px-3 shrink-0`}
+                              className={`${BTN_SM_PRIMARY} h-8 shrink-0 px-3`}
                               disabled={saving || loading || home === savedHome}
                             >
                               {saving ? "正在保存…" : "保存地址"}
@@ -384,7 +384,7 @@ export function BrowserSettingsPage({
                       />
                       {supportsInternalPages && (
                         <SettingsRow label="高级隐私管理">
-                          <div className="browser-settings-links flex items-center flex-wrap gap-2">
+                          <div className="browser-settings-links flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               className={BTN_QUIET}
@@ -421,7 +421,7 @@ export function BrowserSettingsPage({
                   {item.id === "about" && (
                     <SettingsGroup>
                       <SettingsRow label="浏览器引擎">
-                        <span className="text-xs font-mono tone-tabular tabular-nums text-[var(--tone-ink-muted)]">
+                        <span className="tone-tabular font-mono text-xs text-[var(--tone-ink-muted)] tabular-nums">
                           {info?.product || (info?.error ? "版本信息不可用" : "正在读取版本…")}
                         </span>
                       </SettingsRow>

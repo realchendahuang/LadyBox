@@ -65,7 +65,7 @@ export function useEnvironmentActions({
           const latestJob = latestStatus?.job;
           const alreadyAdoptedOrSuperseded = Boolean(
             latestJob?.id &&
-              (latestJob.id === result.id || latestJob.running || latestJob.id !== previousJobId),
+            (latestJob.id === result.id || latestJob.running || latestJob.id !== previousJobId),
           );
           setStartRequest(alreadyAdoptedOrSuperseded ? null : { id: result.id });
         }

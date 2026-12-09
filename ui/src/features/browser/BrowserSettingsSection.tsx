@@ -151,7 +151,7 @@ export function BrowserSettingsSection({
         title="浏览器"
         actions={
           info?.product ? (
-            <span className="inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] text-[11px] font-mono tone-tabular tabular-nums text-[var(--tone-ink-muted)]">
+            <span className="tone-tabular inline-flex h-6 items-center gap-1.5 rounded-full border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-2.5 font-mono text-[11px] text-[var(--tone-ink-muted)] tabular-nums">
               {info.product}
             </span>
           ) : undefined
@@ -196,7 +196,7 @@ export function BrowserSettingsSection({
           responsiveStack
         >
           <form
-            className="flex flex-col items-start @[640px]:items-end gap-2 w-full @[640px]:w-[380px] max-w-full"
+            className="flex w-full max-w-full flex-col items-start gap-2 @[640px]:w-[380px] @[640px]:items-end"
             onKeyDown={(event) => {
               if (event.key === "Enter" && isImeComposing(event)) {
                 event.preventDefault();
@@ -204,7 +204,7 @@ export function BrowserSettingsSection({
             }}
             onSubmit={handleSaveHome}
           >
-            <div className="flex items-center gap-2 w-full">
+            <div className="flex w-full items-center gap-2">
               <input
                 id="browser-home-url-input"
                 type="url"
@@ -219,18 +219,18 @@ export function BrowserSettingsSection({
                   setHome(event.target.value);
                   setSaved(false);
                 }}
-                className={`${INPUT_BASE} flex-1 min-w-0 h-8 px-3 text-xs font-mono`}
+                className={`${INPUT_BASE} h-8 min-w-0 flex-1 px-3 font-mono text-xs`}
               />
               <button
                 type="submit"
-                className={`${BTN_SM_PRIMARY} h-8 px-3 shrink-0`}
+                className={`${BTN_SM_PRIMARY} h-8 shrink-0 px-3`}
                 disabled={saving || loadingPrefs || home === savedHome}
               >
                 {saving ? "保存中…" : "保存地址"}
               </button>
             </div>
-            <div className="flex items-center justify-between gap-2 flex-wrap w-full">
-              <div className="flex items-center gap-1 flex-wrap">
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1">
                 {HOME_PRESETS.map((preset) => (
                   <button
                     key={preset.url}
@@ -240,9 +240,9 @@ export function BrowserSettingsSection({
                       setHome(preset.url);
                       setSaved(false);
                     }}
-                    className={`h-6 px-2.5 rounded-full text-[11px] transition-colors cursor-[var(--control-cursor,pointer)] ${
+                    className={`h-6 cursor-[var(--control-cursor,pointer)] rounded-full px-2.5 text-[11px] transition-colors ${
                       home === preset.url
-                        ? "border border-[var(--tone-primary)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink)] font-medium"
+                        ? "border border-[var(--tone-primary)] bg-[var(--tone-bg-surface)] font-medium text-[var(--tone-ink)]"
                         : "border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
                     }`}
                   >
@@ -285,7 +285,7 @@ export function BrowserSettingsSection({
         )}
         {ready && supportsInternalPages && onInternal && (
           <SettingsRow label="高级浏览器隐私选项" meta="管理网站权限或清除浏览数据">
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 className={BTN_QUIET}
@@ -322,7 +322,7 @@ export function BrowserSettingsSection({
       {/* 4. Engine & Isolation */}
       <SettingsGroup title="引擎与安全隔离" searchId="browser.about">
         <SettingsRow label="浏览器引擎">
-          <span className="text-xs font-mono tone-tabular tabular-nums text-[var(--tone-ink-muted)]">
+          <span className="tone-tabular font-mono text-xs text-[var(--tone-ink-muted)] tabular-nums">
             {!ready
               ? "环境未启动"
               : info?.product || (info?.error ? "版本信息不可用" : "正在读取版本…")}
@@ -333,7 +333,7 @@ export function BrowserSettingsSection({
             <ShieldCheck
               size={13.5}
               strokeWidth={TONE_ICON_STROKE}
-              className="text-[var(--tone-success-ink)] shrink-0"
+              className="shrink-0 text-[var(--tone-success-ink)]"
               aria-hidden="true"
             />
             <span>

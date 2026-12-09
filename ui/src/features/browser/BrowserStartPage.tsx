@@ -79,11 +79,11 @@ export function BrowserStartPage({
   };
 
   return (
-    <div className="browser-start-page bg-[var(--tone-bg)] absolute inset-0 z-10 flex flex-col items-center justify-center px-6 py-8 overflow-y-auto">
-      <div className="w-full max-w-[520px] flex flex-col items-center gap-6">
+    <div className="browser-start-page absolute inset-0 z-10 flex flex-col items-center justify-center overflow-y-auto bg-[var(--tone-bg)] px-6 py-8">
+      <div className="flex w-full max-w-[520px] flex-col items-center gap-6">
         {/* Identity header */}
         <div className="flex flex-col items-center gap-2 text-center">
-          <div className="border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] w-11 h-11 rounded-2xl flex items-center justify-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
             {incognito ? (
               <EyeOff
                 size={20}
@@ -113,13 +113,13 @@ export function BrowserStartPage({
         {/* Central search / URL capsule */}
         <form
           onSubmit={handleSubmit}
-          className="border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] w-full flex items-center gap-2.5 h-11 pl-4 pr-1.5 rounded-full transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] hover:!border-[var(--tone-border-hover)] focus-within:!border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)]"
+          className="flex h-11 w-full items-center gap-2.5 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] pr-1.5 pl-4 transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] focus-within:!border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)] hover:!border-[var(--tone-border-hover)]"
         >
           <Search
             size={15}
             strokeWidth={TONE_ICON_STROKE}
             absoluteStrokeWidth
-            className="text-[var(--tone-ink-muted)] shrink-0"
+            className="shrink-0 text-[var(--tone-ink-muted)]"
             aria-hidden="true"
           />
           <input
@@ -134,13 +134,13 @@ export function BrowserStartPage({
             aria-label="搜索或输入网址"
             placeholder={isOffline ? "输入本地服务地址，如 localhost:3000" : "输入网址或搜索内容…"}
             spellCheck={false}
-            className="flex-1 min-w-0 bg-transparent border-0 outline-none text-sm text-[var(--tone-ink)] placeholder:text-[var(--tone-ink-faint)]"
+            className="min-w-0 flex-1 border-0 bg-transparent text-sm text-[var(--tone-ink)] outline-none placeholder:text-[var(--tone-ink-faint)]"
           />
           <button
             type="submit"
             disabled={!query.trim()}
             aria-label="前往"
-            className="dh-press bg-[var(--tone-primary)] hover:enabled:bg-[var(--tone-primary-hover)] shadow-[var(--tone-shadow-xs)] inline-flex items-center justify-center w-8 h-8 rounded-full border-0 text-[var(--tone-ink-on-primary)] disabled:opacity-30 cursor-[var(--control-cursor,pointer)] transition-[background-color,opacity]"
+            className="dh-press inline-flex h-8 w-8 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border-0 bg-[var(--tone-primary)] text-[var(--tone-ink-on-primary)] shadow-[var(--tone-shadow-xs)] transition-[background-color,opacity] hover:enabled:bg-[var(--tone-primary-hover)] disabled:opacity-30"
           >
             <ArrowRight
               size={14}
@@ -152,7 +152,7 @@ export function BrowserStartPage({
         </form>
 
         {/* Quick access tiles */}
-        <div className="w-full grid grid-cols-4 max-[460px]:grid-cols-2 gap-2.5">
+        <div className="grid w-full grid-cols-4 gap-2.5 max-[460px]:grid-cols-2">
           {QUICK_SITES.map((site) => {
             const blockedByOffline = isOffline && site.external;
             return (
@@ -162,9 +162,9 @@ export function BrowserStartPage({
                 disabled={blockedByOffline}
                 onClick={() => onNavigate(site.url)}
                 title={blockedByOffline ? "配置并开启代理后可访问" : site.url}
-                className="dh-press border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] tone-hover-card group flex flex-col items-start gap-2 p-3 rounded-xl text-left cursor-[var(--control-cursor,pointer)] disabled:opacity-45 disabled:cursor-default"
+                className="dh-press tone-hover-card group flex cursor-[var(--control-cursor,pointer)] flex-col items-start gap-2 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-3 text-left disabled:cursor-default disabled:opacity-45"
               >
-                <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[var(--tone-glass-nested-bg)] border border-[var(--tone-glass-nested-border)] text-[var(--tone-ink-muted)] group-hover:text-[var(--tone-ink)]">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] text-[var(--tone-ink-muted)] group-hover:text-[var(--tone-ink)]">
                   {site.icon === "warmray" ? (
                     <WarmRayMark size={14} className="text-[var(--tone-accent)]" />
                   ) : site.icon === "code" ? (
@@ -175,11 +175,11 @@ export function BrowserStartPage({
                     <Globe2 size={14} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                   )}
                 </span>
-                <div className="min-w-0 w-full">
-                  <div className="text-xs font-medium text-[var(--tone-ink)] truncate">
+                <div className="w-full min-w-0">
+                  <div className="truncate text-xs font-medium text-[var(--tone-ink)]">
                     {site.label}
                   </div>
-                  <div className="text-[11px] text-[var(--tone-ink-faint)] truncate">
+                  <div className="truncate text-[11px] text-[var(--tone-ink-faint)]">
                     {site.host}
                   </div>
                 </div>

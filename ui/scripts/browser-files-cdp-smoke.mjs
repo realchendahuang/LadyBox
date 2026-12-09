@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import http from "node:http";
 import { mkdtemp, readFile, rm, mkdir, copyFile } from "node:fs/promises";
+import http from "node:http";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { UploadManager } from "../../internal/cage/browser-uploads.mjs";
 import { DownloadManager } from "../../internal/cage/browser-downloads.mjs";
+import { UploadManager } from "../../internal/cage/browser-uploads.mjs";
 const require = createRequire(import.meta.url);
-const { chromium } = require(
-  process.env.CAGE_PLAYWRIGHT_MODULE || "playwright",
-);
+const { chromium } = require(process.env.CAGE_PLAYWRIGHT_MODULE || "playwright");
 const directory = await mkdtemp(join(tmpdir(), "cage-browser-files-"));
 const bytes = Buffer.alloc(8 * 1024 * 1024);
 for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
@@ -56,9 +54,7 @@ const uploads = new UploadManager({
   cdp: (method, params) => cdp.send(method, params),
 });
 cdp.on("Page.fileChooserOpened", (event) => {
-  void uploads
-    .opened("tab-1", "session-1", event)
-    .catch((error) => errors.push(error.message));
+  void uploads.opened("tab-1", "session-1", event).catch((error) => errors.push(error.message));
 });
 cdp.on("Page.frameNavigated", (event) => {
   if (!event.frame.parentId) uploads.cancelTab("tab-1");
@@ -88,10 +84,7 @@ try {
     Readable.from([Buffer.from("多文件上传\n中文🙂")]),
   );
   await uploads.finish(request.id);
-  await page
-    .locator("#names")
-    .filter({ hasText: "参考视频.mp4,参考文档.txt" })
-    .waitFor();
+  await page.locator("#names").filter({ hasText: "参考视频.mp4,参考文档.txt" }).waitFor();
   await page.getByRole("button", { name: "发送附件" }).click();
   await page.getByRole("button", { name: "发送完成" }).waitFor();
   assert.deepEqual(received[0].bytes, bytes);
@@ -115,9 +108,17 @@ try {
     await page.locator("#dropzone").focus();
     const box = await page.locator("#dropzone").boundingBox();
     const viewport = page.viewportSize();
-    const batch = uploads.start("tab-1", "session-1", { kind, x: (box.x + box.width / 2) / viewport.width, y: (box.y + box.height / 2) / viewport.height });
+    const batch = uploads.start("tab-1", "session-1", {
+      kind,
+      x: (box.x + box.width / 2) / viewport.width,
+      y: (box.y + box.height / 2) / viewport.height,
+    });
     await uploads.receive(batch.id, `原视频-${kind}.mp4`, Readable.from([bytes]));
-    await uploads.receive(batch.id, `中文-${kind}.txt`, Readable.from([Buffer.from("保留原文件🙂")]));
+    await uploads.receive(
+      batch.id,
+      `中文-${kind}.txt`,
+      Readable.from([Buffer.from("保留原文件🙂")]),
+    );
     await uploads.finish(batch.id);
     await waitFor(() => received.length === (kind === "drop" ? 4 : 6));
     assert.deepEqual(received.at(-2).bytes, bytes);

@@ -126,7 +126,7 @@ export function WorkbenchTabStrip({
       : "";
 
   return (
-    <div className="workbench-tab-strip flex items-center gap-1 min-w-0 flex-1 h-full pl-1 pr-2">
+    <div className="workbench-tab-strip flex h-full min-w-0 flex-1 items-center gap-1 pr-2 pl-1">
       {/* Pinned Workspace Tab */}
       <button
         type="button"
@@ -136,31 +136,31 @@ export function WorkbenchTabStrip({
         title={isFullBrowser ? "切回工作区" : `当前工作区：${projectLabel || "Claude"}`}
         data-macos-no-drag="true"
         onClick={onSelectWorkspace}
-        className={`macos-titlebar-no-drag dh-press group inline-flex items-center gap-1.5 h-[26px] max-w-[144px] px-2 rounded-[7px] text-xs whitespace-nowrap shrink-0 transition-[background-color,border-color,color,box-shadow] duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,pointer)] focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus)] ${
+        className={`macos-titlebar-no-drag dh-press group inline-flex h-[26px] max-w-[144px] shrink-0 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-[7px] px-2 text-xs whitespace-nowrap transition-[background-color,border-color,color,box-shadow] duration-[var(--tone-dur-instant)] focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none ${
           workspaceActive
-            ? "tone-glass-pill-active text-[var(--tone-ink)] font-medium"
-            : "bg-transparent border border-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-glass-nested-bg)] hover:text-[var(--tone-ink)]"
+            ? "tone-glass-pill-active font-medium text-[var(--tone-ink)]"
+            : "border border-transparent bg-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-glass-nested-bg)] hover:text-[var(--tone-ink)]"
         }`}
       >
         <WarmRayMark
           size={12.5}
           className={
             workspaceActive
-              ? "text-[var(--tone-accent)] shrink-0"
-              : "text-[var(--tone-ink-muted)] group-hover:text-[var(--tone-accent)] shrink-0 transition-colors"
+              ? "shrink-0 text-[var(--tone-accent)]"
+              : "shrink-0 text-[var(--tone-ink-muted)] transition-colors group-hover:text-[var(--tone-accent)]"
           }
         />
         <span className="truncate">{projectLabel || "工作区"}</span>
         {isSplitMode && (
           <span
-            className="w-1.5 h-1.5 rounded-full bg-[var(--tone-accent)]/80 shrink-0"
+            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--tone-accent)]/80"
             title="与浏览器分屏并排"
             aria-hidden="true"
           />
         )}
       </button>
 
-      <span className="w-px h-3.5 bg-[var(--tone-border)] mx-0.5 shrink-0" aria-hidden="true" />
+      <span className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--tone-border)]" aria-hidden="true" />
 
       {/* Live Browser Tabs Strip */}
       <div
@@ -168,7 +168,7 @@ export function WorkbenchTabStrip({
         role="tablist"
         aria-label="浏览器标签页"
         onWheel={handleWheel}
-        className="browser-tabs flex items-center gap-0.5 min-w-0 max-w-full overflow-x-auto dh-no-scrollbar py-0.5"
+        className="browser-tabs dh-no-scrollbar flex max-w-full min-w-0 items-center gap-0.5 overflow-x-auto py-0.5"
       >
         {browserTabs.map((tab) => {
           const isCurrentTab = browserActive && tab.id === resolvedActiveBrowserId;
@@ -187,12 +187,12 @@ export function WorkbenchTabStrip({
               key={tab.id}
               role="presentation"
               data-macos-no-drag="true"
-              className={`macos-titlebar-no-drag group relative inline-flex items-center h-[26px] min-w-[68px] max-w-[168px] shrink-0 overflow-hidden rounded-[7px] border transition-[background-color,border-color,color,box-shadow] duration-[var(--tone-dur-instant)] ${
+              className={`macos-titlebar-no-drag group relative inline-flex h-[26px] max-w-[168px] min-w-[68px] shrink-0 items-center overflow-hidden rounded-[7px] border transition-[background-color,border-color,color,box-shadow] duration-[var(--tone-dur-instant)] ${
                 isCurrentTab
-                  ? "tone-glass-pill-active text-[var(--tone-ink)] font-medium"
+                  ? "tone-glass-pill-active font-medium text-[var(--tone-ink)]"
                   : tab.incognito
-                    ? "bg-transparent border-dashed border-[var(--tone-border-subtle)] text-[var(--tone-ink-muted)] hover:bg-[var(--tone-glass-nested-bg)] hover:text-[var(--tone-ink)]"
-                    : "bg-transparent border-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-glass-nested-bg)] hover:text-[var(--tone-ink)]"
+                    ? "border-dashed border-[var(--tone-border-subtle)] bg-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-glass-nested-bg)] hover:text-[var(--tone-ink)]"
+                    : "border-transparent bg-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-glass-nested-bg)] hover:text-[var(--tone-ink)]"
               }`}
             >
               <button
@@ -209,13 +209,13 @@ export function WorkbenchTabStrip({
                     onCloseBrowserTab(tab);
                   }
                 }}
-                className="flex-1 min-w-0 h-full inline-flex items-center gap-1.5 pl-2 pr-1 text-xs text-inherit bg-transparent border-0 text-left cursor-[var(--control-cursor,pointer)] focus-visible:outline-none"
+                className="inline-flex h-full min-w-0 flex-1 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 border-0 bg-transparent pr-1 pl-2 text-left text-xs text-inherit focus-visible:outline-none"
               >
                 <BrowserTabFavicon tab={tab} size={13} />
                 <span className="truncate">{tabLabel}</span>
                 {isLastSelected && (
                   <span
-                    className="w-1 h-1 rounded-full bg-[var(--tone-ink-faint)] shrink-0"
+                    className="h-1 w-1 shrink-0 rounded-full bg-[var(--tone-ink-faint)]"
                     aria-hidden="true"
                   />
                 )}
@@ -228,10 +228,10 @@ export function WorkbenchTabStrip({
                   event.stopPropagation();
                   onCloseBrowserTab(tab);
                 }}
-                className={`inline-flex items-center justify-center w-[18px] h-[18px] mr-1 rounded-[4px] border-0 bg-transparent text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] shrink-0 cursor-[var(--control-cursor,pointer)] transition-opacity duration-[60ms] ${
+                className={`mr-1 inline-flex h-[18px] w-[18px] shrink-0 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-[4px] border-0 bg-transparent text-[var(--tone-ink-muted)] transition-opacity duration-[60ms] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)] ${
                   isCurrentTab
                     ? "opacity-70 hover:opacity-100"
-                    : "opacity-0 group-hover:opacity-75 focus-visible:opacity-100 hover:opacity-100"
+                    : "opacity-0 group-hover:opacity-75 hover:opacity-100 focus-visible:opacity-100"
                 }`}
               >
                 <X
@@ -253,13 +253,13 @@ export function WorkbenchTabStrip({
         onClick={onNewBrowserTab}
         aria-label="新建浏览器标签页"
         title="新建标签页 ⌘T"
-        className={`${BTN_ICON} macos-titlebar-no-drag w-[24px] h-[24px] min-h-[24px] rounded-[6px] text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] shrink-0`}
+        className={`${BTN_ICON} macos-titlebar-no-drag h-[24px] min-h-[24px] w-[24px] shrink-0 rounded-[6px] text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]`}
       >
         <Plus size={13.5} strokeWidth={TONE_ICON_STROKE} absoluteStrokeWidth aria-hidden="true" />
       </button>
 
       {/* Remaining flexible spacer stays natively draggable for macOS titlebar window movement */}
-      <div className="flex-1 min-w-[16px] h-full" aria-hidden="true" />
+      <div className="h-full min-w-[16px] flex-1" aria-hidden="true" />
 
       {/* Tab Right-Click Context Menu */}
       {contextMenu && (
@@ -279,13 +279,13 @@ export function WorkbenchTabStrip({
             role="menu"
             aria-label="标签页操作"
             style={{ top: contextMenu.y, left: contextMenu.x }}
-            className={`${GLASS_ELEVATED} fixed z-50 w-44 p-1 border-[var(--tone-border-strong)] space-y-0.5 focus:outline-none`}
+            className={`${GLASS_ELEVATED} fixed z-50 w-44 space-y-0.5 border-[var(--tone-border-strong)] p-1 focus:outline-none`}
           >
             {onSetBrowserDisplayMode && (
               <button
                 type="button"
                 role="menuitem"
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-xs text-left text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+                className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)]"
                 onClick={() => {
                   const targetTab = contextMenu.tab;
                   const nextMode: BrowserDisplayMode = isFullBrowser ? "docked" : "full";
@@ -312,7 +312,7 @@ export function WorkbenchTabStrip({
               <button
                 type="button"
                 role="menuitem"
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-xs text-left text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+                className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)]"
                 onClick={() => {
                   const id = contextMenu.tab.id;
                   setContextMenu(null);
@@ -328,7 +328,7 @@ export function WorkbenchTabStrip({
               <button
                 type="button"
                 role="menuitem"
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-xs text-left text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+                className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)]"
                 onClick={() => {
                   setContextMenu(null);
                   onCopyBrowserUrl(copyableUrl);
@@ -345,7 +345,7 @@ export function WorkbenchTabStrip({
                 <button
                   type="button"
                   role="menuitem"
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-xs text-left text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+                  className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)]"
                   onClick={() => {
                     setContextMenu(null);
                     onNewIncognitoBrowserTab();
@@ -363,7 +363,7 @@ export function WorkbenchTabStrip({
               <button
                 type="button"
                 role="menuitem"
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-xs text-left text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+                className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)]"
                 onClick={() => {
                   const id = contextMenu.tab.id;
                   setContextMenu(null);
@@ -378,7 +378,7 @@ export function WorkbenchTabStrip({
             <button
               type="button"
               role="menuitem"
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-xs text-left text-[var(--tone-danger-ink)] hover:bg-[var(--tone-danger-soft)] bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs text-[var(--tone-danger-ink)] hover:bg-[var(--tone-danger-soft)]"
               onClick={() => {
                 const targetTab = contextMenu.tab;
                 setContextMenu(null);

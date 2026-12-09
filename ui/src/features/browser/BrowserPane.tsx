@@ -167,9 +167,9 @@ export function BrowserPane({
   const currentUrl = (activeTab?.url || "").trim();
   const showStartPage = Boolean(
     ready &&
-      !showOfflineOverlay &&
-      !activeTab?.login &&
-      (!currentUrl || currentUrl === "about:blank"),
+    !showOfflineOverlay &&
+    !activeTab?.login &&
+    (!currentUrl || currentUrl === "about:blank"),
   );
 
   const webViewportVisible = Boolean(
@@ -186,8 +186,8 @@ export function BrowserPane({
       transition={isResizing ? { duration: 0 } : { duration: 0.18, ease: MOTION_EASE }}
       onAnimationComplete={onSyncSize}
       data-display-mode={displayMode}
-      className={`ide-browser-drawer ide-browser-pane border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] @container/drawer relative rounded-xl flex flex-col min-h-0 overflow-hidden ${
-        isFullMode ? "flex-1 min-w-0 w-full max-w-none" : "max-w-[75%] flex-none"
+      className={`ide-browser-drawer ide-browser-pane @container/drawer relative flex min-h-0 flex-col overflow-hidden rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] ${
+        isFullMode ? "w-full max-w-none min-w-0 flex-1" : "max-w-[75%] flex-none"
       }`}
       aria-label={isFullMode ? "安全隔离浏览器" : "安全隔离浏览器抽屉"}
     >
@@ -202,7 +202,7 @@ export function BrowserPane({
           onPointerUp={onResizePointerEnd}
           onPointerCancel={onResizePointerEnd}
           onDoubleClick={onResizeReset}
-          className={`group/resize absolute inset-y-0 left-0 z-30 m-0 h-full w-1.5 border-0 cursor-col-resize touch-none transition-colors ${
+          className={`group/resize absolute inset-y-0 left-0 z-30 m-0 h-full w-1.5 cursor-col-resize touch-none border-0 transition-colors ${
             isResizing
               ? "bg-[var(--tone-accent)]/50"
               : "bg-transparent hover:bg-[var(--tone-accent)]/35"
@@ -248,14 +248,14 @@ export function BrowserPane({
       {/* In-Page Find Bar */}
       {nativeBrowser && findOpen && (
         <form
-          className="flex items-center gap-1.5 px-3 py-1.5 border-b border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] flex-none"
+          className="flex flex-none items-center gap-1.5 border-b border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-1.5"
           aria-label="页内查找"
           onSubmit={(event) => event.preventDefault()}
         >
           <Search
             size={12.5}
             strokeWidth={TONE_ICON_STROKE}
-            className="text-[var(--tone-ink-muted)] flex-none"
+            className="flex-none text-[var(--tone-ink-muted)]"
             aria-hidden="true"
           />
           <input
@@ -264,7 +264,7 @@ export function BrowserPane({
             value={findQuery}
             aria-label="查找网页内容"
             placeholder="在网页中查找…"
-            className="flex-1 min-w-0 h-[24px] bg-transparent border-0 outline-none text-xs text-[var(--tone-ink)] placeholder:text-[var(--tone-ink-faint)]"
+            className="h-[24px] min-w-0 flex-1 border-0 bg-transparent text-xs text-[var(--tone-ink)] outline-none placeholder:text-[var(--tone-ink-faint)]"
             onChange={(event) => onFindQueryChange(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape" && !isImeComposing(event)) {
@@ -281,7 +281,7 @@ export function BrowserPane({
           />
           <button
             type="button"
-            className={`${BTN_ICON} w-[22px] h-[22px] min-h-[22px] text-[var(--tone-ink-muted)]`}
+            className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)]`}
             disabled={!findQuery.trim()}
             onClick={() => onFindStep(false)}
             aria-label="上一个匹配"
@@ -291,7 +291,7 @@ export function BrowserPane({
           </button>
           <button
             type="button"
-            className={`${BTN_ICON} w-[22px] h-[22px] min-h-[22px] text-[var(--tone-ink-muted)]`}
+            className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)]`}
             disabled={!findQuery.trim()}
             onClick={() => onFindStep(true)}
             aria-label="下一个匹配"
@@ -301,7 +301,7 @@ export function BrowserPane({
           </button>
           <button
             type="button"
-            className={`${BTN_ICON} w-[22px] h-[22px] min-h-[22px] text-[var(--tone-ink-muted)]`}
+            className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)]`}
             onClick={onCloseFind}
             aria-label="关闭页内查找"
             title="关闭查找"
@@ -315,12 +315,12 @@ export function BrowserPane({
       {nativeBrowser && failClosedBlocked && !showOfflineOverlay && (
         <div
           role="status"
-          className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-[var(--tone-warning-border)] bg-[var(--tone-warning-soft)] text-xs text-[var(--tone-ink)] flex-none"
+          className="flex flex-none items-center justify-between gap-2 border-b border-[var(--tone-warning-border)] bg-[var(--tone-warning-soft)] px-3 py-1.5 text-xs text-[var(--tone-ink)]"
         >
           <span className="truncate">外网直连已阻断，当前页面需要通过代理隧道访问</span>
           <button
             type="button"
-            className={`${BTN_SM_BASE} h-6 px-2.5 text-[11px] shrink-0`}
+            className={`${BTN_SM_BASE} h-6 shrink-0 px-2.5 text-[11px]`}
             onClick={() => {
               if (setupProxy) {
                 (onConfigureProxy ?? onOpenSettings)();
@@ -335,14 +335,14 @@ export function BrowserPane({
       )}
 
       {/* Optional Vertical Tabs Sidebar + Main Web Viewport */}
-      <div className="flex flex-1 min-h-0 min-w-0 overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {ready && useVerticalTabs && (
-          <div className="w-[184px] flex-none flex flex-col border-r border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] min-h-0">
+          <div className="flex min-h-0 w-[184px] flex-none flex-col border-r border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)]">
             <div
               role="tablist"
               aria-orientation="vertical"
               aria-label="侧边浏览器标签页"
-              className="flex-1 min-h-0 overflow-y-auto tone-scrollbar p-1.5 space-y-0.5"
+              className="tone-scrollbar min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1.5"
             >
               {tabs.map((tab) => {
                 const isCurrent = tab.id === activeTab?.id;
@@ -358,8 +358,8 @@ export function BrowserPane({
                     role="presentation"
                     className={`group flex items-center rounded-md transition-colors duration-[60ms] ${
                       isCurrent
-                        ? "tone-glass-pill-active text-[var(--tone-ink)] font-medium"
-                        : "bg-transparent border border-transparent text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] hover:bg-[var(--tone-glass-nested-fill)]"
+                        ? "tone-glass-pill-active font-medium text-[var(--tone-ink)]"
+                        : "border border-transparent bg-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-glass-nested-fill)] hover:text-[var(--tone-ink)]"
                     }`}
                   >
                     <button
@@ -373,7 +373,7 @@ export function BrowserPane({
                           onCloseTab(tab);
                         }
                       }}
-                      className="flex-1 min-w-0 inline-flex items-center gap-2 pl-2 pr-1 py-1.5 text-xs text-inherit bg-transparent border-0 text-left cursor-[var(--control-cursor,pointer)]"
+                      className="inline-flex min-w-0 flex-1 cursor-[var(--control-cursor,pointer)] items-center gap-2 border-0 bg-transparent py-1.5 pr-1 pl-2 text-left text-xs text-inherit"
                       title={tab.title || tab.url}
                     >
                       <BrowserTabFavicon tab={tab} size={13} />
@@ -381,10 +381,10 @@ export function BrowserPane({
                     </button>
                     <button
                       type="button"
-                      className={`inline-flex items-center justify-center w-[20px] h-[20px] mr-0.5 rounded-xs border-0 bg-transparent text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] shrink-0 cursor-[var(--control-cursor,pointer)] transition-opacity duration-[60ms] ${
+                      className={`mr-0.5 inline-flex h-[20px] w-[20px] shrink-0 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-xs border-0 bg-transparent text-[var(--tone-ink-muted)] transition-opacity duration-[60ms] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)] ${
                         isCurrent
                           ? "opacity-75 hover:opacity-100"
-                          : "opacity-0 group-hover:opacity-75 focus-visible:opacity-100 hover:opacity-100"
+                          : "opacity-0 group-hover:opacity-75 hover:opacity-100 focus-visible:opacity-100"
                       }`}
                       onClick={(event) => {
                         event.stopPropagation();
@@ -399,10 +399,10 @@ export function BrowserPane({
                 );
               })}
             </div>
-            <div className="flex items-center gap-1 p-1.5 border-t border-[var(--tone-border)] flex-none">
+            <div className="flex flex-none items-center gap-1 border-t border-[var(--tone-border)] p-1.5">
               <button
                 type="button"
-                className={`${BTN_SM_BASE} flex-1 h-7 px-2 text-xs`}
+                className={`${BTN_SM_BASE} h-7 flex-1 px-2 text-xs`}
                 onClick={onNewTab}
                 aria-label="新建标签页"
                 title="新建标签页 ⌘T"
@@ -412,7 +412,7 @@ export function BrowserPane({
               </button>
               <button
                 type="button"
-                className={`${BTN_ICON} w-7 h-7 min-h-7 text-[var(--tone-ink-muted)] shrink-0`}
+                className={`${BTN_ICON} h-7 min-h-7 w-7 shrink-0 text-[var(--tone-ink-muted)]`}
                 onClick={onNewIncognitoTab}
                 aria-label="新建无痕标签页"
                 title="新建无痕标签页 ⌘⇧N"
@@ -424,7 +424,7 @@ export function BrowserPane({
         )}
 
         {/* Viewport Stage */}
-        <div className="relative flex-1 min-h-0 min-w-0 overflow-hidden bg-transparent">
+        <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-transparent">
           {ready ? (
             <>
               {nativeBrowser ? (
@@ -475,9 +475,9 @@ export function BrowserPane({
               {showOfflineOverlay && (
                 <div
                   role="status"
-                  className="bg-[var(--tone-bg)] absolute inset-0 z-20 flex flex-col items-center justify-center gap-3.5 px-6 text-center"
+                  className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3.5 bg-[var(--tone-bg)] px-6 text-center"
                 >
-                  <span className="border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] inline-flex items-center justify-center w-11 h-11 rounded-2xl text-[var(--tone-accent)]">
+                  <span className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] text-[var(--tone-accent)]">
                     {setupProxy ? (
                       <WifiOff size={19} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                     ) : (
@@ -520,7 +520,7 @@ export function BrowserPane({
               )}
             </>
           ) : (
-            <div className="h-full flex items-center justify-center text-xs text-[var(--tone-ink-muted)] px-4 text-center">
+            <div className="flex h-full items-center justify-center px-4 text-center text-xs text-[var(--tone-ink-muted)]">
               浏览器未就绪
             </div>
           )}

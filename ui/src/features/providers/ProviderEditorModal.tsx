@@ -446,7 +446,7 @@ export function ProviderEditorModal({
   const hasTypedKey = Boolean(draft.api_key && draft.api_key.length > 0);
   const keyConfigured = Boolean(
     (draft.api_key && draft.api_key.trim().length > 0) ||
-      (mode === "edit" && editing?.has_api_key && !draft.clear_api_key),
+    (mode === "edit" && editing?.has_api_key && !draft.clear_api_key),
   );
   const cloudNetworkValue: ProviderNetworkMode =
     draft.network_mode === "direct" || draft.network_mode === "proxy" ? draft.network_mode : "auto";
@@ -537,7 +537,7 @@ export function ProviderEditorModal({
       >
         {/* Compact preset selector bar in create mode */}
         {mode === "create" && presets.length > 0 && (
-          <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--tone-radius-lg,10px)] bg-[var(--tone-glass-nested-bg)] border border-[var(--tone-glass-nested-border)]">
+          <div className="flex items-center gap-2.5 rounded-[var(--tone-radius-lg,10px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-2.5 py-2">
             <ProviderIconBadge
               iconKey={draft.icon_key}
               presetId={draft.preset_id}
@@ -548,7 +548,7 @@ export function ProviderEditorModal({
             />
             <label
               htmlFor="provider-preset-select"
-              className="text-xs font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))] shrink-0"
+              className="shrink-0 text-xs font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
             >
               预设模板
             </label>
@@ -557,7 +557,7 @@ export function ProviderEditorModal({
               aria-label="选择预设模板"
               value={draft.preset_id || "custom"}
               disabled={saving}
-              className="flex-1 min-w-0 text-xs"
+              className="min-w-0 flex-1 text-xs"
               onValueChange={applyPreset}
             >
               {groupedPresets.map((group) => (
@@ -574,7 +574,7 @@ export function ProviderEditorModal({
         )}
 
         {/* Basic connection & auth fields */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-3.5">
+        <div className="grid grid-cols-1 gap-x-3 gap-y-3.5 sm:grid-cols-2">
           <div className="grid gap-1.5">
             <label
               htmlFor="provider-name"
@@ -605,11 +605,11 @@ export function ProviderEditorModal({
               tone="surface"
               disabled={saving}
               onChange={(next) => update({ auth_mode: next })}
-              className="w-full h-control-md p-[3px] justify-between [&>button]:flex-1 [&>button]:min-h-0 [&>button]:h-full [&>button]:px-2"
+              className="h-control-md w-full justify-between p-[3px] [&>button]:h-full [&>button]:min-h-0 [&>button]:flex-1 [&>button]:px-2"
             />
           </div>
 
-          <div className="sm:col-span-2 grid gap-1.5">
+          <div className="grid gap-1.5 sm:col-span-2">
             <label
               htmlFor="provider-base-url"
               className="text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]"
@@ -634,7 +634,7 @@ export function ProviderEditorModal({
             )}
           </div>
 
-          <div className="sm:col-span-2 grid gap-1.5">
+          <div className="grid gap-1.5 sm:col-span-2">
             <div className="flex items-center justify-between gap-2">
               <label
                 htmlFor="provider-api-key"
@@ -645,7 +645,7 @@ export function ProviderEditorModal({
               <div className="flex items-center gap-2.5 text-xs">
                 <span className="inline-flex items-center gap-1.5 text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                   <span
-                    className={`w-1.5 h-1.5 rounded-full ${
+                    className={`h-1.5 w-1.5 rounded-full ${
                       keyConfigured
                         ? "bg-[var(--tone-success,var(--dh-success))]"
                         : "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]/60"
@@ -704,11 +704,11 @@ export function ProviderEditorModal({
                 autoComplete="off"
                 spellCheck={false}
                 disabled={saving}
-                className={`${INPUT_MD} font-mono text-xs pr-9`}
+                className={`${INPUT_MD} pr-9 font-mono text-xs`}
               />
               <button
                 type="button"
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-6 h-6 rounded-[var(--tone-radius-xs,4px)] border-0 bg-transparent text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:enabled:text-[var(--tone-ink,var(--dh-ink))] hover:enabled:bg-[var(--tone-bg-hover,var(--dh-bg-hover))] cursor-[var(--control-cursor,pointer)] disabled:opacity-35 disabled:cursor-default focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))]"
+                className="absolute top-1/2 right-1.5 inline-flex h-6 w-6 -translate-y-1/2 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-[var(--tone-radius-xs,4px)] border-0 bg-transparent text-[var(--tone-ink-muted,var(--dh-ink-muted))] focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] focus-visible:outline-none hover:enabled:bg-[var(--tone-bg-hover,var(--dh-bg-hover))] hover:enabled:text-[var(--tone-ink,var(--dh-ink))] disabled:cursor-default disabled:opacity-35"
                 aria-label={showKey ? "隐藏密钥" : "显示密钥"}
                 title={hasTypedKey ? (showKey ? "隐藏密钥" : "显示密钥") : "输入密钥后可切换显示"}
                 disabled={saving || !hasTypedKey}
@@ -723,8 +723,8 @@ export function ProviderEditorModal({
             </div>
           </div>
 
-          <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
-            <span className="text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))] shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5 sm:col-span-2">
+            <span className="shrink-0 text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]">
               出站方式
             </span>
             {parsedUrl.isLoopback ? (
@@ -747,7 +747,7 @@ export function ProviderEditorModal({
                 >
                   ·
                 </span>
-                <span className="text-[var(--tone-info-ink,var(--dh-info-ink))] font-medium">
+                <span className="font-medium text-[var(--tone-info-ink,var(--dh-info-ink))]">
                   免代理
                 </span>
               </div>
@@ -759,11 +759,11 @@ export function ProviderEditorModal({
                 tone="surface"
                 disabled={saving}
                 onChange={(next) => update({ network_mode: next })}
-                className="w-fit h-[32px] p-[3px] [&>button]:min-h-0 [&>button]:h-full [&>button]:px-2.5"
+                className="h-[32px] w-fit p-[3px] [&>button]:h-full [&>button]:min-h-0 [&>button]:px-2.5"
               />
             )}
             {!parsedUrl.isLoopback && isAnthropicOfficial && cloudNetworkValue !== "proxy" && (
-              <p className="w-full m-0 text-[11px] leading-[1.45] text-[var(--tone-warning-ink,var(--dh-warning-ink))]">
+              <p className="m-0 w-full text-[11px] leading-[1.45] text-[var(--tone-warning-ink,var(--dh-warning-ink))]">
                 官方 Anthropic 接口建议选择「经代理」，避免受限地区宿主机 IP 直连触发风控。
               </p>
             )}
@@ -771,7 +771,7 @@ export function ProviderEditorModal({
         </div>
 
         {/* Model Configuration + Live Probe */}
-        <div className="pt-3.5 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] space-y-3">
+        <div className="space-y-3 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] pt-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="m-0 text-xs font-semibold tracking-[0.01em] text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]">
               模型配置
@@ -796,7 +796,7 @@ export function ProviderEditorModal({
               role={testResult.ok ? "status" : "alert"}
               className={
                 testResult.ok
-                  ? "flex items-center gap-2 rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-success-border,var(--dh-success-border))] bg-[var(--tone-success-soft,var(--dh-success-soft))] px-3 py-2 text-xs text-[var(--tone-success-ink,var(--dh-success-ink))] tone-tabular dh-tabular tabular-nums leading-[1.5]"
+                  ? "tone-tabular dh-tabular flex items-center gap-2 rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-success-border,var(--dh-success-border))] bg-[var(--tone-success-soft,var(--dh-success-soft))] px-3 py-2 text-xs leading-[1.5] text-[var(--tone-success-ink,var(--dh-success-ink))] tabular-nums"
                   : `${ERROR_BANNER} mt-0`
               }
             >
@@ -843,7 +843,7 @@ export function ProviderEditorModal({
 
             {quickModels.length > 0 && (
               <fieldset
-                className="m-0 p-0 border-0 flex items-center flex-wrap gap-1.5 pt-0.5"
+                className="m-0 flex flex-wrap items-center gap-1.5 border-0 p-0 pt-0.5"
                 aria-label="快捷选用模型"
               >
                 {quickModels.map((modelId) => {
@@ -854,10 +854,10 @@ export function ProviderEditorModal({
                       type="button"
                       disabled={saving}
                       onClick={() => update({ default_model: modelId })}
-                      className={`dh-press px-2 py-0.5 rounded-[var(--tone-radius-sm,6px)] border font-mono text-[11px] max-w-full truncate cursor-[var(--control-cursor,pointer)] transition-[border-color,background-color,color] duration-[var(--tone-dur-instant,75ms)] ${
+                      className={`dh-press max-w-full cursor-[var(--control-cursor,pointer)] truncate rounded-[var(--tone-radius-sm,6px)] border px-2 py-0.5 font-mono text-[11px] transition-[border-color,background-color,color] duration-[var(--tone-dur-instant,75ms)] ${
                         selected
-                          ? "border-[var(--tone-primary,var(--dh-primary))] bg-[var(--tone-primary,var(--dh-primary))] text-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))] font-medium"
-                          : "border-[var(--tone-border,var(--dh-border))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] text-muted hover:text-strong hover:border-[var(--tone-border-hover,var(--dh-border-hover))]"
+                          ? "border-[var(--tone-primary,var(--dh-primary))] bg-[var(--tone-primary,var(--dh-primary))] font-medium text-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))]"
+                          : "border-[var(--tone-border,var(--dh-border))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] text-muted hover:border-[var(--tone-border-hover,var(--dh-border-hover))] hover:text-strong"
                       }`}
                       title={modelId}
                     >
@@ -886,7 +886,7 @@ export function ProviderEditorModal({
               data-no-press="true"
               aria-expanded={advancedOpen}
               onClick={() => setAdvancedOpen((prev) => !prev)}
-              className="flex items-center justify-between gap-2 px-2 py-1.5 -mx-2 w-[calc(100%+16px)] rounded-[var(--tone-radius-md,8px)] border-0 bg-transparent text-xs font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:text-[var(--tone-ink,var(--dh-ink))] hover:bg-[var(--tone-bg-hover,var(--dh-bg-hover))] transition-colors duration-[var(--tone-dur-micro,110ms)] cursor-[var(--control-cursor,pointer)] focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))]"
+              className="-mx-2 flex w-[calc(100%+16px)] cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-md,8px)] border-0 bg-transparent px-2 py-1.5 text-xs font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))] transition-colors duration-[var(--tone-dur-micro,110ms)] hover:bg-[var(--tone-bg-hover,var(--dh-bg-hover))] hover:text-[var(--tone-ink,var(--dh-ink))] focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] focus-visible:outline-none"
             >
               <span className="inline-flex items-center gap-1.5">
                 <ChevronRight
@@ -900,15 +900,15 @@ export function ProviderEditorModal({
                 <span>高级模型映射与选项</span>
               </span>
               {overrideCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-[var(--tone-radius-xs,4px)] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] border border-[var(--tone-border-subtle,var(--dh-border-subtle))] text-[11px] font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))] tone-tabular tabular-nums">
+                <span className="tone-tabular rounded-[var(--tone-radius-xs,4px)] border border-[var(--tone-border-subtle,var(--dh-border-subtle))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))] tabular-nums">
                   {overrideCount} 项映射
                 </span>
               )}
             </button>
 
             {advancedOpen && (
-              <div className="mt-2 rounded-[var(--tone-radius-lg,10px)] border border-[var(--tone-border-subtle,var(--dh-border-subtle))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))]/70 p-3.5 space-y-3.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="mt-2 space-y-3.5 rounded-[var(--tone-radius-lg,10px)] border border-[var(--tone-border-subtle,var(--dh-border-subtle))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))]/70 p-3.5">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="grid gap-1.5">
                     <label
                       htmlFor="provider-opus-model"
@@ -1006,11 +1006,11 @@ export function ProviderEditorModal({
                   </div>
                 </div>
 
-                <div className="space-y-3 pt-3 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))]">
+                <div className="space-y-3 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] pt-3">
                   <div className="flex items-center justify-between gap-4">
                     <label
                       htmlFor="provider-disable-telemetry"
-                      className="block text-xs font-medium text-[var(--tone-ink,var(--dh-ink))] min-w-0"
+                      className="block min-w-0 text-xs font-medium text-[var(--tone-ink,var(--dh-ink))]"
                     >
                       关闭非必要遥测与检查
                     </label>
@@ -1028,7 +1028,7 @@ export function ProviderEditorModal({
                   <div className="flex items-center justify-between gap-4">
                     <label
                       htmlFor="provider-disable-betas"
-                      className="block text-xs font-medium text-[var(--tone-ink,var(--dh-ink))] min-w-0"
+                      className="block min-w-0 text-xs font-medium text-[var(--tone-ink,var(--dh-ink))]"
                     >
                       禁用实验性 Beta 请求头
                     </label>
@@ -1043,7 +1043,7 @@ export function ProviderEditorModal({
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
                     <div className="grid gap-1.5">
                       <label
                         htmlFor="provider-env-timeout"

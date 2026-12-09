@@ -6,9 +6,9 @@ const inputs = [];
 const { browser, page, errors } = await createWorkbench({
   mockWebSockets: false,
   async beforeNavigate(page) {
-    await page.routeWebSocket("**/api/**", socket => {
+    await page.routeWebSocket("**/api/**", (socket) => {
       if (!socket.url().includes("/terminals/")) return socket.close();
-      socket.onMessage(message => {
+      socket.onMessage((message) => {
         const { type, data } = JSON.parse(message);
         if (type === "input") {
           inputs.push(data);
@@ -26,11 +26,19 @@ try {
   await page.getByText("$", { exact: true }).first().waitFor();
   const textarea = page.locator(".xterm-helper-textarea");
   await textarea.focus();
-  await textarea.evaluate(async el => {
-    const key = (type, key, keyCode) => el.dispatchEvent(new KeyboardEvent(type, {
-      key, keyCode, shiftKey: true, bubbles: true, cancelable: true, composed: true,
-    }));
-    const commit = data => {
+  await textarea.evaluate(async (el) => {
+    const key = (type, key, keyCode) =>
+      el.dispatchEvent(
+        new KeyboardEvent(type, {
+          key,
+          keyCode,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+        }),
+      );
+    const commit = (data) => {
       const init = { inputType: "insertText", data, bubbles: true, composed: true };
       el.dispatchEvent(new InputEvent("beforeinput", init));
       el.value += data;
@@ -47,15 +55,20 @@ try {
       commit(mark);
       if (order === "input-first") key("keydown", "Process", 229);
       // xterm's keyCode 229 handler reads the textarea on its next timer.
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
       key("keyup", "Process", 229);
       key("keyup", "Shift", 16);
     }
   });
   await page.keyboard.press("a");
   await page.keyboard.press("Enter");
-  await page.locator(".xterm-rows").getByText(/INPUT_DONE/).waitFor();
+  await page
+    .locator(".xterm-rows")
+    .getByText(/INPUT_DONE/)
+    .waitFor();
   assert.deepEqual(inputs, ["（", "）", "？", "a", "\r"]);
   assert.deepEqual(errors, []);
   console.log("IME direct commits and ordinary input reached the shell once per key.");
-} finally { await browser.close(); }
+} finally {
+  await browser.close();
+}

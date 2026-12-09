@@ -9,10 +9,12 @@ const { browser, page, state, errors } = await createWorkbench();
 try {
   state.settings.auto_timezone = true;
   await page.reload();
-  await page.route("**/api/settings/probe", (route) => route.fulfill({
-    status: 400,
-    json: { error: "已测得出口 IP，但位置查询均失败；未使用直连回退" },
-  }));
+  await page.route("**/api/settings/probe", (route) =>
+    route.fulfill({
+      status: 400,
+      json: { error: "已测得出口 IP，但位置查询均失败；未使用直连回退" },
+    }),
+  );
   const policy = structuredClone(state.settings.exit_policy);
   await page.getByRole("button", { name: /^设置/ }).click();
   await page.getByRole("button", { name: "时区与语言", exact: true }).click();
@@ -36,11 +38,27 @@ try {
   await page.getByRole("button", { name: /^设置/ }).click();
   await page.getByRole("button", { name: "时区与语言", exact: true }).click();
   assert.equal(await page.getByLabel("系统时区", { exact: true }).inputValue(), "Asia/Tokyo");
-  assert.equal(await page.getByRole("combobox", { name: "系统语言", exact: true }).getAttribute("value"), "ja_JP.UTF-8");
-  assert.equal(await page.getByRole("combobox", { name: "网页首选语言", exact: true }).getAttribute("value"), "ja-JP");
+  assert.equal(
+    await page.getByRole("combobox", { name: "系统语言", exact: true }).getAttribute("value"),
+    "ja_JP.UTF-8",
+  );
+  assert.equal(
+    await page.getByRole("combobox", { name: "网页首选语言", exact: true }).getAttribute("value"),
+    "ja-JP",
+  );
   assert.equal(await page.getByRole("switch").nth(0).isChecked(), false);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ passed: true, checks: ["failed lookup recovery", "manual fields editable", "manual values saved and reloaded", "exit policy preserved"] }));
+  console.log(
+    JSON.stringify({
+      passed: true,
+      checks: [
+        "failed lookup recovery",
+        "manual fields editable",
+        "manual values saved and reloaded",
+        "exit policy preserved",
+      ],
+    }),
+  );
 } finally {
   await browser.close();
 }

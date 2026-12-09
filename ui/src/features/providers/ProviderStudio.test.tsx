@@ -184,33 +184,29 @@ describe("ProviderStudioSection", () => {
   });
 
   it("filters presets, creates a local Magpie provider with live model probe, and activates immediately", async () => {
-    const onCreate = vi.fn(
-      async (draft: ClaudeProviderDraft): Promise<ClaudeProviderRecord> => ({
-        id: "prov-new-1",
-        name: draft.name,
-        preset_id: draft.preset_id,
-        icon_key: draft.icon_key,
-        base_url: draft.base_url,
-        auth_mode: draft.auth_mode,
-        network_mode: draft.network_mode,
-        target_kind: "host_loopback",
-        has_api_key: Boolean(draft.api_key),
-        default_model: draft.default_model,
-        disable_nonessential_traffic: draft.disable_nonessential_traffic,
-      }),
-    );
+    const onCreate = vi.fn(async (draft: ClaudeProviderDraft): Promise<ClaudeProviderRecord> => ({
+      id: "prov-new-1",
+      name: draft.name,
+      preset_id: draft.preset_id,
+      icon_key: draft.icon_key,
+      base_url: draft.base_url,
+      auth_mode: draft.auth_mode,
+      network_mode: draft.network_mode,
+      target_kind: "host_loopback",
+      has_api_key: Boolean(draft.api_key),
+      default_model: draft.default_model,
+      disable_nonessential_traffic: draft.disable_nonessential_traffic,
+    }));
     const onActivate = vi.fn(async () => {});
     const onCloseSettings = vi.fn();
-    const onTestDraft = vi.fn(
-      async (): Promise<ClaudeProviderTestResult> => ({
-        ok: true,
-        latency_ms: 48,
-        status_code: 200,
-        effective_route: "host_loopback",
-        models: ["claude-sonnet-4-6", "deepseek-v4.1-flash"],
-        message: "ok",
-      }),
-    );
+    const onTestDraft = vi.fn(async (): Promise<ClaudeProviderTestResult> => ({
+      ok: true,
+      latency_ms: 48,
+      status_code: 200,
+      effective_route: "host_loopback",
+      models: ["claude-sonnet-4-6", "deepseek-v4.1-flash"],
+      message: "ok",
+    }));
 
     const emptyState: ClaudeProvidersState = {
       active_mode: "subscription",
@@ -297,15 +293,13 @@ describe("ProviderStudioSection", () => {
       }),
     );
     const onDelete = vi.fn(async () => {});
-    const onTestSaved = vi.fn(
-      async (): Promise<ClaudeProviderTestResult> => ({
-        ok: true,
-        latency_ms: 142,
-        status_code: 200,
-        models: ["deepseek-chat", "deepseek-reasoner"],
-        message: "ok",
-      }),
-    );
+    const onTestSaved = vi.fn(async (): Promise<ClaudeProviderTestResult> => ({
+      ok: true,
+      latency_ms: 142,
+      status_code: 200,
+      models: ["deepseek-chat", "deepseek-reasoner"],
+      message: "ok",
+    }));
     const onConfirm = vi.fn(async () => true);
 
     const activeState: ClaudeProvidersState = {
@@ -816,13 +810,11 @@ describe("ProviderStudioSection", () => {
   });
 
   it("surfaces onActivate error, preserves extra_env on edit, and supports grouped models with expandable chips", async () => {
-    const onCreate = vi.fn(
-      async (draft: ClaudeProviderDraft): Promise<ClaudeProviderRecord> => ({
-        ...MAGPIE_PROVIDER,
-        id: "prov-fail-act",
-        name: draft.name,
-      }),
-    );
+    const onCreate = vi.fn(async (draft: ClaudeProviderDraft): Promise<ClaudeProviderRecord> => ({
+      ...MAGPIE_PROVIDER,
+      id: "prov-fail-act",
+      name: draft.name,
+    }));
     const onActivate = vi.fn(async () => {
       throw new Error("桥接端口冲突");
     });
@@ -834,16 +826,14 @@ describe("ProviderStudioSection", () => {
     );
     const onCloseSettings = vi.fn();
     const nineModels = Array.from({ length: 9 }, (_, i) => `model-discovered-${i + 1}`);
-    const onTestDraft = vi.fn(
-      async (): Promise<ClaudeProviderTestResult> => ({
-        ok: true,
-        latency_ms: 21,
-        status_code: 200,
-        effective_route: "host_loopback",
-        models: nineModels,
-        message: "ok",
-      }),
-    );
+    const onTestDraft = vi.fn(async (): Promise<ClaudeProviderTestResult> => ({
+      ok: true,
+      latency_ms: 21,
+      status_code: 200,
+      effective_route: "host_loopback",
+      models: nineModels,
+      message: "ok",
+    }));
 
     const providerWithExtraEnv: ClaudeProviderRecord = {
       ...DEEPSEEK_PROVIDER,

@@ -580,7 +580,7 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
 
   return (
     <div
-      className={`remote-view absolute inset-0 ${visible ? "" : "concealed invisible pointer-events-none -z-10"}`}
+      className={`remote-view absolute inset-0 ${visible ? "" : "concealed pointer-events-none invisible -z-10"}`}
     >
       <div
         aria-hidden="true"
@@ -590,18 +590,18 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
         ref={snapshotBox}
       />
       <div
-        className="remote-canvas h-full w-full flex items-center justify-center outline-none [&_.remote-text-input]:outline-none [&_.remote-text-input]:border-0 [&_.remote-text-input]:ring-0 [&_.remote-text-input:focus]:outline-none [&_.remote-text-input:focus-visible]:outline-none [&_canvas:focus]:outline-none [&_canvas:focus-visible]:outline-none"
+        className="remote-canvas flex h-full w-full items-center justify-center outline-none [&_.remote-text-input]:border-0 [&_.remote-text-input]:ring-0 [&_.remote-text-input]:outline-none [&_.remote-text-input:focus]:outline-none [&_.remote-text-input:focus-visible]:outline-none [&_canvas:focus]:outline-none [&_canvas:focus-visible]:outline-none"
         ref={box}
       />
       {sizeError && connection === "connected" && (
         <div
-          className={`remote-size-warning connection-banner ${GLASS_BAR} absolute top-0 inset-x-0 z-[2] flex items-center gap-2 px-3 py-1.5 border-b text-xs`}
+          className={`remote-size-warning connection-banner ${GLASS_BAR} absolute inset-x-0 top-0 z-[2] flex items-center gap-2 border-b px-3 py-1.5 text-xs`}
           role="alert"
         >
           画面比例待同步
           <button
             type="button"
-            className="border-0 bg-transparent text-[var(--tone-accent-ink)] text-xs p-0 cursor-[var(--control-cursor,default)] hover:underline"
+            className="cursor-[var(--control-cursor,default)] border-0 bg-transparent p-0 text-xs text-[var(--tone-accent-ink)] hover:underline"
             onClick={() => displayResize.current?.retry()}
           >
             重试调整
@@ -612,7 +612,7 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
         <div
           className={`view-overlay absolute inset-0 flex flex-col items-center justify-center text-ink ${
             suppressConnectingOverlay
-              ? "opacity-0 pointer-events-none"
+              ? "pointer-events-none opacity-0"
               : hasResumeFrame && connection === "connecting"
                 ? "bg-[color-mix(in_srgb,var(--tone-bg)_72%,transparent)]"
                 : "bg-[var(--tone-bg)]"
@@ -621,7 +621,7 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
           <div
             className={`flex flex-col items-center justify-center ${
               hasResumeFrame && connection === "connecting"
-                ? `${GLASS_ELEVATED} px-5 py-4 rounded-xl border-[var(--tone-border-strong)]`
+                ? `${GLASS_ELEVATED} rounded-xl border-[var(--tone-border-strong)] px-5 py-4`
                 : ""
             }`}
           >
@@ -634,7 +634,7 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
                   : "text-muted"
               }
             />
-            <h3 className="text-md font-semibold tracking-[-0.015em] text-strong mt-3 mb-1">
+            <h3 className="mt-3 mb-1 text-md font-semibold tracking-[-0.015em] text-strong">
               {connection === "connecting" ? "正在连接画面" : "画面连接已断开"}
             </h3>
             {connection === "disconnected" && (

@@ -2,8 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AppContent } from "./App";
 import type { ControlEnvelope, ControlWSState } from "./api/control-ws";
+import { AppContent } from "./App";
 import {
   useClientContextStore,
   useIdeStore,

@@ -321,7 +321,7 @@ export const IdeViewportPool = forwardRef<IdeViewportPoolHandle, IdeViewportPool
     }, [typographyPayload, pool]);
 
     return (
-      <div className="ide-viewport-pool relative flex-1 min-w-0 min-h-0 h-full overflow-hidden bg-[var(--tone-bg)]">
+      <div className="ide-viewport-pool relative h-full min-h-0 min-w-0 flex-1 overflow-hidden bg-[var(--tone-bg)]">
         {pool.map((entry) => {
           const isActive = entry.project === activeProject;
           const isVisible = isActive && !obscured;
@@ -336,10 +336,10 @@ export const IdeViewportPool = forwardRef<IdeViewportPoolHandle, IdeViewportPool
               src={entry.ticketUrl}
               title={`Claude 工作区 · ${projectName(entry.project)}`}
               allow="clipboard-write"
-              className={`absolute inset-0 w-full h-full border-0 bg-[var(--tone-bg)] ${
+              className={`absolute inset-0 h-full w-full border-0 bg-[var(--tone-bg)] ${
                 isVisible
-                  ? "opacity-100 visible pointer-events-auto z-10"
-                  : "invisible pointer-events-none z-0"
+                  ? "pointer-events-auto visible z-10 opacity-100"
+                  : "pointer-events-none invisible z-0"
               }`}
               onLoad={(event) => {
                 postLayoutModeToFrame(event.currentTarget, entry.ticketUrl, layoutMode);
@@ -352,14 +352,14 @@ export const IdeViewportPool = forwardRef<IdeViewportPoolHandle, IdeViewportPool
         })}
 
         {isEmptyWorkspace && (
-          <div className="bg-[var(--tone-bg)] absolute inset-0 z-20 flex flex-col items-center justify-center gap-3.5 text-center px-6">
-            <span className="border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] inline-flex items-center justify-center w-20 h-20 rounded-2xl">
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3.5 bg-[var(--tone-bg)] px-6 text-center">
+            <span className="inline-flex h-20 w-20 items-center justify-center rounded-2xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
               <img
                 src={LADY_BOX_PROPS.projectTray}
                 alt=""
                 aria-hidden="true"
                 draggable={false}
-                className={`w-14 h-14 object-contain select-none ${
+                className={`h-14 w-14 object-contain select-none ${
                   animateCompanion ? "ladybox-sticker-float" : ""
                 }`}
               />
@@ -376,12 +376,12 @@ export const IdeViewportPool = forwardRef<IdeViewportPoolHandle, IdeViewportPool
 
         {showLoadingSkeleton && (
           <div
-            className="bg-[var(--tone-bg)] absolute inset-0 z-20 flex flex-col items-center justify-center gap-5 text-center px-6"
+            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-5 bg-[var(--tone-bg)] px-6 text-center"
             role="status"
             aria-live="polite"
           >
-            <div className="dh-card tone-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] w-full max-w-md p-6 flex flex-col items-center gap-3.5 rounded-xl">
-              <div className="relative inline-flex items-center justify-center w-24 h-24 rounded-2xl border border-[color-mix(in_srgb,var(--tone-warning)_28%,var(--tone-glass-nested-border))] bg-[var(--tone-glass-nested-bg)] overflow-hidden">
+            <div className="dh-card tone-card flex w-full max-w-md flex-col items-center gap-3.5 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-6">
+              <div className="relative inline-flex h-24 w-24 items-center justify-center overflow-hidden rounded-2xl border border-[color-mix(in_srgb,var(--tone-warning)_28%,var(--tone-glass-nested-border))] bg-[var(--tone-glass-nested-bg)]">
                 <img
                   src={selectSpriteImage(sourceSwitching ? "thinking" : "booting", {
                     animated: animateCompanion,
@@ -389,17 +389,17 @@ export const IdeViewportPool = forwardRef<IdeViewportPoolHandle, IdeViewportPool
                   alt=""
                   aria-hidden="true"
                   draggable={false}
-                  className="w-20 h-20 object-contain select-none"
+                  className="h-20 w-20 object-contain select-none"
                 />
               </div>
-              <p className="m-0 text-sm font-medium text-strong max-w-sm">
+              <p className="m-0 max-w-sm text-sm font-medium text-strong">
                 {sourceSwitching
                   ? switchingLabel || "正在切换模型来源…"
                   : `正在启动 ${activeProject ? projectName(activeProject) : "Claude"} 工作区…`}
               </p>
               <div className="w-full space-y-2 pt-1" aria-hidden="true">
-                <div className="dh-skeleton h-2.5 w-3/4 mx-auto rounded-full" />
-                <div className="dh-skeleton h-2.5 w-1/2 mx-auto rounded-full" />
+                <div className="dh-skeleton mx-auto h-2.5 w-3/4 rounded-full" />
+                <div className="dh-skeleton mx-auto h-2.5 w-1/2 rounded-full" />
               </div>
             </div>
           </div>
@@ -407,20 +407,20 @@ export const IdeViewportPool = forwardRef<IdeViewportPoolHandle, IdeViewportPool
 
         {ticketError && (
           <div
-            className="bg-[var(--tone-bg)] absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 text-center px-6"
+            className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-[var(--tone-bg)] px-6 text-center"
             role="alert"
           >
-            <span className="border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] inline-flex items-center justify-center w-20 h-20 rounded-2xl">
+            <span className="inline-flex h-20 w-20 items-center justify-center rounded-2xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
               <img
                 src={selectSpriteImage("locked", { animated: false })}
                 alt=""
                 aria-hidden="true"
                 draggable={false}
-                className="w-16 h-16 object-contain select-none"
+                className="h-16 w-16 object-contain select-none"
               />
             </span>
             <p className="m-0 text-sm font-medium text-strong">无法打开 Claude 工作区</p>
-            <p className="m-0 text-xs text-muted max-w-md">{ticketError}</p>
+            <p className="m-0 max-w-md text-xs text-muted">{ticketError}</p>
             <button type="button" className={BTN_PRIMARY} onClick={onRetry}>
               <RefreshCw size={13} strokeWidth={1.5} aria-hidden="true" />
               <span>重试连接</span>

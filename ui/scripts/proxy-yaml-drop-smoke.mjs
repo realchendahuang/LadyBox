@@ -7,7 +7,9 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 const engine = process.env.CAGE_TEST_BROWSER || "chromium";
 const output = path.resolve(process.env.CAGE_YAML_QA_OUTPUT || "/tmp/cage-yaml-drop-qa", engine);
 await fs.mkdir(output, { recursive: true });
-const { browser, page, state, errors } = await createWorkbench({ viewport: { width: 1280, height: 1000 } });
+const { browser, page, state, errors } = await createWorkbench({
+  viewport: { width: 1280, height: 1000 },
+});
 const yaml = "proxies:\n  - {name: 本地测试, type: socks5, server: 127.0.0.1, port: 1080}\n";
 const proxy = { active: false, sources: [], port: 17896, core_available: true };
 const imports = [];
@@ -18,7 +20,13 @@ try {
     imports.push(body);
     const job = { id: "yaml-drop-import", running: false, message: "已导入" };
     state.status.job = job;
-    proxy.sources.push({ id: "drop-source", name: body.name, nodes: [{ id: "drop-node", name: "本地测试", type: "socks5" }], remote: false, updated_at: new Date().toISOString() });
+    proxy.sources.push({
+      id: "drop-source",
+      name: body.name,
+      nodes: [{ id: "drop-node", name: "本地测试", type: "socks5" }],
+      remote: false,
+      updated_at: new Date().toISOString(),
+    });
     return route.fulfill({ json: job });
   });
   const open = async () => {
@@ -37,11 +45,15 @@ try {
   const expectText = async (locator, value) => {
     await locator.filter({ hasText: value }).waitFor();
   };
-  const dataTransfer = async (files) => page.evaluateHandle((entries) => {
-    const transfer = new DataTransfer();
-    for (const entry of entries) transfer.items.add(new File([entry.content || ""], entry.name, { type: entry.type || "application/yaml" }));
-    return transfer;
-  }, files);
+  const dataTransfer = async (files) =>
+    page.evaluateHandle((entries) => {
+      const transfer = new DataTransfer();
+      for (const entry of entries)
+        transfer.items.add(
+          new File([entry.content || ""], entry.name, { type: entry.type || "application/yaml" }),
+        );
+      return transfer;
+    }, files);
   const drop = async (files, target = dropzone) => {
     const transfer = await dataTransfer(files);
     await target.dispatchEvent("dragenter", { dataTransfer: transfer });
@@ -49,7 +61,11 @@ try {
     await target.dispatchEvent("drop", { dataTransfer: transfer });
     await transfer.dispose();
   };
-  const payload = (filename = "日常代理.yaml", content = yaml) => ({ name: filename, mimeType: "application/yaml", buffer: Buffer.from(content) });
+  const payload = (filename = "日常代理.yaml", content = yaml) => ({
+    name: filename,
+    mimeType: "application/yaml",
+    buffer: Buffer.from(content),
+  });
   const fileInput = region.locator('input[type="file"]');
   assert.equal(await submit.isDisabled(), true);
   await dropzone.scrollIntoViewIfNeeded();
@@ -70,7 +86,10 @@ try {
   const secondChooser = page.waitForEvent("filechooser");
   await dropzone.press("Space");
   await (await secondChooser).setFiles(payload());
-  await page.waitForFunction((expected) => document.querySelector('[aria-label="节点 YAML"]').value === expected, yaml);
+  await page.waitForFunction(
+    (expected) => document.querySelector('[aria-label="节点 YAML"]').value === expected,
+    yaml,
+  );
   await name.fill("我的来源");
 
   // Nested drag events must keep the highlight until the pointer leaves the region.
@@ -85,13 +104,23 @@ try {
   await transfer.dispose();
   await expectText(dropzone, "替换.YML");
   assert.equal(await editor.inputValue(), yaml + "# 拖入\n");
-  assert.equal(await name.inputValue(), "我的来源", "replacement preserves the explicit source name");
+  assert.equal(
+    await name.inputValue(),
+    "我的来源",
+    "replacement preserves the explicit source name",
+  );
   assert.doesNotMatch(await region.getAttribute("class"), /is-dragging/);
 
   const preserved = await editor.inputValue();
   for (const [files, message] of [
     [[{ name: "image.png", content: "image" }], ".yaml、.yml 或 .json"],
-    [[{ name: "a.yaml", content: yaml }, { name: "b.yml", content: yaml }], "一次只能导入一个"],
+    [
+      [
+        { name: "a.yaml", content: yaml },
+        { name: "b.yml", content: yaml },
+      ],
+      "一次只能导入一个",
+    ],
     [[{ name: "empty.yaml", content: "  " }], "文件内容为空"],
   ]) {
     await drop(files);
@@ -104,17 +133,24 @@ try {
   await page.screenshot({ path: path.join(output, "error.png"), fullPage: true });
   await page.evaluate(() => {
     window.originalFileText = File.prototype.text;
-    File.prototype.text = function () { return Promise.reject(new Error("Synthetic read failure")); };
+    File.prototype.text = function () {
+      return Promise.reject(new Error("Synthetic read failure"));
+    };
   });
   await drop([{ name: "unreadable.yaml", content: yaml }]);
   await expectText(region.getByRole("alert"), "文件读取失败");
   assert.equal(await editor.inputValue(), preserved);
-  await page.evaluate(() => { File.prototype.text = window.originalFileText; });
+  await page.evaluate(() => {
+    File.prototype.text = window.originalFileText;
+  });
 
   // A newer file must win even if an earlier asynchronous read completes later.
   await page.evaluate(() => {
     File.prototype.text = function () {
-      if (this.name === "slow.yaml") return new Promise((resolve) => { window.finishSlowRead = resolve; });
+      if (this.name === "slow.yaml")
+        return new Promise((resolve) => {
+          window.finishSlowRead = resolve;
+        });
       return window.originalFileText.call(this);
     };
   });
@@ -131,16 +167,23 @@ try {
   await page.evaluate(() => window.finishSlowRead("stale content"));
   await page.getByRole("button", { name: "本地 YAML", exact: true }).click();
   assert.equal(await editor.inputValue(), "");
-  await page.evaluate(() => { File.prototype.text = window.originalFileText; });
+  await page.evaluate(() => {
+    File.prototype.text = window.originalFileText;
+  });
 
   const origin = page.url();
-  await drop([{ name: "outside.yaml", content: yaml }], page.locator("h4").filter({ hasText: "添加节点来源" }));
+  await drop(
+    [{ name: "outside.yaml", content: yaml }],
+    page.locator("h4").filter({ hasText: "添加节点来源" }),
+  );
   assert.equal(page.url(), origin);
   assert.equal(await editor.inputValue(), "");
   await drop([{ name: "最终配置.yaml", content: yaml }]);
   await expectText(dropzone, "最终配置.yaml");
   await editor.fill(yaml + "# 已编辑\n");
-  await page.locator(".proxy-import").evaluate((element) => element.scrollIntoView({ block: "start" }));
+  await page
+    .locator(".proxy-import")
+    .evaluate((element) => element.scrollIntoView({ block: "start" }));
   await page.screenshot({ path: path.join(output, "selected.png"), fullPage: true });
   await page.locator(".proxy-import").screenshot({ path: path.join(output, "preview.png") });
 
@@ -153,7 +196,9 @@ try {
   await page.setViewportSize({ width: 1280, height: 1000 });
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
-  await page.locator(".proxy-import").evaluate((element) => element.scrollIntoView({ block: "start" }));
+  await page
+    .locator(".proxy-import")
+    .evaluate((element) => element.scrollIntoView({ block: "start" }));
   await page.screenshot({ path: path.join(output, "dark.png"), fullPage: true });
   await submit.click();
   await expectText(page.locator(".proxy-notice"), "已导入 1 个节点");
@@ -163,7 +208,14 @@ try {
   assert.equal(imports[0].interval_hours, 0);
   await expectText(page.locator(".proxy-source"), "我的来源");
   assert.deepEqual(errors, []);
-  const result = { engine, passed: true, imports: imports.length, browserErrors: errors, scope: "Synthetic browser file drops and file chooser; mocked API. Native OS drag and backend validation are outside this check." };
+  const result = {
+    engine,
+    passed: true,
+    imports: imports.length,
+    browserErrors: errors,
+    scope:
+      "Synthetic browser file drops and file chooser; mocked API. Native OS drag and backend validation are outside this check.",
+  };
   await fs.writeFile(path.join(output, "result.json"), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));
 } finally {

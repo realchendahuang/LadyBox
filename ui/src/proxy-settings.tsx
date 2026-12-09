@@ -740,7 +740,7 @@ export function ProxySettings({
   if (!proxy) {
     return (
       <div
-        className="proxy-loading py-3 px-0 text-sm text-muted"
+        className="proxy-loading px-0 py-3 text-sm text-muted"
         role={activeError ? "alert" : "status"}
       >
         {activeError || "正在读取代理配置…"}
@@ -833,9 +833,9 @@ export function ProxySettings({
       {showSummaryCard && (
         <div
           role={!vmRunning && setupProxy !== undefined ? "status" : undefined}
-          className="proxy-summary tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-[var(--tone-radius-xl,12px)] flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 my-2"
+          className="proxy-summary tone-card dh-card my-2 flex flex-wrap items-center justify-between gap-3 rounded-[var(--tone-radius-xl,12px)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-3.5"
         >
-          <div className="flex items-center gap-3 min-w-0 flex-1">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             {proxyMissingWhenStopped && allNodes.length === 0 ? (
               <Globe2
                 size={16}
@@ -858,27 +858,27 @@ export function ProxySettings({
                 aria-hidden="true"
               />
             )}
-            <div className="proxy-summary-main flex-1 min-w-0 flex items-baseline flex-wrap gap-x-2.5 gap-y-1">
-              <strong className="text-[14px] font-medium text-[var(--tone-ink,var(--dh-ink))] [overflow-wrap:anywhere]">
+            <div className="proxy-summary-main flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+              <strong className="text-[14px] font-medium [overflow-wrap:anywhere] text-[var(--tone-ink,var(--dh-ink))]">
                 {summaryTitle}
               </strong>
               {savedRoute.length > 1 && (
-                <span className="proxy-current-route text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] [overflow-wrap:anywhere]">
+                <span className="proxy-current-route text-xs [overflow-wrap:anywhere] text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
                   链路：{savedRoute.map(routeName).join(" → ")}
                 </span>
               )}
               {summaryMeta && (
-                <span className="proxy-summary-meta text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tone-tabular dh-tabular tabular-nums [overflow-wrap:anywhere]">
+                <span className="proxy-summary-meta tone-tabular dh-tabular text-xs [overflow-wrap:anywhere] text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
                   {summaryMeta}
                 </span>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             {badgeLabel && (
               <span
-                className={`proxy-badge ${STATUS_BADGE} px-2.5 py-0.5 rounded-full ${
+                className={`proxy-badge ${STATUS_BADGE} rounded-full px-2.5 py-0.5 ${
                   badgePositive
                     ? "online bg-[var(--tone-success-soft,var(--dh-success-soft))] text-[var(--tone-success-ink,var(--dh-success-ink))]"
                     : "bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
@@ -888,7 +888,7 @@ export function ProxySettings({
                   <Check size={11} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
                 ) : (
                   <span
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                       badgePositive
                         ? "bg-[var(--tone-success,var(--dh-success))]"
                         : "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]"
@@ -902,7 +902,7 @@ export function ProxySettings({
             {proxyReadyWhenStopped && onStartEnvironment && (
               <button
                 type="button"
-                className={`${BTN_PRIMARY} min-h-control-sm h-8 px-3.5 text-xs shrink-0`}
+                className={`${BTN_PRIMARY} h-8 min-h-control-sm shrink-0 px-3.5 text-xs`}
                 disabled={busy || environmentBusy}
                 onClick={() => void onStartEnvironment()}
               >
@@ -913,7 +913,7 @@ export function ProxySettings({
             {proxyMissingWhenStopped && onStartEnvironment && (
               <button
                 type="button"
-                className={`${BTN_QUIET} min-h-control-sm h-8 px-3 text-xs shrink-0`}
+                className={`${BTN_QUIET} h-8 min-h-control-sm shrink-0 px-3 text-xs`}
                 disabled={busy || environmentBusy}
                 onClick={() => void onStartEnvironment()}
               >
@@ -1025,7 +1025,7 @@ export function ProxySettings({
 
       {pending && (
         <p
-          className="proxy-progress flex items-center gap-1.5 mt-2 mb-0 mx-0 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+          className="proxy-progress mx-0 mt-2 mb-0 flex items-center gap-1.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
           role="status"
         >
           <LoaderCircle size={13} strokeWidth={1.5} className="spin" />
@@ -1042,7 +1042,7 @@ export function ProxySettings({
       {notice && (
         <p
           role="status"
-          className="proxy-notice flex items-center gap-1.5 mt-2 mb-0 mx-0 text-xs text-[var(--tone-success-ink,var(--dh-success-ink))] tone-tabular tabular-nums"
+          className="proxy-notice tone-tabular mx-0 mt-2 mb-0 flex items-center gap-1.5 text-xs text-[var(--tone-success-ink,var(--dh-success-ink))] tabular-nums"
         >
           <Check size={13} strokeWidth={1.5} />
           {notice}

@@ -156,8 +156,8 @@ export function VirtualGitIdentityGroup({
           </span>
         </SettingsRow>
 
-        <div className="px-4 py-3.5 space-y-3 bg-[var(--tone-glass-nested-bg)]">
-          <div className="grid grid-cols-1 @[600px]:grid-cols-2 gap-3">
+        <div className="space-y-3 bg-[var(--tone-glass-nested-bg)] px-4 py-3.5">
+          <div className="grid grid-cols-1 gap-3 @[600px]:grid-cols-2">
             <label className="grid gap-1 text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]">
               <span>虚拟姓名</span>
               <input
@@ -190,7 +190,7 @@ export function VirtualGitIdentityGroup({
                   setSavedNotice("");
                   setError("");
                 }}
-                className={`${INPUT_BASE} h-8 px-3 text-xs font-mono`}
+                className={`${INPUT_BASE} h-8 px-3 font-mono text-xs`}
               />
             </label>
           </div>
@@ -205,7 +205,7 @@ export function VirtualGitIdentityGroup({
               {configured && (
                 <button
                   type="button"
-                  className={`${BTN_BASE} min-h-control-sm h-7 px-3 text-xs`}
+                  className={`${BTN_BASE} h-7 min-h-control-sm px-3 text-xs`}
                   disabled={!canClear}
                   onClick={() => {
                     setError("");
@@ -223,7 +223,7 @@ export function VirtualGitIdentityGroup({
               )}
               <button
                 type="submit"
-                className={`${BTN_PRIMARY} min-h-control-sm h-7 px-3 text-xs`}
+                className={`${BTN_PRIMARY} h-7 min-h-control-sm px-3 text-xs`}
                 disabled={!canSubmit}
               >
                 {saveMutation.isPending ? (

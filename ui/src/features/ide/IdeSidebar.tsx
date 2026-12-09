@@ -238,11 +238,7 @@ export function IdeSidebar({
   const openManagementPage = useWorkbenchStore((state) => state.openManagementPage);
   const nativeWindowVisible = useWindowVisibility();
   const allowPulse =
-    storeWindowVisible &&
-    nativeWindowVisible &&
-    !settingsOpen &&
-    !managementPage &&
-    !reducedMotion;
+    storeWindowVisible && nativeWindowVisible && !settingsOpen && !managementPage && !reducedMotion;
 
   const [companionTapCount, setCompanionTapCount] = useState(0);
   const [companionTapPose, setCompanionTapPose] = useState<LadyBoxPlayfulPose | null>(null);
@@ -497,18 +493,18 @@ export function IdeSidebar({
 
   return (
     <aside
-      className="ide-sidebar w-[248px] flex-none flex flex-col bg-transparent select-none px-2.5"
+      className="ide-sidebar flex w-[248px] flex-none flex-col bg-transparent px-2.5 select-none"
       aria-label="Claude 项目与对话"
     >
-      <div className="pt-0.5 pb-2.5 flex-none">
+      <div className="flex-none pt-0.5 pb-2.5">
         <button
           type="button"
-          className="dh-press tone-glass-lens tone-glass-interactive w-full h-8 flex items-center justify-between gap-2 px-2.5 rounded-md text-strong text-sm font-medium disabled:opacity-45 disabled:cursor-default cursor-[var(--control-cursor,pointer)]"
+          className="dh-press tone-glass-lens tone-glass-interactive flex h-8 w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-md px-2.5 text-sm font-medium text-strong disabled:cursor-default disabled:opacity-45"
           disabled={busy || !activeProject}
           onClick={() => onNewConversation()}
           title={activeProject ? "新建对话 ⌘N" : "请先添加项目"}
         >
-          <span className="flex items-center gap-2 min-w-0">
+          <span className="flex min-w-0 items-center gap-2">
             <MessageSquarePlus
               size={15}
               strokeWidth={1.5}
@@ -522,23 +518,23 @@ export function IdeSidebar({
         </button>
       </div>
 
-      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <ToneProgressiveBlur
           edge="top"
           height={16}
           intensity="subtle"
           className="absolute inset-x-0 top-0 z-10"
         />
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-clip pt-4 pb-3 tone-scrollbar [scrollbar-width:thin]">
-          <div className="flex items-center justify-between h-6 pl-2 pr-0.5 text-xs font-medium text-muted">
+        <div className="tone-scrollbar min-h-0 flex-1 [scrollbar-width:thin] overflow-x-clip overflow-y-auto pt-4 pb-3">
+          <div className="flex h-6 items-center justify-between pr-0.5 pl-2 text-xs font-medium text-muted">
             <span>项目</span>
             <span className="flex items-center gap-0.5">
               {projects.length > 0 && (
                 <button
                   type="button"
-                  className={`${BTN_ICON} w-[22px] h-[22px] min-h-[22px] ${
+                  className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] ${
                     filterOpen || normalizedFilter
-                      ? "text-strong bg-[var(--tone-bg-hover)]"
+                      ? "bg-[var(--tone-bg-hover)] text-strong"
                       : "text-muted"
                   }`}
                   aria-label="筛选对话"
@@ -561,7 +557,7 @@ export function IdeSidebar({
               )}
               <button
                 type="button"
-                className={`${BTN_ICON} w-[22px] h-[22px] min-h-[22px] text-muted`}
+                className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-muted`}
                 onClick={onRefreshSessions}
                 disabled={sessionsLoading}
                 aria-label="刷新对话列表"
@@ -576,7 +572,7 @@ export function IdeSidebar({
               </button>
               <button
                 type="button"
-                className={`${BTN_ICON} w-[22px] h-[22px] min-h-[22px] text-muted`}
+                className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-muted`}
                 onClick={onCreateProject ?? onOpenProject}
                 disabled={busy}
                 aria-label="添加项目"
@@ -588,11 +584,11 @@ export function IdeSidebar({
           </div>
 
           {filterOpen && (
-            <div className="mx-1 mt-1 mb-1.5 flex items-center gap-1.5 h-[26px] px-2 rounded-md border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] focus-within:!border-[var(--tone-accent)] transition-[border-color] duration-[var(--tone-dur-micro)]">
+            <div className="mx-1 mt-1 mb-1.5 flex h-[26px] items-center gap-1.5 rounded-md border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] px-2 transition-[border-color] duration-[var(--tone-dur-micro)] focus-within:!border-[var(--tone-accent)]">
               <Search
                 size={12}
                 strokeWidth={1.5}
-                className="text-muted shrink-0"
+                className="shrink-0 text-muted"
                 aria-hidden="true"
               />
               <input
@@ -613,12 +609,12 @@ export function IdeSidebar({
                 aria-label="搜索项目或对话"
                 placeholder="筛选对话…"
                 spellCheck={false}
-                className="flex-1 min-w-0 bg-transparent border-0 outline-none text-xs text-ink placeholder:text-[var(--tone-ink-faint)]"
+                className="min-w-0 flex-1 border-0 bg-transparent text-xs text-ink outline-none placeholder:text-[var(--tone-ink-faint)]"
               />
               {filterQuery && (
                 <button
                   type="button"
-                  className={`${BTN_ICON} w-4 h-4 min-h-4 text-muted`}
+                  className={`${BTN_ICON} h-4 min-h-4 w-4 text-muted`}
                   aria-label="清空筛选"
                   onClick={() => {
                     setFilterQuery("");
@@ -634,7 +630,7 @@ export function IdeSidebar({
           {sessionsError && (
             <p
               role="alert"
-              className="mx-1 mt-1 mb-2 px-2.5 py-2 rounded-sm bg-[var(--tone-bg-subtle)] border border-[var(--tone-border)] text-xs text-muted leading-snug"
+              className="mx-1 mt-1 mb-2 rounded-sm border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-2.5 py-2 text-xs leading-snug text-muted"
             >
               {sessionsError}
             </p>
@@ -673,13 +669,13 @@ export function IdeSidebar({
                   <div
                     className={`group flex items-center rounded-md transition-colors duration-[60ms] hover:bg-[var(--tone-glass-nested-fill)] ${
                       isActiveProject
-                        ? "ide-sidebar-selected tone-glass-pill-active text-strong font-medium"
+                        ? "ide-sidebar-selected tone-glass-pill-active font-medium text-strong"
                         : "text-ink"
                     }`}
                   >
                     <button
                       type="button"
-                      className="w-5 h-sidebar-row flex items-center justify-center text-muted bg-transparent border-0 p-0"
+                      className="flex h-sidebar-row w-5 items-center justify-center border-0 bg-transparent p-0 text-muted"
                       aria-label={collapsed ? `展开 ${displayName}` : `收起 ${displayName}`}
                       aria-expanded={!collapsed}
                       onClick={() => toggleProjectCollapsed(proj.workspace)}
@@ -692,7 +688,7 @@ export function IdeSidebar({
                     </button>
                     <button
                       type="button"
-                      className="flex-1 min-w-0 min-h-sidebar-row h-sidebar-row flex items-center gap-1.5 pr-1 text-left bg-transparent border-0 text-sm text-inherit"
+                      className="flex h-sidebar-row min-h-sidebar-row min-w-0 flex-1 items-center gap-1.5 border-0 bg-transparent pr-1 text-left text-sm text-inherit"
                       title={proj.workspace}
                       onClick={() => onSelectProject(proj.workspace)}
                       onContextMenu={(event) => {
@@ -725,7 +721,7 @@ export function IdeSidebar({
                     {onOpenProjectTerminal && (
                       <button
                         type="button"
-                        className={`${BTN_ICON} w-[22px] h-[22px] min-h-[22px] text-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-[60ms]`}
+                        className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-muted opacity-0 transition-opacity duration-[60ms] group-hover:opacity-100 focus-visible:opacity-100`}
                         aria-label={`在 ${displayName} 打开终端`}
                         title="打开内置终端"
                         onClick={() => onOpenProjectTerminal(proj.workspace)}
@@ -735,7 +731,7 @@ export function IdeSidebar({
                     )}
                     <button
                       type="button"
-                      className={`${BTN_ICON} w-[22px] h-[22px] min-h-[22px] text-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-[60ms]`}
+                      className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-muted opacity-0 transition-opacity duration-[60ms] group-hover:opacity-100 focus-visible:opacity-100`}
                       aria-label={`在 ${displayName} 新建对话`}
                       title="新建对话"
                       onClick={() => onNewConversation(proj.workspace)}
@@ -744,9 +740,9 @@ export function IdeSidebar({
                     </button>
                     <button
                       type="button"
-                      className={`${BTN_ICON} w-[22px] h-[22px] min-h-[22px] mr-0.5 text-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-[60ms] ${
+                      className={`${BTN_ICON} mr-0.5 h-[22px] min-h-[22px] w-[22px] text-muted opacity-0 transition-opacity duration-[60ms] group-hover:opacity-100 focus-visible:opacity-100 ${
                         projectMenu?.workspace === proj.workspace
-                          ? "opacity-100 bg-[var(--tone-bg-hover)] text-strong"
+                          ? "bg-[var(--tone-bg-hover)] text-strong opacity-100"
                           : ""
                       }`}
                       aria-label={`管理项目 ${displayName}`}
@@ -769,13 +765,13 @@ export function IdeSidebar({
                   </div>
 
                   {!collapsed && visibleSessions.length === 0 && (
-                    <div className="pl-7 pr-2 py-1 text-xs text-subtle">
+                    <div className="py-1 pr-2 pl-7 text-xs text-subtle">
                       {normalizedFilter ? "无匹配对话" : "暂无历史对话"}
                     </div>
                   )}
 
                   {!collapsed && visibleSessions.length > 0 && (
-                    <div className="pl-5 pr-0.5 py-0.5 space-y-px">
+                    <div className="space-y-px py-0.5 pr-0.5 pl-5">
                       {visibleSessions.map((sess) => {
                         const isCurrent = isActiveProject && activeSessionId === sess.id;
                         const relTime = formatRelativeTime(sess.updated_at);
@@ -819,7 +815,7 @@ export function IdeSidebar({
                                     commitSessionRename();
                                   }
                                 }}
-                                className="w-full h-[24px] px-1.5 rounded-sm border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] !border-[var(--tone-accent)] text-xs text-ink outline-none"
+                                className="h-[24px] w-full rounded-sm border !border-[var(--tone-accent)] border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] px-1.5 text-xs text-ink outline-none"
                               />
                             </form>
                           );
@@ -830,16 +826,16 @@ export function IdeSidebar({
                             key={sess.id}
                             className={`group/session relative flex items-center rounded-md transition-colors duration-[60ms] ${
                               isCurrent
-                                ? "ide-sidebar-selected tone-glass-pill-active text-strong font-medium"
+                                ? "ide-sidebar-selected tone-glass-pill-active font-medium text-strong"
                                 : "bg-transparent text-ink hover:bg-[var(--tone-glass-nested-fill)]"
                             }`}
                           >
                             <button
                               type="button"
                               aria-current={isCurrent ? "page" : undefined}
-                              className={`flex-1 min-w-0 flex items-center gap-1.5 min-h-[28px] pl-2 ${
+                              className={`flex min-h-[28px] min-w-0 flex-1 items-center gap-1.5 pl-2 ${
                                 onManageSession ? "pr-6 group-hover/session:pr-6" : "pr-2"
-                              } py-1 rounded-md border-0 bg-transparent text-left text-xs text-inherit cursor-[var(--control-cursor,pointer)]`}
+                              } cursor-[var(--control-cursor,pointer)] rounded-md border-0 bg-transparent py-1 text-left text-xs text-inherit`}
                               onClick={() => onSelectSession(proj.workspace, sess.id)}
                               onContextMenu={(event) => {
                                 if (!onManageSession) return;
@@ -861,19 +857,19 @@ export function IdeSidebar({
                                 <Pin
                                   size={11}
                                   strokeWidth={1.5}
-                                  className="text-[var(--tone-accent)] flex-none"
+                                  className="flex-none text-[var(--tone-accent)]"
                                   aria-label="已置顶"
                                 />
                               )}
-                              <span className="flex-1 min-w-0 truncate">{title}</span>
+                              <span className="min-w-0 flex-1 truncate">{title}</span>
                               {activity === "waiting_permission" && (
                                 <span
                                   role="status"
                                   aria-label="待确认"
-                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[var(--tone-warning-soft)] border border-[var(--tone-warning-border)] text-[10px] leading-none font-medium text-[var(--tone-warning-ink)] flex-none"
+                                  className="inline-flex flex-none items-center gap-1 rounded-full border border-[var(--tone-warning-border)] bg-[var(--tone-warning-soft)] px-1.5 py-0.5 text-[10px] leading-none font-medium text-[var(--tone-warning-ink)]"
                                 >
                                   <span
-                                    className="w-1.5 h-1.5 rounded-full bg-[var(--tone-warning)]"
+                                    className="h-1.5 w-1.5 rounded-full bg-[var(--tone-warning)]"
                                     aria-hidden="true"
                                   />
                                   待确认
@@ -881,7 +877,7 @@ export function IdeSidebar({
                               )}
                               {activity === "running" && (
                                 <span
-                                  className={`w-1.5 h-1.5 rounded-full ${
+                                  className={`h-1.5 w-1.5 rounded-full ${
                                     sess.active
                                       ? "bg-[var(--tone-success)]"
                                       : "bg-[var(--tone-accent)]"
@@ -895,16 +891,16 @@ export function IdeSidebar({
                                 <Check
                                   size={11}
                                   strokeWidth={1.5}
-                                  className="text-[var(--tone-success)] flex-none"
+                                  className="flex-none text-[var(--tone-success)]"
                                   role="status"
                                   aria-label="已完成"
                                 />
                               )}
                               {relTime && activity !== "waiting_permission" && (
                                 <span
-                                  className={`text-xs text-subtle flex-none font-sans tone-tabular tabular-nums ${
+                                  className={`tone-tabular flex-none font-sans text-xs text-subtle tabular-nums ${
                                     onManageSession
-                                      ? "group-hover/session:opacity-0 group-focus-within/session:opacity-0"
+                                      ? "group-focus-within/session:opacity-0 group-hover/session:opacity-0"
                                       : ""
                                   }`}
                                 >
@@ -916,9 +912,9 @@ export function IdeSidebar({
                             {onManageSession && (
                               <button
                                 type="button"
-                                className={`${BTN_ICON} absolute right-0.5 w-[22px] h-[22px] min-h-[22px] text-muted opacity-0 group-hover/session:opacity-100 focus-visible:opacity-100 transition-opacity duration-[60ms] ${
+                                className={`${BTN_ICON} absolute right-0.5 h-[22px] min-h-[22px] w-[22px] text-muted opacity-0 transition-opacity duration-[60ms] group-hover/session:opacity-100 focus-visible:opacity-100 ${
                                   menuActive
-                                    ? "opacity-100 bg-[var(--tone-bg-hover)] text-strong"
+                                    ? "bg-[var(--tone-bg-hover)] text-strong opacity-100"
                                     : ""
                                 }`}
                                 aria-label="对话更多操作"
@@ -945,7 +941,7 @@ export function IdeSidebar({
                       {!normalizedFilter && filteredSessions.length > SESSION_PREVIEW_LIMIT && (
                         <button
                           type="button"
-                          className="w-full text-left px-2 py-1 text-xs text-muted hover:text-strong bg-transparent border-0 rounded-xs font-sans tone-tabular tabular-nums transition-colors duration-[60ms]"
+                          className="tone-tabular w-full rounded-xs border-0 bg-transparent px-2 py-1 text-left font-sans text-xs text-muted tabular-nums transition-colors duration-[60ms] hover:text-strong"
                           onClick={() =>
                             setExpandedAll((prev) => ({
                               ...prev,
@@ -965,7 +961,7 @@ export function IdeSidebar({
             {projects.length === 0 && (
               <button
                 type="button"
-                className="dh-press border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] tone-hover-card w-full mt-1.5 px-3 py-2.5 rounded-lg border-dashed text-left grid gap-1 cursor-[var(--control-cursor,default)] disabled:opacity-50"
+                className="dh-press tone-hover-card mt-1.5 grid w-full cursor-[var(--control-cursor,default)] gap-1 rounded-lg border border-dashed border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-3 py-2.5 text-left disabled:opacity-50"
                 disabled={busy}
                 onClick={onCreateProject ?? onOpenProject}
               >
@@ -973,7 +969,7 @@ export function IdeSidebar({
                   <FolderOpen
                     size={13}
                     strokeWidth={1.5}
-                    className="text-strong flex-none"
+                    className="flex-none text-strong"
                     aria-hidden="true"
                   />
                   <span>添加第一个项目</span>
@@ -1005,7 +1001,7 @@ export function IdeSidebar({
             tabIndex={-1}
             variant="elevated"
             rounded="lg"
-            className={`${GLASS_ELEVATED} fixed z-[46] w-36 p-1 border-[var(--tone-border-strong)] space-y-0.5 focus:outline-none`}
+            className={`${GLASS_ELEVATED} fixed z-[46] w-36 space-y-0.5 border-[var(--tone-border-strong)] p-1 focus:outline-none`}
             style={{ left: sessionMenu.x, top: sessionMenu.y }}
             role="menu"
             aria-label="对话操作菜单"
@@ -1017,7 +1013,7 @@ export function IdeSidebar({
               type="button"
               role="menuitem"
               tabIndex={-1}
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-xs text-left whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
               onClick={() => {
                 const { project, sessionId, pinned } = sessionMenu;
                 setSessionMenu(null);
@@ -1035,7 +1031,7 @@ export function IdeSidebar({
               type="button"
               role="menuitem"
               tabIndex={-1}
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-xs text-left whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
               onClick={() => {
                 const { project, sessionId, title } = sessionMenu;
                 setSessionMenu(null);
@@ -1050,7 +1046,7 @@ export function IdeSidebar({
               type="button"
               role="menuitem"
               tabIndex={-1}
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-xs text-left whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none hover:text-[var(--tone-danger)] bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-danger)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
               onClick={() => {
                 const { project, sessionId } = sessionMenu;
                 setSessionMenu(null);
@@ -1079,7 +1075,7 @@ export function IdeSidebar({
             tabIndex={-1}
             variant="elevated"
             rounded="lg"
-            className={`${GLASS_ELEVATED} fixed z-40 w-44 p-1 border-[var(--tone-border-strong)] space-y-0.5 focus:outline-none`}
+            className={`${GLASS_ELEVATED} fixed z-40 w-44 space-y-0.5 border-[var(--tone-border-strong)] p-1 focus:outline-none`}
             style={{ left: projectMenu.x, top: projectMenu.y }}
             role="menu"
             aria-label={`项目 ${projectMenu.name} 操作菜单`}
@@ -1091,7 +1087,7 @@ export function IdeSidebar({
               type="button"
               role="menuitem"
               tabIndex={-1}
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-xs text-left whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
               onClick={() => {
                 const target = projectMenu.workspace;
                 setProjectMenu(null);
@@ -1106,7 +1102,7 @@ export function IdeSidebar({
                 type="button"
                 role="menuitem"
                 tabIndex={-1}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-xs text-left whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+                className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
                 onClick={() => {
                   const target = projectMenu.workspace;
                   setProjectMenu(null);
@@ -1121,7 +1117,7 @@ export function IdeSidebar({
               type="button"
               role="menuitem"
               tabIndex={-1}
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-xs text-left whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
               onClick={() => {
                 const target = projectMenu.workspace;
                 setProjectMenu(null);
@@ -1136,7 +1132,7 @@ export function IdeSidebar({
               type="button"
               role="menuitem"
               tabIndex={-1}
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-xs text-left whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none hover:text-[var(--tone-danger)] bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-danger)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
               onClick={() => {
                 const target = projectMenu.workspace;
                 setProjectMenu(null);
@@ -1152,36 +1148,36 @@ export function IdeSidebar({
       )}
 
       {/* Mini LadyBox desktop companion reacting live to Claude Code session states */}
-      <div className="pt-2 pb-1.5 border-t border-[var(--tone-border)] flex-none">
-        <div className="group/companion border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] tone-hover-card flex items-center gap-2 rounded-lg px-2 py-1.5 transition-colors duration-150">
+      <div className="flex-none border-t border-[var(--tone-border)] pt-2 pb-1.5">
+        <div className="group/companion tone-hover-card flex items-center gap-2 rounded-lg border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-2 py-1.5 transition-colors duration-150">
           <button
             type="button"
-            className="flex items-center gap-2 flex-1 min-w-0 p-0 border-0 bg-transparent text-left cursor-[var(--control-cursor,pointer)] focus-visible:outline-none"
+            className="flex min-w-0 flex-1 cursor-[var(--control-cursor,pointer)] items-center gap-2 border-0 bg-transparent p-0 text-left focus-visible:outline-none"
             onClick={handleCompanionInteract}
             aria-label="LadyBox 迷你伴侣"
             title={waitingPermissionTarget ? "点击跳转至待确认会话" : "轻敲迷你玻璃盒互动"}
           >
-            <span className="relative flex-none w-9 h-9 rounded-md border border-[color-mix(in_srgb,var(--tone-warning)_32%,var(--tone-glass-nested-border))] bg-[var(--tone-glass-nested-bg)] overflow-hidden flex items-center justify-center">
+            <span className="relative flex h-9 w-9 flex-none items-center justify-center overflow-hidden rounded-md border border-[color-mix(in_srgb,var(--tone-warning)_32%,var(--tone-glass-nested-border))] bg-[var(--tone-glass-nested-bg)]">
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute top-0.5 left-0.5 w-1.5 h-1.5 border-t border-l border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))] rounded-tl-[2px]"
+                className="pointer-events-none absolute top-0.5 left-0.5 h-1.5 w-1.5 rounded-tl-[2px] border-t border-l border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]"
               />
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute bottom-0.5 right-0.5 w-1.5 h-1.5 border-b border-r border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))] rounded-br-[2px]"
+                className="pointer-events-none absolute right-0.5 bottom-0.5 h-1.5 w-1.5 rounded-br-[2px] border-r border-b border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]"
               />
               <img
                 src={selectSpriteImage(companionSprite, { animated: allowPulse })}
                 alt=""
                 aria-hidden="true"
                 draggable={false}
-                className="w-8 h-8 object-contain select-none"
+                className="h-8 w-8 object-contain select-none"
               />
             </span>
-            <span className="min-w-0 flex-1 flex flex-col gap-0.5">
-              <span className="flex items-center gap-1.5 min-w-0">
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="flex min-w-0 items-center gap-1.5">
                 <span
-                  className={`inline-block w-1.5 h-1.5 rounded-full flex-none ${
+                  className={`inline-block h-1.5 w-1.5 flex-none rounded-full ${
                     (runningSessionCount > 0 || Boolean(waitingPermissionTarget)) && allowPulse
                       ? "dh-dot-pulse"
                       : ""
@@ -1189,18 +1185,18 @@ export function IdeSidebar({
                   style={{ backgroundColor: companionDotColor }}
                   aria-hidden="true"
                 />
-                <span className="text-xs font-medium text-strong truncate">LadyBox</span>
+                <span className="truncate text-xs font-medium text-strong">LadyBox</span>
               </span>
-              <span className="text-[11px] leading-tight text-muted truncate">
+              <span className="truncate text-[11px] leading-tight text-muted">
                 {companionCaption}
               </span>
             </span>
           </button>
 
-          <div className="flex items-center gap-0.5 flex-none">
+          <div className="flex flex-none items-center gap-0.5">
             <button
               type="button"
-              className={`${BTN_ICON} w-6 h-6 min-h-6 text-muted hover:text-strong flex-none`}
+              className={`${BTN_ICON} h-6 min-h-6 w-6 flex-none text-muted hover:text-strong`}
               aria-label="打开 LadyBox 状态与分享"
               title="环境状态与分享"
               onClick={() => openManagementPage("box-status")}
@@ -1210,7 +1206,7 @@ export function IdeSidebar({
             {onStopEnvironment && (
               <button
                 type="button"
-                className={`${BTN_ICON} w-6 h-6 min-h-6 text-muted hover:text-[var(--tone-danger-ink)] hover:bg-[var(--tone-danger-soft)] flex-none`}
+                className={`${BTN_ICON} h-6 min-h-6 w-6 flex-none text-muted hover:bg-[var(--tone-danger-soft)] hover:text-[var(--tone-danger-ink)]`}
                 aria-label="停止虚拟机"
                 title="手动停止虚拟机"
                 disabled={busy}
@@ -1223,7 +1219,7 @@ export function IdeSidebar({
         </div>
       </div>
 
-      <div className="pt-1.5 pb-2.5 border-t border-[var(--tone-border-subtle)] space-y-0.5 relative flex-none">
+      <div className="relative flex-none space-y-0.5 border-t border-[var(--tone-border-subtle)] pt-1.5 pb-2.5">
         {accountMenuOpen && (
           <>
             <div
@@ -1240,7 +1236,7 @@ export function IdeSidebar({
               tabIndex={-1}
               variant="elevated"
               rounded="lg"
-              className={`${GLASS_ELEVATED} absolute bottom-full left-0 right-0 mb-1.5 p-1 border-[var(--tone-border-strong)] z-40 max-h-[min(360px,55vh)] overflow-y-auto space-y-0.5 focus:outline-none`}
+              className={`${GLASS_ELEVATED} absolute right-0 bottom-full left-0 z-40 mb-1.5 max-h-[min(360px,55vh)] space-y-0.5 overflow-y-auto border-[var(--tone-border-strong)] p-1 focus:outline-none`}
               role="menu"
               aria-label="切换 Claude 账号与模型供应商"
               onKeyDown={(event) =>
@@ -1267,9 +1263,9 @@ export function IdeSidebar({
                           role="menuitem"
                           tabIndex={-1}
                           disabled={modelSwitching}
-                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-sm text-xs border-0 text-left cursor-[var(--control-cursor,pointer)] focus-visible:outline-none disabled:opacity-50 ${
+                          className={`flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-sm border-0 px-2.5 py-1.5 text-left text-xs focus-visible:outline-none disabled:opacity-50 ${
                             selected
-                              ? "bg-[var(--tone-bg-selected)] text-strong font-medium"
+                              ? "bg-[var(--tone-bg-selected)] font-medium text-strong"
                               : "bg-transparent text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
                           }`}
                           onClick={() => {
@@ -1280,21 +1276,21 @@ export function IdeSidebar({
                           }}
                           title={modelId}
                         >
-                          <span className="flex items-center gap-1.5 min-w-0 flex-1">
+                          <span className="flex min-w-0 flex-1 items-center gap-1.5">
                             <Sparkles
                               size={11.5}
                               strokeWidth={1.5}
-                              className="text-muted shrink-0"
+                              className="shrink-0 text-muted"
                               aria-hidden="true"
                             />
-                            <span className="font-mono text-[11px] truncate">{modelId}</span>
+                            <span className="truncate font-mono text-[11px]">{modelId}</span>
                           </span>
                           {selected && (
                             <Check
                               size={12}
                               strokeWidth={1.5}
                               absoluteStrokeWidth
-                              className="text-[var(--tone-success-ink)] shrink-0"
+                              className="shrink-0 text-[var(--tone-success-ink)]"
                               aria-label="当前模型"
                             />
                           )}
@@ -1313,9 +1309,9 @@ export function IdeSidebar({
                   type="button"
                   role="menuitem"
                   tabIndex={-1}
-                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-sm text-xs border-0 text-left cursor-[var(--control-cursor,pointer)] focus-visible:outline-none ${
+                  className={`flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-sm border-0 px-2.5 py-1.5 text-left text-xs focus-visible:outline-none ${
                     !isProviderMode && activeAccountId === "default"
-                      ? "bg-[var(--tone-bg-selected)] text-strong font-medium"
+                      ? "bg-[var(--tone-bg-selected)] font-medium text-strong"
                       : "bg-transparent text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
                   }`}
                   onClick={() => {
@@ -1325,7 +1321,7 @@ export function IdeSidebar({
                 >
                   <span className="truncate">{defaultAccountLabel}</span>
                   {!isProviderMode && activeAccountId === "default" && (
-                    <span className="text-strong font-medium shrink-0">当前</span>
+                    <span className="shrink-0 font-medium text-strong">当前</span>
                   )}
                 </button>
               )}
@@ -1348,9 +1344,9 @@ export function IdeSidebar({
                     type="button"
                     role="menuitem"
                     tabIndex={-1}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-sm text-xs border-0 text-left cursor-[var(--control-cursor,pointer)] focus-visible:outline-none ${
+                    className={`flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-sm border-0 px-2.5 py-1.5 text-left text-xs focus-visible:outline-none ${
                       selected
-                        ? "bg-[var(--tone-bg-selected)] text-strong font-medium"
+                        ? "bg-[var(--tone-bg-selected)] font-medium text-strong"
                         : "bg-transparent text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
                     }`}
                     onClick={() => {
@@ -1358,7 +1354,7 @@ export function IdeSidebar({
                       onSwitchAccount(acc.source === "default" ? "default" : acc.id);
                     }}
                   >
-                    <span className="min-w-0 flex-1 flex flex-col">
+                    <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate">{acc.label || acc.email || "默认账号"}</span>
                       {boundExitLabel && (
                         <span className="truncate text-xs text-muted" title={boundExitLabel}>
@@ -1366,15 +1362,15 @@ export function IdeSidebar({
                         </span>
                       )}
                     </span>
-                    <span className="flex items-center gap-1.5 flex-none">
+                    <span className="flex flex-none items-center gap-1.5">
                       {quota.fiveHourRemain !== null && (
                         <span
-                          className={`text-[11px] font-sans tone-tabular tabular-nums ${quotaToneClass}`}
+                          className={`tone-tabular font-sans text-[11px] tabular-nums ${quotaToneClass}`}
                         >
                           5h {quota.fiveHourRemain}%
                         </span>
                       )}
-                      {selected && <span className="text-strong font-medium">当前</span>}
+                      {selected && <span className="font-medium text-strong">当前</span>}
                     </span>
                   </button>
                 );
@@ -1391,7 +1387,7 @@ export function IdeSidebar({
                   role="menuitem"
                   tabIndex={-1}
                   title="配置自定义供应商"
-                  className="w-full flex items-center gap-1.5 px-2.5 py-1.5 rounded-sm text-xs text-left whitespace-nowrap text-[var(--tone-accent-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+                  className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-[var(--tone-accent-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
                   onClick={() => {
                     setAccountMenuOpen(false);
                     if (onManageProviders) onManageProviders();
@@ -1411,9 +1407,9 @@ export function IdeSidebar({
                       role="menuitem"
                       tabIndex={-1}
                       disabled={providerSwitching}
-                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-sm text-xs border-0 text-left cursor-[var(--control-cursor,pointer)] focus-visible:outline-none disabled:opacity-50 ${
+                      className={`flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-sm border-0 px-2.5 py-1.5 text-left text-xs focus-visible:outline-none disabled:opacity-50 ${
                         selected
-                          ? "bg-[var(--tone-bg-selected)] text-strong font-medium"
+                          ? "bg-[var(--tone-bg-selected)] font-medium text-strong"
                           : "bg-transparent text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
                       }`}
                       onClick={() => {
@@ -1429,16 +1425,16 @@ export function IdeSidebar({
                         boxSize="xs"
                         active={selected}
                       />
-                      <span className="min-w-0 flex-1 flex flex-col">
+                      <span className="flex min-w-0 flex-1 flex-col">
                         <span className="truncate">{provider.name}</span>
                         {provider.default_model && (
-                          <span className="truncate text-[11px] font-mono text-muted">
+                          <span className="truncate font-mono text-[11px] text-muted">
                             {provider.default_model}
                           </span>
                         )}
                       </span>
                       {selected && (
-                        <span className="text-[var(--tone-success-ink)] font-medium flex-none">
+                        <span className="flex-none font-medium text-[var(--tone-success-ink)]">
                           当前
                         </span>
                       )}
@@ -1454,7 +1450,7 @@ export function IdeSidebar({
                   type="button"
                   role="menuitem"
                   tabIndex={-1}
-                  className="w-full flex items-center gap-1.5 px-2.5 py-1.5 rounded-sm text-xs text-left whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+                  className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
                   onClick={() => {
                     setAccountMenuOpen(false);
                     onOpenHandoff();
@@ -1469,7 +1465,7 @@ export function IdeSidebar({
                   type="button"
                   role="menuitem"
                   tabIndex={-1}
-                  className="w-full px-2.5 py-1.5 rounded-sm text-xs text-left whitespace-nowrap text-muted hover:text-strong hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+                  className="w-full cursor-[var(--control-cursor,pointer)] rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-muted hover:bg-[var(--tone-bg-hover)] hover:text-strong focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
                   onClick={() => {
                     setAccountMenuOpen(false);
                     onManageProviders();
@@ -1482,7 +1478,7 @@ export function IdeSidebar({
                 type="button"
                 role="menuitem"
                 tabIndex={-1}
-                className="w-full px-2.5 py-1.5 rounded-sm text-xs text-left whitespace-nowrap text-muted hover:text-strong hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+                className="w-full cursor-[var(--control-cursor,pointer)] rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-muted hover:bg-[var(--tone-bg-hover)] hover:text-strong focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
                 onClick={() => {
                   setAccountMenuOpen(false);
                   onManageAccounts();
@@ -1497,7 +1493,7 @@ export function IdeSidebar({
         <button
           ref={accountTriggerRef}
           type="button"
-          className="w-full flex items-center min-h-control-sm h-control-sm px-2 gap-2 border-0 rounded-md bg-transparent text-xs text-ink transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)] cursor-[var(--control-cursor,pointer)]"
+          className="flex h-control-sm min-h-control-sm w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-md border-0 bg-transparent px-2 text-xs text-ink transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)]"
           onClick={() => {
             setProjectMenu(null);
             setSessionMenu(null);
@@ -1520,7 +1516,7 @@ export function IdeSidebar({
             <LoaderCircle
               size={14}
               strokeWidth={1.5}
-              className="text-muted flex-none spin"
+              className="spin flex-none text-muted"
               aria-hidden="true"
             />
           ) : isProviderMode && resolvedProviderName ? (
@@ -1536,16 +1532,16 @@ export function IdeSidebar({
             <UsersRound
               size={14}
               strokeWidth={1.5}
-              className="text-muted flex-none"
+              className="flex-none text-muted"
               aria-hidden="true"
             />
           )}
-          <span className="truncate flex-1 text-left">
+          <span className="flex-1 truncate text-left">
             {isProviderMode && resolvedProviderName ? resolvedProviderName : activeAccountLabel}
           </span>
           {isProviderMode && resolvedProviderName && (
             <span
-              className="w-1.5 h-1.5 rounded-full bg-[var(--tone-success)] flex-none"
+              className="h-1.5 w-1.5 flex-none rounded-full bg-[var(--tone-success)]"
               aria-hidden="true"
             />
           )}
@@ -1553,16 +1549,16 @@ export function IdeSidebar({
 
         <button
           type="button"
-          className="w-full flex items-center justify-between min-h-control-sm h-control-sm px-2 gap-2 border-0 rounded-md bg-transparent text-xs text-ink transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)] cursor-[var(--control-cursor,pointer)]"
+          className="flex h-control-sm min-h-control-sm w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2 text-xs text-ink transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)]"
           onClick={onOpenSettings}
           aria-label="设置"
           title="设置 ⌘,"
         >
-          <span className="flex items-center gap-2 min-w-0">
+          <span className="flex min-w-0 items-center gap-2">
             <Settings
               size={14}
               strokeWidth={1.5}
-              className="text-muted flex-none"
+              className="flex-none text-muted"
               aria-hidden="true"
             />
             <span className="truncate">设置</span>

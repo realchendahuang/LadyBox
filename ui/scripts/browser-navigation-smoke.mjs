@@ -14,9 +14,13 @@ await page.addInitScript(() => {
 });
 const back = page.getByRole("button", { name: "后退", exact: true });
 const forward = page.getByRole("button", { name: "前进", exact: true });
-const send = (snapshot) => page.evaluate(snapshot => {
-  window.navigationEvents.onmessage({ data: JSON.stringify(snapshot) });
-}, { tabs: state.tabs, active: state.active, ...snapshot });
+const send = (snapshot) =>
+  page.evaluate(
+    (snapshot) => {
+      window.navigationEvents.onmessage({ data: JSON.stringify(snapshot) });
+    },
+    { tabs: state.tabs, active: state.active, ...snapshot },
+  );
 async function navigate(button, path, id) {
   const request = page.waitForRequest(`**/api/browser/${path}`);
   await button.click();
@@ -34,7 +38,7 @@ try {
   await send({ back: false, forward: false });
   assert.equal(await back.isDisabled(), true);
   assert.equal(await forward.isDisabled(), true);
-  const reads = () => state.requests.filter(item => item.path === "/browser/tabs").length;
+  const reads = () => state.requests.filter((item) => item.path === "/browser/tabs").length;
   const before = reads();
 
   await send({ back: true, forward: false });
@@ -44,8 +48,8 @@ try {
 
   // While a new tab is activating, the previous tab's history cannot enable its buttons.
   await send({ back: true, forward: true });
-  await page.route("**/api/browser/activate", async route => {
-    await new Promise(resolve => setTimeout(resolve, 150));
+  await page.route("**/api/browser/activate", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 150));
     state.active = route.request().postDataJSON().id;
     await route.fulfill({ json: { ok: true } });
   });
@@ -62,7 +66,9 @@ try {
   await navigate(back, "back", "second");
   assert.equal(reads(), before, "live history updates must work without REST polling");
   assert.deepEqual(errors, []);
-  console.log("PASS: back/forward state via events, correct action targets, no stale history on tab switch and no REST polling");
+  console.log(
+    "PASS: back/forward state via events, correct action targets, no stale history on tab switch and no REST polling",
+  );
 } finally {
   await browser.close();
 }

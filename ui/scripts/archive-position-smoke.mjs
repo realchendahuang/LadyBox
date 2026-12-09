@@ -9,17 +9,21 @@ const { page, state, browser, errors } = await createWorkbench({
 });
 const workspace = state.settings.workspace;
 const sessions = Array.from({ length: 18 }, (_, i) => ({
-  id: `archive-position-${i}`, workspace, title: i ? `历史会话 ${i}` : "正在处理的会话",
+  id: `archive-position-${i}`,
+  workspace,
+  title: i ? `历史会话 ${i}` : "正在处理的会话",
   updated_at: "2026-11-08T08:00:00Z",
 }));
 const evidence = [];
 let failArchive = false;
-let holdArchive = false, releaseArchive;
+let holdArchive = false,
+  releaseArchive;
 let archiveRequests = 0;
 let archived = 0;
 const dialog = page.getByRole("dialog", { name: "归档这段会话？", exact: true });
-const actions = title => page.getByRole("group", { name: `${title} 的操作`, exact: true, includeHidden: true });
-const open = async title => {
+const actions = (title) =>
+  page.getByRole("group", { name: `${title} 的操作`, exact: true, includeHidden: true });
+const open = async (title) => {
   const row = page.locator(".sidebar-tab").filter({ has: actions(title) });
   await row.hover();
   const trigger = actions(title).getByRole("button", { name: "归档", exact: true });
@@ -28,20 +32,38 @@ const open = async title => {
   return trigger;
 };
 try {
-  await page.route("**/api/cli/sessions", route => route.fulfill({ json: { sessions } }));
-  await page.route("**/api/cli/sessions/*/archive", async route => {
+  await page.route("**/api/cli/sessions", (route) => route.fulfill({ json: { sessions } }));
+  await page.route("**/api/cli/sessions/*/archive", async (route) => {
     archiveRequests++;
-    if (holdArchive) await new Promise(resolve => { releaseArchive = resolve; });
-    if (failArchive) return route.fulfill({ status: 400, contentType: "text/plain", body: "环境正在执行其他操作" });
+    if (holdArchive)
+      await new Promise((resolve) => {
+        releaseArchive = resolve;
+      });
+    if (failArchive)
+      return route.fulfill({
+        status: 400,
+        contentType: "text/plain",
+        body: "环境正在执行其他操作",
+      });
     const id = route.request().url().split("/").at(-2);
-    sessions.splice(sessions.findIndex(session => session.id === id), 1);
-    state.terminals = state.terminals.filter(terminal => terminal.cli_session_id !== id);
+    sessions.splice(
+      sessions.findIndex((session) => session.id === id),
+      1,
+    );
+    state.terminals = state.terminals.filter((terminal) => terminal.cli_session_id !== id);
     archived++;
     await route.fulfill({ json: { ok: true } });
   });
   state.status.ready = state.status.vm_running = true;
-  state.terminals = [{ id: "archive-live", kind: "claude", workspace,
-    title: sessions[0].title, cli_session_id: sessions[0].id }];
+  state.terminals = [
+    {
+      id: "archive-live",
+      kind: "claude",
+      workspace,
+      title: sessions[0].title,
+      cli_session_id: sessions[0].id,
+    },
+  ];
   await page.getByRole("tab", { name: sessions[0].title, exact: true }).waitFor();
   await page.getByRole("button", { name: sessions.at(-1).title, exact: true }).waitFor();
   await mkdir(output, { recursive: true });
@@ -51,7 +73,10 @@ try {
   await page.locator(".sidebar-tab").filter({ has: firstActions }).hover();
   await firstActions.getByRole("button", { name: "归档", exact: true }).hover();
   await page.screenshot({ path: `${output}/${engine}-archive-label.png` });
-  await firstActions.locator(".terminal-action-label").filter({ hasText: /^归档$/ }).click();
+  await firstActions
+    .locator(".terminal-action-label")
+    .filter({ hasText: /^归档$/ })
+    .click();
   await dialog.waitFor({ timeout: 2000 });
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   assert.equal(archived, 0, "action text bypassed archive confirmation");
@@ -60,23 +85,46 @@ try {
     const trigger = await open(sessions[0].title);
     const anchor = await trigger.boundingBox();
     const box = await dialog.boundingBox();
-    assert.ok(Math.abs(box.y - anchor.y - anchor.height - 6) < 1, "confirmation is not below archive trigger");
-    assert.ok(box.width <= 305 && box.x >= 8 && box.x + box.width <= width - 8, "confirmation overflows window");
-    assert.ok(Math.abs(box.x + box.width / 2 - anchor.x) < 100, "confirmation is too far from trigger");
+    assert.ok(
+      Math.abs(box.y - anchor.y - anchor.height - 6) < 1,
+      "confirmation is not below archive trigger",
+    );
+    assert.ok(
+      box.width <= 305 && box.x >= 8 && box.x + box.width <= width - 8,
+      "confirmation overflows window",
+    );
+    assert.ok(
+      Math.abs(box.x + box.width / 2 - anchor.x) < 100,
+      "confirmation is too far from trigger",
+    );
     await page.screenshot({ path: `${output}/${engine}-${width}.png` });
     await dialog.getByRole("button", { name: "取消", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
     assert.equal(archived, 0, "cancel archived a session");
-    assert.equal(await trigger.evaluate(node => node === document.activeElement), true, "cancel did not restore trigger focus");
+    assert.equal(
+      await trigger.evaluate((node) => node === document.activeElement),
+      true,
+      "cancel did not restore trigger focus",
+    );
     await trigger.press("Enter");
     await dialog.waitFor();
     await page.keyboard.press("Shift+Tab");
-    assert.equal(await dialog.getByRole("button", { name: "归档会话", exact: true }).evaluate(node => node === document.activeElement), true);
+    assert.equal(
+      await dialog
+        .getByRole("button", { name: "归档会话", exact: true })
+        .evaluate((node) => node === document.activeElement),
+      true,
+    );
     await page.keyboard.press("Tab");
-    assert.equal(await dialog.getByRole("button", { name: "关闭面板", exact: true }).evaluate(node => node === document.activeElement), true);
+    assert.equal(
+      await dialog
+        .getByRole("button", { name: "关闭面板", exact: true })
+        .evaluate((node) => node === document.activeElement),
+      true,
+    );
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
-    assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
+    assert.equal(await trigger.evaluate((node) => node === document.activeElement), true);
     await trigger.press("Enter");
     await dialog.waitFor();
     await page.mouse.click(width - 20, 20);
@@ -89,8 +137,14 @@ try {
   const bottomTrigger = await open(last);
   const bottomAnchor = await bottomTrigger.boundingBox();
   const bottomBox = await dialog.boundingBox();
-  assert.ok(bottomBox.y >= 8 && bottomBox.y + bottomBox.height <= 842, "bottom confirmation is clipped");
-  assert.ok(bottomBox.y + bottomBox.height <= bottomAnchor.y, "bottom confirmation did not move above the trigger");
+  assert.ok(
+    bottomBox.y >= 8 && bottomBox.y + bottomBox.height <= 842,
+    "bottom confirmation is clipped",
+  );
+  assert.ok(
+    bottomBox.y + bottomBox.height <= bottomAnchor.y,
+    "bottom confirmation did not move above the trigger",
+  );
   await page.screenshot({ path: `${output}/${engine}-bottom.png` });
   await page.keyboard.press("Escape");
   await open(sessions[0].title);
@@ -103,14 +157,18 @@ try {
   await dialog.getByRole("button", { name: "归档会话", exact: true }).press("Enter");
   await dialog.getByRole("button", { name: "正在归档…", exact: true }).waitFor();
   assert.equal(await dialog.getByRole("button", { name: "取消", exact: true }).isDisabled(), true);
-  assert.equal(await dialog.getByRole("button", { name: "正在归档…", exact: true }).isDisabled(), true);
+  assert.equal(
+    await dialog.getByRole("button", { name: "正在归档…", exact: true }).isDisabled(),
+    true,
+  );
   const pendingRequests = archiveRequests;
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
   assert.equal(await dialog.isVisible(), true, "pending archive was dismissed");
   assert.equal(archiveRequests, pendingRequests, "pending archive was submitted twice");
   await page.screenshot({ path: `${output}/${engine}-pending.png` });
-  releaseArchive(); holdArchive = false;
+  releaseArchive();
+  holdArchive = false;
   await actions("正在处理的会话").waitFor({ state: "hidden" });
   assert.equal(archived, 1, "confirm should archive exactly once");
   await open(last);
@@ -119,7 +177,9 @@ try {
   assert.equal(archived, 2, "history session archive failed");
   assert.deepEqual(errors, []);
   await writeFile(`${output}/${engine}-result.json`, JSON.stringify(evidence, null, 2));
-  console.log(`${engine}: archive positioning, viewport edges, focus, keyboard, cancel, outside dismissal, failure/retry and live/history archive passed`);
+  console.log(
+    `${engine}: archive positioning, viewport edges, focus, keyboard, cancel, outside dismissal, failure/retry and live/history archive passed`,
+  );
 } finally {
   await browser.close();
 }

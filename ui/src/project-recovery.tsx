@@ -17,7 +17,7 @@ export interface ProjectRecoveryProps {
 export function ProjectRecovery({ recovery, disabled, onRetry, onSettings }: ProjectRecoveryProps) {
   const targetSection = recoverySettingsSection(recovery);
   return (
-    <div className="project-recovery-actions flex flex-wrap gap-1.5 items-center mt-1.5">
+    <div className="project-recovery-actions mt-1.5 flex flex-wrap items-center gap-1.5">
       {["environment-update", "environment-restart"].includes(recovery) && onSettings && (
         <button
           type="button"

@@ -1798,8 +1798,8 @@ function isToneLiquidOpticsRestricted(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
   return Boolean(
     window.matchMedia("(prefers-reduced-transparency: reduce)").matches ||
-      window.matchMedia("(prefers-contrast: more)").matches ||
-      window.matchMedia("(forced-colors: active)").matches,
+    window.matchMedia("(prefers-contrast: more)").matches ||
+    window.matchMedia("(forced-colors: active)").matches,
   );
 }
 
@@ -4676,8 +4676,8 @@ function isGlassOpticsRestricted(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
   return Boolean(
     window.matchMedia("(prefers-reduced-transparency: reduce)").matches ||
-      window.matchMedia("(prefers-contrast: more)").matches ||
-      window.matchMedia("(forced-colors: active)").matches,
+    window.matchMedia("(prefers-contrast: more)").matches ||
+    window.matchMedia("(forced-colors: active)").matches,
   );
 }
 
@@ -5050,11 +5050,11 @@ export function useToneLiquidRefraction(
 
   const effectiveEnabled = Boolean(
     enabled &&
-      browserSupported &&
-      !opticsRestricted &&
-      (allowNestedLens || !glassCtx.isInsideFloating) &&
-      !surfaceDisabled &&
-      canUseToneSvgBackdrop(),
+    browserSupported &&
+    !opticsRestricted &&
+    (allowNestedLens || !glassCtx.isInsideFloating) &&
+    !surfaceDisabled &&
+    canUseToneSvgBackdrop(),
   );
 
   const spec = tier ? TONE_TIER_REFRACTION_SPEC[tier] : TONE_REFRACTION_SPEC[variant];
@@ -7933,8 +7933,10 @@ export function ToneLiquidSegmentedControl<T extends string = string>({
 
 export type ToneLiquidActionState = "idle" | "pending" | "success" | "error";
 
-export interface ToneLiquidActionButtonProps
-  extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "onClick"> {
+export interface ToneLiquidActionButtonProps extends Omit<
+  React.ButtonHTMLAttributes<HTMLButtonElement>,
+  "onClick"
+> {
   /** Async handler; the droplet merges into the pill until settled. */
   onAction: () => unknown | Promise<unknown>;
   pendingLabel?: string;

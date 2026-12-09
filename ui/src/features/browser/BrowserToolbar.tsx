@@ -201,13 +201,13 @@ export function BrowserToolbar({
     <ToneGlassBar
       as="div"
       edge="bottom"
-      className="navigation-row relative min-h-[40px] h-[40px] flex items-center justify-between gap-2 px-2.5 min-w-0 overflow-hidden flex-none"
+      className="navigation-row relative flex h-[40px] min-h-[40px] min-w-0 flex-none items-center justify-between gap-2 overflow-hidden px-2.5"
     >
       {/* Left: Back / Forward / Reload-or-Stop */}
-      <div className="flex items-center gap-0.5 flex-none">
+      <div className="flex flex-none items-center gap-0.5">
         <button
           type="button"
-          className={`${BTN_ICON} w-[26px] h-[26px] min-h-[26px] rounded-[7px] text-[var(--tone-ink-muted)]`}
+          className={`${BTN_ICON} h-[26px] min-h-[26px] w-[26px] rounded-[7px] text-[var(--tone-ink-muted)]`}
           disabled={!ready || !canGoBack || !tab?.id}
           onClick={onBack}
           aria-label="后退"
@@ -222,7 +222,7 @@ export function BrowserToolbar({
         </button>
         <button
           type="button"
-          className={`${BTN_ICON} w-[26px] h-[26px] min-h-[26px] rounded-[7px] text-[var(--tone-ink-muted)]`}
+          className={`${BTN_ICON} h-[26px] min-h-[26px] w-[26px] rounded-[7px] text-[var(--tone-ink-muted)]`}
           disabled={!ready || !canGoForward || !tab?.id}
           onClick={onForward}
           aria-label="前进"
@@ -238,7 +238,7 @@ export function BrowserToolbar({
         {loading ? (
           <button
             type="button"
-            className={`${BTN_ICON} w-[26px] h-[26px] min-h-[26px] rounded-[7px] text-[var(--tone-ink-muted)]`}
+            className={`${BTN_ICON} h-[26px] min-h-[26px] w-[26px] rounded-[7px] text-[var(--tone-ink-muted)]`}
             disabled={!ready || !tab?.id}
             onClick={onStopLoading}
             aria-label="停止加载"
@@ -249,7 +249,7 @@ export function BrowserToolbar({
         ) : (
           <button
             type="button"
-            className={`${BTN_ICON} w-[26px] h-[26px] min-h-[26px] rounded-[7px] text-[var(--tone-ink-muted)]`}
+            className={`${BTN_ICON} h-[26px] min-h-[26px] w-[26px] rounded-[7px] text-[var(--tone-ink-muted)]`}
             disabled={!ready || !tab?.id}
             onClick={onReload}
             aria-label="重新加载网页"
@@ -268,8 +268,8 @@ export function BrowserToolbar({
       {/* Center: Capsule Omnibox */}
       <form
         onSubmit={handleSubmit}
-        className={`group/omnibox relative flex items-center gap-1.5 h-[28px] pl-1 pr-1.5 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] transition-[border-color,background-color,box-shadow] duration-[var(--tone-dur-micro)] ${
-          isFullMode ? "flex-1 max-w-[680px] mx-auto" : "flex-1 min-w-[96px]"
+        className={`group/omnibox relative flex h-[28px] items-center gap-1.5 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] pr-1.5 pl-1 transition-[border-color,background-color,box-shadow] duration-[var(--tone-dur-micro)] ${
+          isFullMode ? "mx-auto max-w-[680px] flex-1" : "min-w-[96px] flex-1"
         } ${
           addressFocused
             ? "!border-[var(--tone-accent)] shadow-[var(--tone-shadow-focus)]"
@@ -284,17 +284,17 @@ export function BrowserToolbar({
           onNotify={onNotify}
         />
 
-        <div className="relative flex-1 min-w-0 h-full flex items-center">
+        <div className="relative flex h-full min-w-0 flex-1 items-center">
           {formattedUrl && (
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 flex items-center min-w-0 text-xs overflow-hidden"
+              className="pointer-events-none absolute inset-0 flex min-w-0 items-center overflow-hidden text-xs"
             >
-              <span className="font-medium text-[var(--tone-ink)] shrink-0 truncate max-w-[65%]">
+              <span className="max-w-[65%] shrink-0 truncate font-medium text-[var(--tone-ink)]">
                 {formattedUrl.host}
               </span>
               {formattedUrl.rest && (
-                <span className="text-[var(--tone-ink-faint)] truncate">{formattedUrl.rest}</span>
+                <span className="truncate text-[var(--tone-ink-faint)]">{formattedUrl.rest}</span>
               )}
             </div>
           )}
@@ -333,21 +333,21 @@ export function BrowserToolbar({
             disabled={!ready}
             spellCheck={false}
             autoComplete="off"
-            className={`w-full min-w-0 bg-transparent border-0 outline-none text-xs placeholder:text-[var(--tone-ink-faint)] ${
+            className={`w-full min-w-0 border-0 bg-transparent text-xs outline-none placeholder:text-[var(--tone-ink-faint)] ${
               formattedUrl ? "text-transparent caret-transparent" : "text-[var(--tone-ink)]"
             }`}
           />
         </div>
 
         {/* Inline subtle controls inside right side of Omnibox */}
-        <div className="flex items-center gap-0.5 shrink-0">
+        <div className="flex shrink-0 items-center gap-0.5">
           {zoomPercent !== 100 && (
             <button
               type="button"
               onClick={onResetZoom}
               aria-label={`当前缩放 ${zoomPercent}%，点击重置至 100%`}
               title="点击重置缩放至 100%"
-              className="tone-glass-lens tone-glass-interactive h-[20px] px-1.5 rounded-full text-[10.5px] font-medium font-sans tone-tabular tabular-nums text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] cursor-[var(--control-cursor,pointer)]"
+              className="tone-glass-lens tone-glass-interactive tone-tabular h-[20px] cursor-[var(--control-cursor,pointer)] rounded-full px-1.5 font-sans text-[10.5px] font-medium text-[var(--tone-ink-muted)] tabular-nums hover:text-[var(--tone-ink)]"
             >
               {zoomPercent}%
             </button>
@@ -358,7 +358,7 @@ export function BrowserToolbar({
               onClick={handleCopyCurrentUrl}
               aria-label="复制当前网址"
               title={copiedUrl ? "已复制" : "复制网址"}
-              className={`inline-flex items-center justify-center w-[20px] h-[20px] rounded-full border-0 bg-transparent text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] cursor-[var(--control-cursor,pointer)] transition-opacity duration-[var(--tone-dur-instant)] ${
+              className={`inline-flex h-[20px] w-[20px] cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border-0 bg-transparent text-[var(--tone-ink-muted)] transition-opacity duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)] ${
                 copiedUrl || addressFocused
                   ? "opacity-100"
                   : "opacity-0 group-hover/omnibox:opacity-100 focus-visible:opacity-100"
@@ -380,10 +380,10 @@ export function BrowserToolbar({
       </form>
 
       {/* Right: High-signal actions + Overflow Menu */}
-      <div className="flex items-center gap-1 flex-none">
+      <div className="flex flex-none items-center gap-1">
         <button
           type="button"
-          className="dh-press tone-glass-lens tone-glass-interactive inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-full text-xs font-medium text-[var(--tone-ink)] disabled:opacity-45 cursor-[var(--control-cursor,pointer)] shrink-0"
+          className="dh-press tone-glass-lens tone-glass-interactive inline-flex h-[26px] shrink-0 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-[var(--tone-ink)] disabled:opacity-45"
           disabled={!canCaptureFeedback || capturingFeedback}
           onClick={onCaptureFeedback}
           aria-label="发给 Claude"
@@ -405,7 +405,7 @@ export function BrowserToolbar({
         {/* Full-Width <-> Split-View Mode Switcher */}
         <button
           type="button"
-          className="dh-press inline-flex items-center gap-1 h-[26px] px-2 rounded-[7px] border border-transparent hover:bg-[var(--tone-bg-hover)] text-xs font-medium text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-instant)] cursor-[var(--control-cursor,pointer)] shrink-0"
+          className="dh-press inline-flex h-[26px] shrink-0 cursor-[var(--control-cursor,pointer)] items-center gap-1 rounded-[7px] border border-transparent px-2 text-xs font-medium text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
           onClick={onToggleDisplayMode}
           aria-label={isFullMode ? "与工作区分屏对照" : "全幅展开浏览器"}
           title={isFullMode ? "切回右侧分屏对照" : "独立全幅展示浏览器"}
@@ -424,7 +424,7 @@ export function BrowserToolbar({
         </button>
 
         {/* Downloads */}
-        <div className="flex-none flex items-center [&_.browser-download-button]:w-[26px] [&_.browser-download-button]:h-[26px] [&_.browser-download-button]:min-h-[26px] [&_.browser-download-button]:rounded-[7px] [&_.browser-download-button]:text-[var(--tone-ink-muted)] [&_.browser-download-button_svg]:w-[13.5px] [&_.browser-download-button_svg]:h-[13.5px]">
+        <div className="flex flex-none items-center [&_.browser-download-button]:h-[26px] [&_.browser-download-button]:min-h-[26px] [&_.browser-download-button]:w-[26px] [&_.browser-download-button]:rounded-[7px] [&_.browser-download-button]:text-[var(--tone-ink-muted)] [&_.browser-download-button_svg]:h-[13.5px] [&_.browser-download-button_svg]:w-[13.5px]">
           <BrowserDownloads downloads={downloads} ready={ready && !busy} onStatus={onNotify} />
         </div>
 
@@ -432,7 +432,7 @@ export function BrowserToolbar({
         <button
           ref={menuTriggerRef}
           type="button"
-          className={`${BTN_ICON} w-[26px] h-[26px] min-h-[26px] rounded-[7px] text-[var(--tone-ink-muted)] ${
+          className={`${BTN_ICON} h-[26px] min-h-[26px] w-[26px] rounded-[7px] text-[var(--tone-ink-muted)] ${
             menuOpen ? "bg-[var(--tone-bg-selected)] text-[var(--tone-ink)]" : ""
           }`}
           disabled={!ready}
@@ -455,7 +455,7 @@ export function BrowserToolbar({
         {!isFullMode && (
           <button
             type="button"
-            className={`${BTN_ICON} w-[26px] h-[26px] min-h-[26px] rounded-[7px] text-[var(--tone-ink-muted)]`}
+            className={`${BTN_ICON} h-[26px] min-h-[26px] w-[26px] rounded-[7px] text-[var(--tone-ink-muted)]`}
             onClick={onCloseDrawer}
             aria-label="关闭浏览器抽屉"
             title="收起右侧分屏（标签保留在顶栏）"
@@ -471,7 +471,7 @@ export function BrowserToolbar({
           aria-hidden="true"
           className="browser-loading-bar pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-[var(--tone-accent)]/15"
         >
-          <span className="block h-full w-1/3 rounded-full bg-[var(--tone-accent)] animate-[browser-progress_1.15s_ease-in-out_infinite]" />
+          <span className="block h-full w-1/3 animate-[browser-progress_1.15s_ease-in-out_infinite] rounded-full bg-[var(--tone-accent)]" />
         </span>
       )}
 
@@ -493,12 +493,12 @@ export function BrowserToolbar({
             role="menu"
             aria-label="更多浏览器操作"
             style={{ top: menuPos.top, right: menuPos.right }}
-            className={`${GLASS_ELEVATED} fixed z-50 w-[232px] p-1.5 border-[var(--tone-border-strong)] space-y-0.5 focus:outline-none`}
+            className={`${GLASS_ELEVATED} fixed z-50 w-[232px] space-y-0.5 border-[var(--tone-border-strong)] p-1.5 focus:outline-none`}
           >
             <button
               type="button"
               role="menuitem"
-              className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)]"
               onClick={() => {
                 setMenuOpen(false);
                 onNewTab();
@@ -514,7 +514,7 @@ export function BrowserToolbar({
             <button
               type="button"
               role="menuitem"
-              className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)]"
               onClick={() => {
                 setMenuOpen(false);
                 onNewIncognitoTab();
@@ -532,13 +532,13 @@ export function BrowserToolbar({
             {/* Compact Zoom Control Row */}
             <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-[var(--tone-ink)]">
               <span>缩放</span>
-              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-md border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)]">
+              <div className="inline-flex items-center gap-0.5 rounded-md border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] p-0.5">
                 <button
                   type="button"
                   onClick={() => onAdjustZoom(-0.1)}
                   disabled={zoom <= 0.5}
                   aria-label="缩小页面"
-                  className="inline-flex items-center justify-center w-6 h-5 rounded-xs border-0 bg-transparent text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40 cursor-[var(--control-cursor,pointer)]"
+                  className="inline-flex h-5 w-6 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-xs border-0 bg-transparent text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40"
                 >
                   <Minus size={11.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 </button>
@@ -546,7 +546,7 @@ export function BrowserToolbar({
                   type="button"
                   onClick={onResetZoom}
                   aria-label="重置缩放至 100%"
-                  className="min-w-[40px] h-5 px-1 rounded-xs border-0 bg-transparent text-[11px] font-sans tone-tabular tabular-nums text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] cursor-[var(--control-cursor,pointer)]"
+                  className="tone-tabular h-5 min-w-[40px] cursor-[var(--control-cursor,pointer)] rounded-xs border-0 bg-transparent px-1 font-sans text-[11px] text-[var(--tone-ink)] tabular-nums hover:bg-[var(--tone-bg-hover)]"
                 >
                   {zoomPercent}%
                 </button>
@@ -555,7 +555,7 @@ export function BrowserToolbar({
                   onClick={() => onAdjustZoom(0.1)}
                   disabled={zoom >= 2}
                   aria-label="放大页面"
-                  className="inline-flex items-center justify-center w-6 h-5 rounded-xs border-0 bg-transparent text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40 cursor-[var(--control-cursor,pointer)]"
+                  className="inline-flex h-5 w-6 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-xs border-0 bg-transparent text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40"
                 >
                   <Plus size={11.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 </button>
@@ -566,7 +566,7 @@ export function BrowserToolbar({
               <button
                 type="button"
                 role="menuitem"
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+                className="flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)]"
                 onClick={() => {
                   setMenuOpen(false);
                   onOpenFind();
@@ -584,7 +584,7 @@ export function BrowserToolbar({
               <button
                 type="button"
                 role="menuitem"
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+                className="flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)]"
                 onClick={() => {
                   setMenuOpen(false);
                   handleCopyCurrentUrl();
@@ -601,7 +601,7 @@ export function BrowserToolbar({
               <button
                 type="button"
                 role="menuitem"
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+                className="flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)]"
                 onClick={() => {
                   setMenuOpen(false);
                   onOpenDevTools();
@@ -620,7 +620,7 @@ export function BrowserToolbar({
             <button
               type="button"
               role="menuitem"
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)]"
               onClick={() => {
                 setMenuOpen(false);
                 onOpenBrowserSettings("privacy");
@@ -633,7 +633,7 @@ export function BrowserToolbar({
             <button
               type="button"
               role="menuitem"
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)]"
               onClick={() => {
                 setMenuOpen(false);
                 onOpenBrowserSettings("extensions");
@@ -646,7 +646,7 @@ export function BrowserToolbar({
             <button
               type="button"
               role="menuitem"
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] bg-transparent border-0 cursor-[var(--control-cursor,pointer)]"
+              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-xs text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)]"
               onClick={() => {
                 setMenuOpen(false);
                 onOpenBrowserSettings("general");

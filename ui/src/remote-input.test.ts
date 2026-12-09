@@ -35,13 +35,13 @@ vi.mock("../.generated/novnc/core/input/util", () => ({
   getKeycode: (e: KeyboardEvent) => e.code,
   getKeysym: (e: KeyboardEvent) =>
     (
-      ({
+      {
         Shift: e.code === "ShiftRight" ? 0xffe2 : 0xffe1,
         Control: 0xffe3,
         Alt: 0xffe9,
         Meta: 0xffeb,
         Enter: 0xff0d,
-      }) as Record<string, number | undefined>
+      } as Record<string, number | undefined>
     )[e.key] ?? (e.key.length === 1 ? (e.key.codePointAt(0) ?? null) : null),
 }));
 

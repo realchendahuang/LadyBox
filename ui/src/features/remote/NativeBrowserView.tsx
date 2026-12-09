@@ -549,7 +549,7 @@ export const NativeBrowserView = forwardRef<WorkbenchRemoteHandle, NativeBrowser
         data-masked={String(effectiveMasked)}
         data-slot={slot}
         className={`native-browser-view absolute inset-0 overflow-hidden bg-[var(--tone-bg)] ${
-          visible ? "" : "concealed invisible pointer-events-none -z-10"
+          visible ? "" : "concealed pointer-events-none invisible -z-10"
         }`}
       >
         {snapshotUrl && (

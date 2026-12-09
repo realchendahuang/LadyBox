@@ -54,7 +54,7 @@ export function DetectedProfile({
   const usage = useUsageCheck(profile, usageEnvironment, perform, change);
   return (
     <m.article
-      className="claude-profile claude-detected tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] !border-dashed rounded-[var(--tone-radius-xl)] px-[9px] pt-2 pb-1.5 @[391px]:px-4 @[391px]:pt-3.5 @[391px]:pb-3 mb-2.5"
+      className="claude-profile claude-detected tone-card dh-card mb-2.5 rounded-[var(--tone-radius-xl)] border !border-dashed border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-[9px] pt-2 pb-1.5 @[391px]:px-4 @[391px]:pt-3.5 @[391px]:pb-3"
       aria-label={profile.email}
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
@@ -62,32 +62,32 @@ export function DetectedProfile({
     >
       <div className="claude-profile-heading grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 @[391px]:gap-x-2.5">
         <span
-          className="claude-profile-avatar grid place-items-center w-[26px] h-[26px] @[391px]:w-[30px] @[391px]:h-[30px] border border-[var(--tone-border)] rounded-[var(--tone-radius-sm)] bg-[var(--tone-accent-soft)]"
+          className="claude-profile-avatar grid h-[26px] w-[26px] place-items-center rounded-[var(--tone-radius-sm)] border border-[var(--tone-border)] bg-[var(--tone-accent-soft)] @[391px]:h-[30px] @[391px]:w-[30px]"
           aria-hidden="true"
         >
-          <img src={crabIcon} alt="" className="w-5 h-auto" />
+          <img src={crabIcon} alt="" className="h-auto w-5" />
         </span>
         <div className="claude-profile-identity min-w-0">
-          <div className="claude-profile-name flex items-center gap-[5px] min-w-0">
+          <div className="claude-profile-name flex min-w-0 items-center gap-[5px]">
             <h4
-              className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap m-0 text-sm font-medium text-[var(--tone-ink)] tracking-normal"
+              className="m-0 min-w-0 overflow-hidden text-sm font-medium tracking-normal text-ellipsis whitespace-nowrap text-[var(--tone-ink)]"
               title={profile.email}
             >
               {profile.email}
             </h4>
             {profile.plan && (
-              <span className="claude-profile-plan max-w-[7em] overflow-hidden text-ellipsis whitespace-nowrap rounded-full px-2 py-px bg-[var(--tone-bg-muted)] text-[var(--tone-ink-secondary)] text-2xs font-medium">
+              <span className="claude-profile-plan max-w-[7em] overflow-hidden rounded-full bg-[var(--tone-bg-muted)] px-2 py-px text-2xs font-medium text-ellipsis whitespace-nowrap text-[var(--tone-ink-secondary)]">
                 {profile.plan}
               </span>
             )}
           </div>
-          <div className="claude-profile-meta flex items-center gap-1.5 mt-px min-w-0 text-[var(--tone-ink-muted)] text-xs">
-            <span className="claude-profile-status inline-flex items-center gap-1 flex-none before:content-[''] before:w-[5px] before:h-[5px] before:rounded-full before:bg-[var(--tone-ink-faint)]">
+          <div className="claude-profile-meta mt-px flex min-w-0 items-center gap-1.5 text-xs text-[var(--tone-ink-muted)]">
+            <span className="claude-profile-status inline-flex flex-none items-center gap-1 before:h-[5px] before:w-[5px] before:rounded-full before:bg-[var(--tone-ink-faint)] before:content-['']">
               普通终端 · 已发现，未加入
             </span>
             {profile.organization && (
               <span
-                className="claude-profile-email whitespace-nowrap overflow-hidden text-ellipsis"
+                className="claude-profile-email overflow-hidden text-ellipsis whitespace-nowrap"
                 title={profile.organization}
               >
                 {profile.organization}
@@ -97,10 +97,10 @@ export function DetectedProfile({
         </div>
       </div>
       <ProfileUsage quota={profile.quota} state={usage.state} />
-      <div className="claude-profile-actions flex items-center flex-wrap gap-y-1 gap-x-2.5 border-t border-[var(--tone-border-subtle)] pt-2 mt-1 min-w-0">
+      <div className="claude-profile-actions mt-1 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-[var(--tone-border-subtle)] pt-2">
         <button
           type="button"
-          className={`${BTN_QUIET} border-0 bg-transparent rounded-[var(--tone-radius-xs)] px-1.5 py-0.5 min-h-[22px] text-xs text-[var(--tone-ink)] gap-1`}
+          className={`${BTN_QUIET} min-h-[22px] gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs text-[var(--tone-ink)]`}
           disabled={busy}
           onClick={join}
         >
@@ -109,7 +109,7 @@ export function DetectedProfile({
         </button>
         <button
           type="button"
-          className={`${BTN_QUIET} border-0 bg-transparent rounded-[var(--tone-radius-xs)] px-1.5 py-0.5 min-h-[22px] text-xs text-[var(--tone-ink)] gap-1`}
+          className={`${BTN_QUIET} min-h-[22px] gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs text-[var(--tone-ink)]`}
           disabled={busy || Boolean(usageEnvironment) || usage.state === "checking"}
           onClick={usage.check}
         >
@@ -182,18 +182,18 @@ export function ProfileCard({
 
   return (
     <m.article
-      className="claude-profile tone-card dh-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] tone-hover-card rounded-[var(--tone-radius-xl)] px-[9px] pt-2 pb-1.5 @[391px]:px-4 @[391px]:pt-3.5 @[391px]:pb-3 mb-2.5 transition-[border-color] duration-[var(--tone-dur-micro)]"
+      className="claude-profile tone-card dh-card tone-hover-card mb-2.5 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-[9px] pt-2 pb-1.5 transition-[border-color] duration-[var(--tone-dur-micro)] @[391px]:px-4 @[391px]:pt-3.5 @[391px]:pb-3"
       aria-label={displayName}
       data-enabled={profile.enabled}
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.18, ease: MOTION_EASE }}
     >
-      <div className="claude-profile-heading grid grid-cols-[24px_minmax(0,1fr)_auto] @[301px]:grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 @[391px]:gap-x-2.5 gap-y-0.5 @[301px]:gap-y-0">
+      <div className="claude-profile-heading grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-0.5 @[301px]:grid-cols-[auto_minmax(0,1fr)_auto] @[301px]:gap-y-0 @[391px]:gap-x-2.5">
         <span
           className={`claude-profile-avatar ${
             renaming ? "hidden @[391px]:grid" : "grid"
-          } place-items-center w-[26px] h-[26px] @[391px]:w-[30px] @[391px]:h-[30px] border border-[var(--tone-border)] rounded-[var(--tone-radius-sm)] ${
+          } h-[26px] w-[26px] place-items-center rounded-[var(--tone-radius-sm)] border border-[var(--tone-border)] @[391px]:h-[30px] @[391px]:w-[30px] ${
             profile.enabled ? "bg-[var(--tone-accent-soft)]" : "bg-[var(--tone-bg-subtle)]"
           }`}
           aria-hidden="true"
@@ -201,12 +201,12 @@ export function ProfileCard({
           <img
             src={crabIcon}
             alt=""
-            className={`w-5 h-auto transition-transform duration-150 ${
+            className={`h-auto w-5 transition-transform duration-150 ${
               profile.enabled ? "" : "saturate-[0.45]"
             }`}
           />
         </span>
-        <div className="claude-profile-identity contents @[301px]:block min-w-0">
+        <div className="claude-profile-identity contents min-w-0 @[301px]:block">
           <AnimatePresence mode="wait" initial={false}>
             {renaming ? (
               <m.form
@@ -215,7 +215,7 @@ export function ProfileCard({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 3 }}
                 transition={{ duration: 0.14, ease: MOTION_EASE }}
-                className="claude-profile-rename col-span-full @[301px]:col-span-1 flex items-center gap-1.5 min-w-0"
+                className="claude-profile-rename col-span-full flex min-w-0 items-center gap-1.5 @[301px]:col-span-1"
                 onSubmit={(e) => {
                   e.preventDefault();
                   void perform(async () => {
@@ -227,7 +227,7 @@ export function ProfileCard({
                 <input
                   ref={renameInputRef}
                   aria-label="账号备注"
-                  className={`${INPUT_BASE} min-w-0 flex-1 h-6 min-h-6 text-xs`}
+                  className={`${INPUT_BASE} h-6 min-h-6 min-w-0 flex-1 text-xs`}
                   maxLength={64}
                   placeholder={profile.email || "账号名称"}
                   value={label}
@@ -262,32 +262,32 @@ export function ProfileCard({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -3 }}
                 transition={{ duration: 0.14, ease: MOTION_EASE }}
-                className="claude-profile-name col-[2/-1] row-start-1 @[301px]:col-auto @[301px]:row-auto flex items-center gap-1 @[301px]:gap-[5px] min-w-0"
+                className="claude-profile-name col-[2/-1] row-start-1 flex min-w-0 items-center gap-1 @[301px]:col-auto @[301px]:row-auto @[301px]:gap-[5px]"
               >
                 <h4
-                  className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap m-0 text-sm font-medium text-[var(--tone-ink)] tracking-normal"
+                  className="m-0 min-w-0 overflow-hidden text-sm font-medium tracking-normal text-ellipsis whitespace-nowrap text-[var(--tone-ink)]"
                   title={displayName}
                 >
                   {displayName}
                 </h4>
                 {profile.plan && (
-                  <span className="claude-profile-plan max-w-[7em] overflow-hidden text-ellipsis whitespace-nowrap rounded-full px-2 py-px bg-[var(--tone-bg-muted)] text-[var(--tone-ink-secondary)] text-2xs font-medium">
+                  <span className="claude-profile-plan max-w-[7em] overflow-hidden rounded-full bg-[var(--tone-bg-muted)] px-2 py-px text-2xs font-medium text-ellipsis whitespace-nowrap text-[var(--tone-ink-secondary)]">
                     {profile.plan}
                   </span>
                 )}
                 {profile.banned && (
-                  <span className="inline-flex items-center gap-1 rounded-full px-2 py-px bg-[var(--tone-danger-soft)] text-[var(--tone-danger-ink)] text-xs font-medium whitespace-nowrap">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--tone-danger-soft)] px-2 py-px text-xs font-medium whitespace-nowrap text-[var(--tone-danger-ink)]">
                     <span
-                      className="w-1.5 h-1.5 rounded-full bg-[var(--tone-danger)]"
+                      className="h-1.5 w-1.5 rounded-full bg-[var(--tone-danger)]"
                       aria-hidden="true"
                     />
                     已封禁
                   </span>
                 )}
                 {profile.archived && (
-                  <span className="inline-flex items-center gap-1 rounded-full px-2 py-px bg-[var(--tone-bg-muted)] text-[var(--tone-ink-muted)] text-xs font-medium whitespace-nowrap">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--tone-bg-muted)] px-2 py-px text-xs font-medium whitespace-nowrap text-[var(--tone-ink-muted)]">
                     <span
-                      className="w-1.5 h-1.5 rounded-full bg-[var(--tone-ink-faint)]"
+                      className="h-1.5 w-1.5 rounded-full bg-[var(--tone-ink-faint)]"
                       aria-hidden="true"
                     />
                     已归档
@@ -298,9 +298,9 @@ export function ProfileCard({
                   activeBrowserAccount &&
                   (browserAccountKey === activeBrowserAccount ||
                     (fromTerminal && activeBrowserAccount === "default")) && (
-                    <span className="inline-flex items-center gap-1 rounded-full px-2 py-px bg-[var(--tone-success-soft)] text-[var(--tone-success-ink)] text-xs font-medium whitespace-nowrap">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--tone-success-soft)] px-2 py-px text-xs font-medium whitespace-nowrap text-[var(--tone-success-ink)]">
                       <span
-                        className="w-1.5 h-1.5 rounded-full bg-[var(--tone-success)]"
+                        className="h-1.5 w-1.5 rounded-full bg-[var(--tone-success)]"
                         aria-hidden="true"
                       />
                       当前浏览器
@@ -308,7 +308,7 @@ export function ProfileCard({
                   )}
                 <button
                   type="button"
-                  className={`${BTN_ICON} w-5 h-5 min-h-5 p-0 flex-none text-[var(--tone-ink-muted)]`}
+                  className={`${BTN_ICON} h-5 min-h-5 w-5 flex-none p-0 text-[var(--tone-ink-muted)]`}
                   disabled={busy}
                   aria-label={`修改 ${displayName} 的备注`}
                   onClick={() => {
@@ -321,9 +321,9 @@ export function ProfileCard({
               </m.div>
             )}
           </AnimatePresence>
-          <div className="claude-profile-meta contents @[301px]:flex items-center gap-1.5 mt-px min-w-0 text-[var(--tone-ink-muted)] text-xs">
+          <div className="claude-profile-meta mt-px contents min-w-0 items-center gap-1.5 text-xs text-[var(--tone-ink-muted)] @[301px]:flex">
             <span
-              className={`claude-profile-status col-[1/3] row-start-2 @[301px]:col-auto @[301px]:row-auto inline-flex items-center gap-1 flex-none before:content-[''] before:w-[5px] before:h-[5px] before:rounded-full ${
+              className={`claude-profile-status col-[1/3] row-start-2 inline-flex flex-none items-center gap-1 before:h-[5px] before:w-[5px] before:rounded-full before:content-[''] @[301px]:col-auto @[301px]:row-auto ${
                 profile.status === "ready"
                   ? "before:bg-[var(--tone-success)]"
                   : "before:bg-[var(--tone-ink-faint)]"
@@ -334,7 +334,7 @@ export function ProfileCard({
             </span>
             {profile.email && (
               <span
-                className="claude-profile-email col-span-full row-start-3 @[301px]:col-auto @[301px]:row-auto whitespace-nowrap overflow-hidden text-ellipsis"
+                className="claude-profile-email col-span-full row-start-3 overflow-hidden text-ellipsis whitespace-nowrap @[301px]:col-auto @[301px]:row-auto"
                 title={[profile.email, profile.organization].filter(Boolean).join(" · ")}
               >
                 {[profile.email !== displayName && profile.email, profile.organization]
@@ -343,17 +343,17 @@ export function ProfileCard({
               </span>
             )}
             {active > 0 && (
-              <span className="claude-profile-active text-xs text-[var(--tone-ink-muted)] font-sans tone-tabular dh-tabular tabular-nums whitespace-nowrap">
+              <span className="claude-profile-active tone-tabular dh-tabular font-sans text-xs whitespace-nowrap text-[var(--tone-ink-muted)] tabular-nums">
                 {active} 个终端运行中
               </span>
             )}
           </div>
         </div>
-        <label className="check-line claude-participation col-start-3 row-start-2 @[301px]:col-auto @[301px]:row-auto relative inline-flex items-center gap-[5px] m-0 min-h-6 text-[var(--tone-ink-muted)] text-xs cursor-[var(--control-cursor,pointer)] has-[:disabled]:opacity-60 has-[:disabled]:cursor-default">
+        <label className="check-line claude-participation relative col-start-3 row-start-2 m-0 inline-flex min-h-6 cursor-[var(--control-cursor,pointer)] items-center gap-[5px] text-xs text-[var(--tone-ink-muted)] has-[:disabled]:cursor-default has-[:disabled]:opacity-60 @[301px]:col-auto @[301px]:row-auto">
           <input
             type="checkbox"
             aria-label="参与自动分配"
-            className="peer absolute inset-0 m-0 opacity-0 w-full h-full cursor-inherit"
+            className="peer cursor-inherit absolute inset-0 m-0 h-full w-full opacity-0"
             checked={profile.enabled}
             disabled={busy}
             onChange={(e) => {
@@ -362,7 +362,7 @@ export function ProfileCard({
             }}
           />
           <span
-            className="dh-switch-track w-[28px] h-[16px] rounded-full bg-[var(--tone-bg-muted)] border border-[var(--tone-border)] p-0.5 peer-checked:bg-[var(--tone-primary)] peer-checked:border-[var(--tone-primary)] peer-focus-visible:shadow-[var(--tone-shadow-focus)] before:content-[''] before:block before:w-2.5 before:h-2.5 before:rounded-full before:bg-[var(--tone-bg-card)] peer-checked:before:bg-[var(--tone-ink-on-primary)] before:shadow-[var(--tone-shadow-xs)] before:transition-transform before:duration-[var(--tone-dur-control)] before:ease-[var(--tone-ease-spring-snappy)] peer-checked:before:translate-x-3"
+            className="dh-switch-track h-[16px] w-[28px] rounded-full border border-[var(--tone-border)] bg-[var(--tone-bg-muted)] p-0.5 peer-checked:border-[var(--tone-primary)] peer-checked:bg-[var(--tone-primary)] peer-focus-visible:shadow-[var(--tone-shadow-focus)] before:block before:h-2.5 before:w-2.5 before:rounded-full before:bg-[var(--tone-bg-card)] before:shadow-[var(--tone-shadow-xs)] before:transition-transform before:duration-[var(--tone-dur-control)] before:ease-[var(--tone-ease-spring-snappy)] before:content-[''] peer-checked:before:translate-x-3 peer-checked:before:bg-[var(--tone-ink-on-primary)]"
             aria-hidden="true"
           />
           <span>{profile.enabled ? "参与分配" : "已暂停"}</span>
@@ -371,7 +371,7 @@ export function ProfileCard({
       <ProfileUsage quota={profile.quota} state={usage.state} />
       {boundMismatch && (
         <p
-          className="claude-exit-mismatch my-1.5 mb-0.5 px-2.5 py-1.5 rounded-[var(--tone-radius-md)] border border-[var(--tone-warning-border)] bg-[var(--tone-warning-soft)] text-[var(--tone-ink)] text-xs leading-[1.45]"
+          className="claude-exit-mismatch my-1.5 mb-0.5 rounded-[var(--tone-radius-md)] border border-[var(--tone-warning-border)] bg-[var(--tone-warning-soft)] px-2.5 py-1.5 text-xs leading-[1.45] text-[var(--tone-ink)]"
           role="status"
         >
           {boundMissing
@@ -379,11 +379,11 @@ export function ProfileCard({
             : `绑定节点「${matchedNode?.name || boundRaw}」与当前「${activeNode?.name || activeExitNode}」不一致`}
         </p>
       )}
-      <div className="claude-profile-actions flex items-center flex-wrap gap-y-1 gap-x-2 border-t border-[var(--tone-border-subtle)] pt-2 mt-1 min-w-0">
+      <div className="claude-profile-actions mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-[var(--tone-border-subtle)] pt-2">
         {!profile.banned && !profile.archived && profile.status === "ready" && (
           <button
             type="button"
-            className={`${BTN_QUIET} h-6 min-h-6 px-2 py-0.5 text-xs gap-1`}
+            className={`${BTN_QUIET} h-6 min-h-6 gap-1 px-2 py-0.5 text-xs`}
             disabled={busy || Boolean(environment)}
             onClick={() =>
               void perform(async () => {
@@ -420,7 +420,7 @@ export function ProfileCard({
         ) : (
           <button
             type="button"
-            className={`${BTN_QUIET} border-0 bg-transparent rounded-[var(--tone-radius-xs)] px-1.5 py-0.5 min-h-[22px] text-xs text-[var(--tone-ink)] gap-1`}
+            className={`${BTN_QUIET} min-h-[22px] gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs text-[var(--tone-ink)]`}
             disabled={busy || Boolean(environment) || active > 0}
             onClick={() => perform(() => login(profile.id))}
           >
@@ -430,7 +430,7 @@ export function ProfileCard({
         )}
         <button
           type="button"
-          className={`${BTN_QUIET} border-0 bg-transparent rounded-[var(--tone-radius-xs)] px-1.5 py-0.5 min-h-[22px] text-xs text-[var(--tone-ink)] gap-1`}
+          className={`${BTN_QUIET} min-h-[22px] gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs text-[var(--tone-ink)]`}
           disabled={busy || Boolean(usageEnvironment) || usage.state === "checking"}
           onClick={usage.check}
         >
@@ -440,7 +440,7 @@ export function ProfileCard({
         {!profile.banned ? (
           <button
             type="button"
-            className="quiet-button tone-press dh-press inline-flex items-center justify-center gap-1 cursor-[var(--control-cursor,pointer)] min-h-[22px] h-7 px-1.5 py-0.5 text-xs font-medium bg-transparent border-0 rounded-[var(--tone-radius-xs)] text-[var(--tone-ink-muted)] leading-[1.25] whitespace-nowrap hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)] disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus)]"
+            className="quiet-button tone-press dh-press inline-flex h-7 min-h-[22px] cursor-[var(--control-cursor,pointer)] items-center justify-center gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs leading-[1.25] font-medium whitespace-nowrap text-[var(--tone-ink-muted)] focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)] disabled:cursor-default disabled:opacity-45"
             disabled={busy}
             onClick={async () => {
               if (
@@ -461,7 +461,7 @@ export function ProfileCard({
         ) : (
           <button
             type="button"
-            className={`${BTN_QUIET} border-0 bg-transparent rounded-[var(--tone-radius-xs)] px-1.5 py-0.5 min-h-[22px] text-xs text-[var(--tone-ink-muted)] gap-1`}
+            className={`${BTN_QUIET} min-h-[22px] gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs text-[var(--tone-ink-muted)]`}
             disabled={busy}
             onClick={() => void perform(() => change({ action: "unmark_banned", id: profile.id }))}
           >
@@ -471,7 +471,7 @@ export function ProfileCard({
         {!profile.archived ? (
           <button
             type="button"
-            className={`${BTN_QUIET} border-0 bg-transparent rounded-[var(--tone-radius-xs)] px-1.5 py-0.5 min-h-[22px] text-xs text-[var(--tone-ink-muted)] gap-1`}
+            className={`${BTN_QUIET} min-h-[22px] gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs text-[var(--tone-ink-muted)]`}
             disabled={busy || active > 0}
             onClick={() => void perform(() => change({ action: "archive", id: profile.id }))}
           >
@@ -481,7 +481,7 @@ export function ProfileCard({
         ) : (
           <button
             type="button"
-            className={`${BTN_QUIET} border-0 bg-transparent rounded-[var(--tone-radius-xs)] px-1.5 py-0.5 min-h-[22px] text-xs text-[var(--tone-ink-muted)] gap-1`}
+            className={`${BTN_QUIET} min-h-[22px] gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs text-[var(--tone-ink-muted)]`}
             disabled={busy}
             onClick={() => void perform(() => change({ action: "restore", id: profile.id }))}
           >
@@ -492,7 +492,7 @@ export function ProfileCard({
         {(profile.archived || profile.banned) && active === 0 && (
           <button
             type="button"
-            className={`${BTN_QUIET_DANGER} border-0 bg-transparent rounded-[var(--tone-radius-xs)] px-1.5 py-0.5 min-h-[22px] text-xs gap-1`}
+            className={`${BTN_QUIET_DANGER} min-h-[22px] gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs`}
             disabled={busy}
             onClick={async () => {
               if (
@@ -524,9 +524,9 @@ export function ProfileCard({
               撤销添加
             </button>
           )}
-        <div className="claude-exit-binding inline-flex items-center gap-1 h-[22px] pr-1 pl-2 border border-[var(--tone-border)] rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-surface)] min-w-0 max-w-full [&_.inline-select-trigger]:w-auto [&_.inline-select-trigger]:min-w-[6.5em] [&_.inline-select-trigger]:max-w-[14em] [&_.inline-select-trigger]:h-5 [&_.inline-select-trigger]:min-h-5 [&_.inline-select-trigger]:border-0 [&_.inline-select-trigger]:rounded-[var(--tone-radius-xs)] [&_.inline-select-trigger]:px-1 [&_.inline-select-trigger]:py-0 [&_.inline-select-trigger]:bg-transparent [&_.inline-select-trigger]:text-xs [&_.inline-select-trigger]:text-[var(--tone-ink)]">
+        <div className="claude-exit-binding inline-flex h-[22px] max-w-full min-w-0 items-center gap-1 rounded-[var(--tone-radius-xs)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] pr-1 pl-2 [&_.inline-select-trigger]:h-5 [&_.inline-select-trigger]:min-h-5 [&_.inline-select-trigger]:w-auto [&_.inline-select-trigger]:max-w-[14em] [&_.inline-select-trigger]:min-w-[6.5em] [&_.inline-select-trigger]:rounded-[var(--tone-radius-xs)] [&_.inline-select-trigger]:border-0 [&_.inline-select-trigger]:bg-transparent [&_.inline-select-trigger]:px-1 [&_.inline-select-trigger]:py-0 [&_.inline-select-trigger]:text-xs [&_.inline-select-trigger]:text-[var(--tone-ink)]">
           <span
-            className="claude-handoff-tag text-xs text-[var(--tone-ink-muted)] whitespace-nowrap"
+            className="claude-handoff-tag text-xs whitespace-nowrap text-[var(--tone-ink-muted)]"
             aria-hidden="true"
           >
             出口

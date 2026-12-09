@@ -2907,8 +2907,8 @@ textarea,
     .tone-glass-pill-active
   ):where(
     :not(.tone-glass-floating):not(.tone-scroll-header):not([data-tone-glass-surface="true"]):not(
-      [data-tone-glass-optical="refraction"]
-    ):not([data-tone-glass-optical="liquid"])
+        [data-tone-glass-optical="refraction"]
+      ):not([data-tone-glass-optical="liquid"])
   ),
 :is(
     [data-tone-glass-surface="true"],
@@ -3533,17 +3533,17 @@ textarea,
     linear-gradient(var(--tone-border-hover), var(--tone-border-hover)) top left / 7px 1px no-repeat,
     linear-gradient(var(--tone-border-hover), var(--tone-border-hover)) top left / 1px 7px no-repeat,
     linear-gradient(var(--tone-border-hover), var(--tone-border-hover)) top right / 7px 1px
-    no-repeat,
+      no-repeat,
     linear-gradient(var(--tone-border-hover), var(--tone-border-hover)) top right / 1px 7px
-    no-repeat,
+      no-repeat,
     linear-gradient(var(--tone-border-hover), var(--tone-border-hover)) bottom left / 7px 1px
-    no-repeat,
+      no-repeat,
     linear-gradient(var(--tone-border-hover), var(--tone-border-hover)) bottom left / 1px 7px
-    no-repeat,
+      no-repeat,
     linear-gradient(var(--tone-border-hover), var(--tone-border-hover)) bottom right / 7px 1px
-    no-repeat,
+      no-repeat,
     linear-gradient(var(--tone-border-hover), var(--tone-border-hover)) bottom right / 1px 7px
-    no-repeat;
+      no-repeat;
 }
 
 /* Spatial Stage Architectural Corner Registration Marks (ToneSpatialStage) */
@@ -3559,21 +3559,21 @@ textarea,
   z-index: 1;
   background:
     linear-gradient(var(--tone-stage-frame-mark), var(--tone-stage-frame-mark)) top left / 11px 1px
-    no-repeat,
+      no-repeat,
     linear-gradient(var(--tone-stage-frame-mark), var(--tone-stage-frame-mark)) top left / 1px 11px
-    no-repeat,
+      no-repeat,
     linear-gradient(var(--tone-stage-frame-mark), var(--tone-stage-frame-mark)) top right / 11px 1px
-    no-repeat,
+      no-repeat,
     linear-gradient(var(--tone-stage-frame-mark), var(--tone-stage-frame-mark)) top right / 1px 11px
-    no-repeat,
+      no-repeat,
     linear-gradient(var(--tone-stage-frame-mark), var(--tone-stage-frame-mark)) bottom left / 11px
-    1px no-repeat,
+      1px no-repeat,
     linear-gradient(var(--tone-stage-frame-mark), var(--tone-stage-frame-mark)) bottom left / 1px
-    11px no-repeat,
+      11px no-repeat,
     linear-gradient(var(--tone-stage-frame-mark), var(--tone-stage-frame-mark)) bottom right / 11px
-    1px no-repeat,
+      1px no-repeat,
     linear-gradient(var(--tone-stage-frame-mark), var(--tone-stage-frame-mark)) bottom right / 1px
-    11px no-repeat;
+      11px no-repeat;
 }
 
 .tone-tactile-bevel {

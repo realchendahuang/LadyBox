@@ -5,8 +5,6 @@ import { createAppQueryClient } from "../../api/query-client";
 import { AppearanceProvider } from "../../appearance";
 import { SetupProgress } from "../../setup-progress";
 import type { WorkbenchStatus } from "../../types/workbench";
-import * as boxShareCard from "./BoxShareCard";
-import { BoxStatusPage } from "./BoxStatusPage";
 import { getBoxTimePhase, getBoxWhisper, getShareCardWhisper } from "./boxAmbiance";
 import {
   LADY_BOX_ALL_ASSETS,
@@ -15,7 +13,9 @@ import {
   selectMoodImage,
   selectSpriteImage,
 } from "./boxAssets";
+import * as boxShareCard from "./BoxShareCard";
 import { deriveBoxState, LADY_BOX_PLAYFUL_ORDER, pickTapPose } from "./boxStateMachine";
+import { BoxStatusPage } from "./BoxStatusPage";
 import { LadyBoxTerrarium, resolveSelectedProxyNodeLabel } from "./LadyBoxTerrarium";
 
 function makeStatus(overrides: Partial<WorkbenchStatus> = {}): WorkbenchStatus {
@@ -835,7 +835,9 @@ describe("SetupProgress & BoxStatusPage regressions", () => {
       expect(fillTextCalls.some((c) => c.text === "3 终端 · 4 标签")).toBe(true);
 
       // Blob URL cleanup timer must survive well past 1s and revoke at 60s
-      const anchorClickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      const anchorClickSpy = vi
+        .spyOn(HTMLAnchorElement.prototype, "click")
+        .mockImplementation(() => {});
       boxShareCard.downloadBlob(blob, "ladybox-card.png");
       expect(createObjectURLMock).toHaveBeenCalledTimes(1);
       vi.advanceTimersByTime(1_000);
@@ -860,11 +862,14 @@ describe("SetupProgress & BoxStatusPage regressions", () => {
       .mockResolvedValue(new Blob(["png"], { type: "image/png" }));
     const downloadSpy = vi.spyOn(boxShareCard, "downloadBlob").mockImplementation(() => {});
     const client = createAppQueryClient();
-    client.setQueryData(["ladybox", "terminals", "list"], [
-      { id: "t1", workspace: "/Users/demo/LadyBox", closed: false },
-      { id: "t2", workspace: "/Users/demo/LadyBox", closed: false },
-      { id: "t3", workspace: "/Users/demo/LadyBox", closed: true },
-    ]);
+    client.setQueryData(
+      ["ladybox", "terminals", "list"],
+      [
+        { id: "t1", workspace: "/Users/demo/LadyBox", closed: false },
+        { id: "t2", workspace: "/Users/demo/LadyBox", closed: false },
+        { id: "t3", workspace: "/Users/demo/LadyBox", closed: true },
+      ],
+    );
 
     try {
       render(

@@ -210,8 +210,8 @@ export function BrowserCookies({
       ref={container}
       className={`browser-cookies ${
         embedded
-          ? "px-5 py-4 space-y-3"
-          : "dh-card tone-card border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] rounded-xl p-4 space-y-3"
+          ? "space-y-3 px-5 py-4"
+          : "dh-card tone-card space-y-3 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4"
       } text-sm`}
       aria-label="Cookie 管理"
     >
@@ -248,11 +248,11 @@ export function BrowserCookies({
           </InlineSelect>
         )}
 
-        <label className="flex-1 min-w-[160px] flex items-center gap-2 h-8 px-2.5 rounded-md border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] hover:border-[var(--tone-border-hover)] focus-within:border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)]">
+        <label className="flex h-8 min-w-[160px] flex-1 items-center gap-2 rounded-md border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-2.5 transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] focus-within:border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)] hover:border-[var(--tone-border-hover)]">
           <Search
             size={13}
             strokeWidth={TONE_ICON_STROKE}
-            className="text-[var(--tone-ink-faint)] shrink-0"
+            className="shrink-0 text-[var(--tone-ink-faint)]"
             aria-hidden="true"
           />
           <input
@@ -281,17 +281,17 @@ export function BrowserCookies({
                 setQuery("");
                 setPage(0);
               }}
-              className="inline-flex items-center justify-center w-4 h-4 rounded-xs border-0 bg-transparent text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] cursor-[var(--control-cursor,pointer)]"
+              className="inline-flex h-4 w-4 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-xs border-0 bg-transparent text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
             >
               <X size={11} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
             </button>
           )}
         </label>
 
-        <div className="flex items-center gap-1.5 flex-none">
+        <div className="flex flex-none items-center gap-1.5">
           <button
             type="button"
-            className={`${BTN_ICON} tone-glass-lens tone-glass-interactive w-8 h-8 min-h-8 rounded-md`}
+            className={`${BTN_ICON} tone-glass-lens tone-glass-interactive h-8 min-h-8 w-8 rounded-md`}
             aria-label="刷新 Cookie"
             title="刷新列表"
             disabled={busy || loading}
@@ -320,10 +320,10 @@ export function BrowserCookies({
       {/* Inline danger confirmation banner */}
       {confirmClear && (
         <div
-          className="cookie-confirm flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-[var(--tone-danger-border)] bg-[var(--tone-danger-soft)]"
+          className="cookie-confirm flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tone-danger-border)] bg-[var(--tone-danger-soft)] px-3.5 py-2.5"
           role="alert"
         >
-          <span className="text-xs text-[var(--tone-danger-ink)] leading-snug">
+          <span className="text-xs leading-snug text-[var(--tone-danger-ink)]">
             确认清空
             {effectiveScope === "site" && data?.hostname
               ? ` ${data.hostname} `
@@ -332,10 +332,10 @@ export function BrowserCookies({
                 : "普通会话的全部"}
             Cookie、本地存储与缓存？相关网站需要重新登录。
           </span>
-          <div className="flex items-center gap-1.5 flex-none">
+          <div className="flex flex-none items-center gap-1.5">
             <button
               type="button"
-              className="dh-press inline-flex items-center justify-center h-7 px-3 rounded-md border border-transparent bg-[var(--tone-danger-solid)] text-[var(--tone-ink-on-danger)] text-xs font-medium cursor-[var(--control-cursor,pointer)] hover:enabled:opacity-90 disabled:opacity-45"
+              className="dh-press inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-md border border-transparent bg-[var(--tone-danger-solid)] px-3 text-xs font-medium text-[var(--tone-ink-on-danger)] hover:enabled:opacity-90 disabled:opacity-45"
               disabled={busy}
               onClick={() => run("clear")}
             >
@@ -356,13 +356,13 @@ export function BrowserCookies({
       {/* Clean inline error state with retry */}
       {errorMessage && (
         <div
-          className="cookie-error flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border border-[var(--tone-danger-border)] bg-[var(--tone-danger-soft)] text-xs text-[var(--tone-danger-ink)]"
+          className="cookie-error flex items-center justify-between gap-3 rounded-lg border border-[var(--tone-danger-border)] bg-[var(--tone-danger-soft)] px-3.5 py-2.5 text-xs text-[var(--tone-danger-ink)]"
           role="alert"
         >
-          <span className="min-w-0 break-words leading-relaxed">{errorMessage}</span>
+          <span className="min-w-0 leading-relaxed break-words">{errorMessage}</span>
           <button
             type="button"
-            className={`${BTN_QUIET} h-7 px-2.5 shrink-0`}
+            className={`${BTN_QUIET} h-7 shrink-0 px-2.5`}
             onClick={() => setRevision((prev) => prev + 1)}
           >
             重试
@@ -372,17 +372,17 @@ export function BrowserCookies({
 
       {/* Cookie list container */}
       <div
-        className="cookie-list rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] max-h-[320px] overflow-y-auto tone-scrollbar divide-y divide-[var(--tone-glass-nested-border)]"
+        className="cookie-list tone-scrollbar max-h-[320px] divide-y divide-[var(--tone-glass-nested-border)] overflow-y-auto rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)]"
         aria-busy={busy || loading}
       >
         {loading ? (
-          <div className="p-4 space-y-2.5">
-            <div className="h-4 w-1/3 rounded-xs dh-skeleton" />
-            <div className="h-9 w-full rounded-md dh-skeleton" />
-            <div className="h-9 w-5/6 rounded-md dh-skeleton" />
+          <div className="space-y-2.5 p-4">
+            <div className="dh-skeleton h-4 w-1/3 rounded-xs" />
+            <div className="dh-skeleton h-9 w-full rounded-md" />
+            <div className="dh-skeleton h-9 w-5/6 rounded-md" />
           </div>
         ) : cookiesList.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-1.5 py-8 px-4 text-center text-[var(--tone-ink-muted)]">
+          <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-8 text-center text-[var(--tone-ink-muted)]">
             <Cookie
               size={18}
               strokeWidth={TONE_ICON_STROKE}
@@ -402,19 +402,19 @@ export function BrowserCookies({
             const isRevealed = revealed?.key === cookie.key;
             return (
               <article
-                className="cookie-record px-3.5 py-2.5 bg-transparent hover:bg-[var(--tone-glass-nested-fill)] transition-colors duration-[var(--tone-dur-instant)]"
+                className="cookie-record bg-transparent px-3.5 py-2.5 transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-glass-nested-fill)]"
                 key={cookie.key}
               >
-                <div className="cookie-record-heading flex items-center gap-2 min-w-0">
-                  <div className="min-w-0 flex-1 flex items-baseline gap-2">
-                    <strong className="text-[13px] font-medium text-[var(--tone-ink)] truncate">
+                <div className="cookie-record-heading flex min-w-0 items-center gap-2">
+                  <div className="flex min-w-0 flex-1 items-baseline gap-2">
+                    <strong className="truncate text-[13px] font-medium text-[var(--tone-ink)]">
                       {cookie.name || "（空名称）"}
                     </strong>
-                    <span className="text-xs font-mono text-[var(--tone-ink-muted)] truncate">
+                    <span className="truncate font-mono text-xs text-[var(--tone-ink-muted)]">
                       {cookie.domain}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1 flex-none">
+                  <div className="flex flex-none items-center gap-1">
                     <button
                       type="button"
                       className={`${BTN_QUIET} h-6 px-2 text-[11px]`}
@@ -435,7 +435,7 @@ export function BrowserCookies({
                     </button>
                     <button
                       type="button"
-                      className={`${BTN_ICON} w-6 h-6 min-h-6 text-[var(--tone-ink-muted)] hover:enabled:text-[var(--tone-danger-ink)] hover:enabled:bg-[var(--tone-danger-soft)]`}
+                      className={`${BTN_ICON} h-6 min-h-6 w-6 text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]`}
                       disabled={busy || cookie.partitionKeyOpaque}
                       aria-label={`删除 Cookie ${cookie.name || ""}`}
                       title={cookie.partitionKeyOpaque ? "分区 Cookie 需清空全部" : "删除此 Cookie"}
@@ -447,7 +447,7 @@ export function BrowserCookies({
                 </div>
 
                 {/* Metadata pills */}
-                <div className="cookie-metadata mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--tone-ink-muted)] font-sans tone-tabular tabular-nums">
+                <div className="cookie-metadata tone-tabular mt-1 flex flex-wrap items-center gap-1.5 font-sans text-[11px] text-[var(--tone-ink-muted)] tabular-nums">
                   <span className="font-mono text-[10.5px] text-[var(--tone-ink-faint)]">
                     {cookie.path}
                   </span>
@@ -456,22 +456,22 @@ export function BrowserCookies({
                   <span aria-hidden="true">·</span>
                   <span>{formatCookieExpiry(cookie)}</span>
                   {cookie.secure && (
-                    <span className="px-1.5 py-px rounded-xs bg-[var(--tone-bg-subtle)] border border-[var(--tone-border-subtle)] text-[10px]">
+                    <span className="rounded-xs border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-1.5 py-px text-[10px]">
                       Secure
                     </span>
                   )}
                   {cookie.httpOnly && (
-                    <span className="px-1.5 py-px rounded-xs bg-[var(--tone-bg-subtle)] border border-[var(--tone-border-subtle)] text-[10px]">
+                    <span className="rounded-xs border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-1.5 py-px text-[10px]">
                       HttpOnly
                     </span>
                   )}
                   {cookie.sameSite && (
-                    <span className="px-1.5 py-px rounded-xs bg-[var(--tone-bg-subtle)] border border-[var(--tone-border-subtle)] text-[10px]">
+                    <span className="rounded-xs border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-1.5 py-px text-[10px]">
                       SameSite={cookie.sameSite}
                     </span>
                   )}
                   {(cookie.partitionKey || cookie.partitionKeyOpaque) && (
-                    <span className="px-1.5 py-px rounded-xs bg-[var(--tone-bg-subtle)] border border-[var(--tone-border-subtle)] text-[10px]">
+                    <span className="rounded-xs border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-1.5 py-px text-[10px]">
                       分区：{cookie.partitionKey?.topLevelSite || "不透明"}
                     </span>
                   )}
@@ -479,8 +479,8 @@ export function BrowserCookies({
 
                 {/* Revealed value block */}
                 {isRevealed && (
-                  <div className="mt-2 relative group/val">
-                    <pre className="cookie-value tone-code-surface whitespace-pre-wrap break-all m-0 p-2 pr-8 rounded-md text-[var(--tone-ink)] font-mono text-[11.5px] max-h-[92px] overflow-auto select-text">
+                  <div className="group/val relative mt-2">
+                    <pre className="cookie-value tone-code-surface m-0 max-h-[92px] overflow-auto rounded-md p-2 pr-8 font-mono text-[11.5px] break-all whitespace-pre-wrap text-[var(--tone-ink)] select-text">
                       {revealed.value || "（空值）"}
                     </pre>
                     {revealed.value && (
@@ -491,7 +491,7 @@ export function BrowserCookies({
                         onClick={() => {
                           void writeClipboard(revealed.value).then(() => setCopiedKey(cookie.key));
                         }}
-                        className="tone-glass-lens tone-glass-interactive absolute top-1.5 right-1.5 inline-flex items-center justify-center w-6 h-6 rounded-sm text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] cursor-[var(--control-cursor,pointer)]"
+                        className="tone-glass-lens tone-glass-interactive absolute top-1.5 right-1.5 inline-flex h-6 w-6 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-sm text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
                       >
                         {copiedKey === cookie.key ? (
                           <Check
@@ -515,7 +515,7 @@ export function BrowserCookies({
       {/* Pagination & summary footer */}
       {data && (
         <div className="cookie-pagination flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--tone-ink-muted)]">
-          <span className="font-sans tone-tabular tabular-nums">
+          <span className="tone-tabular font-sans tabular-nums">
             共 {totalCount} 条{totalCount > 50 ? ` · 第 ${data.page + 1} 页` : ""}
           </span>
           {totalCount > 50 && (

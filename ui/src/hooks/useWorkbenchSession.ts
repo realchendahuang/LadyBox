@@ -271,12 +271,12 @@ export function useWorkbenchSession({
     const isNewJobSinceStart = Boolean(incomingJob?.id && incomingJob.id !== baseline.jobId);
     const supersededByOtherJob = Boolean(
       incomingJob?.id &&
-        (!startRequest.id || incomingJob.id !== startRequest.id) &&
-        (incomingJob.running || isNewJobSinceStart),
+      (!startRequest.id || incomingJob.id !== startRequest.id) &&
+      (incomingJob.running || isNewJobSinceStart),
     );
     const vmChangedWithoutStart = Boolean(
       Boolean(serverStatus.vm_running) !== baseline.vmRunning &&
-        !(incomingJob?.running && incomingJob.kind === "start"),
+      !(incomingJob?.running && incomingJob.kind === "start"),
     );
     if (matchedStartJob || supersededByOtherJob || vmChangedWithoutStart) {
       startBaselineRef.current = null;
@@ -306,8 +306,8 @@ export function useWorkbenchSession({
     : undefined;
   const serverHasActiveOtherJob = Boolean(
     clientStatus?.job?.running &&
-      clientStatus.job.kind !== "start" &&
-      (!startRequest?.id || clientStatus.job.id !== startRequest.id),
+    clientStatus.job.kind !== "start" &&
+    (!startRequest?.id || clientStatus.job.id !== startRequest.id),
   );
   const status: WorkbenchStatus | undefined =
     clientStatus && startRequest && !serverHasActiveOtherJob

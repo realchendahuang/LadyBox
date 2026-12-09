@@ -57,10 +57,10 @@ export function DeviceChecks({ disabled = false, compact = false }: DeviceChecks
 
   return (
     <section
-      className={`device-checks dh-card bg-[var(--tone-bg-surface)] border border-[var(--tone-border)] rounded-[20px] tn-prose-cjk px-5 py-3.5 text-sm${compact ? " device-checks--compact" : " my-2.5"}`}
+      className={`device-checks dh-card tn-prose-cjk rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-3.5 text-sm${compact ? " device-checks--compact" : " my-2.5"}`}
       aria-label="设备配置与渲染检测"
     >
-      <div className="device-check-header flex items-center justify-between flex-wrap gap-2">
+      <div className="device-check-header flex flex-wrap items-center justify-between gap-2">
         <div>
           <h4 className="m-0 text-[13.5px] font-medium text-[var(--tone-ink)]">设备与渲染检测</h4>
         </div>
@@ -82,10 +82,10 @@ export function DeviceChecks({ disabled = false, compact = false }: DeviceChecks
       )}
       {report && (
         <div
-          className="device-check-report mt-2 pt-2 border-t border-[var(--tone-border)]"
+          className="device-check-report mt-2 border-t border-[var(--tone-border)] pt-2"
           aria-live="polite"
         >
-          <div className="device-check-meta flex justify-between flex-wrap gap-1.5 text-xs text-muted font-sans tone-tabular tabular-nums">
+          <div className="device-check-meta tone-tabular flex flex-wrap justify-between gap-1.5 font-sans text-xs text-muted tabular-nums">
             <span>隔离浏览器 · {new Date(report.checked_at).toLocaleTimeString("zh-CN")}</span>
             {report.renderer_class && (
               <span>{RENDERER_LABELS[report.renderer_class] || "未观测"}</span>
@@ -102,7 +102,7 @@ export function DeviceChecks({ disabled = false, compact = false }: DeviceChecks
                 <dt className="text-muted">图形渲染器</dt>
                 <dd className="m-0 break-words">{report.browser.webgl_renderer || "未观测"}</dd>
                 <dt className="text-muted">屏幕 / 视口</dt>
-                <dd className="m-0 break-words font-sans tone-tabular tabular-nums">
+                <dd className="tone-tabular m-0 font-sans break-words tabular-nums">
                   {report.browser.screen_width}×{report.browser.screen_height} (@
                   {report.browser.device_pixel_ratio || 1}x) · {report.browser.inner_width}×
                   {report.browser.inner_height}
@@ -110,7 +110,7 @@ export function DeviceChecks({ disabled = false, compact = false }: DeviceChecks
               </dl>
             </details>
           )}
-          <ul className="device-check-results list-none p-0 mt-2 mb-0 grid gap-1.5">
+          <ul className="device-check-results mt-2 mb-0 grid list-none gap-1.5 p-0">
             {(report.checks ?? []).map((check) => {
               const status = check.status || "unknown";
               const statusColor =
@@ -133,16 +133,16 @@ export function DeviceChecks({ disabled = false, compact = false }: DeviceChecks
                 <li
                   key={check.id}
                   data-state={status}
-                  className="border border-[var(--tone-glass-nested-border)] rounded-md px-3 py-2 bg-[var(--tone-glass-nested-bg)]"
+                  className="rounded-md border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-2"
                 >
                   <div className="device-check-title flex items-center justify-between gap-2">
-                    <strong className="text-strong font-medium">{check.title}</strong>
+                    <strong className="font-medium text-strong">{check.title}</strong>
                     <span className={`${STATUS_BADGE} ${statusColor}`}>
-                      <span className={`w-1.5 h-1.5 rounded-full ${dotColor}`} aria-hidden="true" />
+                      <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} aria-hidden="true" />
                       {CHECK_LABELS[status] || "未观测"}
                     </span>
                   </div>
-                  <p className="dh-wrap-phrase mt-[3px] mb-0 text-xs text-muted break-words">
+                  <p className="dh-wrap-phrase mt-[3px] mb-0 text-xs break-words text-muted">
                     {check.evidence}
                   </p>
                 </li>

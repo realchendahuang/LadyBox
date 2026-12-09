@@ -396,7 +396,7 @@ export function ProjectDialog({
       footer={
         <>
           {busy ? (
-            <span className="save-note text-xs text-muted flex-1 max-w-[58%]">
+            <span className="save-note max-w-[58%] flex-1 text-xs text-muted">
               {submitting
                 ? removeTarget
                   ? "正在移除项目…"
@@ -408,7 +408,7 @@ export function ProjectDialog({
             canReturnToExisting && (
               <button
                 type="button"
-                className={`${ghostActionClasses} mr-auto px-2 -ml-2 text-[13px]`}
+                className={`${ghostActionClasses} mr-auto -ml-2 px-2 text-[13px]`}
                 disabled={busy}
                 onClick={() => {
                   setAdding(false);
@@ -505,21 +505,21 @@ export function ProjectDialog({
         {!status.ready && (
           <div
             role="status"
-            className="rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs"
+            className="flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-3.5 py-2.5 text-xs"
           >
-            <div className="flex items-center gap-2 min-w-0 flex-1 text-[var(--tone-ink)] leading-[1.55]">
+            <div className="flex min-w-0 flex-1 items-center gap-2 leading-[1.55] text-[var(--tone-ink)]">
               {busy ? (
                 <LoaderCircle
                   size={14}
                   strokeWidth={1.5}
-                  className="spin text-[var(--tone-accent)] shrink-0"
+                  className="spin shrink-0 text-[var(--tone-accent)]"
                   aria-hidden="true"
                 />
               ) : (
                 <Power
                   size={14}
                   strokeWidth={1.5}
-                  className="text-[var(--tone-accent)] shrink-0"
+                  className="shrink-0 text-[var(--tone-accent)]"
                   aria-hidden="true"
                 />
               )}
@@ -528,7 +528,7 @@ export function ProjectDialog({
             {!busy && !status.vm_running && onStartEnvironment && (
               <button
                 type="button"
-                className={`${BTN_PRIMARY} min-h-control-sm h-7 px-3 rounded-[var(--tone-radius-md)] text-xs shrink-0`}
+                className={`${BTN_PRIMARY} h-7 min-h-control-sm shrink-0 rounded-[var(--tone-radius-md)] px-3 text-xs`}
                 onClick={() => void onStartEnvironment()}
               >
                 <Power size={13} strokeWidth={1.5} aria-hidden="true" />
@@ -546,18 +546,18 @@ export function ProjectDialog({
           {!adding ? (
             initialAction === "remove" && removeTarget ? (
               <>
-                <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-card)]">
+                <div className="flex items-center gap-2.5 rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-card)] px-3 py-2.5">
                   <FolderOpen
                     size={18}
                     strokeWidth={1.5}
                     className="flex-none text-[var(--tone-accent)]"
                     aria-hidden="true"
                   />
-                  <span className="flex flex-col min-w-0 gap-0.5">
-                    <strong className="text-sm font-medium text-[var(--tone-ink)] [overflow-wrap:anywhere]">
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <strong className="text-sm font-medium [overflow-wrap:anywhere] text-[var(--tone-ink)]">
                       {displayName(removeTarget)}
                     </strong>
-                    <small className="text-[var(--tone-ink-muted)] text-xs [overflow-wrap:anywhere] leading-[1.4]">
+                    <small className="text-xs leading-[1.4] [overflow-wrap:anywhere] text-[var(--tone-ink-muted)]">
                       {groups
                         .find((group) => group.workspace === removeTarget)
                         ?.folders.join(" · ") || removeTarget}
@@ -565,7 +565,7 @@ export function ProjectDialog({
                   </span>
                 </div>
                 <section
-                  className="project-picker-list flex flex-col gap-1.5 p-3 border border-[var(--tone-danger-border)] rounded-[var(--tone-radius-md)] bg-[var(--tone-danger-soft)] text-xs text-[var(--tone-ink)]"
+                  className="project-picker-list flex flex-col gap-1.5 rounded-[var(--tone-radius-md)] border border-[var(--tone-danger-border)] bg-[var(--tone-danger-soft)] p-3 text-xs text-[var(--tone-ink)]"
                   aria-label="确认移除项目"
                 >
                   <p className="m-0 leading-relaxed">
@@ -580,20 +580,20 @@ export function ProjectDialog({
             ) : (
               <>
                 <fieldset
-                  className="project-picker-list flex flex-col gap-1 p-0 m-0 border-0 min-w-0 max-h-[260px] overflow-y-auto [&>legend]:text-xs [&>legend]:text-[var(--tone-ink-muted)] [&>legend]:mb-1.5"
+                  className="project-picker-list m-0 flex max-h-[260px] min-w-0 flex-col gap-1 overflow-y-auto border-0 p-0 [&>legend]:mb-1.5 [&>legend]:text-xs [&>legend]:text-[var(--tone-ink-muted)]"
                   disabled={busy || Boolean(removeTarget)}
                 >
                   <legend>项目</legend>
                   {projectList.map((project) => (
                     <div
-                      className={`project-picker-row flex items-center border rounded-[var(--tone-radius-md)] pr-1.5 hover:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-instant)] ${
+                      className={`project-picker-row flex items-center rounded-[var(--tone-radius-md)] border pr-1.5 transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] ${
                         path === project
                           ? "selected border-[var(--tone-accent-border)] bg-[var(--tone-accent-soft)]"
                           : "border-transparent"
                       }`}
                       key={project}
                     >
-                      <label className="project-picker-item flex items-center gap-2 px-2.5 py-2 flex-1 min-w-0 cursor-[var(--control-cursor,default)]">
+                      <label className="project-picker-item flex min-w-0 flex-1 cursor-[var(--control-cursor,default)] items-center gap-2 px-2.5 py-2">
                         <input
                           className="flex-none accent-[var(--tone-accent)]"
                           type="radio"
@@ -612,11 +612,11 @@ export function ProjectDialog({
                           className={`flex-none ${path === project ? "text-[var(--tone-accent)]" : "text-[var(--tone-ink-muted)]"}`}
                           aria-hidden="true"
                         />
-                        <span className="flex flex-col min-w-0 gap-0.5">
-                          <strong className="text-sm font-medium text-[var(--tone-ink)] [overflow-wrap:anywhere]">
+                        <span className="flex min-w-0 flex-col gap-0.5">
+                          <strong className="text-sm font-medium [overflow-wrap:anywhere] text-[var(--tone-ink)]">
                             {displayName(project)}
                           </strong>
-                          <small className="text-[var(--tone-ink-muted)] text-xs [overflow-wrap:anywhere] leading-[1.4]">
+                          <small className="text-xs leading-[1.4] [overflow-wrap:anywhere] text-[var(--tone-ink-muted)]">
                             {groups
                               .find((group) => group.workspace === project)
                               ?.folders.join(" · ") || project}
@@ -628,7 +628,7 @@ export function ProjectDialog({
                               ]
                             ).includes(item.path),
                           ) && (
-                            <small className="text-[var(--tone-warning-ink)] text-xs [overflow-wrap:anywhere] leading-[1.4]">
+                            <small className="text-xs leading-[1.4] [overflow-wrap:anywhere] text-[var(--tone-warning-ink)]">
                               需要重新连接，选择后重试
                             </small>
                           )}
@@ -651,7 +651,7 @@ export function ProjectDialog({
                           {activate && (
                             <button
                               type="button"
-                              className={`${BTN_ICON} project-picker-remove hover:not-disabled:text-[var(--tone-danger-ink)] hover:not-disabled:bg-[var(--tone-danger-soft)]`}
+                              className={`${BTN_ICON} project-picker-remove hover:not-disabled:bg-[var(--tone-danger-soft)] hover:not-disabled:text-[var(--tone-danger-ink)]`}
                               aria-label="从 LadyBox 移除此项目"
                               title="从 LadyBox 移除此项目"
                               disabled={busy}
@@ -671,7 +671,7 @@ export function ProjectDialog({
                 </fieldset>
                 <AnimatedDisclosure open={Boolean(removeTarget)}>
                   <section
-                    className="project-picker-list flex flex-col gap-1.5 p-3 border border-[var(--tone-danger-border)] rounded-[var(--tone-radius-md)] bg-[var(--tone-danger-soft)] text-xs text-[var(--tone-ink)]"
+                    className="project-picker-list flex flex-col gap-1.5 rounded-[var(--tone-radius-md)] border border-[var(--tone-danger-border)] bg-[var(--tone-danger-soft)] p-3 text-xs text-[var(--tone-ink)]"
                     aria-label="确认移除项目"
                   >
                     <p className="m-0 leading-relaxed">
@@ -701,9 +701,9 @@ export function ProjectDialog({
                 <label className="sr-only" htmlFor="project-name">
                   项目名称
                 </label>
-                <div className="group flex items-center h-11 rounded-[var(--tone-radius-lg)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] hover:border-[var(--tone-border-hover)] focus-within:border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)]">
+                <div className="group flex h-11 items-center rounded-[var(--tone-radius-lg)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] focus-within:border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)] hover:border-[var(--tone-border-hover)]">
                   <span
-                    className="flex items-center justify-center w-11 h-full flex-none border-r border-[var(--tone-border)] text-[var(--tone-ink-muted)] group-focus-within:text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-micro)]"
+                    className="flex h-full w-11 flex-none items-center justify-center border-r border-[var(--tone-border)] text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-micro)] group-focus-within:text-[var(--tone-ink)]"
                     aria-hidden="true"
                   >
                     <Folder size={16} strokeWidth={1.5} />
@@ -711,7 +711,7 @@ export function ProjectDialog({
                   <input
                     ref={nameInputRef}
                     id="project-name"
-                    className="flex-1 min-w-0 h-full bg-transparent border-0 px-3.5 text-[length:var(--tone-text-base)] text-[var(--tone-ink)] placeholder:text-[var(--tone-ink-faint)] focus:outline-none disabled:opacity-55"
+                    className="h-full min-w-0 flex-1 border-0 bg-transparent px-3.5 text-[length:var(--tone-text-base)] text-[var(--tone-ink)] placeholder:text-[var(--tone-ink-faint)] focus:outline-none disabled:opacity-55"
                     value={name}
                     maxLength={100}
                     onKeyDown={guardImeEnter}
@@ -731,7 +731,7 @@ export function ProjectDialog({
                   {isNative && (
                     <button
                       type="button"
-                      className="inline-flex items-center gap-1 h-6 px-2 -mr-2 rounded-[var(--tone-radius-sm)] border-0 bg-transparent text-xs font-medium text-[var(--tone-ink-muted)] hover:enabled:text-[var(--tone-ink)] hover:enabled:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-micro)] cursor-[var(--control-cursor,pointer)] disabled:opacity-45"
+                      className="-mr-2 inline-flex h-6 cursor-[var(--control-cursor,pointer)] items-center gap-1 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2 text-xs font-medium text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-micro)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-45"
                       disabled={busy}
                       onClick={() => setManualPathOpen((openState) => !openState)}
                     >
@@ -740,16 +740,16 @@ export function ProjectDialog({
                   )}
                 </div>
 
-                <div className="rounded-[var(--tone-radius-xl)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] overflow-hidden transition-colors duration-[var(--tone-dur-micro)]">
+                <div className="overflow-hidden rounded-[var(--tone-radius-xl)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] transition-colors duration-[var(--tone-dur-micro)]">
                   {folders.length > 0 && (
                     <ul
-                      className="project-folder-list m-0 p-1.5 list-none flex flex-col gap-1"
+                      className="project-folder-list m-0 flex list-none flex-col gap-1 p-1.5"
                       aria-label="已绑定文件夹"
                     >
                       {folders.map((folder, index) => (
                         <li
                           key={folder}
-                          className="flex items-center gap-2.5 px-3 py-2 rounded-[var(--tone-radius-md)] bg-[var(--tone-glass-nested-fill)] border border-[var(--tone-glass-nested-border)]"
+                          className="flex items-center gap-2.5 rounded-[var(--tone-radius-md)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-fill)] px-3 py-2"
                         >
                           <Folder
                             size={15}
@@ -757,22 +757,22 @@ export function ProjectDialog({
                             className="flex-none text-[var(--tone-ink-muted)]"
                             aria-hidden="true"
                           />
-                          <span className="flex-1 min-w-0 grid gap-0.5">
-                            <strong className="text-[length:var(--tone-text-caption)] font-medium text-[var(--tone-ink)] truncate">
+                          <span className="grid min-w-0 flex-1 gap-0.5">
+                            <strong className="truncate text-[length:var(--tone-text-caption)] font-medium text-[var(--tone-ink)]">
                               {projectName(folder)}
                             </strong>
-                            <small className="text-[var(--tone-ink-muted)] text-[length:var(--tone-text-xs)] [overflow-wrap:anywhere] leading-[1.35]">
+                            <small className="text-[length:var(--tone-text-xs)] leading-[1.35] [overflow-wrap:anywhere] text-[var(--tone-ink-muted)]">
                               {folder}
                             </small>
                           </span>
                           {index === 0 && (
-                            <small className="project-folder-default flex-none px-1.5 py-0.5 rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-muted)] text-[length:var(--tone-text-xs)]">
+                            <small className="project-folder-default flex-none rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-subtle)] px-1.5 py-0.5 text-[length:var(--tone-text-xs)] text-[var(--tone-ink-muted)]">
                               默认
                             </small>
                           )}
                           <button
                             type="button"
-                            className={`${BTN_ICON} w-6 h-6 min-h-6 hover:not-disabled:text-[var(--tone-danger-ink)]`}
+                            className={`${BTN_ICON} h-6 min-h-6 w-6 hover:not-disabled:text-[var(--tone-danger-ink)]`}
                             disabled={busy || folder === editing}
                             aria-label={`移除文件夹 ${projectName(folder)}`}
                             title={folder === editing ? "默认文件夹需保留" : "解除文件夹绑定"}
@@ -797,7 +797,7 @@ export function ProjectDialog({
                       type="button"
                       disabled={busy || browsing}
                       onClick={choose}
-                      className="w-full min-h-[132px] px-4 py-6 flex flex-col items-center justify-center gap-2 border-0 bg-transparent text-center cursor-[var(--control-cursor,pointer)] hover:enabled:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-micro)] disabled:opacity-50 focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--tone-ring)]"
+                      className="flex min-h-[132px] w-full cursor-[var(--control-cursor,pointer)] flex-col items-center justify-center gap-2 border-0 bg-transparent px-4 py-6 text-center transition-colors duration-[var(--tone-dur-micro)] focus-visible:shadow-[inset_0_0_0_2px_var(--tone-ring)] focus-visible:outline-none hover:enabled:bg-[var(--tone-bg-hover)] disabled:opacity-50"
                     >
                       <span className="inline-flex items-center gap-2 text-[length:var(--tone-text-base)] text-[var(--tone-ink-muted)]">
                         {browsing ? (
@@ -821,7 +821,7 @@ export function ProjectDialog({
                           ) : (
                             <>
                               在
-                              <strong className="font-medium text-[var(--tone-ink)] mx-0.5">
+                              <strong className="mx-0.5 font-medium text-[var(--tone-ink)]">
                                 此电脑
                               </strong>
                               上添加文件夹
@@ -837,7 +837,7 @@ export function ProjectDialog({
                       type="button"
                       disabled={busy || browsing}
                       onClick={choose}
-                      className="w-full h-10 px-3.5 flex items-center justify-center gap-1.5 border-0 border-t border-[var(--tone-border)] bg-transparent text-[length:var(--tone-text-caption)] font-medium text-[var(--tone-ink-muted)] hover:enabled:text-[var(--tone-ink)] hover:enabled:bg-[var(--tone-bg-hover)] transition-colors duration-[var(--tone-dur-micro)] cursor-[var(--control-cursor,pointer)] disabled:opacity-45"
+                      className="flex h-10 w-full cursor-[var(--control-cursor,pointer)] items-center justify-center gap-1.5 border-0 border-t border-[var(--tone-border)] bg-transparent px-3.5 text-[length:var(--tone-text-caption)] font-medium text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-micro)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-45"
                     >
                       {browsing ? (
                         <LoaderCircle
@@ -857,8 +857,8 @@ export function ProjectDialog({
                     <div
                       className={
                         folders.length > 0
-                          ? "p-2 border-t border-[var(--tone-border)]"
-                          : "min-h-[116px] px-4 py-4 flex flex-col justify-center gap-2.5"
+                          ? "border-t border-[var(--tone-border)] p-2"
+                          : "flex min-h-[116px] flex-col justify-center gap-2.5 px-4 py-4"
                       }
                     >
                       <label className="sr-only" htmlFor="project-path">
@@ -868,7 +868,7 @@ export function ProjectDialog({
                         <input
                           ref={pathInputRef}
                           id="project-path"
-                          className="flex-1 min-w-0 h-9 rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-input)] px-3 text-[length:var(--tone-text-caption)] text-[var(--tone-ink)] placeholder:text-[var(--tone-ink-faint)] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] hover:enabled:border-[var(--tone-border-hover)] focus:outline-none focus:border-[var(--tone-accent)] focus:shadow-[var(--tone-shadow-focus)] disabled:opacity-55"
+                          className="h-9 min-w-0 flex-1 rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-input)] px-3 text-[length:var(--tone-text-caption)] text-[var(--tone-ink)] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] placeholder:text-[var(--tone-ink-faint)] focus:border-[var(--tone-accent)] focus:shadow-[var(--tone-shadow-focus)] focus:outline-none hover:enabled:border-[var(--tone-border-hover)] disabled:opacity-55"
                           value={path}
                           onKeyDown={guardImeEnter}
                           onChange={(event) => {
@@ -889,7 +889,7 @@ export function ProjectDialog({
                         {path.trim() && (
                           <button
                             type="button"
-                            className={`${BTN_BASE} h-9 min-h-9 rounded-[var(--tone-radius-md)] flex-none`}
+                            className={`${BTN_BASE} h-9 min-h-9 flex-none rounded-[var(--tone-radius-md)]`}
                             disabled={busy}
                             onClick={() => appendFolder(path)}
                           >
@@ -899,7 +899,7 @@ export function ProjectDialog({
                         {isNative && (
                           <button
                             type="button"
-                            className={`${BTN_BASE} h-9 min-h-9 rounded-[var(--tone-radius-md)] flex-none`}
+                            className={`${BTN_BASE} h-9 min-h-9 flex-none rounded-[var(--tone-radius-md)]`}
                             onClick={choose}
                             disabled={busy || browsing}
                           >
@@ -922,7 +922,7 @@ export function ProjectDialog({
                     (s.leaks || []).map((l) => ({ folder: s.path, ...l })),
                   );
                   return (
-                    <div className="rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] p-3 flex flex-col gap-2 text-xs">
+                    <div className="flex flex-col gap-2 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] p-3 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 font-medium text-[var(--tone-ink)]">
                           {allLeaks.length > 0 ? (
@@ -962,13 +962,13 @@ export function ProjectDialog({
                       </div>
                       {allLeaks.length === 0 ? (
                         scanned.length > 0 && (
-                          <p className="m-0 text-[var(--tone-ink-muted)] leading-normal">
+                          <p className="m-0 leading-normal text-[var(--tone-ink-muted)]">
                             未发现泄露风险
                           </p>
                         )
                       ) : (
                         <>
-                          <ul className="m-0 pl-4 text-[var(--tone-warning-ink)] flex flex-col gap-1">
+                          <ul className="m-0 flex flex-col gap-1 pl-4 text-[var(--tone-warning-ink)]">
                             {allLeaks.slice(0, 6).map((leak) => (
                               <li key={`${leak.folder}-${leak.key}-${leak.kind}`}>
                                 <span className="font-mono">{leak.key}</span>：{leak.detail}
@@ -976,19 +976,19 @@ export function ProjectDialog({
                             ))}
                           </ul>
                           {allLeaks.length > 6 && (
-                            <p className="m-0 text-xs text-[var(--tone-ink-muted)] font-sans tone-tabular tabular-nums">
+                            <p className="tone-tabular m-0 font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
                               另有 {allLeaks.length - 6} 项
                             </p>
                           )}
-                          <div className="pt-1.5 border-t border-[var(--tone-border)] flex flex-col gap-1.5">
+                          <div className="flex flex-col gap-1.5 border-t border-[var(--tone-border)] pt-1.5">
                             <span className="text-[var(--tone-ink-muted)]">
                               隔离环境虚拟 Git 身份
                             </span>
-                            <div className="flex items-center gap-1.5 flex-wrap">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <input
                                 type="text"
                                 aria-label="虚拟 Git 姓名"
-                                className={`${INPUT_MD} h-7 text-xs w-[120px] basis-[120px] flex-none`}
+                                className={`${INPUT_MD} h-7 w-[120px] flex-none basis-[120px] text-xs`}
                                 value={virtualGitName}
                                 onKeyDown={guardImeEnter}
                                 onChange={(e) => setVirtualGitName(e.target.value)}
@@ -997,7 +997,7 @@ export function ProjectDialog({
                               <input
                                 type="email"
                                 aria-label="虚拟 Git 邮箱"
-                                className={`${INPUT_MD} h-7 text-xs w-auto flex-1 min-w-[210px]`}
+                                className={`${INPUT_MD} h-7 w-auto min-w-[210px] flex-1 text-xs`}
                                 value={virtualGitEmail}
                                 onKeyDown={guardImeEnter}
                                 onChange={(e) => setVirtualGitEmail(e.target.value)}
@@ -1018,7 +1018,7 @@ export function ProjectDialog({
                               </button>
                             </div>
                             {gitOverrideDone && (
-                              <p className="m-0 text-[var(--tone-success-ink)] text-xs">
+                              <p className="m-0 text-xs text-[var(--tone-success-ink)]">
                                 {gitOverrideDone}
                               </p>
                             )}

@@ -219,15 +219,15 @@ export function isManualNodeValid(manual: ManualNodeFormState): boolean {
   const manualPortNum = Number(manual.port);
   return Boolean(
     manual.name.trim() &&
-      manual.server.trim() &&
-      Number.isInteger(manualPortNum) &&
-      manualPortNum > 0 &&
-      manualPortNum <= 65535 &&
-      (!manualSSH ||
-        (manual.username.trim() &&
-          (manual.sshAuth === "password"
-            ? manual.password
-            : manual.privateKey.includes("PRIVATE KEY")))),
+    manual.server.trim() &&
+    Number.isInteger(manualPortNum) &&
+    manualPortNum > 0 &&
+    manualPortNum <= 65535 &&
+    (!manualSSH ||
+      (manual.username.trim() &&
+        (manual.sshAuth === "password"
+          ? manual.password
+          : manual.privateKey.includes("PRIVATE KEY")))),
   );
 }
 

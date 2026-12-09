@@ -4,8 +4,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.CAGE_PLAYWRIGHT_MODULE || "playwright");
@@ -25,7 +25,9 @@ async function fixture(platform) {
     Object.defineProperty(navigator, "platform", { get: () => value });
     // The fixture uses production RFB methods but never opens a socket.
     window.WebSocket = class {
-      constructor() { throw new Error("Network sockets are forbidden in this fixture"); }
+      constructor() {
+        throw new Error("Network sockets are forbidden in this fixture");
+      }
     };
   }, platform);
   await page.route("**/*", async (route) => {
@@ -36,7 +38,10 @@ async function fixture(platform) {
       return;
     }
     if (url.pathname === "/caps-lock-smoke") {
-      await route.fulfill({ contentType: "text/html", body: '<div id="remote"><canvas width="1000" height="500" tabindex="-1"></canvas></div>' });
+      await route.fulfill({
+        contentType: "text/html",
+        body: '<div id="remote"><canvas width="1000" height="500" tabindex="-1"></canvas></div>',
+      });
       return;
     }
     const relative = decodeURIComponent(url.pathname).slice(1);
@@ -63,49 +68,98 @@ async function fixture(platform) {
     ]);
     const container = document.querySelector("#remote");
     const rfb = new EventTarget();
-    for (const name of ["sendKey", "_cageSendKey", "_cageQueueInput", "_handleKeyEvent", "cageSetKeyboardTarget", "focus", "blur"])
+    for (const name of [
+      "sendKey",
+      "_cageSendKey",
+      "_cageQueueInput",
+      "_handleKeyEvent",
+      "cageSetKeyboardTarget",
+      "focus",
+      "blur",
+    ])
       rfb[name] = RFB.prototype[name].bind(rfb);
     rfb._canvas = container.querySelector("canvas");
     rfb._keyboard = new Keyboard(rfb._canvas);
     rfb._rfbConnectionState = "connected";
     rfb._remoteCapsLock = rfb._remoteNumLock = null;
     let bytes = [];
-    const packets = [], observed = [], requests = [];
+    const packets = [],
+      observed = [],
+      requests = [];
     rfb._sock = {
-      sQpush8(value) { bytes.push(value); },
-      sQpush16(value) { bytes.push((value >> 8) & 255, value & 255); },
-      sQpush32(value) { bytes.push(value >>> 24, (value >> 16) & 255, (value >> 8) & 255, value & 255); },
-      flush() { packets.push(bytes); bytes = []; },
+      sQpush8(value) {
+        bytes.push(value);
+      },
+      sQpush16(value) {
+        bytes.push((value >> 8) & 255, value & 255);
+      },
+      sQpush32(value) {
+        bytes.push(value >>> 24, (value >> 16) & 255, (value >> 8) & 255, value & 255);
+      },
+      flush() {
+        packets.push(bytes);
+        bytes = [];
+      },
     };
     window.cageNativeIMEAvailable = true;
-    window.webkit = { messageHandlers: { cage: { postMessage: async (value) => {
-      if (value.action === "clipboardRevision") return 0;
-      if (value.action !== "remoteInput") throw new Error(`Unexpected native operation: ${value.action}`);
-      requests.push(value);
-      return true;
-    } } } };
-    const input = installRemoteInput({
-      events: rfb,
-      setKeyboardTarget: (target) => rfb.cageSetKeyboardTarget(target),
-      sendKey: (...key) => rfb.sendKey(...key),
-      focus: () => rfb.focus(),
-      pasteText() { throw new Error("ASCII key fixture must not use paste"); },
-      runKeyAction: (action) => rfb._cageQueueInput(() => action((...key) => rfb._cageSendKey(...key))),
-    }, container, {
-      mode: () => /mac/i.test(platform) ? "mac" : "native",
-      isActive: () => true,
-      tabId: () => "fixture-tab",
-      caretRect: async () => ({ available: true, context: "a".repeat(32), rect: [20, 20, 1, 24] }),
-      onStatus() {}, onFallback() {},
-      insertText() { throw new Error("ASCII key fixture must not use text insertion"); },
-    });
+    window.webkit = {
+      messageHandlers: {
+        cage: {
+          postMessage: async (value) => {
+            if (value.action === "clipboardRevision") return 0;
+            if (value.action !== "remoteInput")
+              throw new Error(`Unexpected native operation: ${value.action}`);
+            requests.push(value);
+            return true;
+          },
+        },
+      },
+    };
+    const input = installRemoteInput(
+      {
+        events: rfb,
+        setKeyboardTarget: (target) => rfb.cageSetKeyboardTarget(target),
+        sendKey: (...key) => rfb.sendKey(...key),
+        focus: () => rfb.focus(),
+        pasteText() {
+          throw new Error("ASCII key fixture must not use paste");
+        },
+        runKeyAction: (action) =>
+          rfb._cageQueueInput(() => action((...key) => rfb._cageSendKey(...key))),
+      },
+      container,
+      {
+        mode: () => (/mac/i.test(platform) ? "mac" : "native"),
+        isActive: () => true,
+        tabId: () => "fixture-tab",
+        caretRect: async () => ({
+          available: true,
+          context: "a".repeat(32),
+          rect: [20, 20, 1, 24],
+        }),
+        onStatus() {},
+        onFallback() {},
+        insertText() {
+          throw new Error("ASCII key fixture must not use text insertion");
+        },
+      },
+    );
     rfb.focus();
     const target = container.querySelector("textarea");
-    target.addEventListener("keydown", (event) => {
-      observed.push({ key: event.key, caps: event.getModifierState("CapsLock"), shift: event.shiftKey });
-    }, true);
+    target.addEventListener(
+      "keydown",
+      (event) => {
+        observed.push({
+          key: event.key,
+          caps: event.getModifierState("CapsLock"),
+          shift: event.shiftKey,
+        });
+      },
+      true,
+    );
     window.probe = {
-      requests, input,
+      requests,
+      input,
       run({ remoteCapsLock, qemu = false, sequence }) {
         packets.length = 0;
         observed.length = 0;
@@ -118,7 +172,9 @@ async function fixture(platform) {
             // A server LED-state reply arrives after the CapsLock press.
             rfb._remoteCapsLock = value.feedback;
           } else {
-            window.dispatchEvent(new CustomEvent("cage-native-input", { detail: { owner, ...value } }));
+            window.dispatchEvent(
+              new CustomEvent("cage-native-input", { detail: { owner, ...value } }),
+            );
           }
         }
         return {
@@ -136,25 +192,50 @@ async function fixture(platform) {
   return page;
 }
 
-const keyPair = (key, code, caps, shift = false) => ["keydown", "keyup"].map((kind) => ({
-  kind, key, code, textKey: key.length === 1, shiftKey: shift,
-  ...(caps === undefined ? {} : { modifierCapsLock: caps }),
-}));
+const keyPair = (key, code, caps, shift = false) =>
+  ["keydown", "keyup"].map((kind) => ({
+    kind,
+    key,
+    code,
+    textKey: key.length === 1,
+    shiftKey: shift,
+    ...(caps === undefined ? {} : { modifierCapsLock: caps }),
+  }));
 const expectKeys = (result, expected, label, qemu) => {
-  assert.deepEqual(result.keys.map(({ sym, down }) => [sym, down]), expected, label);
-  assert.ok(result.keys.every(({ protocol }) => protocol === (qemu ? "qemu" : "rfb")), label);
+  assert.deepEqual(
+    result.keys.map(({ sym, down }) => [sym, down]),
+    expected,
+    label,
+  );
+  assert.ok(
+    result.keys.every(({ protocol }) => protocol === (qemu ? "qemu" : "rfb")),
+    label,
+  );
   checks.push(label);
 };
-const press = (sym) => [[sym, true], [sym, false]];
+const press = (sym) => [
+  [sym, true],
+  [sym, false],
+];
 
 try {
   const mac = await fixture("MacIntel");
   for (const qemu of [false, true]) {
     const suffix = qemu ? "QEMU" : "RFB";
-    const run = (remoteCapsLock, sequence) => mac.evaluate((value) => probe.run(value), { remoteCapsLock, qemu, sequence });
+    const run = (remoteCapsLock, sequence) =>
+      mac.evaluate((value) => probe.run(value), { remoteCapsLock, qemu, sequence });
     const missing = await run(true, keyPair("A", "KeyA"));
-    assert.equal(missing.observed[0].caps, false, "Missing native state defaults to false in a real KeyboardEvent");
-    expectKeys(missing, [...press(0xffe5), ...press(65)], `negative control: omitted lock state wrongly toggles CapsLock (${suffix})`, qemu);
+    assert.equal(
+      missing.observed[0].caps,
+      false,
+      "Missing native state defaults to false in a real KeyboardEvent",
+    );
+    expectKeys(
+      missing,
+      [...press(0xffe5), ...press(65)],
+      `negative control: omitted lock state wrongly toggles CapsLock (${suffix})`,
+      qemu,
+    );
 
     const on = await run(true, keyPair("A", "KeyA", true));
     assert.equal(on.observed[0].caps, true);
@@ -163,38 +244,72 @@ try {
     assert.equal(off.observed[0].caps, false);
     expectKeys(off, press(97), `macOS CapsLock off stays off (${suffix})`, qemu);
 
-    expectKeys(await run(false, keyPair("A", "KeyA", true)), [...press(0xffe5), ...press(65)],
-      `macOS local CapsLock on resynchronizes stale remote off (${suffix})`, qemu);
-    expectKeys(await run(true, keyPair("a", "KeyA", false)), [...press(0xffe5), ...press(97)],
-      `macOS local CapsLock off resynchronizes stale remote on (${suffix})`, qemu);
+    expectKeys(
+      await run(false, keyPair("A", "KeyA", true)),
+      [...press(0xffe5), ...press(65)],
+      `macOS local CapsLock on resynchronizes stale remote off (${suffix})`,
+      qemu,
+    );
+    expectKeys(
+      await run(true, keyPair("a", "KeyA", false)),
+      [...press(0xffe5), ...press(97)],
+      `macOS local CapsLock off resynchronizes stale remote on (${suffix})`,
+      qemu,
+    );
 
-    expectKeys(await run(false, [
-      ...keyPair("CapsLock", "CapsLock", true), { feedback: true }, ...keyPair("A", "KeyA", true),
-      ...keyPair("CapsLock", "CapsLock", false), { feedback: false }, ...keyPair("a", "KeyA", false),
-    ]), [...press(0xffe5), ...press(65), ...press(0xffe5), ...press(97)],
-    `macOS CapsLock on/off sequence has no extra toggles after LED replies (${suffix})`, qemu);
+    expectKeys(
+      await run(false, [
+        ...keyPair("CapsLock", "CapsLock", true),
+        { feedback: true },
+        ...keyPair("A", "KeyA", true),
+        ...keyPair("CapsLock", "CapsLock", false),
+        { feedback: false },
+        ...keyPair("a", "KeyA", false),
+      ]),
+      [...press(0xffe5), ...press(65), ...press(0xffe5), ...press(97)],
+      `macOS CapsLock on/off sequence has no extra toggles after LED replies (${suffix})`,
+      qemu,
+    );
 
     for (const caps of [false, true]) {
       const letter = caps ? "a" : "A";
       const shifted = await run(caps, [
-        { kind: "keydown", key: "Shift", code: "ShiftLeft", modifierCapsLock: caps, shiftKey: true },
+        {
+          kind: "keydown",
+          key: "Shift",
+          code: "ShiftLeft",
+          modifierCapsLock: caps,
+          shiftKey: true,
+        },
         ...keyPair(letter, "KeyA", caps, true),
         { kind: "keyup", key: "Shift", code: "ShiftLeft", modifierCapsLock: caps, shiftKey: false },
       ]);
       assert.ok(shifted.observed.every((event) => event.caps === caps && event.shift));
-      expectKeys(shifted, [[0xffe1, true], ...press(letter.codePointAt(0)), [0xffe1, false]],
-        `macOS ${caps ? "CapsLock+Shift lowercase" : "Shift uppercase"} preserves modifiers (${suffix})`, qemu);
+      expectKeys(
+        shifted,
+        [[0xffe1, true], ...press(letter.codePointAt(0)), [0xffe1, false]],
+        `macOS ${caps ? "CapsLock+Shift lowercase" : "Shift uppercase"} preserves modifiers (${suffix})`,
+        qemu,
+      );
     }
   }
   await mac.evaluate(() => probe.input.dispose());
   await mac.close();
   assert.deepEqual(problems, [], "The fixture must have no page errors or unexpected requests");
-  console.log(JSON.stringify({
-    passed: true,
-    checks,
-    coverage: "Real Chromium KeyboardEvent, production installRemoteInput native-event bridge, noVNC keyboard, RFB lock synchronization, and final wire encoding; in-memory transport only.",
-    limitation: "Native AppKit event production, physical keyboard LED state, and remote X11 application behavior require separate runtime acceptance. Mac platform detection is simulated in Chromium, not WebKit.",
-  }, null, 2));
+  console.log(
+    JSON.stringify(
+      {
+        passed: true,
+        checks,
+        coverage:
+          "Real Chromium KeyboardEvent, production installRemoteInput native-event bridge, noVNC keyboard, RFB lock synchronization, and final wire encoding; in-memory transport only.",
+        limitation:
+          "Native AppKit event production, physical keyboard LED state, and remote X11 application behavior require separate runtime acceptance. Mac platform detection is simulated in Chromium, not WebKit.",
+      },
+      null,
+      2,
+    ),
+  );
 } finally {
   await browser.close();
 }
