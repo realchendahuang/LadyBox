@@ -42,7 +42,7 @@ test("website and README changes skip platforms on PR and main push", () => {
     "README.zh-CN.md",
     "CODE_OF_CONDUCT.md",
     "www/src/components/CageHome.astro",
-    "assets/ladybox-hero.png",
+    "www/public/ladybox-hero.png",
   ]) {
     const expected = path === "CODE_OF_CONDUCT.md" ? "false false" : "false true";
     assert.equal(prScope([path]), expected, path);

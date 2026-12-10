@@ -11,7 +11,7 @@ const defaultElectron = (() => {
 })();
 
 /**
- * Builds the Apple HIG 6-menu bar & Dock menu matching desktop/Cage.swift.
+ * Builds the Apple HIG 6-menu bar & Dock menu for macOS.
  * Edit shortcuts route natively to whichever WebContents currently holds focus
  * (embedded isolated browser WebContentsView OR main workbench UI).
  */

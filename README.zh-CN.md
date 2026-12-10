@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/ladybox-hero.png" alt="LadyBox" width="340" />
+<img src="www/public/ladybox-hero.png" alt="LadyBox" width="340" />
 
 <h1>LadyBox</h1>
 

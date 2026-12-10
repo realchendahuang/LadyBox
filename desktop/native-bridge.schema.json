@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ladybox.local/schemas/native-bridge.schema.json",
   "title": "LadyBox Desktop Native Bridge Contract",
-  "description": "Shared request contract between ui/src/ native() callers and the macOS (WKWebView) desktop shell.",
+  "description": "Shared request contract between ui/src/ native() callers and the macOS Electron desktop shell.",
   "x-platforms": ["macos"],
   "type": "object",
   "required": ["action"],

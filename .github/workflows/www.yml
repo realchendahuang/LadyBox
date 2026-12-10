@@ -2,7 +2,7 @@ name: Website and public releases
 on:
   push:
     branches: [main]
-    paths: ['www/**', 'assets/**', 'README*.md', 'docs/guide/**', 'scripts/agent-*.mjs', '.github/workflows/www.yml', '.github/actions/build-website/**']
+    paths: ['www/**', 'README*.md', 'docs/guide/**', 'scripts/agent-*.mjs', '.github/workflows/www.yml', '.github/actions/build-website/**']
   release:
     types: [published]
   workflow_dispatch:

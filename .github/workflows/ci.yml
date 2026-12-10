@@ -12,7 +12,6 @@ on:
       - 'www/**'
       - 'docs/guide/**'
       - 'docs/releases/**'
-      - 'assets/ladybox-hero.png'
   workflow_call:
   workflow_dispatch:
 permissions:

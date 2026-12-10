@@ -906,7 +906,7 @@ function createMainWindow() {
   });
   win.on("close", (event) => {
     if (!allowQuit && process.platform === "darwin") {
-      // Keep app alive in Dock when closing main window, matching Cage.swift.
+      // Keep app alive in Dock when closing main window (standard macOS behavior).
       event.preventDefault();
       publishWindowVisibility(true);
       win.hide();
