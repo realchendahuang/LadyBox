@@ -32,7 +32,7 @@ keywords: 设置 通用 外观 字体 Claude Code code-server 语言 时区 账�
 
 <figure class="guide-shot">
   <a href="../../www/public/docs/screenshots/general-settings.jpg" target="_blank" rel="noopener" aria-label="查看原图：通用设置与快捷键"><img src="../../www/public/docs/screenshots/general-settings.jpg" alt="通用设置与快捷键" width="2560" height="1764" loading="lazy" decoding="async" /></a>
-  <figcaption>通用设置与快捷键。截图版本：0.1.6-alpha-preview（开发构建） · macOS 原生应用 · 2026-11-07。<a href="../../www/public/docs/screenshots/general-settings.jpg" target="_blank" rel="noopener">查看原图（2560 × 1764） ↗</a></figcaption>
+  <figcaption>通用设置与快捷键。截图版本：0.1.8（本机构建） · macOS 原生应用 · 2026-12-10。<a href="../../www/public/docs/screenshots/general-settings.jpg" target="_blank" rel="noopener">查看原图（2560 × 1764） ↗</a></figcaption>
 </figure>
 
 ## 通用、通知与电源
@@ -49,7 +49,7 @@ keywords: 设置 通用 外观 字体 Claude Code code-server 语言 时区 账�
 
 <figure class="guide-shot">
   <a href="../../www/public/docs/screenshots/appearance.jpg" target="_blank" rel="noopener" aria-label="查看原图：浅色、深色与自定义主题"><img src="../../www/public/docs/screenshots/appearance.jpg" alt="浅色、深色与自定义主题" width="2560" height="1764" loading="lazy" decoding="async" /></a>
-  <figcaption>浅色、深色与自定义主题。截图版本：0.1.6-alpha-preview（开发构建） · macOS 原生应用 · 2026-11-07。<a href="../../www/public/docs/screenshots/appearance.jpg" target="_blank" rel="noopener">查看原图（2560 × 1764） ↗</a></figcaption>
+  <figcaption>浅色、深色与自定义主题。截图版本：0.1.8（本机构建） · macOS 原生应用 · 2026-12-10。<a href="../../www/public/docs/screenshots/appearance.jpg" target="_blank" rel="noopener">查看原图（2560 × 1764） ↗</a></figcaption>
 </figure>
 
 - **主题与材质**：支持跟随系统 / 浅色 / 深色模式与多套内置配色预设（含无障碍色觉友好与高对比预设）；提供「液态玻璃 / 纯色」窗口材质、四档玻璃通透度与六色强调色，并自动同步至隔离环境内的 `code-server` 主题与焦点边框。

@@ -10,8 +10,8 @@ keywords: 更新 升级 卸载 备份 迁移 存储 快照 内存 CPU OOM 资源
 默认配置根目录位于当前用户主目录下的 `~/.ladybox/`：本地设置、代理配置、模型供应商与账号记录保存在配置目录中，隔离环境的浏览器资料、工具链与环境内文件保存在独立持久化的虚拟磁盘里，授权共享的项目代码保留在原宿主机文件夹中。若通过 `LADYBOX_CONFIG` 指定了其他配置路径，后续启动与维护请始终使用同一绝对路径。
 
 <figure class="guide-shot">
-  <a href="../../www/public/docs/screenshots/environment-maintenance.jpg" target="_blank" rel="noopener" aria-label="查看原图：环境存储位置与版本组件入口"><img src="../../www/public/docs/screenshots/environment-maintenance.jpg" alt="环境存储位置与版本组件入口" width="2560" height="1764" loading="lazy" decoding="async" /></a>
-  <figcaption>环境存储位置与版本组件入口。截图版本：0.1.6-alpha-preview（开发构建） · macOS 原生应用 · 2026-11-07。<a href="../../www/public/docs/screenshots/environment-maintenance.jpg" target="_blank" rel="noopener">查看原图（2560 × 1764） ↗</a></figcaption>
+  <a href="../../www/public/docs/screenshots/environment-maintenance.jpg" target="_blank" rel="noopener" aria-label="查看原图：资源与存储：默认算力配额与环境存储位置"><img src="../../www/public/docs/screenshots/environment-maintenance.jpg" alt="资源与存储：默认算力配额与环境存储位置" width="2560" height="1764" loading="lazy" decoding="async" /></a>
+  <figcaption>资源与存储：默认算力配额与环境存储位置。截图版本：0.1.8（本机构建） · macOS 原生应用 · 2026-12-10。<a href="../../www/public/docs/screenshots/environment-maintenance.jpg" target="_blank" rel="noopener">查看原图（2560 × 1764） ↗</a></figcaption>
 </figure>
 
 ## 迁移环境到另一块磁盘
@@ -33,7 +33,7 @@ keywords: 更新 升级 卸载 备份 迁移 存储 快照 内存 CPU OOM 资源
 
 <figure class="guide-shot">
   <a href="../../www/public/docs/screenshots/resources-manual.jpg" target="_blank" rel="noopener" aria-label="查看原图：手动调整内存与 CPU 上限的表单"><img src="../../www/public/docs/screenshots/resources-manual.jpg" alt="手动调整内存与 CPU 上限的表单" width="2560" height="1764" loading="lazy" decoding="async" /></a>
-  <figcaption>手动调整内存与 CPU 上限的表单。截图版本：0.1.6-alpha-preview（开发构建） · macOS 原生应用 · 2026-11-07。<a href="../../www/public/docs/screenshots/resources-manual.jpg" target="_blank" rel="noopener">查看原图（2560 × 1764） ↗</a></figcaption>
+  <figcaption>手动调整内存与 CPU 上限的表单。截图版本：0.1.8（本机构建） · macOS 原生应用 · 2026-12-10。<a href="../../www/public/docs/screenshots/resources-manual.jpg" target="_blank" rel="noopener">查看原图（2560 × 1764） ↗</a></figcaption>
 </figure>
 
 ## 环境快照与一键回滚

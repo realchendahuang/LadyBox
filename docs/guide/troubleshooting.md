@@ -35,7 +35,7 @@ keywords: 错误 失败 白屏 断网 137 OOM 代理 账号 损坏 超时 下载
 
 <figure class="guide-shot">
   <a href="../../www/public/docs/screenshots/proxy-diagnostics.jpg" target="_blank" rel="noopener" aria-label="查看原图：代理核心状态与独立端口诊断"><img src="../../www/public/docs/screenshots/proxy-diagnostics.jpg" alt="代理核心状态与独立端口诊断" width="2560" height="1764" loading="lazy" decoding="async" /></a>
-  <figcaption>代理核心状态与独立端口诊断。截图版本：0.1.6-alpha-preview（开发构建） · macOS 原生应用 · 2026-11-07。<a href="../../www/public/docs/screenshots/proxy-diagnostics.jpg" target="_blank" rel="noopener">查看原图（2560 × 1764） ↗</a></figcaption>
+  <figcaption>代理核心状态与独立端口诊断。截图版本：0.1.8（本机构建） · macOS 原生应用 · 2026-12-10。<a href="../../www/public/docs/screenshots/proxy-diagnostics.jpg" target="_blank" rel="noopener">查看原图（2560 × 1764） ↗</a></figcaption>
 </figure>
 
 ## 节点已应用但无法联网
@@ -86,8 +86,8 @@ keywords: 错误 失败 白屏 断网 137 OOM 代理 账号 损坏 超时 下载
 - **扩展或 Cookie 管理入口异常**：先更新应用与环境组件后重启浏览器。
 
 <figure class="guide-shot">
-  <a href="../../www/public/docs/screenshots/resources-diagnostics.jpg" target="_blank" rel="noopener" aria-label="查看原图：自动资源上限与导出诊断入口"><img src="../../www/public/docs/screenshots/resources-diagnostics.jpg" alt="自动资源上限与导出诊断入口" width="2560" height="1764" loading="lazy" decoding="async" /></a>
-  <figcaption>自动资源上限与导出诊断入口。截图版本：0.1.6-alpha-preview（开发构建） · macOS 原生应用 · 2026-11-07。<a href="../../www/public/docs/screenshots/resources-diagnostics.jpg" target="_blank" rel="noopener">查看原图（2560 × 1764） ↗</a></figcaption>
+  <a href="../../www/public/docs/screenshots/resources-diagnostics.jpg" target="_blank" rel="noopener" aria-label="查看原图：维护与诊断：隔离环境组件版本与导出诊断包入口"><img src="../../www/public/docs/screenshots/resources-diagnostics.jpg" alt="维护与诊断：隔离环境组件版本与导出诊断包入口" width="2560" height="1764" loading="lazy" decoding="async" /></a>
+  <figcaption>维护与诊断：隔离环境组件版本与导出诊断包入口。截图版本：0.1.8（本机构建） · macOS 原生应用 · 2026-12-10。<a href="../../www/public/docs/screenshots/resources-diagnostics.jpg" target="_blank" rel="noopener">查看原图（2560 × 1764） ↗</a></figcaption>
 </figure>
 
 ## 导出诊断与反馈
