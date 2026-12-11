@@ -6,6 +6,7 @@ import { AppUpdateButton, formatUpdateVersion, useAppUpdates } from "./app-updat
 
 const mockGet = vi.fn();
 const mockPost = vi.fn();
+const mockPut = vi.fn();
 const mockNative = vi.fn();
 let mockNativeAvailable = false;
 
@@ -17,6 +18,10 @@ vi.mock("./api", () => ({
     }),
     POST: async (url: string) => ({
       data: await mockPost(url),
+      response: { ok: true, status: 200 },
+    }),
+    PUT: async (url: string, opts?: { body?: unknown }) => ({
+      data: await mockPut(url, opts?.body),
       response: { ok: true, status: 200 },
     }),
   },
@@ -48,6 +53,7 @@ describe("AboutSettings & AppUpdates", () => {
   afterEach(() => {
     mockGet.mockReset();
     mockPost.mockReset();
+    mockPut.mockReset();
     mockNative.mockReset();
     mockNativeAvailable = false;
     vi.useRealTimers();
@@ -376,6 +382,82 @@ describe("AboutSettings & AppUpdates", () => {
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     await waitFor(() => {
       expect(mockNative).toHaveBeenCalledWith("appUpdate", { operation: "cancel" });
+    });
+  });
+
+  it("switches update channel via PUT /api/client/about and directs ad-hoc manual updates to exact release tag", async () => {
+    mockNativeAvailable = true;
+    mockGet.mockResolvedValue({
+      version: "0.1.10",
+      commit: "abcdef1234567890",
+      updateChannel: "stable",
+    });
+    mockPut.mockResolvedValue({
+      version: "0.1.10",
+      commit: "abcdef1234567890",
+      updateChannel: "prerelease",
+    });
+    mockNative.mockResolvedValue(true);
+
+    const run = vi.fn().mockResolvedValue(undefined);
+    const manualUpdates = {
+      available: true,
+      startupFailure: "",
+      coolingDown: false,
+      run,
+      state: {
+        phase: "available",
+        latestVersion: "0.1.11-rc.1",
+        prerelease: true,
+        channel: "prerelease",
+        installMode: "manual" as const,
+        manualReason: "adhoc" as const,
+      },
+    };
+
+    const { rerender } = render(
+      <QueryClientProvider client={makeClient()}>
+        <AboutSettings appUpdates={manualUpdates} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("v0.1.10")).toBeInTheDocument();
+    // Switch from stable to prerelease channel
+    fireEvent.click(screen.getByRole("button", { name: "测试版" }));
+    await waitFor(() => {
+      expect(mockPut).toHaveBeenCalledWith("/api/client/about", { updateChannel: "prerelease" });
+      expect(run).toHaveBeenCalledWith("check", { manual: true });
+    });
+
+    // Ad-hoc build exposes direct release download instead of triggering install
+    const downloadBtn = screen.getByRole("button", { name: "前往下载 v0.1.11-rc.1" });
+    fireEvent.click(downloadBtn);
+    await waitFor(() => {
+      expect(mockNative).toHaveBeenCalledWith("appReference", {
+        kind: "releases",
+        tag: "v0.1.11-rc.1",
+      });
+    });
+    expect(run).not.toHaveBeenCalledWith("install", expect.anything());
+
+    // Topbar AppUpdateButton also opens the exact tag directly for manual builds
+    mockNative.mockClear();
+    rerender(
+      <QueryClientProvider client={makeClient()}>
+        <AppUpdateButton updates={manualUpdates} />
+      </QueryClientProvider>,
+    );
+    const topBtn = screen.getByRole("button", { name: "前往下载更新" });
+    expect(topBtn).toHaveAttribute(
+      "title",
+      "发现 v0.1.11-rc.1（测试版）（点击前往 GitHub Releases 下载安装包覆盖升级）",
+    );
+    fireEvent.click(topBtn);
+    await waitFor(() => {
+      expect(mockNative).toHaveBeenCalledWith("appReference", {
+        kind: "releases",
+        tag: "v0.1.11-rc.1",
+      });
     });
   });
 });

@@ -367,9 +367,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get current workbench build metadata */
+        /** Get current workbench build metadata and update channel */
         get: operations["getClientAbout"];
-        put?: never;
+        /** Update local desktop application update channel */
+        put: operations["updateClientAbout"];
         /** Check for workbench application updates */
         post: operations["checkClientAbout"];
         delete?: never;
@@ -2045,11 +2046,21 @@ export interface components {
             error: string;
             recovery?: string;
         };
+        AboutBuild: {
+            commit?: string;
+            modified: boolean;
+            updateChannel?: string;
+            version: string;
+        };
         AboutCheck: {
             build: components["schemas"]["Build"];
             checkedAt: string;
             release: components["schemas"]["CheckItem"];
             source: components["schemas"]["CheckItem"];
+            updateChannel?: string;
+        };
+        AboutPreferencesRequest: {
+            updateChannel?: string;
         };
         Appearance: {
             claudeFontSize?: number;
@@ -5059,7 +5070,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Build"];
+                    "application/json": components["schemas"]["AboutBuild"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateClientAbout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AboutPreferencesRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AboutBuild"];
                 };
             };
             /** @description Error response */

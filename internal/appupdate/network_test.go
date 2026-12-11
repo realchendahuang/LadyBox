@@ -27,7 +27,7 @@ func TestHostUpdateUsesProxyWithoutCageProfile(t *testing.T) {
 		if strings.HasSuffix(r.URL.Path, "/commits/main") {
 			io.WriteString(w, `{"sha":"`+commit+`"}`)
 		} else {
-			io.WriteString(w, `[{"tag_name":"v0.2.0-rc.1","prerelease":true}]`)
+			io.WriteString(w, `[{"tag_name":"v0.2.0","prerelease":false},{"tag_name":"v0.2.0-rc.1","prerelease":true}]`)
 		}
 	}))
 	defer origin.Close()

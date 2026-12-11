@@ -34,11 +34,73 @@ func TestReleaseSelectionPreservesChannelsAndNumericPrereleases(t *testing.T) {
 	if c, err = catalog.Select(rs, "0.3.0", "darwin", "arm64"); err != nil || c != nil {
 		t.Fatalf("downgrade: %#v %v", c, err)
 	}
+	// Explicit prerelease opt-in from a stable install discovers newer prereleases.
+	c, err = catalog.SelectForChannel(rs, "0.2.0", "darwin", "arm64", catalog.ChannelPrerelease)
+	if err != nil || c == nil || c.Version != "0.3.0-alpha.1" || !c.Prerelease {
+		t.Fatalf("prerelease opt-in %#v: %v", c, err)
+	}
+	// Explicit stable opt-out from a prerelease install skips newer prereleases and promotes to stable.
+	c, err = catalog.SelectForChannel(rs, "0.2.0-alpha.1", "darwin", "arm64", catalog.ChannelStable)
+	if err != nil || c == nil || c.Version != "0.2.0" || c.Prerelease {
+		t.Fatalf("stable opt-out %#v: %v", c, err)
+	}
+}
+
+func TestChannelPreferencesPersistenceAndFallbacks(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.json")
+	if got := ReadChannel(cfg, "0.1.10"); got != catalog.ChannelStable {
+		t.Fatalf("default stable: %q", got)
+	}
+	if got := ReadChannel(cfg, "0.1.11-rc.1"); got != catalog.ChannelPrerelease {
+		t.Fatalf("default prerelease: %q", got)
+	}
+	if err := WriteChannel(cfg, catalog.ChannelPrerelease); err != nil {
+		t.Fatalf("write prerelease: %v", err)
+	}
+	if got := ReadChannel(cfg, "0.1.10"); got != catalog.ChannelPrerelease {
+		t.Fatalf("persisted prerelease: %q", got)
+	}
+	prefs := filepath.Join(dir, "updates", "preferences.json")
+	if err := host.CheckPrivateFile(prefs); err != nil {
+		t.Fatalf("preferences file not private: %v", err)
+	}
+	if err := WriteChannel(cfg, catalog.ChannelStable); err != nil {
+		t.Fatalf("write stable: %v", err)
+	}
+	if got := ReadChannel(cfg, "0.1.11-rc.1"); got != catalog.ChannelStable {
+		t.Fatalf("persisted stable override: %q", got)
+	}
+	if err := WriteChannel(cfg, catalog.Channel("canary")); err == nil {
+		t.Fatal("accepted invalid channel")
+	}
+	// Symlink preferences file must be rejected on write and ignored on read.
+	symDir := t.TempDir()
+	symCfg := filepath.Join(symDir, "config.json")
+	updatesDir := filepath.Join(symDir, "updates")
+	if err := os.MkdirAll(updatesDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(symDir, "other.json")
+	if err := os.WriteFile(target, []byte(`{"channel":"prerelease"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(updatesDir, "preferences.json")); err != nil {
+		t.Fatal(err)
+	}
+	if got := ReadChannel(symCfg, "0.1.10"); got != catalog.ChannelStable {
+		t.Fatalf("read followed symlink: %q", got)
+	}
+	if err := WriteChannel(symCfg, catalog.ChannelPrerelease); err == nil {
+		t.Fatal("write allowed symlink preferences file")
+	}
 }
 func TestRejectReleaseAssetOutsideRepositoryOrOversize(t *testing.T) {
 	for _, mutate := range []func(*release){
 		func(r *release) { r.Assets[0].URL = "https://evil.example/LadyBox.dmg" },
-		func(r *release) { r.Assets[0].URL = "https://github.com/Other/App/releases/download/v0.2.0/LadyBox.dmg" },
+		func(r *release) {
+			r.Assets[0].URL = "https://github.com/Other/App/releases/download/v0.2.0/LadyBox.dmg"
+		},
 		func(r *release) { r.Assets[0].Size = maxArchive + 1 },
 		func(r *release) { r.Tag = "v../../malicious" },
 		func(r *release) { r.Draft = true },

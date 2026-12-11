@@ -499,6 +499,11 @@ function rebuildMenus() {
       if (!mainWindow || mainWindow.isDestroyed()) return;
 
       const releasesUrl = "https://github.com/realchendahuang/LadyBox/releases";
+      const targetReleaseUrl =
+        state.latestVersion &&
+        /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?$/.test(state.latestVersion)
+          ? `${releasesUrl}/tag/v${state.latestVersion}`
+          : releasesUrl;
       const showBox = (opts) =>
         nativeBridge?._withNativePanel
           ? nativeBridge._withNativePanel(() => dialog.showMessageBox(mainWindow, opts))
@@ -506,22 +511,44 @@ function rebuildMenus() {
 
       if (state.phase === "available" || state.phase === "ready") {
         const ver = state.latestVersion ? `v${state.latestVersion}` : "新版本";
+        const preSuffix = state.prerelease ? "（测试版）" : "";
+        if (state.phase === "available" && state.installMode === "manual") {
+          const reasonDetail =
+            state.manualReason === "dmg"
+              ? `当前运行 v${state.currentVersion}（磁盘映像中直接运行）。请先将 LadyBox 拖入应用程序目录，或前往 GitHub Releases 下载最新安装包。`
+              : state.manualReason === "dev"
+                ? `当前运行本地开发构建 v${state.currentVersion}，不支持应用内覆盖安装；可前往 GitHub Releases 查看并下载安装包。`
+                : `当前运行开源自签名版 v${state.currentVersion}（无 Apple Developer ID 公证），请前往 GitHub Releases 下载 ${ver} 安装包并校验 SHA256SUMS 后覆盖升级，配置与虚拟机数据均会完整保留。`;
+          const choice = await showBox({
+            type: "info",
+            title: "发现新版本",
+            message: `发现 LadyBox ${ver}${preSuffix}`,
+            detail: reasonDetail,
+            buttons: [`前往下载 ${ver}`, "稍后"],
+            defaultId: 0,
+            cancelId: 1,
+          });
+          if (choice.response === 0) {
+            void shell.openExternal(targetReleaseUrl);
+          }
+          return;
+        }
         const choice = await showBox({
           type: "info",
           title: "发现新版本",
-          message: `发现 LadyBox ${ver}`,
+          message: `发现 LadyBox ${ver}${preSuffix}`,
           detail:
             state.phase === "ready"
               ? "新版本已下载并通过签名验证，点击即可停止隔离环境并自动完成安装与重启。您的配置与项目文件会完整保留。"
-              : `当前运行 v${state.currentVersion}；正式公证版本支持自动下载、校验签名并平滑更新，开源自签名版本请前往 GitHub Releases 下载最新安装包覆盖升级。`,
-          buttons: [state.phase === "ready" ? "立即安装并重启" : "立即下载并安装", "查看 Releases", "稍后"],
+              : `当前运行 v${state.currentVersion}；点击即可下载、校验 Apple 签名并原子替换重启，配置与项目文件会完整保留。`,
+          buttons: [state.phase === "ready" ? "立即安装并重启" : "立即下载并安装", "查看发布页", "稍后"],
           defaultId: 0,
           cancelId: 2,
         });
         if (choice.response === 0) {
           appUpdater.handle("install", { manual: true });
         } else if (choice.response === 1) {
-          void shell.openExternal(releasesUrl);
+          void shell.openExternal(targetReleaseUrl);
         }
         return;
       }

@@ -931,3 +931,126 @@ test("verifyArm64MachO natively accepts arm64 thin/fat binaries and rejects x86_
     assert.equal(verifyArm64MachO("/bin/ls"), true);
   }
 });
+
+test("AppUpdateController probes installMode on check and preserves channel/prerelease fields", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ladybox-upd-mode-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const appPath = makeFakeAppBundle(root, { version: "0.1.10" });
+  const configPath = join(root, "config.json");
+
+  // 1. Ad-hoc build probes installMode=manual, manualReason=adhoc
+  const adhocCtrl = new AppUpdateController({
+    configPath,
+    bundlePath: appPath,
+    inspectSigning: async () => {
+      throw new AppUpdateError("ad-hoc signed");
+    },
+    spawnProcess: () => {
+      const child = makeFakeChild();
+      queueMicrotask(() => {
+        child.stdout.write(
+          `${JSON.stringify({
+            phase: "available",
+            channel: "prerelease",
+            latestVersion: "0.1.11-rc.1",
+            prerelease: true,
+            message: "发现新测试版，可下载更新",
+          })}\n`,
+        );
+        child.finish(0);
+      });
+      return child;
+    },
+  });
+  adhocCtrl.handle("check", { manual: true });
+  const adhocState = await adhocCtrl.waitForSettled(2000);
+  assert.equal(adhocState.phase, "available");
+  assert.equal(adhocState.installMode, "manual");
+  assert.equal(adhocState.manualReason, "adhoc");
+  assert.equal(adhocState.channel, "prerelease");
+  assert.equal(adhocState.prerelease, true);
+  assert.equal(adhocState.latestVersion, "0.1.11-rc.1");
+
+  // 2. Developer ID build probes installMode=auto
+  const signedCtrl = new AppUpdateController({
+    configPath,
+    bundlePath: appPath,
+    inspectSigning: async () => "TEAM123456",
+    spawnProcess: () => {
+      const child = makeFakeChild();
+      queueMicrotask(() => {
+        child.stdout.write(
+          `${JSON.stringify({
+            phase: "available",
+            channel: "stable",
+            latestVersion: "0.1.11",
+            prerelease: false,
+            message: "发现新版本，可下载更新",
+          })}\n`,
+        );
+        child.finish(0);
+      });
+      return child;
+    },
+  });
+  signedCtrl.handle("check", { manual: true });
+  const signedState = await signedCtrl.waitForSettled(2000);
+  assert.equal(signedState.phase, "available");
+  assert.equal(signedState.installMode, "auto");
+  assert.equal(signedState.manualReason, "");
+  assert.equal(signedState.channel, "stable");
+  assert.equal(signedState.prerelease, false);
+
+  // 3. Static dev/dmg paths set installMode immediately
+  const dmgCtrl = new AppUpdateController({
+    configPath,
+    bundlePath: "/Volumes/LadyBox/LadyBox.app",
+  });
+  assert.equal(dmgCtrl.getState().installMode, "manual");
+  assert.equal(dmgCtrl.getState().manualReason, "dmg");
+});
+
+test("NativeBridgeController appReference opens exact release tag and rejects untrusted tags", async (t) => {
+  const stateDir = mkdtempSync(join(tmpdir(), "ladybox-nb-ref-"));
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+
+  const opened = [];
+  const bridge = new NativeBridgeController({
+    stateDir,
+    getMainWindow: () => null,
+    getExpectedPort: () => 17777,
+    electron: {
+      shell: {
+        async openExternal(url) {
+          opened.push(url);
+        },
+      },
+    },
+  });
+
+  const frame = { url: "http://localhost:17777/" };
+  const validEvent = { sender: { mainFrame: frame, getURL: () => frame.url }, senderFrame: frame };
+
+  await bridge.handle(validEvent, { action: "appReference", kind: "releases", tag: "v0.1.11-rc.1" });
+  await bridge.handle(validEvent, { action: "appReference", kind: "releases", tag: "v0.1.11" });
+  await bridge.handle(validEvent, { action: "appReference", kind: "releases" });
+  await bridge.handle(validEvent, { action: "appReference", kind: "source" });
+
+  assert.deepEqual(opened, [
+    "https://github.com/realchendahuang/LadyBox/releases/tag/v0.1.11-rc.1",
+    "https://github.com/realchendahuang/LadyBox/releases/tag/v0.1.11",
+    "https://github.com/realchendahuang/LadyBox/releases",
+    "https://github.com/realchendahuang/LadyBox/commits/main",
+  ]);
+
+  for (const invalid of [
+    { action: "appReference", kind: "releases", tag: "0.1.11" },
+    { action: "appReference", kind: "releases", tag: "v0.1.11/../../evil" },
+    { action: "appReference", kind: "releases", tag: "v0.1.11?foo=bar" },
+    { action: "appReference", kind: "releases", tag: "v01.1.1" },
+    { action: "appReference", kind: "source", tag: "v0.1.11" },
+  ]) {
+    await assert.rejects(() => bridge.handle(validEvent, invalid));
+  }
+});

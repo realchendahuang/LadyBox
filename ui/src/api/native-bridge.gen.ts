@@ -43,6 +43,7 @@ export interface NativeBridgePayloadMap {
   workbenchReady: Record<string, never>;
   appReference: {
     kind: "source" | "releases";
+    tag?: string;
   };
   appUpdate: {
     operation: "status" | "check" | "install" | "cancel";

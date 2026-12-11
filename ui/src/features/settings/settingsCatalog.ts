@@ -476,6 +476,13 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchEntry[] = [
     label: "检查更新",
     keywords: "update check release version install 安装 升级",
   },
+  {
+    section: "about",
+    sectionLabel: "关于",
+    setting: "about.channel",
+    label: "更新通道",
+    keywords: "update channel stable prerelease beta rc 正式版 测试版 通道",
+  },
 ];
 
 export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = SETTINGS_SEARCH_ITEMS;

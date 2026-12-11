@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sylvinus/agent-vm/internal/appupdate/catalog"
 	"github.com/sylvinus/agent-vm/internal/version"
 	"golang.org/x/mod/semver"
 )
@@ -28,29 +29,41 @@ type CheckItem struct {
 }
 
 type AboutCheck struct {
-	Build     version.Build `json:"build"`
-	Source    CheckItem     `json:"source"`
-	Release   CheckItem     `json:"release"`
-	CheckedAt string        `json:"checkedAt"`
+	Build         version.Build `json:"build"`
+	UpdateChannel string        `json:"updateChannel,omitempty"`
+	Source        CheckItem     `json:"source"`
+	Release       CheckItem     `json:"release"`
+	CheckedAt     string        `json:"checkedAt"`
 }
 
-// CheckAbout only reads metadata. It never downloads, installs, or changes the
-// native updater's stable/prerelease channel.
+// CheckAbout only reads metadata using the user's configured update channel.
+// It never downloads or installs an update.
 func CheckAbout(ctx context.Context, configPath string) AboutCheck {
 	ctx, cancel := context.WithTimeout(ctx, 75*time.Second)
 	defer cancel()
 	b := version.CurrentBuild()
+	channel := ReadChannel(configPath, b.Version)
 	client := updateClient(configPath)
 	defer client.CloseIdleConnections()
-	return checkAbout(ctx, client, b)
+	return checkAboutForChannel(ctx, client, b, channel)
 }
 
 func checkAbout(ctx context.Context, client *http.Client, b version.Build) AboutCheck {
-	result := AboutCheck{Build: b}
+	return checkAboutForChannel(ctx, client, b, DefaultChannel(b.Version))
+}
+
+func checkAboutForChannel(ctx context.Context, client *http.Client, b version.Build, channel catalog.Channel) AboutCheck {
+	if channel == "" {
+		channel = DefaultChannel(b.Version)
+	}
+	result := AboutCheck{Build: b, UpdateChannel: string(channel)}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() { defer wg.Done(); result.Source = checkSource(ctx, client, b.Commit) }()
-	go func() { defer wg.Done(); result.Release = checkPublishedRelease(ctx, client, b.Version) }()
+	go func() {
+		defer wg.Done()
+		result.Release = checkPublishedReleaseForChannel(ctx, client, b.Version, channel)
+	}()
 	wg.Wait()
 	result.CheckedAt = time.Now().UTC().Format(time.RFC3339)
 	return result
@@ -130,6 +143,13 @@ func checkSource(ctx context.Context, client *http.Client, current string) Check
 }
 
 func checkPublishedRelease(ctx context.Context, client *http.Client, current string) CheckItem {
+	return checkPublishedReleaseForChannel(ctx, client, current, catalog.ChannelPrerelease)
+}
+
+func checkPublishedReleaseForChannel(ctx context.Context, client *http.Client, current string, channel catalog.Channel) CheckItem {
+	if channel == "" {
+		channel = DefaultChannel(current)
+	}
 	var releases []release
 	if err := metadata(ctx, client, releasesURL, &releases); err != nil {
 		return checkFailure(err)
@@ -139,10 +159,14 @@ func checkPublishedRelease(ctx context.Context, client *http.Client, current str
 		if r.Draft || !semver.IsValid(r.Tag) || semver.Canonical(r.Tag) != r.Tag {
 			continue
 		}
+		pre := r.Prerelease || semver.Prerelease(r.Tag) != ""
+		if channel == catalog.ChannelStable && pre {
+			continue
+		}
 		if item.Version != "" && semver.Compare(r.Tag, "v"+item.Version) <= 0 {
 			continue
 		}
-		item.Version, item.Prerelease = strings.TrimPrefix(r.Tag, "v"), r.Prerelease || semver.Prerelease(r.Tag) != ""
+		item.Version, item.Prerelease = strings.TrimPrefix(r.Tag, "v"), pre
 	}
 	if item.Version == "" {
 		return item

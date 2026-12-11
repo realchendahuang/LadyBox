@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowDownToLine, RefreshCw } from "lucide-react";
+import { ArrowDownToLine, ExternalLink, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { native, nativeAvailable } from "./api";
 import { queryKeys } from "./api/query-client";
@@ -25,10 +25,20 @@ export type AppUpdatePhase =
   | "failed"
   | "waiting";
 
+export type AppUpdateInstallMode = "auto" | "manual";
+
+export type AppUpdateManualReason = "adhoc" | "dev" | "dmg" | "";
+
+export type AppUpdateChannel = "stable" | "prerelease";
+
 export interface AppUpdateState {
   phase: AppUpdatePhase | (string & {});
   message?: string;
   latestVersion?: string;
+  prerelease?: boolean;
+  channel?: AppUpdateChannel | (string & {});
+  installMode?: AppUpdateInstallMode;
+  manualReason?: AppUpdateManualReason | (string & {});
   retryAt?: string;
   retryable?: boolean;
   totalBytes?: number;
@@ -55,11 +65,27 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+const RELEASES_BASE_URL = "https://github.com/realchendahuang/LadyBox/releases";
+const CANONICAL_TAG_RE =
+  /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
 /** Normalizes a version string to always display with a single lowercase `v` prefix. */
 export function formatUpdateVersion(version?: string): string {
   const trimmed = (version || "").trim();
   if (!trimmed) return "";
   return /^v/i.test(trimmed) ? `v${trimmed.slice(1)}` : `v${trimmed}`;
+}
+
+/** Opens either the exact GitHub release tag page or the releases index in the external browser. */
+export async function openReleaseDownload(version?: string): Promise<void> {
+  const formatted = formatUpdateVersion(version);
+  const tag = CANONICAL_TAG_RE.test(formatted) ? formatted : "";
+  if (nativeAvailable()) {
+    await native("appReference", tag ? { kind: "releases", tag } : { kind: "releases" });
+    return;
+  }
+  const url = tag ? `${RELEASES_BASE_URL}/tag/${tag}` : RELEASES_BASE_URL;
+  window.open(url, "_blank", "noopener,noreferrer");
 }
 
 /** Tracks native desktop application update status and triggers periodic update checks. */
@@ -313,11 +339,15 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
   if (!available || (!visible && !startupFailure)) return null;
 
   const downloading = state.phase === "downloading";
+  const manualDownload = state.phase === "available" && state.installMode === "manual";
   const totalBytes = state.totalBytes ?? 0;
   const percent =
     totalBytes > 0
       ? Math.max(0, Math.min(100, Math.floor(((state.receivedBytes || 0) / totalBytes) * 100)))
       : null;
+
+  const formattedVersion = formatUpdateVersion(state.latestVersion);
+  const preSuffix = state.prerelease ? "（测试版）" : "";
 
   const label = downloading
     ? `正在下载更新${percent === null ? "" : ` ${percent}%`}`
@@ -329,7 +359,9 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
           ? "正在准备更新"
           : coolingDown || failed
             ? "重试更新"
-            : "下载更新";
+            : manualDownload
+              ? "前往下载更新"
+              : "下载更新";
 
   const hint = coolingDown
     ? `${state.message || "更新源请求受限"}（点击立即重试）`
@@ -337,7 +369,9 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
       ? `${state.message || "更新未完成"}，点击重试`
       : busy
         ? label
-        : `更新至 ${formatUpdateVersion(state.latestVersion)}（安装后自动重启）`;
+        : manualDownload
+          ? `发现 ${formattedVersion}${preSuffix}（点击前往 GitHub Releases 下载安装包覆盖升级）`
+          : `更新至 ${formattedVersion}${preSuffix}（安装后自动重启）`;
 
   const showDownloadPercent = downloading && percent !== null;
   const circumference = 2 * Math.PI * 15;
@@ -362,6 +396,12 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
           disabled={busy}
           onClick={() => {
             setFailure("");
+            if (manualDownload) {
+              void openReleaseDownload(state.latestVersion).catch((err) => {
+                setFailure(errorMessage(err));
+              });
+              return;
+            }
             void run("install", { manual: true });
           }}
         >
@@ -429,6 +469,8 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
             </svg>
           ) : failed ? (
             <RefreshCw size={13} strokeWidth={1.5} aria-hidden="true" />
+          ) : manualDownload ? (
+            <ExternalLink size={12} strokeWidth={1.5} aria-hidden="true" />
           ) : (
             <ArrowDownToLine size={13} strokeWidth={1.5} aria-hidden="true" />
           )}

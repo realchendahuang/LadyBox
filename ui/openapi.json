@@ -1444,7 +1444,7 @@
     "/api/client/about": {
       "get": {
         "operationId": "getClientAbout",
-        "summary": "Get current workbench build metadata",
+        "summary": "Get current workbench build metadata and update channel",
         "tags": [
           "about"
         ],
@@ -1454,7 +1454,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Build"
+                  "$ref": "#/components/schemas/AboutBuild"
                 }
               }
             }
@@ -1484,6 +1484,45 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AboutCheck"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateClientAbout",
+        "summary": "Update local desktop application update channel",
+        "tags": [
+          "about"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AboutPreferencesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AboutBuild"
                 }
               }
             }
@@ -7356,6 +7395,28 @@
         ],
         "additionalProperties": false
       },
+      "AboutBuild": {
+        "type": "object",
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "modified": {
+            "type": "boolean"
+          },
+          "updateChannel": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "modified"
+        ],
+        "additionalProperties": false
+      },
       "AboutCheck": {
         "type": "object",
         "properties": {
@@ -7370,6 +7431,9 @@
           },
           "source": {
             "$ref": "#/components/schemas/CheckItem"
+          },
+          "updateChannel": {
+            "type": "string"
           }
         },
         "required": [
@@ -7378,6 +7442,15 @@
           "release",
           "checkedAt"
         ],
+        "additionalProperties": false
+      },
+      "AboutPreferencesRequest": {
+        "type": "object",
+        "properties": {
+          "updateChannel": {
+            "type": "string"
+          }
+        },
         "additionalProperties": false
       },
       "Appearance": {

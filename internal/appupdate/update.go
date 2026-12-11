@@ -102,7 +102,9 @@ type candidate = catalog.Candidate
 type State struct {
 	Phase          string `json:"phase"`
 	CurrentVersion string `json:"currentVersion"`
+	Channel        string `json:"channel,omitempty"`
 	LatestVersion  string `json:"latestVersion,omitempty"`
+	Prerelease     bool   `json:"prerelease,omitempty"`
 	ReceivedBytes  int64  `json:"receivedBytes,omitempty"`
 	TotalBytes     int64  `json:"totalBytes,omitempty"`
 	Message        string `json:"message,omitempty"`
@@ -120,7 +122,8 @@ func (e *proxyUnavailableError) Error() string { return e.message }
 // verified repository response and the current private profile.
 func Run(configPath string, args []string, output io.Writer) int {
 	enc := json.NewEncoder(output)
-	state := State{CurrentVersion: version.Version}
+	channel := ReadChannel(configPath, version.Version)
+	state := State{CurrentVersion: version.Version, Channel: string(channel)}
 	emit := func() { _ = enc.Encode(state) }
 	op, manual, validArgs := parseRunArgs(args)
 	fail := func(err error) int {
@@ -155,18 +158,27 @@ func Run(configPath string, args []string, output io.Writer) int {
 	}
 	metadata, finished := context.WithTimeout(withCheckMode(ctx, mode), metadataTimeout)
 	defer finished()
-	c, err := findRelease(metadata, client, version.Version)
+	c, err := findReleaseForChannel(metadata, client, version.Version, channel)
 	if err != nil {
 		return fail(err)
 	}
 	if c == nil {
-		state.Phase, state.Message = "current", "已是当前更新通道的最新版本"
+		msg := "已是正式版通道的最新版本"
+		if channel == catalog.ChannelPrerelease {
+			msg = "已是测试版通道的最新版本"
+		}
+		state.Phase, state.Message = "current", msg
 		emit()
 		return 0
 	}
 	state.LatestVersion = c.Version
+	state.Prerelease = c.Prerelease
 	if op == "check" {
-		state.Phase, state.Message = "available", "发现新版本，可下载更新"
+		msg := "发现新版本，可下载更新"
+		if c.Prerelease {
+			msg = "发现新测试版，可下载更新"
+		}
+		state.Phase, state.Message = "available", msg
 		emit()
 		return 0
 	}
@@ -334,6 +346,10 @@ func limitedBody(resp *http.Response, limit int64) ([]byte, error) {
 }
 
 func findRelease(ctx context.Context, client *http.Client, current string) (*candidate, error) {
+	return findReleaseForChannel(ctx, client, current, DefaultChannel(current))
+}
+
+func findReleaseForChannel(ctx context.Context, client *http.Client, current string, channel catalog.Channel) (*candidate, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -352,7 +368,7 @@ func findRelease(ctx context.Context, client *http.Client, current string) (*can
 	if json.Unmarshal(b, &releases) != nil {
 		return nil, errors.New("更新源返回了无效的版本信息")
 	}
-	return catalog.Select(releases, current, runtime.GOOS, runtime.GOARCH)
+	return catalog.SelectForChannel(releases, current, runtime.GOOS, runtime.GOARCH, channel)
 }
 
 func releaseDigest(ctx context.Context, client *http.Client, c candidate) (string, error) {

@@ -78,7 +78,11 @@
       "required": ["action", "kind"],
       "properties": {
         "action": { "const": "appReference" },
-        "kind": { "enum": ["source", "releases"] }
+        "kind": { "enum": ["source", "releases"] },
+        "tag": {
+          "type": "string",
+          "pattern": "^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+        }
       },
       "additionalProperties": false
     },

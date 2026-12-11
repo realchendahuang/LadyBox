@@ -350,8 +350,9 @@ async function main() {
         if (!correctAsset(await response.json(), file)) throw new Error(`GitHub did not confirm the checksum of ${file.name}; the draft remains private.`);
       },
     });
-    await output({ tag: `v${context.version}`, url: release.html_url });
-    console.log(`Published ${release.html_url}`);
+    const isPrerelease = Boolean(release.prerelease || context.version.includes('-'));
+    await output({ tag: `v${context.version}`, url: release.html_url, prerelease: String(isPrerelease) });
+    console.log(`Published ${release.html_url}${isPrerelease ? ' (prerelease)' : ''}`);
   } else if (process.argv[2] === 'cleanup') {
     const removed = await cleanupCandidateBranch({ api, ...context });
     console.log(removed ? `Removed temporary branch ${branch(context.runId)}.` : `Temporary branch ${branch(context.runId)} already removed.`);

@@ -746,9 +746,15 @@ export class AppUpdateController {
     const fallbackVersion = electron?.app?.getVersion?.() || "dev";
     const currentVersion = readCurrentBundleVersion(this.bundlePath, fallbackVersion);
 
+    this._installCapability = this._staticInstallCapability();
+    this._capabilityPromise = null;
+    this._finalizingCheck = false;
+
     this.currentState = {
       phase: "idle",
       currentVersion,
+      installMode: this._installCapability?.installMode || "auto",
+      manualReason: this._installCapability?.manualReason || "",
       message: "",
       receivedBytes: 0,
       totalBytes: 0,
@@ -812,6 +818,41 @@ export class AppUpdateController {
     }
   }
 
+  _staticInstallCapability() {
+    if (this.bundlePath?.startsWith("/Volumes/")) {
+      return { installMode: "manual", manualReason: "dmg" };
+    }
+    if (!this.bundlePath || !this.bundlePath.endsWith(".app")) {
+      return { installMode: "manual", manualReason: "dev" };
+    }
+    return null;
+  }
+
+  async _resolveInstallCapability() {
+    if (this._installCapability) return this._installCapability;
+    if (this._capabilityPromise) return this._capabilityPromise;
+    const probe = (async () => {
+      try {
+        await this.inspectSigning(this.bundlePath, {
+          isBundle: true,
+          runCommand: this.runCommand,
+        });
+        this._installCapability = { installMode: "auto", manualReason: "" };
+      } catch {
+        this._installCapability = { installMode: "manual", manualReason: "adhoc" };
+      }
+      return this._installCapability;
+    })();
+    this._capabilityPromise = probe;
+    try {
+      return await probe;
+    } finally {
+      if (this._capabilityPromise === probe) {
+        this._capabilityPromise = null;
+      }
+    }
+  }
+
   _safeRealpath(target) {
     try {
       return realpathSync(target);
@@ -852,6 +893,7 @@ export class AppUpdateController {
     return (
       !this.isBusy &&
       !this.awaitingStopConfirmation &&
+      !this._finalizingCheck &&
       !this.worker &&
       !this.validationAbort &&
       !this.installer
@@ -871,8 +913,13 @@ export class AppUpdateController {
 
   _change(values) {
     const next = { ...this.currentState, ...values };
+    if (this._installCapability) {
+      next.installMode = this._installCapability.installMode;
+      next.manualReason = this._installCapability.manualReason;
+    }
     if (next.phase === "current") {
       delete next.latestVersion;
+      delete next.prerelease;
     }
     delete next.archivePath;
     delete next.sha256;
@@ -940,6 +987,7 @@ export class AppUpdateController {
     const canStartNew =
       !this.isBusy &&
       !this.awaitingStopConfirmation &&
+      !this._finalizingCheck &&
       !this.worker &&
       !this.validationAbort &&
       !this.installer;
@@ -1155,6 +1203,10 @@ export class AppUpdateController {
     const args = ["app-update", checkOnly ? "check" : "download"];
     if (manual) args.push("--manual");
 
+    if (checkOnly && !this._installCapability) {
+      void this._resolveInstallCapability();
+    }
+
     let child;
     try {
       child = this.spawnProcess(cageBin, args, {
@@ -1238,6 +1290,22 @@ export class AppUpdateController {
         return;
       }
       if (pendingTerminal) {
+        if (checkOnly && pendingTerminal.phase === "available" && !this._installCapability) {
+          this._finalizingCheck = true;
+          void this._resolveInstallCapability().then((cap) => {
+            this._finalizingCheck = false;
+            if (this.generation !== operation || this.waitingForTermination) {
+              this._notifyWaiters();
+              return;
+            }
+            this._change({
+              ...pendingTerminal,
+              installMode: cap.installMode,
+              manualReason: cap.manualReason,
+            });
+          });
+          return;
+        }
         this._change(pendingTerminal);
       }
       if (checkOnly && this.currentState.phase === "checking") {

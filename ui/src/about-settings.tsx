@@ -3,11 +3,17 @@ import { ArrowDownToLine, ExternalLink, LoaderCircle, RefreshCw } from "lucide-r
 import { type ReactNode, useEffect, useState } from "react";
 import { apiClient, native, nativeAvailable, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
-import { formatUpdateVersion, type UseAppUpdatesResult } from "./app-updates";
+import {
+  type AppUpdateChannel,
+  formatUpdateVersion,
+  openReleaseDownload,
+  type UseAppUpdatesResult,
+} from "./app-updates";
 import {
   SettingsGroup,
   SettingsPageHeader,
   SettingsRow,
+  SettingsSegmented,
 } from "./features/settings/SettingsPrimitives";
 import logo from "./logo.png";
 import { BTN_PRIMARY, BTN_QUIET, ERROR_BANNER, useActiveQueryClient } from "./panel-helpers";
@@ -33,6 +39,7 @@ const RELEASE_MESSAGES: Record<string, string> = {
 export interface AboutBuildInfo {
   version?: string;
   commit?: string;
+  updateChannel?: AppUpdateChannel | (string & {});
 }
 
 export interface AboutCheckItem {
@@ -47,9 +54,22 @@ export interface AboutCheckItem {
 
 export interface AboutCheckResult {
   build?: AboutBuildInfo;
+  updateChannel?: AppUpdateChannel | (string & {});
   checkedAt?: string;
   source?: AboutCheckItem;
   release?: AboutCheckItem;
+}
+
+const UPDATE_CHANNEL_OPTIONS = [
+  { value: "stable", label: "正式版" },
+  { value: "prerelease", label: "测试版" },
+] as const;
+
+function resolveUpdateChannel(explicit?: string, version?: string): AppUpdateChannel {
+  if (explicit === "stable" || explicit === "prerelease") {
+    return explicit;
+  }
+  return (version || "").includes("-") ? "prerelease" : "stable";
 }
 
 function getErrorMessage(error: unknown): string {
@@ -73,12 +93,20 @@ export function formatCooldownRemaining(remainingMs: number): string {
 
 interface RepositoryLinkProps {
   kind: "source" | "releases";
+  tag?: string;
   onError: (message: string) => void;
   children: ReactNode;
 }
 
-function RepositoryLink({ kind, onError, children }: RepositoryLinkProps) {
-  const url = `${REPOSITORY_URL}/${kind === "source" ? "commits/main" : "releases"}`;
+function RepositoryLink({ kind, tag, onError, children }: RepositoryLinkProps) {
+  const normalizedTag = kind === "releases" && tag ? formatUpdateVersion(tag) : "";
+  const url = `${REPOSITORY_URL}/${
+    kind === "source"
+      ? "commits/main"
+      : normalizedTag
+        ? `releases/tag/${normalizedTag}`
+        : "releases"
+  }`;
   return (
     <a
       href={url}
@@ -89,7 +117,7 @@ function RepositoryLink({ kind, onError, children }: RepositoryLinkProps) {
         if (!nativeAvailable()) return;
         event.preventDefault();
         try {
-          await native("appReference", { kind });
+          await native("appReference", normalizedTag ? { kind, tag: normalizedTag } : { kind });
         } catch (error) {
           onError(getErrorMessage(error));
         }
@@ -139,7 +167,10 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
       },
       onSuccess: (next) => {
         if (next.build) {
-          activeQueryClient.setQueryData(queryKeys.client.about(), next.build);
+          activeQueryClient.setQueryData(queryKeys.client.about(), {
+            ...next.build,
+            updateChannel: next.updateChannel ?? next.build.updateChannel,
+          });
         }
         setResult(next);
         setClock(Date.now());
@@ -151,9 +182,41 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
     activeQueryClient,
   );
 
-  const build = result?.build ?? buildQuery.data ?? null;
+  const channelMutation = useMutation<AboutBuildInfo, Error, AppUpdateChannel>(
+    {
+      mutationFn: (updateChannel) =>
+        unwrapApi(
+          apiClient.PUT("/api/client/about", { body: { updateChannel } }),
+          "/client/about",
+          "PUT",
+        ),
+      onMutate: () => {
+        setActionError("");
+      },
+      onSuccess: (next) => {
+        activeQueryClient.setQueryData(queryKeys.client.about(), next);
+        if (appUpdates?.available) {
+          void appUpdates.run("check", { manual: true });
+        }
+        if (result) {
+          checkMutation.mutate();
+        }
+      },
+      onError: (failure) => {
+        setActionError(getErrorMessage(failure));
+      },
+    },
+    activeQueryClient,
+  );
+
+  const build = buildQuery.data ?? result?.build ?? null;
+  const activeChannel = resolveUpdateChannel(
+    buildQuery.data?.updateChannel ?? result?.updateChannel ?? appUpdates?.state?.channel,
+    build?.version,
+  );
   const loading = buildQuery.isPending;
   const busy = checkMutation.isPending;
+  const switchingChannel = channelMutation.isPending;
   const error = actionError || (buildQuery.error ? getErrorMessage(buildQuery.error) : "");
 
   const retryAt = Math.max(
@@ -195,6 +258,13 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
 
   const triggerInstall = () => {
     if (!appUpdates) return;
+    if (appUpdates.state.phase === "available" && appUpdates.state.installMode === "manual") {
+      setActionError("");
+      void openReleaseDownload(appUpdates.state.latestVersion).catch((failure) => {
+        setActionError(getErrorMessage(failure));
+      });
+      return;
+    }
     setLocalInstallPreflight(true);
     void appUpdates.run("install", { manual: true });
   };
@@ -227,6 +297,11 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
     nativeUpdateState &&
     (nativeUpdateState.phase === "available" || nativeUpdateState.phase === "ready"),
   );
+  const nativeManualDownload = Boolean(
+    nativeUpdateState?.phase === "available" && nativeUpdateState.installMode === "manual",
+  );
+  const nativeFormattedLatest = formatUpdateVersion(nativeUpdateState?.latestVersion);
+  const nativePrereleaseTag = nativeUpdateState?.prerelease ? "测试版" : "";
   const nativeDownloadPct =
     nativeUpdateState?.phase === "downloading" &&
     typeof nativeUpdateState.totalBytes === "number" &&
@@ -290,17 +365,24 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
                 disabled={nativeUpdateActive}
                 onClick={triggerInstall}
               >
-                <ArrowDownToLine size={13} strokeWidth={1.5} aria-hidden="true" />
-                {nativeUpdateState?.latestVersion
-                  ? `更新至 ${formatUpdateVersion(nativeUpdateState.latestVersion)}`
-                  : "立即安装更新"}
+                {nativeManualDownload ? (
+                  <>
+                    <ExternalLink size={13} strokeWidth={1.5} aria-hidden="true" />
+                    {nativeFormattedLatest ? `前往下载 ${nativeFormattedLatest}` : "前往下载更新"}
+                  </>
+                ) : (
+                  <>
+                    <ArrowDownToLine size={13} strokeWidth={1.5} aria-hidden="true" />
+                    {nativeFormattedLatest ? `更新至 ${nativeFormattedLatest}` : "立即安装更新"}
+                  </>
+                )}
               </button>
             )}
             <button
               type="button"
               className={`${BTN_QUIET} h-8 px-3`}
               onClick={check}
-              disabled={busy || nativeUpdateActive}
+              disabled={busy || nativeUpdateActive || switchingChannel}
             >
               {busy || nativeCheckingOnly ? (
                 <LoaderCircle
@@ -315,6 +397,28 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
             </button>
           </div>
         </div>
+
+        <SettingsRow
+          label="更新通道"
+          searchId="about.channel"
+          meta={
+            activeChannel === "prerelease"
+              ? "抢先体验测试版，正式版发布时自动转正"
+              : "仅接收稳定正式版，自动跳过测试版"
+          }
+        >
+          <SettingsSegmented
+            ariaLabel="更新通道"
+            value={activeChannel}
+            options={UPDATE_CHANNEL_OPTIONS}
+            disabled={loading || switchingChannel || nativeUpdateActive}
+            onChange={(next) => {
+              if (next !== activeChannel) {
+                channelMutation.mutate(next);
+              }
+            }}
+          />
+        </SettingsRow>
 
         {nativeUpdateState &&
           nativeUpdateState.phase !== "idle" &&
@@ -333,11 +437,19 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
                         : nativeUpdateState.phase === "installing"
                           ? "正在安装更新，即将自动重启…"
                           : nativeUpdateState.phase === "current"
-                            ? "当前已是最新桌面版本"
-                            : nativeUpdateState.phase === "available" ||
-                                nativeUpdateState.phase === "ready"
-                              ? `发现新版本${nativeUpdateState.latestVersion ? ` ${formatUpdateVersion(nativeUpdateState.latestVersion)}` : ""}，可一键安装并重启`
-                              : nativeUpdateState.message || "更新检查暂不可用"
+                            ? activeChannel === "prerelease"
+                              ? "当前已是测试版通道最新版本"
+                              : "当前已是最新桌面版本"
+                            : nativeManualDownload
+                              ? nativeUpdateState.manualReason === "dmg"
+                                ? `发现新${nativePrereleaseTag || "版本"}${nativeFormattedLatest ? ` ${nativeFormattedLatest}` : ""} · 请先拖入应用程序目录或前往下载安装包`
+                                : nativeUpdateState.manualReason === "dev"
+                                  ? `发现新${nativePrereleaseTag || "版本"}${nativeFormattedLatest ? ` ${nativeFormattedLatest}` : ""} · 本地开发构建不支持自动覆盖，可前往发布页下载`
+                                  : `发现新${nativePrereleaseTag || "版本"}${nativeFormattedLatest ? ` ${nativeFormattedLatest}` : ""} · 当前为开源自签名版，下载安装包覆盖升级即可保留全部数据`
+                              : nativeUpdateState.phase === "available" ||
+                                  nativeUpdateState.phase === "ready"
+                                ? `发现新${nativePrereleaseTag || "版本"}${nativeFormattedLatest ? ` ${nativeFormattedLatest}` : ""}，可一键安装并重启`
+                                : nativeUpdateState.message || "更新检查暂不可用"
               }
             >
               {nativeUpdateState.phase === "downloading" ? (
@@ -393,9 +505,11 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
                     ? "最新"
                     : nativeUpdateActive
                       ? "进行中"
-                      : nativeUpdateReady
-                        ? "就绪"
-                        : "待重试"}
+                      : nativeManualDownload
+                        ? nativePrereleaseTag || "手动更新"
+                        : nativeUpdateReady
+                          ? nativePrereleaseTag || "就绪"
+                          : "待重试"}
                 </span>
               )}
             </SettingsRow>
@@ -452,12 +566,13 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
                   : [
                       RELEASE_MESSAGES[result.release.status] || result.release.status,
                       result.release.version ? formatUpdateVersion(result.release.version) : "",
+                      result.release.prerelease ? "测试版" : "",
                     ]
                       .filter(Boolean)
                       .join(" · ")
             }
           >
-            <RepositoryLink kind="releases" onError={setActionError}>
+            <RepositoryLink kind="releases" tag={result.release.version} onError={setActionError}>
               发行说明
             </RepositoryLink>
           </SettingsRow>

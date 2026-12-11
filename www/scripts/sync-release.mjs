@@ -16,6 +16,8 @@ const apiURL = `https://api.github.com/repos/${repository}/releases`;
 // so published builds up to 0.1.8-rc can still self-update in place).
 const maxReleaseAssetBytes = 512 * 1024 * 1024;
 const sourceArchive = (name) => /^mihomo-v[\d.]+-source\.tar\.gz$/.test(name);
+export const isPrerelease = (release) =>
+  Boolean(release?.prerelease) || String(release?.tag_name || "").includes("-");
 
 export async function request(url, timeout = 180_000, { fetchImpl = fetch } = {}) {
   const target = new URL(url);
@@ -197,9 +199,14 @@ export function platformMetadata(release, text) {
   }
 }
 
-export async function resolvePlatforms(releases, readChecksums = checksumText) {
+export async function resolvePlatforms(
+  releases,
+  readChecksums = checksumText,
+  { includePrerelease = true } = {},
+) {
   for (const release of releases) {
     if (release.draft || !/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(release.tag_name)) continue;
+    if (!includePrerelease && isPrerelease(release)) continue;
     const version = release.tag_name.slice(1);
     if (!optionalAsset(release, `LadyBox-${version}-macos-arm64.dmg`)) continue;
     try {
@@ -210,6 +217,22 @@ export async function resolvePlatforms(releases, readChecksums = checksumText) {
     }
   }
   return {};
+}
+
+function hasCompleteReleaseAssets(item) {
+  try {
+    releaseAssets(item);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function selectPublicRelease(releases) {
+  return (
+    releases.find((item) => !isPrerelease(item) && hasCompleteReleaseAssets(item)) ||
+    releases.find((item) => hasCompleteReleaseAssets(item))
+  );
 }
 
 async function publishedReleases() {
@@ -282,14 +305,7 @@ async function main() {
     releases = [release];
   } else {
     releases = await publishedReleases();
-    release = releases.find((item) => {
-      try {
-        releaseAssets(item);
-        return true;
-      } catch {
-        return false;
-      }
-    });
+    release = selectPublicRelease(releases);
     if (!release) throw new Error("No complete public LadyBox release is available");
   }
   const { version, archive, source } = releaseAssets(release);
@@ -297,8 +313,10 @@ async function main() {
   const digest = checksumFor(text, archive);
   const sourceDigest = checksumFor(text, source);
   const metadata = releaseMetadata(release, text);
-  metadata.platforms = await resolvePlatforms(releases, (item) =>
-    item.tag_name === release.tag_name ? text : checksumText(item),
+  metadata.platforms = await resolvePlatforms(
+    releases,
+    (item) => (item.tag_name === release.tag_name ? text : checksumText(item)),
+    { includePrerelease: isPrerelease(release) },
   );
   if (values["archive-directory"]) {
     await download(archive, digest, values["archive-directory"]);

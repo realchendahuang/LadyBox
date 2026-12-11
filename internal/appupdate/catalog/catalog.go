@@ -17,6 +17,37 @@ const ReleasesURL = "https://api.github.com/repos/" + Repository + "/releases?pe
 // in place; scripts/prepare-release-assets.mjs enforces that smaller limit.
 const MaxArchive = 2 << 30
 
+// Channel controls which published releases are eligible for updates.
+type Channel string
+
+const (
+	ChannelStable     Channel = "stable"
+	ChannelPrerelease Channel = "prerelease"
+)
+
+// DefaultChannel derives the default update channel from the running version:
+// prerelease builds follow the prerelease channel, while stable builds follow
+// the stable channel.
+func DefaultChannel(current string) Channel {
+	tag := "v" + strings.TrimPrefix(strings.TrimSpace(current), "v")
+	if semver.IsValid(tag) && semver.Canonical(tag) == tag && semver.Prerelease(tag) != "" {
+		return ChannelPrerelease
+	}
+	return ChannelStable
+}
+
+// ParseChannel validates an explicit update channel value.
+func ParseChannel(raw string) (Channel, bool) {
+	switch Channel(strings.TrimSpace(raw)) {
+	case ChannelStable:
+		return ChannelStable, true
+	case ChannelPrerelease:
+		return ChannelPrerelease, true
+	default:
+		return "", false
+	}
+}
+
 type Asset struct {
 	Name   string `json:"name"`
 	URL    string `json:"browser_download_url"`
@@ -31,9 +62,10 @@ type Release struct {
 	Assets     []Asset `json:"assets"`
 }
 type Candidate struct {
-	Version   string `json:"version"`
-	Archive   Asset  `json:"archive"`
-	Checksums Asset  `json:"checksums"`
+	Version    string `json:"version"`
+	Prerelease bool   `json:"prerelease,omitempty"`
+	Archive    Asset  `json:"archive"`
+	Checksums  Asset  `json:"checksums"`
 }
 
 func archiveName(version, goos, goarch string) (string, error) {
@@ -44,6 +76,10 @@ func archiveName(version, goos, goarch string) (string, error) {
 }
 
 func Select(releases []Release, current, goos, goarch string) (*Candidate, error) {
+	return SelectForChannel(releases, current, goos, goarch, DefaultChannel(current))
+}
+
+func SelectForChannel(releases []Release, current, goos, goarch string, channel Channel) (*Candidate, error) {
 	if _, err := archiveName(current, goos, goarch); err != nil {
 		return nil, err
 	}
@@ -51,20 +87,26 @@ func Select(releases []Release, current, goos, goarch string) (*Candidate, error
 	if !semver.IsValid(currentTag) || semver.Canonical(currentTag) != currentTag {
 		return nil, errors.New("当前应用版本无效，无法安全比较更新")
 	}
+	if channel == "" {
+		channel = DefaultChannel(current)
+	}
+	if _, ok := ParseChannel(string(channel)); !ok {
+		return nil, errors.New("更新通道无效")
+	}
 	var best *Candidate
 	for _, r := range releases {
 		if r.Draft || !strings.HasPrefix(r.Tag, "v") || !semver.IsValid(r.Tag) || semver.Canonical(r.Tag) != r.Tag || semver.Compare(r.Tag, currentTag) <= 0 {
 			continue
 		}
 		pre := r.Prerelease || semver.Prerelease(r.Tag) != ""
-		if semver.Prerelease(currentTag) == "" && pre {
+		if channel == ChannelStable && pre {
 			continue
 		}
 		v := strings.TrimPrefix(r.Tag, "v")
 		if best != nil && semver.Compare(r.Tag, "v"+best.Version) <= 0 {
 			continue
 		}
-		c := Candidate{Version: v}
+		c := Candidate{Version: v, Prerelease: pre}
 		name, _ := archiveName(v, goos, goarch)
 		for _, a := range r.Assets {
 			if a.State != "uploaded" {

@@ -7,11 +7,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  isPrerelease,
   releaseAssets,
   checksumFor,
   releaseMetadata,
   platformMetadata,
   resolvePlatforms,
+  selectPublicRelease,
   request,
   publicManifestRelease,
 } from "./sync-release.mjs";
@@ -369,6 +371,101 @@ test("website CLI --tag succeeds under API 403 rate limit without requesting /re
     assert.equal(metadata.version, "0.3.1");
     assert.equal(metadata.platforms.macos.version, "0.3.1");
     assert.equal(metadata.platforms.macos.downloadURL, target.assets[0].browser_download_url);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("automatic website release selection prefers stable over newer prerelease while explicit --tag still allows prerelease", async () => {
+  const rc = fixture("0.3.1-rc.1");
+  rc.published_at = "2026-11-15T00:00:00Z";
+  const stable = fixture("0.3.0");
+  stable.published_at = "2026-11-14T00:00:00Z";
+
+  assert.equal(isPrerelease(rc), true);
+  assert.equal(isPrerelease(stable), false);
+  assert.equal(selectPublicRelease([rc, stable])?.tag_name, "v0.3.0");
+  assert.equal(selectPublicRelease([rc])?.tag_name, "v0.3.1-rc.1");
+
+  const stableOnlyPlatforms = await resolvePlatforms([rc, stable], async (r) => sums(r), {
+    includePrerelease: false,
+  });
+  assert.equal(stableOnlyPlatforms.macos.version, "0.3.0");
+
+  const includePrePlatforms = await resolvePlatforms([rc, stable], async (r) => sums(r), {
+    includePrerelease: true,
+  });
+  assert.equal(includePrePlatforms.macos.version, "0.3.1-rc.1");
+
+  const directory = mkdtempSync(join(tmpdir(), "cage-macos-sync-pre-"));
+  const payloads = {};
+  for (const release of [rc, stable]) {
+    for (const asset of release.assets.filter((item) => item.name !== "SHA256SUMS")) {
+      const bytes = Buffer.from(`fixture bytes for ${release.tag_name}/${asset.name}\n`);
+      asset.size = bytes.length;
+      asset.digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+      payloads[asset.browser_download_url] = bytes.toString("base64");
+    }
+    const text = release.assets
+      .filter((item) => item.name !== "SHA256SUMS")
+      .map((item) => `${item.digest.slice(7)}  ${item.name}\n`)
+      .join("");
+    const checksums = release.assets.find((item) => item.name === "SHA256SUMS");
+    checksums.size = Buffer.byteLength(text);
+    payloads[checksums.browser_download_url] = Buffer.from(text).toString("base64");
+  }
+  const mock = join(directory, "fetch-pre.mjs");
+  writeFileSync(
+    mock,
+    `
+    const releases = ${JSON.stringify([rc, stable])};
+    const payloads = ${JSON.stringify(payloads)};
+    globalThis.fetch = async (url) => {
+      if (url.endsWith('releases?per_page=100')) return new Response(JSON.stringify(releases));
+      for (const release of releases) {
+        if (url.endsWith('/tags/' + release.tag_name)) return new Response(JSON.stringify(release));
+      }
+      if (payloads[url]) return new Response(Buffer.from(payloads[url], 'base64'));
+      throw new Error('Unexpected request: ' + url);
+    };
+  `,
+  );
+  try {
+    const autoOut = join(directory, "auto.json");
+    const autoRes = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        mock,
+        fileURLToPath(new URL("./sync-release.mjs", import.meta.url)),
+        "--output",
+        autoOut,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(autoRes.status, 0, autoRes.stderr);
+    const autoMeta = JSON.parse(readFileSync(autoOut, "utf8"));
+    assert.equal(autoMeta.version, "0.3.0");
+    assert.equal(autoMeta.platforms.macos.version, "0.3.0");
+
+    const explicitOut = join(directory, "explicit.json");
+    const explicitRes = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        mock,
+        fileURLToPath(new URL("./sync-release.mjs", import.meta.url)),
+        "--tag",
+        rc.tag_name,
+        "--output",
+        explicitOut,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(explicitRes.status, 0, explicitRes.stderr);
+    const explicitMeta = JSON.parse(readFileSync(explicitOut, "utf8"));
+    assert.equal(explicitMeta.version, "0.3.1-rc.1");
+    assert.equal(explicitMeta.platforms.macos.version, "0.3.1-rc.1");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

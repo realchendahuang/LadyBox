@@ -38,7 +38,7 @@ jobs:
           node scripts/check-repository-files.mjs
           node scripts/check-version.mjs
           node scripts/update-prebaked-manifest.mjs --check
-          node --test scripts/release-version.test.mjs scripts/release-control.test.mjs scripts/prepare-release-assets.test.mjs scripts/update-prebaked-manifest.test.mjs
+          node --test scripts/release-version.test.mjs scripts/release-control.test.mjs scripts/release-dispatch.test.mjs scripts/prepare-release-assets.test.mjs scripts/update-prebaked-manifest.test.mjs
       - name: Validate workflow syntax
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.11 -color
       - name: Guest and workbench contract tests

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sylvinus/agent-vm/internal/appupdate/catalog"
 	"github.com/sylvinus/agent-vm/internal/version"
 )
 
@@ -41,6 +42,23 @@ func TestAboutReleaseIncludesPrereleasesWithoutRequiringPlatformAssets(t *testin
 	}
 	if got := checkPublishedRelease(context.Background(), responseClient(`[{"tag_name":"v0.1.0","draft":true}]`, 200), "0.1.0"); got.Status != "missing" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestAboutReleaseRespectsStableAndPrereleaseChannels(t *testing.T) {
+	client := aboutClient(t, func(r *http.Request) (int, any) {
+		return 200, []release{
+			{Tag: "v0.2.0"},
+			{Tag: "v0.3.0-rc.1", Prerelease: true},
+		}
+	})
+	stable := checkPublishedReleaseForChannel(context.Background(), client, "0.2.0", catalog.ChannelStable)
+	if stable.Status != "current" || stable.Version != "0.2.0" || stable.Prerelease {
+		t.Fatalf("stable channel leaked prerelease: %+v", stable)
+	}
+	pre := checkPublishedReleaseForChannel(context.Background(), client, "0.2.0", catalog.ChannelPrerelease)
+	if pre.Status != "available" || pre.Version != "0.3.0-rc.1" || !pre.Prerelease {
+		t.Fatalf("prerelease channel missed rc: %+v", pre)
 	}
 }
 
@@ -82,9 +100,13 @@ func TestAboutChecksPreservePartialSuccess(t *testing.T) {
 		}
 		return 503, nil
 	})
-	got := checkAbout(context.Background(), client, version.Build{Version: "0.1.0"})
-	if got.Source.Status != "failed" || got.Source.Error == "" || got.Release.Status != "available" || got.CheckedAt == "" {
+	got := checkAboutForChannel(context.Background(), client, version.Build{Version: "0.1.0"}, catalog.ChannelPrerelease)
+	if got.Source.Status != "failed" || got.Source.Error == "" || got.Release.Status != "available" || !got.Release.Prerelease || got.UpdateChannel != string(catalog.ChannelPrerelease) || got.CheckedAt == "" {
 		t.Fatalf("%+v", got)
+	}
+	stableGot := checkAboutForChannel(context.Background(), client, version.Build{Version: "0.1.0"}, catalog.ChannelStable)
+	if stableGot.Source.Status != "failed" || stableGot.Release.Status != "missing" || stableGot.UpdateChannel != string(catalog.ChannelStable) {
+		t.Fatalf("%+v", stableGot)
 	}
 	client = aboutClient(t, func(r *http.Request) (int, any) {
 		if strings.HasSuffix(r.URL.Path, "/commits/main") {

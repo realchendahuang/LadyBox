@@ -56,7 +56,7 @@ jobs:
           node scripts/check-repository-files.mjs
           node scripts/check-version.mjs
           node scripts/update-prebaked-manifest.mjs --check
-          node --test scripts/release-version.test.mjs scripts/release-control.test.mjs scripts/prepare-release-assets.test.mjs scripts/update-prebaked-manifest.test.mjs scripts/native-bridge-contract.test.mjs scripts/cleanup-apps.test.mjs scripts/collect-app-licenses.test.mjs
+          node --test scripts/release-version.test.mjs scripts/release-control.test.mjs scripts/release-dispatch.test.mjs scripts/prepare-release-assets.test.mjs scripts/update-prebaked-manifest.test.mjs scripts/native-bridge-contract.test.mjs scripts/cleanup-apps.test.mjs scripts/collect-app-licenses.test.mjs
   prepare:
     needs: readiness
     runs-on: ubuntu-24.04
@@ -103,6 +103,7 @@ jobs:
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       url: ${{ steps.release.outputs.url }}
+      prerelease: ${{ steps.release.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -126,6 +127,8 @@ jobs:
         run: node scripts/release-control.mjs publish
   website:
     needs: publish
+    # Only promote stable releases to the public website homepage; prereleases stay on GitHub Releases.
+    if: needs.publish.outputs.prerelease != 'true'
     permissions:
       contents: read
       pages: write

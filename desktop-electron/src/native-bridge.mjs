@@ -26,6 +26,8 @@ const defaultElectron = (() => {
 const execFileAsync = promisify(execFile);
 const UUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const TERMINAL_ID_RE = /^[a-f0-9]{16}$/;
+const RELEASE_TAG_RE =
+  /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$/;
 const MAX_UPLOAD_FILES = 100;
 const MAX_UPLOAD_FILE_SIZE = 2 * 1024 * 1024 * 1024;
 const MAX_CLIPBOARD_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -443,12 +445,20 @@ export class NativeBridgeController {
         return true;
 
       case "appReference": {
-        const path =
-          body.kind === "source"
-            ? "commits/main"
-            : body.kind === "releases"
-              ? "releases"
-              : null;
+        let path = null;
+        if (body.kind === "source") {
+          if (body.tag !== undefined) throw new Error("未知的项目页面");
+          path = "commits/main";
+        } else if (body.kind === "releases") {
+          if (body.tag !== undefined && body.tag !== "") {
+            if (typeof body.tag !== "string" || !RELEASE_TAG_RE.test(body.tag.trim())) {
+              throw new Error("发行版本标识无效");
+            }
+            path = `releases/tag/${body.tag.trim()}`;
+          } else {
+            path = "releases";
+          }
+        }
         if (!path) throw new Error("未知的项目页面");
         await shell.openExternal(`https://github.com/realchendahuang/LadyBox/${path}`);
         return true;
