@@ -140,6 +140,13 @@ export function versionFiles(root, version) {
     throw new Error(`desktop-electron/package.json: version fields must match VERSION (${current})`);
   }
   result.set(desktopPkgPath, replaceVersions(desktopPkgText, [['version']], version));
+  const openapiPath = resolve(root, 'ui', 'openapi.json');
+  const openapiText = readFileSync(openapiPath, 'utf8');
+  const openapi = JSON.parse(openapiText);
+  if (openapi?.info?.version !== current) {
+    throw new Error(`ui/openapi.json: info.version must match VERSION (${current})`);
+  }
+  result.set(openapiPath, replaceVersions(openapiText, [['info', 'version']], version));
   return result;
 }
 

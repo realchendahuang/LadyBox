@@ -12,4 +12,6 @@ for(const directory of ['ui','www']){
 }
 const desktopPkg=JSON.parse(fs.readFileSync(path.join(root,'desktop-electron','package.json'),'utf8'));
 assert.equal(desktopPkg.version,version,'desktop-electron/package.json: version differs from VERSION');
+const openapiSpec=JSON.parse(fs.readFileSync(path.join(root,'ui','openapi.json'),'utf8'));
+assert.equal(openapiSpec?.info?.version,version,'ui/openapi.json: info.version differs from VERSION');
 console.log(`Application package versions match VERSION: ${version}`);
