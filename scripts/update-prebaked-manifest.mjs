@@ -52,6 +52,15 @@ export function validateManifest(manifest, { requireImages = false } = {}) {
     if (typeof entry.location !== "string" || !entry.location.startsWith("https://")) {
       throw new Error(`Prebaked image location must use https://: ${entry.location}`);
     }
+    if (entry.parts !== undefined) {
+      if (
+        !Array.isArray(entry.parts) ||
+        entry.parts.length === 0 ||
+        entry.parts.some((part) => typeof part !== "string" || !part.startsWith("https://"))
+      ) {
+        throw new Error(`Prebaked image parts must be a non-empty array of https:// URLs`);
+      }
+    }
     if (
       entry.mirror_url !== undefined &&
       (typeof entry.mirror_url !== "string" || !entry.mirror_url.startsWith("https://"))
@@ -92,10 +101,22 @@ export function buildUpdatedManifest(existing, options) {
     if (item.mirrorUrl && !String(item.mirrorUrl).startsWith("https://")) {
       throw new Error(`Prebaked mirror URL must use https://: ${item.mirrorUrl}`);
     }
+    let parts;
+    if (item.parts !== undefined) {
+      if (
+        !Array.isArray(item.parts) ||
+        item.parts.length === 0 ||
+        item.parts.some((part) => typeof part !== "string" || !part.startsWith("https://"))
+      ) {
+        throw new Error("Prebaked image parts must be a non-empty array of https:// URLs");
+      }
+      parts = [...item.parts];
+    }
     const digest = parseSha512File(item.sha512);
     const entry = {
       arch: guestArch,
       location: item.location,
+      ...(parts ? { parts } : {}),
       ...(item.mirrorUrl ? { mirror_url: item.mirrorUrl } : {}),
       digest,
       variant: item.variant || "ladybox-prebaked",
@@ -149,6 +170,27 @@ function parseCliArgs(argv) {
         ? shaSource
         : readFileSync(resolve(shaSource), "utf8");
       out.entries.push({ arch, location, sha512: shaRaw, mirrorUrl });
+    } else if (arg === "--parts") {
+      if (out.entries.length === 0) {
+        throw new Error("--parts must follow --entry");
+      }
+      const partList = (argv[++i] || "").split(",").map((s) => s.trim()).filter(Boolean);
+      out.entries[out.entries.length - 1].parts = partList;
+    } else if (arg === "--from-manifest") {
+      const sourceManifest = JSON.parse(readFileSync(resolve(argv[++i]), "utf8"));
+      validateManifest(sourceManifest, { requireImages: true });
+      out.version = out.version || sourceManifest.version;
+      out.baseBuild = out.baseBuild || sourceManifest.base_build;
+      for (const img of sourceManifest.images) {
+        out.entries.push({
+          arch: img.arch,
+          location: img.location,
+          ...(img.parts ? { parts: img.parts } : {}),
+          ...(img.mirror_url ? { mirrorUrl: img.mirror_url } : {}),
+          sha512: img.digest,
+          variant: img.variant,
+        });
+      }
     } else {
       throw new Error(`Unknown flag: ${arg}`);
     }

@@ -87,6 +87,16 @@ jobs:
         run: |
           sudo -E bash deploy/image/bake-debian13.sh arm64 dist/guest-image
           sudo chown -R "$USER:$USER" dist/guest-image
+          # GitHub Releases rejects individual assets >= 2 GiB (2147483648 bytes).
+          # Keep full-image checksums and split into < 1800 MiB parts when needed.
+          img="dist/guest-image/ladybox-debian-13-arm64.qcow2"
+          size=$(stat -c %s "$img")
+          max_part=$((1800 * 1024 * 1024))
+          if (( size >= max_part )); then
+            split -b "$max_part" -d -a 2 "$img" "${img}.part"
+            rm -f "$img"
+            (cd dist/guest-image && sha256sum ladybox-debian-13-arm64.qcow2.part* > parts.sha256 && sha512sum ladybox-debian-13-arm64.qcow2.part* > parts.sha512)
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: guest-image-arm64
@@ -134,20 +144,35 @@ jobs:
           const s256 = fs.readFileSync(path.join(dir, `${name}.sha256`), 'utf8').trim();
           const s512 = fs.readFileSync(path.join(dir, `${name}.sha512`), 'utf8').trim();
           const hex512 = s512.split(/\s+/)[0].toLowerCase();
-          const entries = [{
+          const partFiles = fs
+            .readdirSync(dir)
+            .filter((f) => /^ladybox-debian-13-arm64\.qcow2\.part\d+$/.test(f))
+            .sort();
+          const baseUrl = `https://github.com/${repo}/releases/download/${tag}`;
+          const entry = {
             arch: 'aarch64',
-            location: `https://github.com/${repo}/releases/download/${tag}/${name}`,
+            location: partFiles.length ? `${baseUrl}/${partFiles[0]}` : `${baseUrl}/${name}`,
+            ...(partFiles.length ? { parts: partFiles.map((f) => `${baseUrl}/${f}`) } : {}),
             digest: `sha512:${hex512}`,
             variant: 'ladybox-prebaked',
-          }];
-          fs.writeFileSync(path.join(dir, 'SHA256SUMS'), s256 + '\n');
-          fs.writeFileSync(path.join(dir, 'SHA512SUMS'), s512 + '\n');
+          };
+          const lines256 = [s256];
+          const lines512 = [s512];
+          if (partFiles.length) {
+            lines256.push(...fs.readFileSync(path.join(dir, 'parts.sha256'), 'utf8').trim().split(/\r?\n/));
+            lines512.push(...fs.readFileSync(path.join(dir, 'parts.sha512'), 'utf8').trim().split(/\r?\n/));
+          }
+          fs.writeFileSync(path.join(dir, 'SHA256SUMS'), lines256.filter(Boolean).join('\n') + '\n');
+          fs.writeFileSync(path.join(dir, 'SHA512SUMS'), lines512.filter(Boolean).join('\n') + '\n');
+          for (const extra of [`${name}.sha256`, `${name}.sha512`, 'parts.sha256', 'parts.sha512']) {
+            fs.rmSync(path.join(dir, extra), { force: true });
+          }
           fs.writeFileSync(path.join(dir, 'prebaked-debian-13.json'), JSON.stringify({
             schema_version: 1,
             distro: 'debian-13',
             version,
             base_build: baseBuild,
-            images: entries,
+            images: [entry],
           }, null, 2) + '\n');
           EOF
           node scripts/update-prebaked-manifest.mjs --check --require-images --manifest dist/guest-image/prebaked-debian-13.json
@@ -155,7 +180,7 @@ jobs:
         if: ${{ github.event.repository.private == false }}
         with:
           subject-path: |
-            dist/guest-image/ladybox-debian-13-arm64.qcow2
+            dist/guest-image/ladybox-debian-13-arm64.qcow2*
             dist/guest-image/SHA256SUMS
             dist/guest-image/SHA512SUMS
             dist/guest-image/prebaked-debian-13.json
@@ -190,8 +215,13 @@ jobs:
             gh release create "$RELEASE_TAG" --latest=false \
               --title "Guest Image ${RELEASE_TAG}" \
               --notes "Pre-baked Debian 13 (trixie) ARM64 guest image with SHA-512 checksums."
-          gh release upload "$RELEASE_TAG" --clobber \
+          assets=()
+          for candidate in \
             dist/guest-image/ladybox-debian-13-arm64.qcow2 \
+            dist/guest-image/ladybox-debian-13-arm64.qcow2.part* \
             dist/guest-image/SHA256SUMS \
             dist/guest-image/SHA512SUMS \
-            dist/guest-image/prebaked-debian-13.json
+            dist/guest-image/prebaked-debian-13.json; do
+            [[ -f "$candidate" ]] && assets+=("$candidate")
+          done
+          gh release upload "$RELEASE_TAG" --clobber "${assets[@]}"

@@ -25,11 +25,16 @@ type PrebakedImageManifest struct {
 
 // PrebakedImageEntry describes a verified pre-baked golden disk image.
 type PrebakedImageEntry struct {
-	Arch      string `json:"arch"`
-	Location  string `json:"location"`
-	MirrorURL string `json:"mirror_url,omitempty"`
-	Digest    string `json:"digest"`
-	Variant   string `json:"variant,omitempty"`
+	Arch      string   `json:"arch"`
+	Location  string   `json:"location"`
+	Parts     []string `json:"parts,omitempty"`
+	MirrorURL string   `json:"mirror_url,omitempty"`
+	Digest    string   `json:"digest"`
+	Variant   string   `json:"variant,omitempty"`
+}
+
+func isAllowedImageLocation(loc string, allowLocalFile bool) bool {
+	return strings.HasPrefix(loc, "https://") || (allowLocalFile && (strings.HasPrefix(loc, "file://") || strings.HasPrefix(loc, "/")))
 }
 
 func loadPrebakedManifest() (PrebakedImageManifest, error) {
@@ -50,9 +55,19 @@ func validatePrebakedEntry(e PrebakedImageEntry, allowLocalFile bool) ([]vzengin
 		return nil, fmt.Errorf("prebaked image for %s requires a sha512 digest, got %q", e.Arch, e.Digest)
 	}
 	loc := strings.TrimSpace(e.Location)
-	validScheme := strings.HasPrefix(loc, "https://") || (allowLocalFile && (strings.HasPrefix(loc, "file://") || strings.HasPrefix(loc, "/")))
-	if !validScheme {
+	if !isAllowedImageLocation(loc, allowLocalFile) {
 		return nil, fmt.Errorf("prebaked image location %q has disallowed scheme", loc)
+	}
+	var parts []string
+	if len(e.Parts) > 0 {
+		parts = make([]string, 0, len(e.Parts))
+		for _, rawPart := range e.Parts {
+			p := strings.TrimSpace(rawPart)
+			if !isAllowedImageLocation(p, allowLocalFile) {
+				return nil, fmt.Errorf("prebaked image part %q has disallowed scheme", rawPart)
+			}
+			parts = append(parts, p)
+		}
 	}
 	variant := strings.TrimSpace(e.Variant)
 	if variant == "" {
@@ -60,6 +75,7 @@ func validatePrebakedEntry(e PrebakedImageEntry, allowLocalFile bool) ([]vzengin
 	}
 	out := []vzengine.ImageCandidate{{
 		Location: loc,
+		Parts:    parts,
 		Digest:   string(d),
 		Variant:  variant,
 	}}

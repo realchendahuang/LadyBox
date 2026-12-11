@@ -20,9 +20,10 @@ import (
 
 // ImageCandidate describes a SHA-512 verified Debian 13 arm64 disk image candidate.
 type ImageCandidate struct {
-	Location string `json:"location"`
-	Digest   string `json:"digest"` // sha512:<hex>
-	Variant  string `json:"variant,omitempty"`
+	Location string   `json:"location"`
+	Parts    []string `json:"parts,omitempty"`
+	Digest   string   `json:"digest"` // sha512:<hex>
+	Variant  string   `json:"variant,omitempty"`
 }
 
 // DefaultArm64DebianImages returns the pinned official Debian 13 arm64 genericcloud
@@ -149,7 +150,7 @@ func fetchAndConvertImage(ctx context.Context, cacheDir string, candidates []Ima
 			return rawCached, nil
 		}
 
-		srcFile, cleanupSrc, err := downloadVerifiedImage(ctx, cacheDir, cand.Location, wantHex, log)
+		srcFile, cleanupSrc, err := downloadVerifiedCandidateWithIdle(ctx, cacheDir, cand, defaultImageDownloadIdleTimeout, log)
 		if err != nil {
 			lastErr = err
 			continue
@@ -194,24 +195,24 @@ const defaultImageDownloadIdleTimeout = 45 * time.Second
 
 var errDownloadInactivityTimeout = errors.New("download inactivity timeout")
 
+func downloadVerifiedCandidateWithIdle(ctx context.Context, cacheDir string, cand ImageCandidate, idleTimeout time.Duration, log io.Writer) (string, func(), error) {
+	wantHex, err := parseSHA512Digest(cand.Digest)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(cand.Parts) == 0 {
+		return downloadVerifiedImageWithIdle(ctx, cacheDir, cand.Location, wantHex, idleTimeout, log)
+	}
+	return downloadVerifiedMultipartWithIdle(ctx, cacheDir, cand.Parts, wantHex, idleTimeout, log)
+}
+
 func downloadVerifiedImage(ctx context.Context, cacheDir, loc, wantSHA512 string, log io.Writer) (string, func(), error) {
 	return downloadVerifiedImageWithIdle(ctx, cacheDir, loc, wantSHA512, defaultImageDownloadIdleTimeout, log)
 }
 
 func downloadVerifiedImageWithIdle(ctx context.Context, cacheDir, loc, wantSHA512 string, idleTimeout time.Duration, log io.Writer) (string, func(), error) {
-	if strings.HasPrefix(loc, "/") || strings.HasPrefix(loc, "file://") {
-		p := loc
-		if strings.HasPrefix(loc, "file://") {
-			u, err := url.Parse(loc)
-			if err != nil {
-				return "", nil, err
-			}
-			p = u.Path
-		}
-		if err := verifyFileSHA512(p, wantSHA512); err != nil {
-			return "", nil, err
-		}
-		return p, nil, nil
+	if p, ok, err := resolveLocalVerifiedFile(loc, wantSHA512); ok || err != nil {
+		return p, nil, err
 	}
 
 	dlPath := filepath.Join(cacheDir, wantSHA512[:24]+".download")
@@ -219,7 +220,120 @@ func downloadVerifiedImageWithIdle(ctx context.Context, cacheDir, loc, wantSHA51
 		return dlPath, nil, nil
 	}
 
-	partPath := dlPath + ".part"
+	if err := downloadURLToFileWithIdle(ctx, loc, dlPath, wantSHA512, idleTimeout, log); err != nil {
+		return "", nil, err
+	}
+	return dlPath, func() { _ = os.Remove(dlPath) }, nil
+}
+
+func downloadVerifiedMultipartWithIdle(ctx context.Context, cacheDir string, parts []string, wantSHA512 string, idleTimeout time.Duration, log io.Writer) (string, func(), error) {
+	dlPath := filepath.Join(cacheDir, wantSHA512[:24]+".download")
+	if err := verifyFileSHA512(dlPath, wantSHA512); err == nil {
+		return dlPath, nil, nil
+	}
+
+	chunkPaths := make([]string, len(parts))
+	for i, partURL := range parts {
+		chunkPath := fmt.Sprintf("%s.chunk.%03d", dlPath, i)
+		chunkPaths[i] = chunkPath
+		if strings.HasPrefix(partURL, "/") || strings.HasPrefix(partURL, "file://") {
+			p, err := localPathFromLocation(partURL)
+			if err != nil {
+				return "", nil, err
+			}
+			chunkPaths[i] = p
+			continue
+		}
+		if info, err := os.Stat(chunkPath); err == nil && info.Size() > 0 {
+			continue
+		}
+		if err := downloadURLToFileWithIdle(ctx, partURL, chunkPath, "", idleTimeout, log); err != nil {
+			return "", nil, err
+		}
+	}
+
+	assemblePath := dlPath + ".assemble"
+	_ = os.Remove(assemblePath)
+	out, err := os.OpenFile(assemblePath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return "", nil, err
+	}
+	h := sha512.New()
+	mw := io.MultiWriter(out, h)
+	var copyErr error
+	for _, chunkPath := range chunkPaths {
+		f, openErr := os.Open(chunkPath)
+		if openErr != nil {
+			copyErr = openErr
+			break
+		}
+		_, err = io.Copy(mw, f)
+		closeChunkErr := f.Close()
+		if err != nil {
+			copyErr = err
+			break
+		}
+		if closeChunkErr != nil {
+			copyErr = closeChunkErr
+			break
+		}
+	}
+	closeErr := out.Close()
+
+	// Remove downloaded chunks once assembled (or on failure so corrupted chunks don't poison retries).
+	for i, partURL := range parts {
+		if !strings.HasPrefix(partURL, "/") && !strings.HasPrefix(partURL, "file://") {
+			_ = os.Remove(chunkPaths[i])
+		}
+	}
+
+	if copyErr != nil {
+		_ = os.Remove(assemblePath)
+		return "", nil, copyErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(assemblePath)
+		return "", nil, closeErr
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if got != wantSHA512 {
+		_ = os.Remove(assemblePath)
+		return "", nil, fmt.Errorf("sha512 mismatch for %s: got %s want %s", filepath.Base(dlPath), got[:16], wantSHA512[:16])
+	}
+	if err := os.Rename(assemblePath, dlPath); err != nil {
+		_ = os.Remove(assemblePath)
+		return "", nil, err
+	}
+	return dlPath, func() { _ = os.Remove(dlPath) }, nil
+}
+
+func localPathFromLocation(loc string) (string, error) {
+	if strings.HasPrefix(loc, "file://") {
+		u, err := url.Parse(loc)
+		if err != nil {
+			return "", err
+		}
+		return u.Path, nil
+	}
+	return loc, nil
+}
+
+func resolveLocalVerifiedFile(loc, wantSHA512 string) (string, bool, error) {
+	if !strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "file://") {
+		return "", false, nil
+	}
+	p, err := localPathFromLocation(loc)
+	if err != nil {
+		return "", true, err
+	}
+	if err := verifyFileSHA512(p, wantSHA512); err != nil {
+		return "", true, err
+	}
+	return p, true, nil
+}
+
+func downloadURLToFileWithIdle(ctx context.Context, loc, destPath, wantSHA512 string, idleTimeout time.Duration, log io.Writer) error {
+	partPath := destPath + ".part"
 	var offset int64
 	if st, err := os.Stat(partPath); err == nil && st.Size() > 0 {
 		offset = st.Size()
@@ -234,7 +348,7 @@ func downloadVerifiedImageWithIdle(ctx context.Context, cacheDir, loc, wantSHA51
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, loc, nil)
 	if err != nil {
-		return "", nil, err
+		return err
 	}
 	if offset > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
@@ -242,7 +356,7 @@ func downloadVerifiedImageWithIdle(ctx context.Context, cacheDir, loc, wantSHA51
 	client := &http.Client{Timeout: 0}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", nil, err
+		return err
 	}
 	defer resp.Body.Close()
 
@@ -253,29 +367,28 @@ func downloadVerifiedImageWithIdle(ctx context.Context, cacheDir, loc, wantSHA51
 		flags |= os.O_TRUNC
 		offset = 0
 	} else {
-		return "", nil, fmt.Errorf("image download HTTP %d from %s", resp.StatusCode, loc)
+		return fmt.Errorf("image download HTTP %d from %s", resp.StatusCode, loc)
 	}
 
 	out, err := os.OpenFile(partPath, flags, 0o600)
 	if err != nil {
-		return "", nil, err
+		return err
 	}
 	written, copyErr := copyStreamWithInactivityTimeout(ctx, out, resp.Body, idleTimeout, cancelReq)
 	closeErr := out.Close()
 	if copyErr != nil {
-		return "", nil, fmt.Errorf("download interrupted after %d bytes: %w", offset+written, copyErr)
+		return fmt.Errorf("download interrupted after %d bytes: %w", offset+written, copyErr)
 	}
 	if closeErr != nil {
-		return "", nil, closeErr
+		return closeErr
 	}
-	if err := verifyFileSHA512(partPath, wantSHA512); err != nil {
-		_ = os.Remove(partPath)
-		return "", nil, err
+	if wantSHA512 != "" {
+		if err := verifyFileSHA512(partPath, wantSHA512); err != nil {
+			_ = os.Remove(partPath)
+			return err
+		}
 	}
-	if err := os.Rename(partPath, dlPath); err != nil {
-		return "", nil, err
-	}
-	return dlPath, func() { _ = os.Remove(dlPath) }, nil
+	return os.Rename(partPath, destPath)
 }
 
 func verifyFileSHA512(path, wantHex string) error {

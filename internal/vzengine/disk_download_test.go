@@ -172,3 +172,88 @@ func TestDownloadVerifiedImageHTTPStallAndRangeResume(t *testing.T) {
 		t.Fatalf("resumed download content mismatch (got %d bytes, want %d)", len(gotBytes), len(payload))
 	}
 }
+
+func TestDownloadVerifiedMultipartStallResumeAndIntegrity(t *testing.T) {
+	part0 := bytes.Repeat([]byte("PART0-ABCD-0123456789\n"), 8192)
+	part1 := bytes.Repeat([]byte("PART1-EFGH-9876543210\n"), 8192)
+	full := append(append([]byte(nil), part0...), part1...)
+	sum := sha512.Sum512(full)
+	wantDigest := "sha512:" + hex.EncodeToString(sum[:])
+
+	var part1Calls atomic.Int32
+	var failCorrupt atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/disk.qcow2.part00":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(part0)
+		case "/disk.qcow2.part01":
+			if failCorrupt.Load() {
+				w.WriteHeader(http.StatusOK)
+				corrupted := append([]byte(nil), part1...)
+				corrupted[0] ^= 0xff
+				_, _ = w.Write(corrupted)
+				return
+			}
+			call := part1Calls.Add(1)
+			if call == 1 {
+				half := len(part1) / 2
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(part1[:half])
+				if f, ok := w.(http.Flusher); ok {
+					f.Flush()
+				}
+				<-r.Context().Done()
+				return
+			}
+			rng := r.Header.Get("Range")
+			if !strings.HasPrefix(rng, "bytes=") {
+				http.Error(w, "expected Range header on part01 resume", http.StatusBadRequest)
+				return
+			}
+			half := len(part1) / 2
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(part1[half:])
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cand := ImageCandidate{
+		Location: srv.URL + "/disk.qcow2.part00",
+		Parts: []string{
+			srv.URL + "/disk.qcow2.part00",
+			srv.URL + "/disk.qcow2.part01",
+		},
+		Digest: wantDigest,
+	}
+
+	cacheDir := t.TempDir()
+	_, _, err := downloadVerifiedCandidateWithIdle(context.Background(), cacheDir, cand, 75*time.Millisecond, io.Discard)
+	if err == nil || !errors.Is(err, errDownloadInactivityTimeout) {
+		t.Fatalf("1st attempt err = %v, want errDownloadInactivityTimeout", err)
+	}
+
+	dlPath, cleanup, err := downloadVerifiedCandidateWithIdle(context.Background(), cacheDir, cand, 2*time.Second, io.Discard)
+	if err != nil {
+		t.Fatalf("2nd attempt multipart resume failed: %v", err)
+	}
+	gotBytes, err := os.ReadFile(dlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotBytes, full) {
+		t.Fatalf("reassembled multipart mismatch: got %d bytes, want %d", len(gotBytes), len(full))
+	}
+	if cleanup != nil {
+		cleanup()
+	}
+
+	// Corrupted chunk must fail SHA-512 verification and clean up chunk files.
+	failCorrupt.Store(true)
+	_, _, err = downloadVerifiedCandidateWithIdle(context.Background(), t.TempDir(), cand, 2*time.Second, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "sha512 mismatch") {
+		t.Fatalf("expected sha512 mismatch on corrupted multipart download, got: %v", err)
+	}
+}

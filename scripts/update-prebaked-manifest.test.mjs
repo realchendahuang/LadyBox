@@ -114,6 +114,34 @@ test("checkManifestContent validates canonical manifest and rejects drift or inv
       }),
     /Invalid SHA-512/,
   );
+
+  const multipartObj = {
+    ...validObj,
+    images: [
+      {
+        arch: "aarch64",
+        location: "https://github.com/example/releases/download/v0.2.0/debian-arm64.qcow2.part00",
+        parts: [
+          "https://github.com/example/releases/download/v0.2.0/debian-arm64.qcow2.part00",
+          "https://github.com/example/releases/download/v0.2.0/debian-arm64.qcow2.part01",
+        ],
+        digest: `sha512:${"d".repeat(128)}`,
+        variant: "ladybox-prebaked",
+      },
+    ],
+  };
+  assert.deepEqual(
+    checkManifestContent(JSON.stringify(multipartObj, null, 2) + "\n", { requireImages: true }),
+    multipartObj,
+  );
+  assert.throws(
+    () =>
+      validateManifest({
+        ...multipartObj,
+        images: [{ ...multipartObj.images[0], parts: ["http://insecure.example.com/part00"] }],
+      }),
+    /https:\/\/ URLs/,
+  );
 });
 
 test("CLI --check exits 0 when manifest matches and exits non-zero without mutating on drift", () => {
