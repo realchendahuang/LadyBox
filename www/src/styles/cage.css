@@ -374,6 +374,7 @@ footer a:hover {
 .manifesto-copy > p:first-of-type {
   font-size: var(--tone-text-base);
   color: var(--tone-ink-secondary);
+  white-space: pre-line;
 }
 
 .small-note {
