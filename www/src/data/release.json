@@ -1,12 +1,12 @@
 {
-  "version": "0.1.8-rc",
-  "releaseURL": "https://github.com/realchendahuang/LadyBox/releases/tag/v0.1.8-rc",
-  "downloadURL": "https://github.com/realchendahuang/LadyBox/releases/download/v0.1.8-rc/LadyBox-0.1.8-rc-macos-arm64.dmg",
+  "version": "0.1.9",
+  "releaseURL": "https://github.com/realchendahuang/LadyBox/releases/tag/v0.1.9",
+  "downloadURL": "https://github.com/realchendahuang/LadyBox/releases/download/v0.1.9/LadyBox-0.1.9-macos-arm64.dmg",
   "platforms": {
     "macos": {
-      "version": "0.1.8-rc",
-      "releaseURL": "https://github.com/realchendahuang/LadyBox/releases/tag/v0.1.8-rc",
-      "downloadURL": "https://github.com/realchendahuang/LadyBox/releases/download/v0.1.8-rc/LadyBox-0.1.8-rc-macos-arm64.dmg"
+      "version": "0.1.9",
+      "releaseURL": "https://github.com/realchendahuang/LadyBox/releases/tag/v0.1.9",
+      "downloadURL": "https://github.com/realchendahuang/LadyBox/releases/download/v0.1.9/LadyBox-0.1.9-macos-arm64.dmg"
     }
   }
 }
