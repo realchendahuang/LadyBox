@@ -180,7 +180,7 @@ export function ClientRoot({ children }: ClientRootProps) {
           tone="destructive"
           className="client-error m-2.5 text-sm [:root[data-macos-titlebar='inline']_&]:mt-11"
           action={
-            <ToneButton variant="secondary" size="sm" onClick={() => location.reload()}>
+            <ToneButton variant="soft" size="sm" onClick={() => location.reload()}>
               重新连接
             </ToneButton>
           }

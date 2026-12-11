@@ -484,9 +484,10 @@ export function ProviderStudioSection({
               baseUrl={activeProvider.base_url}
               boxSize="md"
               active
+              minimal
             />
           ) : (
-            <span className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)]">
+            <span className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-subtle)]">
               <OfficialSubscriptionIcon size={15} />
             </span>
           )}
@@ -539,11 +540,11 @@ export function ProviderStudioSection({
           (setupProxy ? onConfigureProxy : onOpenAccounts) && (
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               {setupProxy && onConfigureProxy ? (
-                <ToneButton variant="secondary" size="xs" onClick={onConfigureProxy}>
+                <ToneButton variant="soft" size="xs" onClick={onConfigureProxy}>
                   去配置代理
                 </ToneButton>
               ) : onOpenAccounts ? (
-                <ToneButton variant="secondary" size="xs" onClick={onOpenAccounts}>
+                <ToneButton variant="soft" size="xs" onClick={onOpenAccounts}>
                   前往登录账号
                 </ToneButton>
               ) : null}
@@ -551,7 +552,7 @@ export function ProviderStudioSection({
           )}
 
         {activeMode === "provider" && (
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             {vmRunning === false && !bridgeRunning && onStartEnvironment && (
               <ToneButton
                 variant="primary"
@@ -564,7 +565,7 @@ export function ProviderStudioSection({
               </ToneButton>
             )}
             <ToneButton
-              variant="secondary"
+              variant="ghost"
               size="xs"
               loading={deactivating}
               disabled={mutationBusy}
@@ -583,7 +584,7 @@ export function ProviderStudioSection({
           className="text-xs"
           action={
             onConfigureProxy ? (
-              <ToneButton variant="secondary" size="xs" onClick={onConfigureProxy}>
+              <ToneButton variant="soft" size="xs" onClick={onConfigureProxy}>
                 去配置代理
               </ToneButton>
             ) : undefined
@@ -663,8 +664,8 @@ export function ProviderStudioSection({
             ))}
           </div>
         ) : providers.length === 0 ? (
-          <div className="flex items-center gap-3 rounded-[var(--tone-radius-xl)] border !border-dashed border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-3">
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-muted)]">
+          <div className="flex items-center gap-3 rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-subtle)]/75 px-4 py-3">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)]">
               <Server size={15} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
             </span>
             <strong className="text-xs font-medium text-[var(--tone-ink)]">暂无自定义供应商</strong>
@@ -697,6 +698,7 @@ export function ProviderStudioSection({
                   onTest={(item) => void handleTestCard(item)}
                   onEdit={openEdit}
                   onDelete={(item) => void handleDelete(item)}
+                  onNotify={onNotify}
                 />
               );
             })}

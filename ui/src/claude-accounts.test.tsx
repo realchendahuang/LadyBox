@@ -280,8 +280,9 @@ describe("ClaudeAccountsPanel & useClaudeAccounts", () => {
 
     await screen.findByText("主力号");
 
-    // Rename "主力号" -> "工作主号"
-    fireEvent.click(screen.getByRole("button", { name: "修改 主力号 的备注" }));
+    // Rename "主力号" -> "工作主号" via overflow menu
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 主力号" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "修改备注" }));
     fireEvent.change(await screen.findByLabelText("账号备注"), { target: { value: "工作主号" } });
     fireEvent.click(screen.getByRole("button", { name: "保存备注" }));
     expect(await screen.findByText("工作主号")).toBeInTheDocument();
@@ -461,9 +462,10 @@ describe("ClaudeAccountsPanel & useClaudeAccounts", () => {
     const listEl = container.querySelector(".claude-profile-list");
     expect(listEl?.className).not.toContain("scrollbar-color:var(--focus)");
 
-    // Mark banned -> requires danger confirm
-    const [firstBan] = screen.getAllByRole("button", { name: "标记封禁" });
-    if (!firstBan) throw new Error("expected mark_banned button");
+    // Mark banned via overflow menu -> requires danger confirm
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 主力号" }));
+    const firstBan = await screen.findByRole("menuitem", { name: "标记封禁" });
+    expect(firstBan.className).toContain("--tone-danger-ink");
     fireEvent.click(firstBan);
     await waitFor(() =>
       expect(onConfirm).toHaveBeenCalledWith(
@@ -478,7 +480,8 @@ describe("ClaudeAccountsPanel & useClaudeAccounts", () => {
       expect.objectContaining({ action: "mark_banned" }),
     );
 
-    fireEvent.click(firstBan);
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 主力号" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "标记封禁" }));
     await waitFor(() =>
       expect(mockApi).toHaveBeenCalledWith(
         "/claude-accounts",
@@ -486,12 +489,13 @@ describe("ClaudeAccountsPanel & useClaudeAccounts", () => {
       ),
     );
 
-    // Permanent remove -> true-red danger button and danger confirmation
-    const removeBtn = screen.getByRole("button", { name: "移除" });
-    expect(removeBtn.className).toContain("text-danger");
-    expect(removeBtn.className).not.toContain("text-ink");
+    // Permanent remove via overflow menu -> true-red danger item and danger confirmation
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 已归档号" }));
+    const removeItem = await screen.findByRole("menuitem", { name: "移除" });
+    expect(removeItem.className).toContain("--tone-danger-ink");
+    expect(removeItem.className).not.toContain("text-ink");
 
-    fireEvent.click(removeBtn);
+    fireEvent.click(removeItem);
     await waitFor(() =>
       expect(onConfirm).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -505,7 +509,8 @@ describe("ClaudeAccountsPanel & useClaudeAccounts", () => {
       expect.objectContaining({ action: "remove" }),
     );
 
-    fireEvent.click(removeBtn);
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 已归档号" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "移除" }));
     await waitFor(() =>
       expect(mockApi).toHaveBeenCalledWith(
         "/claude-accounts",
@@ -516,6 +521,19 @@ describe("ClaudeAccountsPanel & useClaudeAccounts", () => {
     // Atomic switch surfaces completion feedback
     fireEvent.click(screen.getByRole("button", { name: "一键切号" }));
     expect(await screen.findByText("已切换至「主力号」")).toBeInTheDocument();
+
+    // Overflow menu exposes exit-node binding submenu
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 主力号" }));
+    const exitSubmenuTrigger = await screen.findByRole("menuitem", { name: /绑定出口节点/ });
+    fireEvent.click(exitSubmenuTrigger);
+    const usRadio = await screen.findByRole("menuitemradio", { name: "US West 02" });
+    fireEvent.click(usRadio);
+    await waitFor(() =>
+      expect(mockApi).toHaveBeenCalledWith(
+        "/claude-accounts",
+        expect.objectContaining({ action: "update", id: "acc-1", bound_exit_node: "node-us" }),
+      ),
+    );
   });
 
   it("matches 当前浏览器 badge via profile_id for accounts upgraded from default", async () => {

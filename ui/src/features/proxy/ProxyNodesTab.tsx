@@ -6,6 +6,7 @@ import {
   FileText,
   Globe2,
   LoaderCircle,
+  MoreHorizontal,
   Plus,
   RefreshCw,
   Route,
@@ -13,12 +14,14 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import type { components } from "../../api/schema";
 import {
   ToneAlert,
   ToneBadge,
   ToneButton,
+  ToneDropdownMenu,
+  type ToneDropdownMenuItem,
   ToneEmptyState,
   ToneGlass,
   ToneInput,
@@ -66,7 +69,7 @@ export interface ProxyNodesTabProps {
   onOpenAddSource: (initialMode?: SourceMode) => void;
 }
 
-/** Proxy node selector, chain builder, search bar, and HTTP delay test panel. */
+/** Proxy node selector, chain builder, search bar, and HTTP delay test panel with progressive disclosure. */
 export function ProxyNodesTab({
   proxy,
   allNodes,
@@ -100,17 +103,90 @@ export function ProxyNodesTab({
   onCancelProbePurity,
   onOpenAddSource,
 }: ProxyNodesTabProps) {
+  const [openRowMenuId, setOpenRowMenuId] = useState<string | null>(null);
+  const [toolbarMenuOpen, setToolbarMenuOpen] = useState(false);
+
   const exitHopId = route.at(-1) ?? "";
   const transitHopIds = route.slice(0, -1);
   const routeName = (id: string) => allNodes.find((n) => n.id === id)?.name || "待选择";
   const updateHop = (index: number, id: string) =>
     onRouteDraftChange(route.map((current, i) => (i === index ? id : current)));
 
-  const showRouteCard = allNodes.length > 0 && (!initializing || route.length > 1);
+  const showRouteControls = allNodes.length > 0 && (!initializing || route.length > 1);
+  const isChainMode = route.length > 1;
+
+  const toolbarMenuItems: ToneDropdownMenuItem[] = [
+    ...(onProbePurity && proxy.selected
+      ? [
+          {
+            id: "probe-purity",
+            label: "纯净度体检",
+            icon: <ShieldCheck size={13} strokeWidth={1.5} aria-hidden="true" />,
+            disabled: busy || !proxy.running || Boolean(probingPurityId),
+            onSelect: () => {
+              if (proxy.selected) void onProbePurity(proxy.selected);
+            },
+          },
+          { type: "separator" as const, id: "sep-add" },
+        ]
+      : []),
+    {
+      id: "add-url",
+      label: "导入订阅链接",
+      icon: <Globe2 size={13} strokeWidth={1.5} aria-hidden="true" />,
+      disabled: busy,
+      onSelect: () => onOpenAddSource("url"),
+    },
+    {
+      id: "add-file",
+      label: "导入配置文件",
+      icon: <FileText size={13} strokeWidth={1.5} aria-hidden="true" />,
+      disabled: busy,
+      onSelect: () => onOpenAddSource("file"),
+    },
+    {
+      id: "add-manual",
+      label: "手动添加节点",
+      icon: <Plus size={13} strokeWidth={1.5} aria-hidden="true" />,
+      disabled: busy,
+      onSelect: () => onOpenAddSource("manual"),
+    },
+  ];
+
+  const routeModeToggle = (
+    <ToneSegmentedControl
+      ariaLabel="连接方式"
+      value={isChainMode ? "chain" : "single"}
+      className="proxy-route-mode shrink-0"
+      options={[
+        { value: "single", label: "单节点", disabled: busy },
+        { value: "chain", label: "链式代理", disabled: busy },
+      ]}
+      onChange={(next) => {
+        if (next === "single") {
+          onRouteDraftChange([exitHopId]);
+        } else if (route.length === 1) {
+          onRouteDraftChange(["", route[0] ?? ""]);
+        }
+      }}
+    />
+  );
 
   return (
     <>
-      {showRouteCard && (
+      {showRouteControls && !isChainMode && (
+        <div className="proxy-route-bar mb-2 flex items-center justify-between gap-2 px-0.5">
+          <h4
+            id="proxy-route-title"
+            className="m-0 text-xs font-medium text-[var(--tone-ink-muted)]"
+          >
+            连接链路
+          </h4>
+          {routeModeToggle}
+        </div>
+      )}
+
+      {showRouteControls && isChainMode && (
         <section
           className="proxy-route tone-card mb-3.5 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-4"
           aria-labelledby="proxy-route-title"
@@ -119,22 +195,7 @@ export function ProxyNodesTab({
             <h4 id="proxy-route-title" className="m-0 text-sm font-medium text-[var(--tone-ink)]">
               连接链路
             </h4>
-            <ToneSegmentedControl
-              ariaLabel="连接方式"
-              value={route.length > 1 ? "chain" : "single"}
-              className="proxy-route-mode shrink-0"
-              options={[
-                { value: "single", label: "单节点", disabled: busy },
-                { value: "chain", label: "链式代理", disabled: busy },
-              ]}
-              onChange={(next) => {
-                if (next === "single") {
-                  onRouteDraftChange([exitHopId]);
-                } else if (route.length === 1) {
-                  onRouteDraftChange(["", route[0] ?? ""]);
-                }
-              }}
-            />
+            {routeModeToggle}
           </div>
 
           <ol className="proxy-route-hops mx-0 my-2 list-none p-0">
@@ -151,18 +212,16 @@ export function ProxyNodesTab({
                     final ? "is-exit" : ""
                   }`}
                 >
-                  {route.length > 1 && (
-                    <span
-                      className={`proxy-hop-number tone-tabular mb-[5px] grid h-5 w-5 flex-none place-items-center rounded-full border text-xs tabular-nums ${
-                        final
-                          ? "border-[var(--tone-primary)] bg-[var(--tone-primary)] text-[var(--tone-ink-on-primary)]"
-                          : "border-[var(--tone-border)] text-[var(--tone-ink-muted)]"
-                      }`}
-                      aria-hidden="true"
-                    >
-                      {index + 1}
-                    </span>
-                  )}
+                  <span
+                    className={`proxy-hop-number tone-tabular mb-[5px] grid h-5 w-5 flex-none place-items-center rounded-full border text-xs tabular-nums ${
+                      final
+                        ? "border-[var(--tone-primary)] bg-[var(--tone-primary)] text-[var(--tone-ink-on-primary)]"
+                        : "border-[var(--tone-border)] text-[var(--tone-ink-muted)]"
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {index + 1}
+                  </span>
                   <div className="proxy-hop-control min-w-0 flex-1 [&_.inline-select]:block [&_.inline-select]:w-full [&_.inline-select-trigger]:h-[32px] [&_.inline-select-trigger]:w-full [&_.inline-select-trigger]:rounded-[var(--tone-radius-md)] [&_.inline-select-trigger]:border [&_.inline-select-trigger]:border-[var(--tone-border)] [&_.inline-select-trigger]:bg-[var(--tone-bg-input)] [&_.inline-select-trigger]:px-2.5 [&_.inline-select-trigger]:py-1 [&_.inline-select-trigger]:text-left [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger]:font-normal [&_.inline-select-trigger]:text-[var(--tone-ink)]">
                     <label
                       htmlFor={`proxy-hop-${index}`}
@@ -218,10 +277,10 @@ export function ProxyNodesTab({
             })}
           </ol>
 
-          {route.length > 1 && route.length < allNodes.length && (
+          {route.length < allNodes.length && (
             <ToneButton
-              variant="secondary"
-              size="sm"
+              variant="ghost"
+              size="xs"
               className="proxy-route-add mb-2 ml-7"
               disabled={busy || route.length >= allNodes.length}
               onClick={() => onRouteDraftChange([...route.slice(0, -1), "", exitHopId])}
@@ -231,33 +290,29 @@ export function ProxyNodesTab({
             </ToneButton>
           )}
 
-          {route.length > 1 && (
-            <section
-              className="proxy-route-preview flex flex-wrap items-center gap-[5px] border-t border-[var(--tone-border-subtle)] pt-2 text-xs [overflow-wrap:anywhere] text-[var(--tone-ink-muted)]"
-              aria-label="待应用链路"
-            >
-              <Route size={13} strokeWidth={1.5} aria-hidden="true" />
-              <span>LadyBox</span>
-              {(() => {
-                const seen = new Map<string, number>();
-                return route.map((id) => {
-                  const base = id || "empty";
-                  const occurrence = (seen.get(base) ?? 0) + 1;
-                  seen.set(base, occurrence);
-                  return (
-                    <Fragment key={`preview-${base}#${occurrence}`}>
-                      <ArrowRight size={11} strokeWidth={1.5} aria-hidden="true" />
-                      <strong className="font-medium text-[var(--tone-ink)]">
-                        {routeName(id)}
-                      </strong>
-                    </Fragment>
-                  );
-                });
-              })()}
-              <ArrowRight size={11} strokeWidth={1.5} aria-hidden="true" />
-              <span>目标网站</span>
-            </section>
-          )}
+          <section
+            className="proxy-route-preview flex flex-wrap items-center gap-[5px] border-t border-[var(--tone-border-subtle)] pt-2 text-xs [overflow-wrap:anywhere] text-[var(--tone-ink-muted)]"
+            aria-label="待应用链路"
+          >
+            <Route size={13} strokeWidth={1.5} aria-hidden="true" />
+            <span>LadyBox</span>
+            {(() => {
+              const seen = new Map<string, number>();
+              return route.map((id) => {
+                const base = id || "empty";
+                const occurrence = (seen.get(base) ?? 0) + 1;
+                seen.set(base, occurrence);
+                return (
+                  <Fragment key={`preview-${base}#${occurrence}`}>
+                    <ArrowRight size={11} strokeWidth={1.5} aria-hidden="true" />
+                    <strong className="font-medium text-[var(--tone-ink)]">{routeName(id)}</strong>
+                  </Fragment>
+                );
+              });
+            })()}
+            <ArrowRight size={11} strokeWidth={1.5} aria-hidden="true" />
+            <span>目标网站</span>
+          </section>
         </section>
       )}
 
@@ -277,7 +332,7 @@ export function ProxyNodesTab({
             leadingIcon={<Search size={13} strokeWidth={1.5} aria-hidden="true" />}
             wrapperClassName="proxy-search min-w-[140px] flex-1"
           />
-          {proxy.sources.length > 0 && (
+          {proxy.sources.length > 1 && (
             <InlineSelect
               aria-label="节点来源"
               value={source}
@@ -304,7 +359,7 @@ export function ProxyNodesTab({
           )}
           {measuring && onCancelMeasure ? (
             <ToneButton
-              variant="secondary"
+              variant="soft"
               size="sm"
               className="tone-tabular tabular-nums"
               onClick={onCancelMeasure}
@@ -321,7 +376,7 @@ export function ProxyNodesTab({
             </ToneButton>
           ) : (
             <ToneButton
-              variant="secondary"
+              variant="ghost"
               size="sm"
               disabled={busy || !proxy.running || !nodes.length}
               title={
@@ -339,9 +394,9 @@ export function ProxyNodesTab({
               测速
             </ToneButton>
           )}
-          {probingPurityId && onCancelProbePurity ? (
+          {probingPurityId && onCancelProbePurity && (
             <ToneButton
-              variant="secondary"
+              variant="soft"
               size="sm"
               title="取消正在进行的纯净度体检"
               onClick={onCancelProbePurity}
@@ -354,49 +409,31 @@ export function ProxyNodesTab({
               />
               取消体检
             </ToneButton>
-          ) : (
-            onProbePurity &&
-            proxy.selected && (
-              <ToneButton
-                variant="secondary"
-                size="sm"
-                disabled={busy || !proxy.running || Boolean(probingPurityId)}
-                title={
-                  busy
-                    ? "当前有任务正在执行，请稍候"
-                    : !proxy.running
-                      ? "请先应用代理节点并启动代理核心后再体检"
-                      : probingPurityId
-                        ? "正在体检其他节点，请稍候"
-                        : "体检当前出口纯净度"
-                }
-                onClick={() => {
-                  if (proxy.selected) void onProbePurity(proxy.selected);
-                }}
-              >
-                {probingPurityId === proxy.selected ? (
-                  <LoaderCircle
-                    size={13}
-                    strokeWidth={1.5}
-                    className="spin motion-reduce:animate-none"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <ShieldCheck size={13} strokeWidth={1.5} aria-hidden="true" />
-                )}
-                纯净度体检
-              </ToneButton>
-            )
           )}
-          <ToneButton
-            variant="secondary"
-            size="sm"
-            disabled={busy}
-            onClick={() => onOpenAddSource("url")}
-          >
-            <Plus size={13} strokeWidth={1.5} aria-hidden="true" />
-            添加来源
-          </ToneButton>
+          <ToneDropdownMenu
+            items={toolbarMenuItems}
+            align="end"
+            side="bottom"
+            mobileSheet={false}
+            locale="zh"
+            open={toolbarMenuOpen}
+            onOpenChange={setToolbarMenuOpen}
+            trigger={
+              <ToneButton
+                variant="ghost"
+                size="icon-sm"
+                aria-label="更多节点操作"
+                title="更多操作"
+                className={
+                  toolbarMenuOpen
+                    ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)]"
+                    : "text-[var(--tone-ink-muted)]"
+                }
+              >
+                <MoreHorizontal size={14} strokeWidth={1.5} aria-hidden="true" />
+              </ToneButton>
+            }
+          />
         </div>
       )}
 
@@ -453,7 +490,7 @@ export function ProxyNodesTab({
 
       {!allNodes.length ? (
         <ToneEmptyState
-          className="proxy-empty border border-dashed border-[var(--tone-border)]"
+          className="proxy-empty rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-subtle)]/70"
           icon={<Download size={18} strokeWidth={1.5} aria-hidden="true" />}
           title="添加第一份代理来源"
           action={
@@ -462,11 +499,11 @@ export function ProxyNodesTab({
                 <Globe2 size={14} strokeWidth={1.5} aria-hidden="true" />
                 导入订阅链接
               </ToneButton>
-              <ToneButton variant="secondary" size="sm" onClick={() => onOpenAddSource("file")}>
+              <ToneButton variant="soft" size="sm" onClick={() => onOpenAddSource("file")}>
                 <FileText size={14} strokeWidth={1.5} aria-hidden="true" />
                 导入配置文件
               </ToneButton>
-              <ToneButton variant="secondary" size="sm" onClick={() => onOpenAddSource("manual")}>
+              <ToneButton variant="soft" size="sm" onClick={() => onOpenAddSource("manual")}>
                 <Plus size={14} strokeWidth={1.5} aria-hidden="true" />
                 手动添加节点
               </ToneButton>
@@ -478,9 +515,38 @@ export function ProxyNodesTab({
           {nodes.map((n) => {
             const isSelectedExit = n.id === exitHopId;
             const isTransit = transitHopIds.includes(n.id);
+            const isMeasuringRow = Boolean(measuringIds?.has(n.id));
+            const isProbingRow = probingPurityId === n.id;
+            const rowMenuOpen = openRowMenuId === n.id;
+
+            const rowMenuItems: ToneDropdownMenuItem[] = [
+              {
+                id: "measure",
+                label: "测速",
+                icon: <Activity size={13} strokeWidth={1.5} aria-hidden="true" />,
+                disabled: busy || !proxy.running || measuring,
+                onSelect: () => {
+                  void onMeasure([n.id]);
+                },
+              },
+              ...(onProbePurity
+                ? [
+                    {
+                      id: "purity",
+                      label: "体检纯净度",
+                      icon: <ShieldCheck size={13} strokeWidth={1.5} aria-hidden="true" />,
+                      disabled: busy || !proxy.running || Boolean(probingPurityId),
+                      onSelect: () => {
+                        void onProbePurity(n.id);
+                      },
+                    },
+                  ]
+                : []),
+            ];
+
             return (
               <div
-                className={`proxy-node flex items-center gap-1.5 border-b border-[var(--tone-border-subtle)] pr-3.5 transition-colors duration-[var(--tone-dur-instant)] last:border-b-0 ${
+                className={`group proxy-node flex items-center gap-1.5 border-b border-[var(--tone-border-subtle)] pr-2.5 transition-colors duration-[var(--tone-dur-instant)] last:border-b-0 ${
                   isSelectedExit ? "selected bg-[var(--tone-bg-selected)]" : ""
                 }`}
                 key={n.id}
@@ -552,81 +618,61 @@ export function ProxyNodesTab({
                     {delays[n.id]}
                   </span>
                 )}
-                {onProbePurity &&
-                  (probingPurityId === n.id && onCancelProbePurity ? (
-                    <ToneButton
-                      variant="ghost"
-                      size="icon-sm"
-                      className="h-6 w-6 flex-none"
-                      aria-label={`取消体检 ${n.name}`}
-                      title="取消正在进行的纯净度体检"
-                      onClick={onCancelProbePurity}
-                    >
-                      <LoaderCircle
-                        size={12}
-                        strokeWidth={1.5}
-                        className="spin motion-reduce:animate-none"
-                        aria-hidden="true"
-                      />
-                    </ToneButton>
-                  ) : (
-                    <ToneButton
-                      variant="ghost"
-                      size="icon-sm"
-                      className="h-6 w-6 flex-none"
-                      aria-label={`体检纯净度 ${n.name}`}
-                      title={
-                        busy
-                          ? "当前有任务正在执行，请稍候"
-                          : !proxy.running
-                            ? "请先启动代理核心后再体检"
-                            : probingPurityId
-                              ? "正在体检中，请稍候"
-                              : "体检纯净度"
-                      }
-                      disabled={busy || !proxy.running || Boolean(probingPurityId)}
-                      onClick={() => void onProbePurity(n.id)}
-                    >
-                      {probingPurityId === n.id ? (
-                        <LoaderCircle
-                          size={12}
-                          strokeWidth={1.5}
-                          className="spin motion-reduce:animate-none"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <ShieldCheck size={13} strokeWidth={1.5} aria-hidden="true" />
-                      )}
-                    </ToneButton>
-                  ))}
-                <ToneButton
-                  variant="ghost"
-                  size="icon-sm"
-                  className="proxy-speed-btn h-6 w-6 flex-none"
-                  aria-label={`测速 ${n.name}`}
-                  title={
-                    busy
-                      ? "当前有任务正在执行，请稍候"
-                      : !proxy.running
-                        ? "请先启动代理核心后再测速"
-                        : measuring
-                          ? "正在测速中，请稍候"
-                          : "测速"
-                  }
-                  disabled={busy || !proxy.running || measuring}
-                  onClick={() => void onMeasure([n.id])}
-                >
-                  {measuringIds?.has(n.id) ? (
+                {isProbingRow && onCancelProbePurity ? (
+                  <ToneButton
+                    variant="ghost"
+                    size="icon-sm"
+                    className="h-6 w-6 flex-none"
+                    aria-label={`取消体检 ${n.name}`}
+                    title="取消正在进行的纯净度体检"
+                    onClick={onCancelProbePurity}
+                  >
                     <LoaderCircle
                       size={12}
                       strokeWidth={1.5}
                       className="spin motion-reduce:animate-none"
                       aria-hidden="true"
                     />
-                  ) : (
-                    <Activity size={13} strokeWidth={1.5} aria-hidden="true" />
-                  )}
-                </ToneButton>
+                  </ToneButton>
+                ) : isMeasuringRow ? (
+                  <span
+                    role="status"
+                    className="inline-flex h-6 w-6 flex-none items-center justify-center text-[var(--tone-ink-muted)]"
+                    aria-label={`正在测速 ${n.name}`}
+                  >
+                    <LoaderCircle
+                      size={12}
+                      strokeWidth={1.5}
+                      className="spin motion-reduce:animate-none"
+                      aria-hidden="true"
+                    />
+                  </span>
+                ) : (
+                  <ToneDropdownMenu
+                    items={rowMenuItems}
+                    align="end"
+                    side="bottom"
+                    mobileSheet={false}
+                    locale="zh"
+                    open={rowMenuOpen}
+                    onOpenChange={(next) => setOpenRowMenuId(next ? n.id : null)}
+                    trigger={
+                      <ToneButton
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`更多操作 ${n.name}`}
+                        title="更多操作"
+                        className={`h-6 w-6 flex-none transition-opacity duration-[var(--tone-dur-instant)] ${
+                          rowMenuOpen
+                            ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)] opacity-100"
+                            : "text-[var(--tone-ink-muted)] opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100"
+                        }`}
+                      >
+                        <MoreHorizontal size={13} strokeWidth={1.5} aria-hidden="true" />
+                      </ToneButton>
+                    }
+                  />
+                )}
               </div>
             );
           })}
@@ -682,7 +728,7 @@ export function ProxyNodesTab({
           <div className="flex shrink-0 items-center gap-1.5 max-[640px]:w-full">
             {routeDraft !== null && (
               <ToneButton
-                variant="secondary"
+                variant="ghost"
                 size="sm"
                 className="rounded-full"
                 disabled={busy}
@@ -692,7 +738,7 @@ export function ProxyNodesTab({
               </ToneButton>
             )}
             <ToneButton
-              variant={routeChanged || !proxy.active ? "primary" : "secondary"}
+              variant={routeChanged || !proxy.active ? "primary" : "soft"}
               size="sm"
               className="rounded-full"
               loading={pending === "route"}

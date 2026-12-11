@@ -2,6 +2,8 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAppQueryClient } from "../../api/query-client";
+import { BrowserCookies } from "../../browser-cookies";
+import { BrowserExtensions } from "../../browser-extensions";
 import { WorkbenchTabStrip } from "../../components/WorkbenchTabStrip";
 import { useIdeStore, useWorkbenchStore, useWorkspaceStore } from "../../stores";
 import { BrowserSettingsSection } from "./BrowserSettingsSection";
@@ -283,53 +285,205 @@ describe("Unified browser experience (topbar tabs, start page, unified browser s
     expect(screen.queryByRole("dialog", { name: "网站信息" })).toBeNull();
   });
 
-  it("keeps all BrowserToolbar actions borderless ghost while retaining a clean omnibox boundary", () => {
+  it("applies progressive disclosure in BrowserToolbar and routes tucked actions cleanly through the ⋯ menu", async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/browser/files/saved") return [];
+      return {};
+    });
+
+    const onCaptureFeedback = vi.fn();
+    const onToggleDisplayMode = vi.fn();
+    const onNotify = vi.fn();
     const client = createAppQueryClient();
-    const { container } = render(
+
+    const baseProps = {
+      tab: { id: "tab-1", kind: "web" as const, url: "https://claude.ai/", title: "Claude" },
+      address: "https://claude.ai/",
+      onAddressChange: vi.fn(),
+      onSubmitAddress: vi.fn(),
+      ready: true,
+      busy: false,
+      loading: false,
+      canGoBack: true,
+      canGoForward: true,
+      isOffline: false,
+      nativeBrowser: true,
+      displayMode: "docked" as const,
+      zoom: 1,
+      downloads: [],
+      canCaptureFeedback: true,
+      capturingFeedback: false,
+      onBack: vi.fn(),
+      onForward: vi.fn(),
+      onReload: vi.fn(),
+      onStopLoading: vi.fn(),
+      onCaptureFeedback,
+      onAdjustZoom: vi.fn(),
+      onResetZoom: vi.fn(),
+      onOpenFind: vi.fn(),
+      onOpenDevTools: vi.fn(),
+      onToggleDisplayMode,
+      onNewTab: vi.fn(),
+      onNewIncognitoTab: vi.fn(),
+      onOpenBrowserSettings: vi.fn(),
+      onCloseDrawer: vi.fn(),
+      onNotify,
+    };
+
+    const { container, rerender } = render(
       <QueryClientProvider client={client}>
-        <BrowserToolbar
-          tab={{ id: "tab-1", kind: "web", url: "https://claude.ai/", title: "Claude" }}
-          address="https://claude.ai/"
-          onAddressChange={vi.fn()}
-          onSubmitAddress={vi.fn()}
-          ready
-          busy={false}
-          loading={false}
-          canGoBack
-          canGoForward
-          isOffline={false}
-          nativeBrowser
-          displayMode="docked"
-          zoom={1.1}
-          canCaptureFeedback
-          capturingFeedback={false}
-          onBack={vi.fn()}
-          onForward={vi.fn()}
-          onReload={vi.fn()}
-          onStopLoading={vi.fn()}
-          onCaptureFeedback={vi.fn()}
-          onAdjustZoom={vi.fn()}
-          onResetZoom={vi.fn()}
-          onOpenFind={vi.fn()}
-          onOpenDevTools={vi.fn()}
-          onToggleDisplayMode={vi.fn()}
-          onNewTab={vi.fn()}
-          onNewIncognitoTab={vi.fn()}
-          onOpenBrowserSettings={vi.fn()}
-          onCloseDrawer={vi.fn()}
-          onNotify={vi.fn()}
-        />
+        <BrowserToolbar {...baseProps} />
       </QueryClientProvider>,
     );
 
     const toolbar = container.querySelector(".navigation-row") as HTMLElement;
     const toneButtons = [...toolbar.querySelectorAll("button[data-tone-variant]")];
-    expect(toneButtons.length).toBeGreaterThanOrEqual(7);
+    // At rest (zoom 100%, no active downloads, docked): ←, →, ↻, ⋯, × (5 borderless ghost buttons)
+    expect(toneButtons).toHaveLength(5);
     for (const btn of toneButtons) {
       expect(btn).toHaveAttribute("data-tone-variant", "ghost");
     }
     expect(toolbar.querySelector("form")?.className).toContain(
       "border-[var(--tone-border-control)]",
     );
+    expect(screen.queryByRole("button", { name: "发给 Claude" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "全幅展开浏览器" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "浏览器下载" })).toBeNull();
+
+    // Opening ⋯ menu exposes full/split toggle, Send to Claude, Copy URL, and View Downloads
+    fireEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "全幅展开浏览器" }));
+    expect(onToggleDisplayMode).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "发给 Claude" }));
+    expect(onCaptureFeedback).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "查看下载" }));
+    expect(await screen.findByRole("dialog", { name: "下载文件" })).toBeInTheDocument();
+
+    // Non-100% zoom and active downloads surface on-demand as borderless ghost buttons
+    rerender(
+      <QueryClientProvider client={client}>
+        <BrowserToolbar
+          {...baseProps}
+          zoom={1.1}
+          downloads={[{ id: "dl-active", name: "spec.pdf", state: "downloading" }]}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("button", { name: /当前缩放 110%/ })).toHaveAttribute(
+      "data-tone-variant",
+      "ghost",
+    );
+    expect(screen.getByRole("button", { name: "浏览器下载" })).toHaveAttribute(
+      "data-tone-variant",
+      "ghost",
+    );
+  });
+
+  it("tucks secondary batch and row actions in BrowserCookies and BrowserExtensions into borderless menus and hover controls", async () => {
+    const cookieDeleteCalls: unknown[] = [];
+    const extActionCalls: unknown[] = [];
+    mockApi.mockImplementation(async (path: string, body?: Record<string, unknown>) => {
+      if (path === "/browser/cookies") {
+        if (body?.mode === "details") {
+          return { total: 1, page: 0, cookies: [], value: "secret-cookie-val" };
+        }
+        if (body?.mode === "delete") {
+          cookieDeleteCalls.push(body);
+          return { total: 0, page: 0, cookies: [] };
+        }
+        return {
+          total: 1,
+          page: 0,
+          cookies: [
+            {
+              key: "ck-1",
+              name: "auth_tok",
+              domain: ".claude.ai",
+              path: "/",
+              size: 64,
+              session: true,
+              expires: -1,
+              secure: true,
+              httpOnly: true,
+            },
+          ],
+        };
+      }
+      if (path === "/browser/extensions") {
+        if (body?.mode === "list") {
+          return {
+            items: [
+              {
+                id: "ext-alpha",
+                name: "Alpha Helper",
+                version: "1.2.0",
+                enabled: true,
+                managed: true,
+                optionsUrl: "chrome-extension://ext-alpha/options.html",
+              },
+            ],
+          };
+        }
+        extActionCalls.push(body);
+        return { items: [] };
+      }
+      return {};
+    });
+
+    const onOpenPage = vi.fn();
+    const onInternal = vi.fn();
+    const onConfirm = vi.fn(async () => true);
+    const client = createAppQueryClient();
+
+    render(
+      <QueryClientProvider client={client}>
+        <BrowserCookies embedded sessionMode="normal" hasPrivateSession={false} />
+        <BrowserExtensions
+          embedded
+          onOpenPage={onOpenPage}
+          onInternal={onInternal}
+          onConfirm={onConfirm}
+        />
+      </QueryClientProvider>,
+    );
+
+    // Cookies: inspect value via borderless hover ghost icon, clear via ⋯ menu
+    expect(await screen.findByText("auth_tok")).toBeInTheDocument();
+    const revealBtn = screen.getByRole("button", { name: "查看 Cookie 值" });
+    expect(revealBtn).toHaveAttribute("data-tone-variant", "ghost");
+    fireEvent.click(revealBtn);
+    expect(await screen.findByText("secret-cookie-val")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "更多 Cookie 操作" }));
+    expect(await screen.findByRole("menuitem", { name: "清空全部数据" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "删除 Cookie auth_tok" }));
+    await waitFor(() => {
+      expect(cookieDeleteCalls).toHaveLength(1);
+    });
+
+    // Extensions: secondary toolbar links tucked into ⋯ menu, per-row actions tucked into row ⋯ menu
+    expect(await screen.findByText("Alpha Helper")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "扩展商店" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Chromium 管理页" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "更多扩展操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "扩展商店" }));
+    expect(onOpenPage).toHaveBeenCalledWith({
+      url: "https://chromewebstore.google.com/",
+      kind: "web",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 Alpha Helper" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "移除扩展" }));
+    await waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+      expect(extActionCalls).toContainEqual(
+        expect.objectContaining({ mode: "remove", id: "ext-alpha" }),
+      );
+    });
   });
 });

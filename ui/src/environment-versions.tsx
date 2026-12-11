@@ -173,9 +173,9 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
         }`}
       >
         {/* Integrated Header Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tone-border)] px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tone-border-subtle)] px-5 py-4">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-9 w-9 flex-none items-center justify-center rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink)]">
+            <div className="flex h-9 w-9 flex-none items-center justify-center rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink)]">
               <Package size={16} strokeWidth={1.5} aria-hidden="true" />
             </div>
             <div className="min-w-0">
@@ -202,11 +202,11 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
             </div>
           </div>
 
-          <div className="flex flex-none flex-wrap items-center gap-2">
+          <div className="flex flex-none flex-wrap items-center gap-1">
             <ToneButton
               type="button"
               size="sm"
-              variant="secondary"
+              variant="ghost"
               disabled={loading || busy}
               onClick={() => {
                 setActionError("");
@@ -236,7 +236,7 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
             <ToneButton
               type="button"
               size="sm"
-              variant="secondary"
+              variant="ghost"
               disabled={busy || !toolsUpdateAllowed}
               title={
                 !toolsUpdateAllowed
@@ -262,9 +262,9 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
               return (
                 <div
                   key={key}
-                  className="tone-hover-card flex items-center gap-3 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-3.5 py-3"
+                  className="flex items-center gap-3 rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)]/75 px-3.5 py-3 transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]/75"
                 >
-                  <div className="flex h-8 w-8 flex-none items-center justify-center rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)]">
+                  <div className="flex h-8 w-8 flex-none items-center justify-center rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)]">
                     <Icon size={14} strokeWidth={1.5} aria-hidden="true" />
                   </div>
                   <div className="min-w-0 flex-1">

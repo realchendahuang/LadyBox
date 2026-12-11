@@ -407,8 +407,8 @@ export function ResourceSettings({
                 <ToneButton
                   type="button"
                   size="xs"
-                  variant="secondary"
-                  className="rounded-full hover:enabled:border-[var(--tone-danger-border)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]"
+                  variant="ghost"
+                  className="rounded-full text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]"
                   disabled={Boolean(status.job?.running)}
                   title="手动停止虚拟机，释放内存与 CPU"
                   onClick={() => void onStopEnvironment()}

@@ -82,7 +82,7 @@ export function BrowserStartPage({
       <div className="flex w-full max-w-[520px] flex-col items-center gap-6">
         {/* Identity header */}
         <div className="flex flex-col items-center gap-2 text-center">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--tone-bg-subtle)]">
             {incognito ? (
               <EyeOff
                 size={20}
@@ -98,15 +98,15 @@ export function BrowserStartPage({
           <h2 className="m-0 text-[18px] font-semibold tracking-[-0.02em] text-[var(--tone-ink)]">
             {incognito ? "无痕浏览会话" : "隔离浏览器"}
           </h2>
-          <p className="m-0 text-xs text-[var(--tone-ink-muted)]">
-            {incognito
-              ? "关闭所有无痕标签后将自动清除 Cookie 与本地存储"
-              : isOffline
-                ? setupProxy
-                  ? "离线模式 · 支持访问隔离环境内的本地开发服务"
-                  : "外网未放行 · 当前仅支持访问隔离环境内的本地服务"
-                : "独立账号分区 · 流量经安全代理隧道转发"}
-          </p>
+          {(incognito || isOffline) && (
+            <p className="m-0 text-xs text-[var(--tone-ink-muted)]">
+              {incognito
+                ? "关闭所有无痕标签后自动清除数据"
+                : setupProxy
+                  ? "离线模式 · 仅支持访问本地开发服务"
+                  : "外网未放行 · 仅支持访问本地服务"}
+            </p>
+          )}
         </div>
 
         {/* Central search / URL capsule */}
@@ -163,9 +163,9 @@ export function BrowserStartPage({
                 disabled={blockedByOffline}
                 onClick={() => onNavigate(site.url)}
                 title={blockedByOffline ? "配置并开启代理后可访问" : site.url}
-                className="tone-pressable tone-focus tone-hover-card group flex cursor-[var(--control-cursor,pointer)] flex-col items-start gap-2 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-3 text-left disabled:cursor-default disabled:opacity-45"
+                className="tone-pressable tone-focus group flex cursor-[var(--control-cursor,pointer)] flex-col items-start gap-2 rounded-xl border-0 bg-[var(--tone-bg-subtle)]/75 p-3 text-left transition-colors duration-[var(--tone-dur-instant)] hover:enabled:bg-[var(--tone-bg-hover)] disabled:cursor-default disabled:opacity-45"
               >
-                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-muted)] group-hover:text-[var(--tone-ink)]">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)] group-hover:text-[var(--tone-ink)]">
                   {site.icon === "warmray" ? (
                     <WarmRayMark size={14} className="text-[var(--tone-accent)]" />
                   ) : site.icon === "code" ? (
@@ -188,7 +188,7 @@ export function BrowserStartPage({
         </div>
 
         {/* Offline / Proxy quick action if needed */}
-        {isOffline ? (
+        {isOffline && (
           <div className="flex items-center gap-2">
             {setupProxy && onConfigureProxy ? (
               <ToneButton variant="primary" size="sm" onClick={onConfigureProxy}>
@@ -196,21 +196,11 @@ export function BrowserStartPage({
                 <span>配置代理以访问外网</span>
               </ToneButton>
             ) : onOpenSafety ? (
-              <ToneButton variant="secondary" size="sm" onClick={onOpenSafety}>
+              <ToneButton variant="ghost" size="sm" onClick={onOpenSafety}>
                 <ShieldCheck size={12.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>查看网络检查</span>
               </ToneButton>
             ) : null}
-          </div>
-        ) : (
-          <div className="inline-flex items-center gap-1.5 text-xs text-[var(--tone-ink-faint)]">
-            <ShieldCheck
-              size={12}
-              strokeWidth={TONE_ICON_STROKE}
-              className="text-[var(--tone-success-ink)]"
-              aria-hidden="true"
-            />
-            <span>防直连泄漏保护生效中</span>
           </div>
         )}
       </div>

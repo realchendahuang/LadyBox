@@ -212,7 +212,7 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
       <div className="flex flex-1 flex-col p-5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-9 w-9 flex-none items-center justify-center rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink)]">
+            <div className="flex h-9 w-9 flex-none items-center justify-center rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink)]">
               <Trash2 size={16} strokeWidth={1.5} aria-hidden="true" />
             </div>
             <div className="min-w-0">
@@ -220,7 +220,7 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                 环境缓存
               </div>
               <div className="mt-0.5 text-xs leading-[1.4] text-[var(--tone-ink-muted)]">
-                仅清理可重建缓存，项目文件与账号凭据始终保留
+                仅清理可重建缓存，保留项目与凭据
               </div>
             </div>
           </div>
@@ -233,34 +233,30 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
           </ToneBadge>
         </div>
 
-        <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-4">
-          <div className="flex items-center gap-2">
+        <div className="mt-auto flex flex-wrap items-center justify-end gap-1.5 pt-4">
+          <ToneButton
+            type="button"
+            size="sm"
+            variant={inventory ? "ghost" : "soft"}
+            loading={scanning}
+            disabled={disabled}
+            onClick={() => inspectMutation.mutate()}
+          >
+            {scanning ? "扫描中…" : inventory ? "重新扫描" : "扫描"}
+          </ToneButton>
+          {inventory && selected.length > 0 && (
             <ToneButton
               type="button"
               size="sm"
-              variant="secondary"
-              loading={scanning}
+              variant="primary"
+              loading={cleaning}
+              className="tone-tabular tabular-nums"
               disabled={disabled}
-              onClick={() => inspectMutation.mutate()}
+              onClick={() => mutate("clean")}
             >
-              {scanning ? "扫描中…" : inventory ? "重新扫描" : "扫描"}
+              {cleaning ? "清理中…" : `清理所选（${selected.length}）`}
             </ToneButton>
-            {inventory && (
-              <ToneButton
-                type="button"
-                size="sm"
-                variant={selected.length ? "primary" : "secondary"}
-                loading={cleaning}
-                className="tone-tabular tabular-nums"
-                disabled={disabled || !selected.length}
-                onClick={() => mutate("clean")}
-              >
-                {cleaning
-                  ? "清理中…"
-                  : `清理所选${selected.length ? `（${selected.length}）` : ""}`}
-              </ToneButton>
-            )}
-          </div>
+          )}
         </div>
       </div>
 
@@ -358,7 +354,7 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
             return (
               <div
                 key={batch.id}
-                className="flex flex-wrap items-center justify-between gap-2.5 px-5 py-3 text-xs"
+                className="group flex flex-wrap items-center justify-between gap-2.5 px-5 py-3 text-xs transition-colors hover:bg-[var(--tone-bg-hover)]/65"
               >
                 <div className="min-w-0">
                   <div className="font-medium text-[var(--tone-ink)]">恢复批次</div>
@@ -369,11 +365,11 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                       : ""}
                   </div>
                 </div>
-                <div className="flex flex-none items-center gap-1.5">
+                <div className="flex flex-none items-center gap-1 opacity-75 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
                   <ToneButton
                     type="button"
                     size="xs"
-                    variant="secondary"
+                    variant="ghost"
                     loading={restoringThis}
                     disabled={disabled}
                     onClick={() => void mutate("restore", batch.id)}
@@ -384,9 +380,9 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                   <ToneButton
                     type="button"
                     size="xs"
-                    variant="soft-danger"
+                    variant="ghost"
                     loading={purgingThis}
-                    className="text-danger"
+                    className="text-danger hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-danger"
                     disabled={disabled}
                     onClick={() => void mutate("purge", batch.id, batch.bytes)}
                   >

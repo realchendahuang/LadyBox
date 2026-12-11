@@ -218,7 +218,7 @@ function EquipmentStage({
   const src = selectEquipmentImage(spriteId, { animated: animateSprites });
 
   return (
-    <div className="equipment-stage relative flex h-[168px] items-center justify-center overflow-hidden rounded-[var(--tone-radius-xl)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-stage)] select-none [perspective:700px]">
+    <div className="equipment-stage relative flex h-[168px] items-center justify-center overflow-hidden rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-stage)] select-none [perspective:700px]">
       {/* Subtle editorial compass rings behind the equipment */}
       <svg
         viewBox="0 0 220 168"
@@ -472,7 +472,7 @@ export function ResourceEquipmentBay({
                 /* Graduated vertical level gauge synced to memory_gib */
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute top-3.5 right-3.5 bottom-3.5 flex w-[22px] flex-col justify-end overflow-hidden rounded-full border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/85 p-[3px]"
+                  className="pointer-events-none absolute top-3.5 right-3.5 bottom-3.5 flex w-[22px] flex-col justify-end overflow-hidden rounded-full bg-[var(--tone-bg-surface)]/85 p-[3px] ring-1 ring-black/6 dark:ring-white/10"
                 >
                   <m.div
                     className="relative w-full overflow-hidden rounded-full"
@@ -547,10 +547,10 @@ export function ResourceEquipmentBay({
                     disabled={busy}
                     aria-pressed={active}
                     onClick={() => onEdit("memory_gib", String(preset))}
-                    className={`tone-focus tone-pressable tone-tabular inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1 rounded-full px-3 font-sans text-xs tabular-nums transition-colors disabled:cursor-default disabled:opacity-45 ${
+                    className={`tone-focus tone-pressable tone-tabular inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1 rounded-full border-0 px-3 font-sans text-xs tabular-nums transition-colors disabled:cursor-default disabled:opacity-45 ${
                       active
-                        ? "border border-transparent bg-[var(--tone-primary)] font-medium text-[var(--tone-ink-on-primary)] shadow-[var(--tone-shadow-xs)] hover:enabled:bg-[var(--tone-primary-hover)]"
-                        : "border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)]"
+                        ? "bg-[var(--tone-primary)] font-medium text-[var(--tone-ink-on-primary)] shadow-[var(--tone-shadow-xs)] hover:enabled:bg-[var(--tone-primary-hover)]"
+                        : "bg-[var(--tone-bg-subtle)]/75 text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)]"
                     }`}
                   >
                     <span>{preset} GB</span>
@@ -577,7 +577,7 @@ export function ResourceEquipmentBay({
                   aria-label="减少 1 GB 内存"
                   disabled={busy || numericMem <= minMem}
                   onClick={() => stepMemory(-1)}
-                  className="tone-focus tone-pressable tone-press-icon inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40"
+                  className="tone-focus tone-pressable tone-press-icon inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border-0 bg-transparent text-[var(--tone-ink-muted)] transition-colors hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40"
                 >
                   <Minus size={12} strokeWidth={1.5} absoluteStrokeWidth />
                 </button>
@@ -607,7 +607,7 @@ export function ResourceEquipmentBay({
                   aria-label="增加 1 GB 内存"
                   disabled={busy || numericMem >= maxMem}
                   onClick={() => stepMemory(1)}
-                  className="tone-focus tone-pressable tone-press-icon inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40"
+                  className="tone-focus tone-pressable tone-press-icon inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border-0 bg-transparent text-[var(--tone-ink-muted)] transition-colors hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40"
                 >
                   <Plus size={12} strokeWidth={1.5} absoluteStrokeWidth />
                 </button>
@@ -670,7 +670,7 @@ export function ResourceEquipmentBay({
             />
             {/* Interactive CPU Core Matrix placed cleanly below the illustration stage */}
             <fieldset
-              className="m-0 flex flex-wrap items-center justify-center gap-2 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-3 py-2"
+              className="m-0 flex flex-wrap items-center justify-center gap-2 rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)] px-3 py-2"
               onMouseLeave={() => setHoveredCore(null)}
               aria-label="点选点亮核心数"
             >
@@ -760,10 +760,10 @@ export function ResourceEquipmentBay({
                     disabled={busy}
                     aria-pressed={active}
                     onClick={() => onEdit("cpus", String(preset))}
-                    className={`tone-focus tone-pressable tone-tabular inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1 rounded-full px-3 font-sans text-xs tabular-nums transition-colors disabled:cursor-default disabled:opacity-45 ${
+                    className={`tone-focus tone-pressable tone-tabular inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1 rounded-full border-0 px-3 font-sans text-xs tabular-nums transition-colors disabled:cursor-default disabled:opacity-45 ${
                       active
-                        ? "border border-transparent bg-[var(--tone-primary)] font-medium text-[var(--tone-ink-on-primary)] shadow-[var(--tone-shadow-xs)] hover:enabled:bg-[var(--tone-primary-hover)]"
-                        : "border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)]"
+                        ? "bg-[var(--tone-primary)] font-medium text-[var(--tone-ink-on-primary)] shadow-[var(--tone-shadow-xs)] hover:enabled:bg-[var(--tone-primary-hover)]"
+                        : "bg-[var(--tone-bg-subtle)]/75 text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)]"
                     }`}
                   >
                     <span>{preset} 核</span>
@@ -790,7 +790,7 @@ export function ResourceEquipmentBay({
                   aria-label="减少 1 个核心"
                   disabled={busy || numericCpus <= minCpus}
                   onClick={() => stepCpus(-1)}
-                  className="tone-focus tone-pressable tone-press-icon inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40"
+                  className="tone-focus tone-pressable tone-press-icon inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border-0 bg-transparent text-[var(--tone-ink-muted)] transition-colors hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40"
                 >
                   <Minus size={12} strokeWidth={1.5} absoluteStrokeWidth />
                 </button>
@@ -820,7 +820,7 @@ export function ResourceEquipmentBay({
                   aria-label="增加 1 个核心"
                   disabled={busy || numericCpus >= maxCpus}
                   onClick={() => stepCpus(1)}
-                  className="tone-focus tone-pressable tone-press-icon inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40"
+                  className="tone-focus tone-pressable tone-press-icon inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border-0 bg-transparent text-[var(--tone-ink-muted)] transition-colors hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40"
                 >
                   <Plus size={12} strokeWidth={1.5} absoluteStrokeWidth />
                 </button>
@@ -858,12 +858,12 @@ export function ResourceEquipmentBay({
           </span>
         </div>
 
-        <div className="flex flex-none items-center gap-2">
+        <div className="flex flex-none items-center gap-1.5">
           {data.running && data.restart_required && !dirty && (
             <ToneButton
               type="button"
               size="xs"
-              variant="secondary"
+              variant="soft"
               disabled={busy}
               onClick={onApplyRestart}
             >
@@ -871,48 +871,45 @@ export function ResourceEquipmentBay({
               重启生效
             </ToneButton>
           )}
-          <ToneButton
-            type="button"
-            size="xs"
-            variant="secondary"
-            disabled={busy || isDefaultAllocation}
-            onClick={onReset}
-          >
-            恢复默认
-          </ToneButton>
-          {data.running && dirty && onSaveAndRestart ? (
-            <>
+          {!isDefaultAllocation && (
+            <ToneButton type="button" size="xs" variant="ghost" disabled={busy} onClick={onReset}>
+              恢复默认
+            </ToneButton>
+          )}
+          {dirty &&
+            (data.running && onSaveAndRestart ? (
+              <>
+                <ToneButton
+                  type="submit"
+                  size="xs"
+                  variant="ghost"
+                  loading={starting}
+                  disabled={busy}
+                >
+                  {starting ? "保存中" : "保存"}
+                </ToneButton>
+                <ToneButton
+                  type="button"
+                  size="xs"
+                  variant="primary"
+                  disabled={busy}
+                  onClick={onSaveAndRestart}
+                >
+                  <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
+                  保存并重启
+                </ToneButton>
+              </>
+            ) : (
               <ToneButton
                 type="submit"
                 size="xs"
-                variant="secondary"
+                variant="primary"
                 loading={starting}
-                disabled={busy || !dirty}
+                disabled={busy}
               >
                 {starting ? "保存中" : "保存"}
               </ToneButton>
-              <ToneButton
-                type="button"
-                size="xs"
-                variant="primary"
-                disabled={busy}
-                onClick={onSaveAndRestart}
-              >
-                <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
-                保存并重启
-              </ToneButton>
-            </>
-          ) : (
-            <ToneButton
-              type="submit"
-              size="xs"
-              variant="primary"
-              loading={starting}
-              disabled={busy || !dirty}
-            >
-              {starting ? "保存中" : "保存"}
-            </ToneButton>
-          )}
+            ))}
         </div>
       </div>
     </div>

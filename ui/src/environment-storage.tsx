@@ -471,7 +471,7 @@ export function EnvironmentStorage({
               <ToneButton
                 type="button"
                 size="sm"
-                variant="secondary"
+                variant="primary"
                 loading={recoverMutation.isPending}
                 disabled={busy}
                 onClick={recover}
@@ -484,7 +484,7 @@ export function EnvironmentStorage({
           <>
             <div className="flex items-center gap-6 p-5 max-[640px]:flex-col max-[640px]:items-stretch">
               {/* Illustrated Storage Chamber */}
-              <div className="relative flex h-[140px] w-[156px] flex-none items-center justify-center overflow-hidden rounded-[var(--tone-radius-lg)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] select-none max-[640px]:w-full">
+              <div className="relative flex h-[140px] w-[156px] flex-none items-center justify-center overflow-hidden rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)] select-none max-[640px]:w-full">
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute h-[126px] w-[126px] rounded-full opacity-25 blur-2xl"
@@ -524,7 +524,7 @@ export function EnvironmentStorage({
                     <HardDrive size={13} strokeWidth={1.5} aria-hidden="true" />
                     <span>当前目录</span>
                   </div>
-                  <div className="rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-3 py-2">
+                  <div className="rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-subtle)] px-3 py-2">
                     <code className="font-mono text-xs break-all text-[var(--tone-ink)] select-text">
                       {location?.directory || "读取中…"}
                     </code>
@@ -565,7 +565,7 @@ export function EnvironmentStorage({
                       <ToneButton
                         type="button"
                         size="sm"
-                        variant="secondary"
+                        variant="ghost"
                         disabled={busy || !location?.directory}
                         onClick={choose}
                       >
@@ -576,7 +576,7 @@ export function EnvironmentStorage({
                     <ToneButton
                       type="button"
                       size="sm"
-                      variant={canApply ? "primary" : "secondary"}
+                      variant={canApply ? "primary" : "ghost"}
                       loading={applyMutation.isPending}
                       disabled={!canApply}
                       onClick={apply}
@@ -692,7 +692,7 @@ export function EnvironmentStorage({
             {location && !location.has_environment && !status.vm_running && onStartEnvironment && (
               <div
                 role="status"
-                className="mx-5 mb-5 flex items-center justify-between gap-3 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-4 py-3 text-xs"
+                className="mx-5 mb-5 flex items-center justify-between gap-3 rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)] px-4 py-3 text-xs"
               >
                 <span className="text-[var(--tone-ink-muted)]">未创建隔离环境</span>
                 <ToneButton
@@ -733,9 +733,6 @@ export function EnvironmentStorage({
       {snapshotsQuery.data?.supported && (
         <SettingsGroup title="环境快照" ariaLabel="环境快照" searchId="resources.snapshots">
           <div className="flex flex-col gap-3 px-4 py-3.5">
-            <p className="m-0 text-xs leading-[1.5] text-[var(--tone-ink-muted)]">
-              记录当前隔离环境磁盘状态以便随时回滚，操作不影响宿主机项目源码。
-            </p>
             <div className="flex flex-wrap items-center gap-1.5">
               <ToneInput
                 type="text"
@@ -771,7 +768,7 @@ export function EnvironmentStorage({
                 {snapshotNotice}
               </p>
             )}
-            <div className="flex flex-col divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[var(--tone-radius-lg)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)]">
+            <div className="flex flex-col divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)]/75">
               {(snapshotsQuery.data.snapshots || []).map((snap) => {
                 const restoringThis =
                   restoreSnapshotMutation.isPending &&
@@ -781,7 +778,7 @@ export function EnvironmentStorage({
                 return (
                   <div
                     key={snap.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                    className="group flex items-center justify-between gap-2 px-3 py-2 text-xs transition-colors hover:bg-[var(--tone-bg-hover)]/65"
                   >
                     <div className="min-w-0">
                       <div className="truncate font-medium text-[var(--tone-ink)]">
@@ -792,11 +789,11 @@ export function EnvironmentStorage({
                         {formatSnapshotSize(snap.size_bytes, snap.method)}
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-0.5 opacity-75 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
                       <ToneButton
                         type="button"
                         size="xs"
-                        variant="secondary"
+                        variant="ghost"
                         loading={restoringThis}
                         disabled={
                           busy ||
@@ -821,9 +818,9 @@ export function EnvironmentStorage({
                       <ToneButton
                         type="button"
                         size="xs"
-                        variant="soft-danger"
+                        variant="ghost"
                         loading={deletingThis}
-                        className="text-danger"
+                        className="text-danger hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-danger"
                         disabled={
                           busy ||
                           deleteSnapshotMutation.isPending ||

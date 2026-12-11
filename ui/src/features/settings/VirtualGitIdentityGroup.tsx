@@ -204,7 +204,8 @@ export function VirtualGitIdentityGroup({
                 <ToneButton
                   type="button"
                   size="sm"
-                  variant="secondary"
+                  variant="ghost"
+                  className="text-danger-ink hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-danger-ink"
                   loading={clearMutation.isPending}
                   disabled={!canClear}
                   onClick={() => {

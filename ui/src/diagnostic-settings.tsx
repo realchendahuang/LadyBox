@@ -103,7 +103,7 @@ export function DiagnosticSettings() {
       <div className="flex flex-1 flex-col p-5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-9 w-9 flex-none items-center justify-center rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink)]">
+            <div className="flex h-9 w-9 flex-none items-center justify-center rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink)]">
               <Stethoscope size={16} strokeWidth={1.5} aria-hidden="true" />
             </div>
             <div className="min-w-0">
@@ -111,7 +111,7 @@ export function DiagnosticSettings() {
                 本机诊断日志
               </div>
               <div className="mt-0.5 text-xs leading-[1.4] text-[var(--tone-ink-muted)]">
-                自动脱敏，不含 API Key 与代理密码
+                已自动脱敏，不含密钥与密码
               </div>
             </div>
           </div>
@@ -123,7 +123,7 @@ export function DiagnosticSettings() {
           <ToneButton
             type="button"
             size="sm"
-            variant="secondary"
+            variant="soft"
             loading={busy}
             disabled={busy}
             onClick={() => exportMutation.mutate()}

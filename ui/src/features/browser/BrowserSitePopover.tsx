@@ -5,7 +5,6 @@ import {
   Globe2,
   KeyRound,
   Lock,
-  ShieldCheck,
   SlidersHorizontal,
   Terminal,
   Trash2,
@@ -252,7 +251,7 @@ export function BrowserSitePopover({
       <div ref={popoverBodyRef} className="space-y-2.5">
         {/* Header */}
         <div className="flex items-start gap-2.5">
-          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)]">
+          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--tone-bg-subtle)]">
             {iconNode}
           </span>
           <div className="min-w-0 flex-1">
@@ -261,38 +260,26 @@ export function BrowserSitePopover({
             </div>
             <div className="mt-0.5 text-xs leading-snug text-[var(--tone-ink-muted)]">
               {tab?.login
-                ? "账号独立授权分区 · 完成授权后自动关闭"
+                ? "账号独立授权分区 · 授权后自动关闭"
                 : tab?.incognito
-                  ? "无痕临时会话 · 关闭所有无痕标签后自动清空"
+                  ? "无痕会话 · 关闭后自动清空数据"
                   : meta.kind === "local"
-                    ? "隔离环境本地端口映射 · 不直连宿主机服务"
+                    ? "隔离本地端口 · 不直连宿主机"
                     : meta.kind === "https"
                       ? isOffline
                         ? "HTTPS · 当前处于离线模式"
-                        : "HTTPS 加密 · 经隔离代理隧道访问"
+                        : "HTTPS · 按账号分区隔离"
                       : meta.kind === "http"
-                        ? "HTTP 明文连接 · 仍受隔离代理隧道保护"
-                        : "LadyBox 独立沙盒浏览分区"}
+                        ? "HTTP 明文 · 经隔离代理隧道"
+                        : "独立沙盒浏览分区"}
             </div>
           </div>
         </div>
 
-        {/* Isolation Guarantee Pill */}
-        <div className="flex items-center gap-1.5 rounded-lg border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-2.5 py-1.5 text-xs text-[var(--tone-ink-muted)]">
-          <ShieldCheck
-            size={13}
-            strokeWidth={TONE_ICON_STROKE}
-            absoluteStrokeWidth
-            className="shrink-0 text-[var(--tone-success-ink)]"
-            aria-hidden="true"
-          />
-          <span className="truncate">Cookie、缓存与指纹已按当前账号独立隔离</span>
-        </div>
-
         {/* Quick Site Cookie Action */}
         {canInspectSiteCookies && (
-          <div className="space-y-2 rounded-lg border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] p-2.5">
-            <div className="flex items-center justify-between gap-2">
+          <div className="space-y-1.5 border-t border-[var(--tone-border-subtle)] pt-2.5">
+            <div className="flex items-center justify-between gap-2 px-1">
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--tone-ink)]">
                 <Cookie size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>当前站点 Cookie</span>
@@ -318,9 +305,9 @@ export function BrowserSitePopover({
                   {clearSiteMutation.isPending ? "正在清空…" : "确认清空此站"}
                 </ToneButton>
                 <ToneButton
-                  variant="outline"
+                  variant="ghost"
                   size="xs"
-                  className="h-7 text-xs"
+                  className="h-7 text-xs text-[var(--tone-ink-muted)]"
                   disabled={clearSiteMutation.isPending}
                   onClick={() => setConfirmClear(false)}
                 >
@@ -328,29 +315,27 @@ export function BrowserSitePopover({
                 </ToneButton>
               </div>
             ) : (
-              <div className="flex items-center gap-1.5">
-                <ToneButton
-                  variant="outline"
-                  size="xs"
-                  className="h-7 flex-1 text-xs"
-                  disabled={
-                    clearSiteMutation.isPending ||
-                    summaryQuery.isPending ||
-                    (summaryQuery.data?.total ?? 0) === 0
-                  }
-                  onClick={() => setConfirmClear(true)}
-                >
-                  <Trash2 size={12} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-                  <span>清空此站数据</span>
-                </ToneButton>
-              </div>
+              <ToneButton
+                variant="ghost"
+                size="xs"
+                className="h-7 w-full justify-start px-2 text-xs text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]"
+                disabled={
+                  clearSiteMutation.isPending ||
+                  summaryQuery.isPending ||
+                  (summaryQuery.data?.total ?? 0) === 0
+                }
+                onClick={() => setConfirmClear(true)}
+              >
+                <Trash2 size={12} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
+                <span>清空此站数据</span>
+              </ToneButton>
             )}
           </div>
         )}
 
         {/* Footer Link */}
         {onOpenPrivacySettings && (
-          <div className="border-t border-[var(--tone-border-subtle)] pt-1">
+          <div className="border-t border-[var(--tone-border-subtle)] pt-1.5">
             <ToneButton
               variant="ghost"
               size="xs"

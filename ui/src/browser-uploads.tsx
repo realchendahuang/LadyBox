@@ -228,7 +228,7 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
       title="上传本机文件"
       onClose={cancel}
       footer={
-        <ToneButton variant="secondary" size="sm" onClick={cancel}>
+        <ToneButton variant="ghost" size="sm" onClick={cancel}>
           取消上传
         </ToneButton>
       }

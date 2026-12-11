@@ -199,7 +199,7 @@ export function IdeDiffDrawer({
       aria-label="Git 改动抽屉"
       className="ide-diff-drawer flex min-h-0 max-w-[54%] flex-none flex-col overflow-hidden border-l border-[var(--tone-border)] bg-[var(--tone-bg-surface)]"
     >
-      <div className="flex h-workbench-header min-h-workbench-header flex-none items-center justify-between gap-2 border-b border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-3 select-none">
+      <div className="flex h-workbench-header min-h-workbench-header flex-none items-center justify-between gap-2 border-b border-[var(--tone-border-subtle)] bg-[var(--tone-bg-surface)] px-3 select-none">
         <div className="flex min-w-0 items-center gap-2">
           <GitBranch
             size={13}
@@ -254,7 +254,7 @@ export function IdeDiffDrawer({
             <ToneAlert
               tone="destructive"
               action={
-                <ToneButton variant="outline" size="xs" disabled={loading} onClick={onRefresh}>
+                <ToneButton variant="ghost" size="xs" disabled={loading} onClick={onRefresh}>
                   重试
                 </ToneButton>
               }
@@ -289,9 +289,9 @@ export function IdeDiffDrawer({
                 <section
                   key={file.path}
                   aria-label={`改动文件 ${file.path}`}
-                  className="overflow-hidden rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]"
+                  className="overflow-hidden rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)]/55"
                 >
-                  <div className="flex items-center justify-between gap-2 bg-[var(--tone-bg-subtle)] px-2.5 py-2">
+                  <div className="group/diff-file flex items-center justify-between gap-2 px-2.5 py-2 transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]/65">
                     <button
                       type="button"
                       onClick={() =>
@@ -347,7 +347,11 @@ export function IdeDiffDrawer({
                       variant="ghost"
                       size="icon-sm"
                       disabled={Boolean(revertingPath)}
-                      className="h-6 w-6 shrink-0 text-[var(--tone-ink-muted)] hover:text-[var(--tone-danger-ink)]"
+                      className={`h-6 w-6 shrink-0 text-[var(--tone-ink-muted)] transition-opacity duration-[var(--tone-dur-instant)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)] ${
+                        isReverting
+                          ? "opacity-100"
+                          : "opacity-0 group-focus-within/diff-file:opacity-100 group-hover/diff-file:opacity-100 focus-visible:opacity-100"
+                      }`}
                       aria-label={`放弃改动 ${file.path}`}
                       title="放弃此文件改动"
                       onClick={() => setConfirmPath(file.path)}
@@ -366,7 +370,7 @@ export function IdeDiffDrawer({
                   </div>
 
                   {!isCollapsed && (
-                    <div className="border-t border-[var(--tone-border)]">
+                    <div className="border-t border-[var(--tone-border-subtle)] bg-[var(--tone-bg-surface)]">
                       {file.binary ? (
                         <ToneEmptyState
                           compact

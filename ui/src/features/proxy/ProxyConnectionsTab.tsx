@@ -184,7 +184,7 @@ export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnect
               {gate?.mode === "open" ? "已放行" : "已保护"}
             </ToneBadge>
           }
-          comparison={totalDenied > 0 ? "已阻断直连泄露" : "零泄露记录"}
+          comparison={totalDenied > 0 ? "已阻断直连" : undefined}
         />
       </div>
 
@@ -207,16 +207,8 @@ export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnect
               </ToneBadge>
             )}
           </span>
-          <span className="tone-tabular inline-flex flex-wrap items-center gap-2 font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
-            <span className="inline-flex items-center gap-1">
-              <ShieldOff
-                size={12}
-                strokeWidth={1.5}
-                className="text-[var(--tone-ink-muted)]"
-                aria-hidden="true"
-              />
-              已拦截：UDP {udpDenied} · IPv6 {ipv6Denied} · DNS {dnsDenied} · TCP {tcpDenied}
-            </span>
+          <span className="tone-tabular font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
+            UDP {udpDenied} · IPv6 {ipv6Denied} · DNS {dnsDenied} · TCP {tcpDenied}
           </span>
         </div>
 
@@ -227,7 +219,7 @@ export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnect
             return (
               <div
                 key={cluster}
-                className="tone-tabular flex flex-col gap-1 rounded-[var(--tone-radius-md)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-2.5 py-2 font-sans tabular-nums"
+                className="tone-tabular flex flex-col gap-1 rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-subtle)]/75 px-2.5 py-2 font-sans tabular-nums"
               >
                 <div className="flex items-center justify-between gap-1">
                   <span className="truncate text-xs text-[var(--tone-ink-muted)]">
@@ -289,7 +281,7 @@ export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnect
         <ToneEmptyState
           compact
           title="暂无活动连接"
-          className="proxy-empty border border-dashed border-[var(--tone-border)]"
+          className="proxy-empty rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-subtle)]/65"
         />
       )}
     </>

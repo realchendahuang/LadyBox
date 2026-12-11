@@ -1296,10 +1296,14 @@ describe("IdeWorkspaceView", () => {
     fireEvent.click(screen.getByRole("button", { name: /当前缩放 110%/ }));
     expect(screen.queryByRole("button", { name: /当前缩放 110%/ })).toBeNull();
 
-    // Full-width <-> Split toggle switches display mode cleanly
-    fireEvent.click(screen.getByRole("button", { name: "全幅展开浏览器" }));
+    // Full-width <-> Split toggle switches display mode cleanly via ⋯ overflow menu
+    if (!screen.queryByRole("menu", { name: "更多浏览器操作" })) {
+      fireEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
+    }
+    fireEvent.click(screen.getByRole("menuitem", { name: "全幅展开浏览器" }));
     expect(useIdeStore.getState().browserDisplayMode).toBe("full");
-    fireEvent.click(screen.getByRole("button", { name: "与工作区分屏对照" }));
+    fireEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "与工作区分屏对照" }));
     expect(useIdeStore.getState().browserDisplayMode).toBe("docked");
 
     // Sidebar session aria-current marks the active session

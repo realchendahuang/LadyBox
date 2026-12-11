@@ -229,7 +229,7 @@ export function WorkbenchWelcome({
 
   return (
     <m.div
-      className="welcome tn-prose-cjk absolute inset-0 flex flex-col items-center overflow-y-auto bg-[var(--tone-bg)] px-8 pt-6 pb-8 text-[var(--tone-ink)] max-[720px]:px-4 max-[720px]:py-5"
+      className="welcome tn-prose-cjk tone-scrollbar absolute inset-0 flex flex-col items-center overflow-y-auto bg-[var(--tone-bg)] px-8 pt-6 pb-8 text-[var(--tone-ink)] max-[720px]:px-4 max-[720px]:py-5"
       onDragEnter={handleWelcomeDragEnter}
       onDragOver={handleWelcomeDragOver}
       onDragLeave={handleWelcomeDragLeave}

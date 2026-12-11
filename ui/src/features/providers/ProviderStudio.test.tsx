@@ -57,6 +57,7 @@ vi.mock("../../api", () => ({
     }),
   },
   unwrapApi: async <T,>(promise: Promise<{ data?: T }>) => (await promise).data as T,
+  writeClipboard: vi.fn(async () => {}),
   native: vi.fn(async () => ({})),
   nativeAvailable: () => false,
 }));
@@ -335,8 +336,9 @@ describe("ProviderStudioSection", () => {
     expect(screen.getByText("+2 档映射")).toBeInTheDocument();
     expect(screen.getByText("密钥 ••••9f2a")).toBeInTheDocument();
 
-    // Test saved DeepSeek card -> displays latency pill
-    fireEvent.click(screen.getByRole("button", { name: "测试连接 DeepSeek 官方" }));
+    // Test saved DeepSeek card via overflow menu -> displays latency pill
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 DeepSeek 官方" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "测试连接" }));
     await waitFor(() => {
       expect(onTestSaved).toHaveBeenCalledWith("prov-deepseek", expect.any(AbortSignal));
     });
@@ -354,8 +356,9 @@ describe("ProviderStudioSection", () => {
       expect(onDeactivate).toHaveBeenCalledTimes(1);
     });
 
-    // Edit DeepSeek card: empty key disables toggle button; typing a key enables visibility toggle
-    fireEvent.click(screen.getByRole("button", { name: "编辑 DeepSeek 官方" }));
+    // Edit DeepSeek card via overflow menu: empty key disables toggle button; typing a key enables visibility toggle
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 DeepSeek 官方" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "编辑" }));
     const editDialog = await screen.findByRole("dialog", { name: "编辑供应商 · DeepSeek 官方" });
     const keyInput = within(editDialog).getByLabelText("API Key / Auth Token");
     expect(keyInput).toHaveAttribute("placeholder", "已配置（留空保持不变）");
@@ -385,8 +388,11 @@ describe("ProviderStudioSection", () => {
       );
     });
 
-    // Delete active provider goes through onConfirm modal (never window.confirm)
-    fireEvent.click(screen.getByRole("button", { name: "删除 Magpie" }));
+    // Delete active provider via overflow menu goes through onConfirm modal (never window.confirm)
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 Magpie" }));
+    const deleteItem = await screen.findByRole("menuitem", { name: "删除" });
+    expect(deleteItem.className).toContain("danger");
+    fireEvent.click(deleteItem);
     await waitFor(() => {
       expect(onConfirm).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -478,8 +484,9 @@ describe("ProviderStudioSection", () => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
 
-    // Delete calls DELETE /api/providers/{id}
-    fireEvent.click(screen.getByRole("button", { name: "删除 DeepSeek 官方" }));
+    // Delete via overflow menu calls DELETE /api/providers/{id}
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 DeepSeek 官方" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "删除" }));
     await waitFor(() => {
       expect(mockDelete).toHaveBeenCalledWith("/api/providers/prov-deepseek");
     });
@@ -865,8 +872,9 @@ describe("ProviderStudioSection", () => {
       </MotionRoot>,
     );
 
-    // 1. Edit preserves extra_env instead of silently clearing it
-    fireEvent.click(screen.getByRole("button", { name: "编辑 DeepSeek 官方" }));
+    // 1. Edit via overflow menu preserves extra_env instead of silently clearing it
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 DeepSeek 官方" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "编辑" }));
     const editDialog = await screen.findByRole("dialog", { name: "编辑供应商 · DeepSeek 官方" });
     fireEvent.click(within(editDialog).getByRole("button", { name: "保存修改" }));
     await waitFor(() => {
@@ -1065,7 +1073,8 @@ describe("ProviderStudioSection", () => {
     fireEvent.click(startBtn);
     expect(onStartEnvironment).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "删除 Magpie" }));
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 Magpie" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "删除" }));
     await waitFor(() => {
       expect(onConfirm).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1153,14 +1162,16 @@ describe("ProviderStudioSection", () => {
       expect(screen.queryByText("当前处于离线模式，配置代理后可连通。")).toBeNull();
     });
 
-    // Start card test, then delete the card while test is in flight -> signal must abort and late result must not appear
-    fireEvent.click(screen.getByRole("button", { name: "测试连接 DeepSeek 官方" }));
+    // Start card test via overflow menu, then delete the card while test is in flight -> signal must abort and late result must not appear
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 DeepSeek 官方" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "测试连接" }));
     await waitFor(() => {
       expect(onTestSaved).toHaveBeenCalledWith("prov-deepseek", expect.any(AbortSignal));
       expect(capturedSignal?.aborted).toBe(false);
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "删除 DeepSeek 官方" }));
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 DeepSeek 官方" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "删除" }));
     await waitFor(() => {
       expect(capturedSignal?.aborted).toBe(true);
       expect(onDelete).toHaveBeenCalledWith("prov-deepseek");
@@ -1474,6 +1485,62 @@ describe("ProviderStudioSection", () => {
     expect(formatNetworkModeLabel("direct", "http://127.0.0.1:8080/v1")).toEqual({
       label: "本机桥接",
       isLocal: true,
+    });
+  });
+
+  it("collapses long preset catalogs on demand and exposes copy URL inside provider overflow menu", async () => {
+    const manyPresets: ClaudeProviderPreset[] = [
+      ...SAMPLE_PRESETS,
+      ...Array.from({ length: 4 }, (_, idx) => ({
+        id: `extra-${idx + 1}`,
+        name: `扩展供应商 ${idx + 1}`,
+        category: "cn" as const,
+        description: "扩展预设",
+        default_base_url: `https://extra-${idx + 1}.example.com`,
+        auth_mode: "auth_token" as const,
+        default_models: {},
+        suggested_models: [],
+        accent: "#4d6bfe",
+        icon_key: "custom",
+        requires_api_key: true,
+      })),
+    ];
+
+    const onNotify = vi.fn();
+    render(
+      <MotionRoot reducedMotion="always">
+        <ProviderStudioSection
+          state={{
+            active_mode: "subscription",
+            active_provider_id: "",
+            bridge_running: false,
+            providers: [DEEPSEEK_PROVIDER],
+            presets: manyPresets,
+          }}
+          onRefresh={vi.fn()}
+          onCreate={vi.fn()}
+          onUpdate={vi.fn()}
+          onDelete={vi.fn()}
+          onActivate={vi.fn()}
+          onDeactivate={vi.fn()}
+          onTestSaved={vi.fn()}
+          onTestDraft={vi.fn()}
+          onConfirm={vi.fn(async () => true)}
+          onNotify={onNotify}
+        />
+      </MotionRoot>,
+    );
+
+    // Only first 6 presets shown by default; extra-3/4 expand on demand
+    expect(screen.queryByRole("button", { name: /扩展供应商 4/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "展开其余 2 个预设" }));
+    expect(screen.getByRole("button", { name: /扩展供应商 4/ })).toBeInTheDocument();
+
+    // Overflow menu exposes 复制接口地址
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 DeepSeek 官方" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "复制接口地址" }));
+    await waitFor(() => {
+      expect(onNotify).toHaveBeenCalledWith("已复制接口地址");
     });
   });
 });

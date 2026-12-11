@@ -461,7 +461,7 @@ export function ProviderEditorModal({
           {mode === "create" ? (
             <>
               <ToneButton
-                variant="secondary"
+                variant="soft"
                 size="md"
                 disabled={saving}
                 onClick={() => void handleSubmit(undefined, { activateAfterSave: false })}
@@ -505,13 +505,14 @@ export function ProviderEditorModal({
       >
         {/* Compact preset selector bar in create mode */}
         {mode === "create" && presets.length > 0 && (
-          <div className="flex items-center gap-2.5 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-2.5 py-2">
+          <div className="flex items-center gap-2.5 rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)] px-2.5 py-2">
             <ProviderIconBadge
               iconKey={draft.icon_key}
               presetId={draft.preset_id}
               name={draft.name || activePreset?.name}
               baseUrl={draft.base_url}
               boxSize="sm"
+              minimal
               isAddCustom={draft.preset_id === "custom" && !draft.name}
             />
             <label
@@ -699,7 +700,7 @@ export function ProviderEditorModal({
             {parsedUrl.isLoopback ? (
               <div
                 role="status"
-                className="inline-flex items-center gap-2 rounded-[var(--tone-radius-md)] border border-[var(--tone-info-border)] bg-[var(--tone-info-soft)] px-2.5 py-1 text-xs leading-[1.4]"
+                className="inline-flex items-center gap-2 rounded-[var(--tone-radius-md)] bg-[var(--tone-info-soft)] px-2.5 py-1 text-xs leading-[1.4]"
               >
                 <span className="inline-flex items-center gap-1.5 font-medium text-strong">
                   <Lock
@@ -738,7 +739,7 @@ export function ProviderEditorModal({
               模型配置
             </h3>
             <ToneButton
-              variant="secondary"
+              variant="soft"
               size="xs"
               loading={testing}
               disabled={testing || saving}
@@ -807,8 +808,8 @@ export function ProviderEditorModal({
                       onClick={() => update({ default_model: modelId })}
                       className={`tone-pressable tone-focus max-w-full cursor-[var(--control-cursor,pointer)] truncate rounded-[var(--tone-radius-sm)] border px-2 py-0.5 font-mono text-xs transition-[border-color,background-color,color] duration-[var(--tone-dur-instant)] ${
                         selected
-                          ? "border-[var(--tone-primary)] bg-[var(--tone-primary)] font-medium text-[var(--tone-ink-on-primary)]"
-                          : "border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] text-muted hover:border-[var(--tone-border-hover)] hover:text-strong"
+                          ? "border-transparent bg-[var(--tone-primary)] font-medium text-[var(--tone-ink-on-primary)]"
+                          : "border-transparent bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
                       }`}
                       title={modelId}
                     >
@@ -854,7 +855,7 @@ export function ProviderEditorModal({
             </button>
 
             {advancedOpen && (
-              <div className="mt-2 space-y-3.5 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)]/70 p-3.5">
+              <div className="mt-2 space-y-3.5 rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)]/70 p-3.5">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="grid gap-1.5">
                     <label

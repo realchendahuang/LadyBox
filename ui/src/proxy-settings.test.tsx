@@ -127,7 +127,8 @@ describe("ProxySettings", () => {
     expect(screen.getByRole("button", { name: "选择节点 US West 02" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "选择节点 Singapore 01" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "测速 US West 02" }));
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 US West 02" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "测速" }));
     expect(await screen.findByText("67 ms")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("搜索节点"), { target: { value: "" } });
@@ -402,11 +403,13 @@ describe("ProxySettings", () => {
 
     await screen.findByText("出口 · Singapore 01");
     const speedBtn = screen.getByRole("button", { name: "测速" });
-    const purityBtn = screen.getByRole("button", { name: "纯净度体检" });
     expect(speedBtn).toBeDisabled();
     expect(speedBtn).toHaveAttribute("title", "请先应用代理节点并启动代理核心后再测速");
-    expect(purityBtn).toBeDisabled();
-    expect(purityBtn).toHaveAttribute("title", "请先应用代理节点并启动代理核心后再体检");
+
+    fireEvent.click(screen.getByRole("button", { name: "更多节点操作" }));
+    const purityMenuItem = await screen.findByRole("menuitem", { name: "纯净度体检" });
+    expect(purityMenuItem).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByRole("button", { name: "更多节点操作" }));
 
     // No-match search offers a one-click 清空筛选 button
     fireEvent.change(screen.getByLabelText("搜索节点"), { target: { value: "no-such-node" } });
@@ -690,7 +693,8 @@ describe("ProxySettings", () => {
 
     // Start both delay and purity probes
     fireEvent.click(screen.getByRole("button", { name: "测速" }));
-    fireEvent.click(screen.getByRole("button", { name: "纯净度体检" }));
+    fireEvent.click(screen.getByRole("button", { name: "更多节点操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "纯净度体检" }));
     await waitFor(() => {
       expect(delaySignals.length).toBeGreaterThan(0);
       expect(puritySignal).toBeDefined();
@@ -816,26 +820,32 @@ describe("ProxySettings", () => {
 
     await screen.findByText("出口 · Singapore 01");
 
-    // 1. Start purity probe and cancel via "取消体检" button -> signal aborts without error alert
-    fireEvent.click(screen.getByRole("button", { name: "纯净度体检" }));
+    // 1. Start purity probe via overflow menu and cancel via "取消体检" button -> signal aborts without error alert
+    fireEvent.click(screen.getByRole("button", { name: "更多节点操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "纯净度体检" }));
     const cancelPurityBtn = await screen.findByRole("button", { name: "取消体检" });
     expect(screen.getByRole("button", { name: "取消体检 Singapore 01" })).toBeInTheDocument();
     fireEvent.click(cancelPurityBtn);
     expect(puritySignal?.aborted).toBe(true);
-    expect(await screen.findByRole("button", { name: "纯净度体检" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "取消体检" })).toBeNull();
+    });
     expect(screen.queryByRole("alert")).toBeNull();
 
     // 2. Complete full (100-scale) check on active node, connectivity-only (60-scale) on n-us, and blocked on n-ssh
-    fireEvent.click(screen.getByRole("button", { name: "纯净度体检" }));
+    fireEvent.click(screen.getByRole("button", { name: "更多节点操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "纯净度体检" }));
     expect(await screen.findByText("完整体检 66/100")).toBeInTheDocument();
     expect(screen.getByText("机房 66/100")).toBeInTheDocument();
     expect(screen.getByText("52 ms")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "体检纯净度 US West 02" }));
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 US West 02" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "体检纯净度" }));
     expect(await screen.findByText("仅测连通 60/60")).toBeInTheDocument();
     expect(screen.getByText("95 ms")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "体检纯净度 Home SSH" }));
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 Home SSH" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "体检纯净度" }));
     expect(await screen.findByText("完整 20/100")).toBeInTheDocument();
 
     // 3. Purity sort groups full-checked non-blocked (66/100) ahead of connectivity-only (60/60) ahead of blocked (20/100)
@@ -953,5 +963,61 @@ describe("ProxySettings", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "立即启动环境" }));
     expect(onStartEnvironment).toHaveBeenCalledTimes(1);
+  });
+
+  it("exposes subscription refresh, host-network toggle, edit, and confirmed delete inside source overflow menu", async () => {
+    const view = makeProxyView();
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/proxy") return view;
+      if (path === "/proxy/refresh") return { id: "job-refresh" };
+      if (path === "/proxy/delete") return { id: "job-delete" };
+      if (path === "/status") {
+        return { job: { id: "job-refresh", running: false, message: "已更新" } };
+      }
+      throw new Error(`unexpected api ${path}`);
+    });
+    const onConfirm = vi.fn(async () => true);
+
+    render(
+      <QueryClientProvider client={makeTestClient()}>
+        <ProxySettings status={{ vm_running: true }} onApplied={vi.fn()} onConfirm={onConfirm} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("出口 · Singapore 01");
+    fireEvent.click(screen.getByRole("tab", { name: "订阅" }));
+
+    // Toggle host refresh and trigger refresh via overflow menu
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 订阅一" }));
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "手动更新走主机网络" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "更新订阅" }));
+    await waitFor(() => {
+      expect(mockApi).toHaveBeenCalledWith("/proxy/refresh", {
+        id: "src-1",
+        host_download: true,
+      });
+    });
+
+    // Open edit form via overflow menu
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "更多操作 手动来源" })).toBeEnabled();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 手动来源" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "编辑" }));
+    expect(await screen.findByRole("heading", { name: "编辑来源" })).toBeInTheDocument();
+
+    // Delete via overflow menu requires danger confirm
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 手动来源" }));
+    const deleteItem = await screen.findByRole("menuitem", { name: "删除" });
+    expect(deleteItem.className).toContain("--tone-danger-ink");
+    fireEvent.click(deleteItem);
+    await waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "删除来源「手动来源」？",
+          danger: true,
+        }),
+      );
+    });
   });
 });

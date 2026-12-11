@@ -87,7 +87,7 @@ export function ProxyDiagnosticsTab({
         </label>
         <div className="proxy-toolbar m-0 flex flex-wrap items-center gap-1.5">
           <ToneButton
-            variant="secondary"
+            variant="soft"
             size="sm"
             disabled={busy || !hasSelectedNode}
             title={restartDisabledReason}
@@ -110,8 +110,9 @@ export function ProxyDiagnosticsTab({
             应用端口并重启核心
           </ToneButton>
           <ToneButton
-            variant="secondary"
+            variant="ghost"
             size="sm"
+            className="hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]"
             disabled={busy || !proxy.running}
             title={stopDisabledReason}
             onClick={() => onMutate("stop")}

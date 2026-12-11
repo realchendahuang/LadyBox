@@ -356,7 +356,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
       <SettingsGroup ariaLabel="版本信息" searchId="about.updates">
         <div className="flex items-center justify-between gap-5 px-5 py-5">
           <div className="flex min-w-0 items-center gap-4">
-            <div className="flex h-12 w-12 flex-none items-center justify-center rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] p-1 shadow-[var(--tone-shadow-xs)]">
+            <div className="flex h-12 w-12 flex-none items-center justify-center rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)] p-1">
               <img src={logo} alt="" className="h-10 w-10 rounded-md object-contain" />
             </div>
             <div className="min-w-0">
@@ -370,7 +370,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
                 {build?.commit && (
                   <span className="inline-flex items-center gap-1">
                     <code
-                      className="tone-tabular rounded-[var(--tone-radius-xs)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-1.5 py-0.5 font-mono text-xs text-[var(--tone-ink-muted)] tabular-nums select-text"
+                      className="tone-tabular rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-subtle)] px-1.5 py-0.5 font-mono text-xs text-[var(--tone-ink-muted)] tabular-nums select-text"
                       title={build.commit}
                     >
                       {build.commit.slice(0, 12)}
@@ -417,7 +417,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
             <ToneButton
               type="button"
               size="sm"
-              variant="secondary"
+              variant="soft"
               onClick={check}
               disabled={busy || nativeUpdateActive || switchingChannel}
             >
@@ -504,7 +504,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
                     <ToneButton
                       type="button"
                       size="xs"
-                      variant="secondary"
+                      variant="ghost"
                       onClick={() => void appUpdates?.run("cancel")}
                     >
                       取消
@@ -515,21 +515,21 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
                 <ToneButton
                   type="button"
                   size="xs"
-                  variant="secondary"
+                  variant="ghost"
                   onClick={() => void appUpdates?.run("cancel")}
                 >
                   取消
                 </ToneButton>
               ) : nativeUpdateState.phase === "failed" && appUpdates ? (
                 nativeUpdateState.latestVersion && nativeUpdateState.installMode !== "manual" ? (
-                  <ToneButton type="button" size="xs" variant="secondary" onClick={triggerInstall}>
+                  <ToneButton type="button" size="xs" variant="ghost" onClick={triggerInstall}>
                     重试安装
                   </ToneButton>
                 ) : (
                   <ToneButton
                     type="button"
                     size="xs"
-                    variant="secondary"
+                    variant="ghost"
                     disabled={busy || switchingChannel}
                     onClick={check}
                   >

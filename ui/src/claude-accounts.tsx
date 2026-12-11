@@ -195,12 +195,12 @@ export function ClaudeAccountsPanel({
           </span>
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             {setupProxy && onConfigureProxy && (
-              <ToneButton variant="secondary" size="xs" onClick={onConfigureProxy}>
+              <ToneButton variant="soft" size="xs" onClick={onConfigureProxy}>
                 去配置代理
               </ToneButton>
             )}
             {onOpenProviders && (
-              <ToneButton variant="secondary" size="xs" onClick={onOpenProviders}>
+              <ToneButton variant="ghost" size="xs" onClick={onOpenProviders}>
                 管理模型供应商
               </ToneButton>
             )}
@@ -223,12 +223,12 @@ export function ClaudeAccountsPanel({
           {(onConfigureProxy || onOpenProviders) && (
             <div className="flex shrink-0 flex-wrap items-center gap-1.5">
               {onConfigureProxy && (
-                <ToneButton variant="secondary" size="xs" onClick={onConfigureProxy}>
+                <ToneButton variant="soft" size="xs" onClick={onConfigureProxy}>
                   去配置代理
                 </ToneButton>
               )}
               {onOpenProviders && (
-                <ToneButton variant="secondary" size="xs" onClick={onOpenProviders}>
+                <ToneButton variant="ghost" size="xs" onClick={onOpenProviders}>
                   前往模型供应商
                 </ToneButton>
               )}
@@ -248,11 +248,6 @@ export function ClaudeAccountsPanel({
           <summary className="cursor-[var(--control-cursor,default)] py-2 text-sm font-medium text-[var(--tone-ink)] select-none">
             调度设置 · {store.scheduling.mode === "sequential" ? "顺序优先" : "均衡分配"}
           </summary>
-          <p className="m-0 mt-1 text-xs leading-[1.45] text-[var(--tone-ink-muted)]">
-            {store.scheduling.mode === "sequential"
-              ? "按列表顺序优先使用可用账号，额度受限时自动顺延。"
-              : "按剩余额度与并发数自动分配新对话。"}
-          </p>
           <div className="claude-scheduling-fields mt-2 grid grid-cols-1 gap-x-2.5 gap-y-2 @[461px]:grid-cols-2">
             <div className="grid gap-1 text-xs text-[var(--tone-ink-muted)]">
               <span>新会话分配</span>
@@ -282,7 +277,7 @@ export function ClaudeAccountsPanel({
                     {index + 1}. {profile.label || profile.email}
                   </span>
                   <ToneButton
-                    variant="secondary"
+                    variant="ghost"
                     size="xs"
                     className="min-h-[22px] px-2 py-px text-xs"
                     disabled={busy || index === 0}
@@ -303,7 +298,7 @@ export function ClaudeAccountsPanel({
                     上移
                   </ToneButton>
                   <ToneButton
-                    variant="secondary"
+                    variant="ghost"
                     size="xs"
                     className="min-h-[22px] px-2 py-px text-xs"
                     disabled={busy || index === accounts.length - 1}
@@ -459,7 +454,7 @@ export function ClaudeAccountsPanel({
           </p>
         )}
         {isEmptyList && (
-          <div className="claude-profile-empty flex flex-wrap items-center justify-between gap-3 rounded-[var(--tone-radius-xl)] border border-dashed border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-4 py-3.5">
+          <div className="claude-profile-empty flex flex-wrap items-center justify-between gap-3 rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-subtle)]/75 px-4 py-3.5">
             <div className="flex min-w-0 items-center gap-2.5">
               <img src={crabIcon} alt="" className="w-6 shrink-0" />
               <p className="m-0 text-sm font-medium text-[var(--tone-ink)]">暂无账号</p>
@@ -479,7 +474,11 @@ export function ClaudeAccountsPanel({
                   </ToneButton>
                 )}
                 {!setupProxy && !activeProviderName && onOpenProviders && (
-                  <ToneButton variant="secondary" size="sm" onClick={onOpenProviders}>
+                  <ToneButton
+                    variant={!running && onStartEnvironment ? "ghost" : "soft"}
+                    size="sm"
+                    onClick={onOpenProviders}
+                  >
                     前往模型供应商
                   </ToneButton>
                 )}

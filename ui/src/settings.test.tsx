@@ -424,13 +424,18 @@ describe("SettingsPanel", () => {
     expect(cpuImg.src).toContain("cpu_core-poster");
     expect((vaultImg as HTMLImageElement).src).toContain("storage_vault-poster");
 
-    // Clicking a memory preset chip and CPU crystal core pip updates inputs and enables Save.
+    // Clean recommended allocation hides idle Save and Reset controls until modified.
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "恢复默认" })).toBeNull();
+
+    // Clicking a memory preset chip and CPU crystal core pip updates inputs and reveals Save & Reset.
     fireEvent.click(screen.getByRole("button", { name: "16 GB" }));
     expect(memInput).toHaveValue(16);
 
     fireEvent.click(screen.getByRole("button", { name: "设为 6 核" }));
     expect(cpuInput).toHaveValue(6);
 
+    expect(screen.getByRole("button", { name: "恢复默认" })).toBeEnabled();
     const saveBtn = screen.getByRole("button", { name: "保存" });
     expect(saveBtn).toBeEnabled();
     fireEvent.click(saveBtn);

@@ -266,9 +266,9 @@ export function BrowserSettingsPage({
         </LayoutGroup>
       </aside>
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col p-2 pl-0 @max-[720px]/browser:p-2">
-        <div className="tone-card relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--tone-radius-2xl,16px)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
-          <div className="browser-settings-compact-nav hidden items-center gap-2 border-b border-[var(--tone-border)] px-4 py-2.5 @max-[720px]/browser:flex">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-[var(--tone-border-subtle)] bg-[var(--tone-bg)] @max-[720px]/browser:border-l-0">
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="browser-settings-compact-nav hidden items-center gap-2 border-b border-[var(--tone-border-subtle)] px-4 py-2.5 @max-[720px]/browser:flex">
             <InlineSelect
               aria-label="浏览器设置分类"
               value={section}
@@ -302,7 +302,7 @@ export function BrowserSettingsPage({
                   className="browser-settings-section min-w-0 space-y-4"
                   aria-label={item.title}
                 >
-                  <h2 className="m-0 border-b border-[var(--tone-border)] pb-3 text-[20px] font-semibold tracking-[-0.02em] text-[var(--tone-ink)]">
+                  <h2 className="m-0 border-b border-[var(--tone-border-subtle)] pb-3 text-[20px] font-semibold tracking-[-0.02em] text-[var(--tone-ink)]">
                     {item.title}
                   </h2>
 
@@ -398,18 +398,20 @@ export function BrowserSettingsPage({
                       />
                       {supportsInternalPages && (
                         <SettingsRow label="高级隐私管理">
-                          <div className="browser-settings-links flex flex-wrap items-center gap-2">
+                          <div className="browser-settings-links flex flex-wrap items-center gap-1">
                             <ToneButton
-                              variant="secondary"
+                              variant="ghost"
                               size="xs"
+                              className="text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
                               onClick={() => void onInternal("permissions")}
                             >
                               <ExternalLink size={13} strokeWidth={TONE_ICON_STROKE} />
                               网站权限
                             </ToneButton>
                             <ToneButton
-                              variant="secondary"
+                              variant="ghost"
                               size="xs"
+                              className="text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
                               onClick={() => void onInternal("clear")}
                             >
                               <ExternalLink size={13} strokeWidth={TONE_ICON_STROKE} />

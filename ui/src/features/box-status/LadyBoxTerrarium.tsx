@@ -801,10 +801,10 @@ export function LadyBoxTerrarium({
               <div className="flex min-h-9 items-center justify-between gap-2">
                 <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-strong">
                   <span
-                    className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] border bg-[var(--tone-bg-surface)]/80 transition-[border-color,box-shadow] duration-150 ${
+                    className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-[var(--tone-bg-subtle)] transition-[box-shadow,background-color] duration-150 ${
                       dragProjectHover
-                        ? "border-[var(--tone-accent)] shadow-[0_0_0_2px_var(--tone-ring)]"
-                        : "border-[var(--tone-border)]"
+                        ? "bg-[var(--tone-accent-soft)] shadow-[0_0_0_2px_var(--tone-ring)]"
+                        : ""
                     }`}
                   >
                     <img
@@ -825,17 +825,17 @@ export function LadyBoxTerrarium({
                     type="button"
                     aria-label="添加项目"
                     title="添加项目"
-                    className="tone-pressable inline-flex h-6 shrink-0 cursor-[var(--control-cursor,default)] items-center gap-1 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] px-2.5 text-xs font-medium text-muted transition-colors hover:bg-[var(--tone-bg-hover)] hover:text-strong"
+                    className="tone-pressable tone-focus inline-flex h-6 shrink-0 cursor-[var(--control-cursor,pointer)] items-center gap-1 rounded-full border-0 bg-transparent px-2 text-xs font-medium text-muted transition-colors hover:bg-[var(--tone-bg-hover)] hover:text-strong"
                     onClick={onAddProject}
                   >
-                    <Plus size={11} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
+                    <Plus size={12} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
                     <span>添加</span>
                   </button>
                 )}
               </div>
 
               {visibleProjects.length > 0 ? (
-                <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+                <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
                   {visibleProjects.map((path) => {
                     const name = projectName(path, [...projectGroups]);
                     const termCount = terminalCountsByProject?.get(path) ?? 0;
@@ -843,7 +843,7 @@ export function LadyBoxTerrarium({
                       <li key={path}>
                         <button
                           type="button"
-                          className="flex w-full min-w-0 cursor-[var(--control-cursor,default)] items-center gap-1.5 rounded-[12px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/75 px-2.5 py-1.5 text-left text-xs text-ink transition-colors duration-[60ms] hover:bg-[var(--tone-bg-surface)]"
+                          className="tone-focus flex w-full min-w-0 cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-[10px] border-0 bg-transparent px-2 py-1.5 text-left text-xs text-ink transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)]"
                           title={path}
                           onClick={() => onSelectProject?.(path)}
                         >
@@ -862,15 +862,13 @@ export function LadyBoxTerrarium({
                     );
                   })}
                   {overflowProjects > 0 && (
-                    <li className="tone-tabular px-2.5 font-sans text-xs text-muted tabular-nums">
+                    <li className="tone-tabular px-2 pt-0.5 font-sans text-xs text-muted tabular-nums">
                       +{overflowProjects} 个项目
                     </li>
                   )}
                 </ul>
               ) : (
-                <div className="rounded-[12px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/70 px-2.5 py-1.5 text-xs text-muted">
-                  暂无项目
-                </div>
+                <div className="px-2 py-1.5 text-xs text-muted">暂无项目</div>
               )}
             </div>
           </div>
@@ -1231,10 +1229,10 @@ export function LadyBoxTerrarium({
               <div className="flex min-h-9 items-center justify-between gap-2">
                 <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-strong">
                   <span
-                    className={`relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] border transition-colors duration-300 ${
+                    className={`relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] transition-colors duration-300 ${
                       isAirlockHealthy
-                        ? "border-[color-mix(in_srgb,var(--tone-success)_36%,var(--tone-border))] bg-[color-mix(in_srgb,var(--tone-success)_8%,var(--tone-bg-surface))]"
-                        : "border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/80"
+                        ? "bg-[color-mix(in_srgb,var(--tone-success)_10%,var(--tone-bg-subtle))]"
+                        : "bg-[var(--tone-bg-subtle)]"
                     }`}
                   >
                     <img
@@ -1256,7 +1254,7 @@ export function LadyBoxTerrarium({
                 {onOpenSafety && (
                   <button
                     type="button"
-                    className="tone-pressable inline-flex h-6 shrink-0 cursor-[var(--control-cursor,default)] items-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] px-2.5 text-xs font-medium text-muted transition-colors hover:bg-[var(--tone-bg-hover)] hover:text-strong"
+                    className="tone-pressable tone-focus inline-flex h-6 shrink-0 cursor-[var(--control-cursor,pointer)] items-center rounded-full border-0 bg-transparent px-2 text-xs font-medium text-muted transition-colors hover:bg-[var(--tone-bg-hover)] hover:text-strong"
                     onClick={onOpenSafety}
                   >
                     检查
@@ -1267,9 +1265,9 @@ export function LadyBoxTerrarium({
               <button
                 type="button"
                 onClick={onOpenNetwork ?? onOpenSafety}
-                className="group flex w-full min-w-0 cursor-[var(--control-cursor,default)] flex-col gap-1.5 border-0 bg-transparent p-0 text-left"
+                className="group tone-focus flex w-full min-w-0 cursor-[var(--control-cursor,pointer)] flex-col gap-1 rounded-[10px] border-0 bg-transparent px-2 py-1.5 text-left transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)]"
               >
-                <span className="flex w-full min-w-0 items-center justify-between gap-2 rounded-[12px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/75 px-2.5 py-1.5 text-xs font-medium text-strong transition-colors duration-[60ms] group-hover:bg-[var(--tone-bg-surface)]">
+                <span className="flex w-full min-w-0 items-center justify-between gap-2 text-xs font-medium text-strong">
                   <span className="flex min-w-0 flex-1 items-center gap-1.5">
                     <span
                       className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${proxyStatusDotClass}`}
@@ -1288,7 +1286,7 @@ export function LadyBoxTerrarium({
                   ) : null}
                 </span>
 
-                <span className="flex w-full min-w-0 items-center justify-between gap-2 rounded-[12px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/75 px-2.5 py-1.5 text-xs text-muted transition-colors duration-[60ms] group-hover:bg-[var(--tone-bg-surface)]">
+                <span className="flex w-full min-w-0 items-center justify-between gap-2 text-xs text-muted">
                   <span className="truncate">{secondaryLeftLabel}</span>
                   {secondaryRightLabel && (
                     <span className="tone-tabular shrink-0 font-sans text-xs text-[var(--tone-ink-faint)] tabular-nums">

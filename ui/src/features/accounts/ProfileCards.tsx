@@ -4,7 +4,8 @@ import {
   ArrowRightLeft,
   Ban,
   Check,
-  LoaderCircle,
+  Globe2,
+  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
@@ -13,18 +14,15 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import crabIcon from "../../claude-account-crab.svg";
-import { ToneAlert, ToneBadge, ToneButton } from "../../components/tone";
-import { InlineSelect } from "../../inline-select";
-import { AnimatePresence, MOTION_EASE, m } from "../../motion";
 import {
-  BTN_BASE,
-  BTN_ICON,
-  BTN_QUIET,
-  BTN_QUIET_DANGER,
-  BTN_TEXT,
-  INPUT_BASE,
-  isImeComposing,
-} from "../../panel-helpers";
+  ToneAlert,
+  ToneBadge,
+  ToneButton,
+  ToneDropdownMenu,
+  type ToneDropdownMenuItem,
+} from "../../components/tone";
+import { AnimatePresence, MOTION_EASE, m } from "../../motion";
+import { INPUT_BASE, isImeComposing } from "../../panel-helpers";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "../../stores";
 import { ProfileUsage, UsageNote, useUsageCheck } from "./QuotaDisplay";
 import {
@@ -55,7 +53,7 @@ export function DetectedProfile({
   const usage = useUsageCheck(profile, usageEnvironment, perform, change);
   return (
     <m.article
-      className="claude-profile claude-detected tone-card mb-2.5 rounded-[var(--tone-radius-xl)] border !border-dashed border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-[9px] pt-2 pb-1.5 @[391px]:px-4 @[391px]:pt-3.5 @[391px]:pb-3"
+      className="claude-profile claude-detected tone-card mb-2.5 rounded-[var(--tone-radius-xl)] border !border-dashed border-[var(--tone-border)] bg-[var(--tone-bg-subtle)]/55 px-[9px] pt-2 pb-1.5 @[391px]:px-4 @[391px]:pt-3.5 @[391px]:pb-3"
       aria-label={profile.email}
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
@@ -63,7 +61,7 @@ export function DetectedProfile({
     >
       <div className="claude-profile-heading grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 @[391px]:gap-x-2.5">
         <span
-          className="claude-profile-avatar grid h-[26px] w-[26px] place-items-center rounded-[var(--tone-radius-sm)] border border-[var(--tone-border)] bg-[var(--tone-accent-soft)] @[391px]:h-[30px] @[391px]:w-[30px]"
+          className="claude-profile-avatar grid h-[26px] w-[26px] place-items-center rounded-[var(--tone-radius-sm)] bg-[var(--tone-accent-soft)] @[391px]:h-[30px] @[391px]:w-[30px]"
           aria-hidden="true"
         >
           <img src={crabIcon} alt="" className="h-auto w-5" />
@@ -101,25 +99,20 @@ export function DetectedProfile({
         </div>
       </div>
       <ProfileUsage quota={profile.quota} state={usage.state} />
-      <div className="claude-profile-actions mt-1 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-[var(--tone-border-subtle)] pt-2">
-        <button
-          type="button"
-          className={`${BTN_QUIET} min-h-[22px] gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs text-[var(--tone-ink)]`}
-          disabled={busy}
-          onClick={join}
-        >
-          <Plus size={13} strokeWidth={1.5} />
+      <div className="claude-profile-actions mt-2 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+        <ToneButton variant="soft" size="xs" disabled={busy} onClick={join}>
+          <Plus size={12} strokeWidth={1.5} aria-hidden="true" />
           加入调度
-        </button>
-        <button
-          type="button"
-          className={`${BTN_QUIET} min-h-[22px] gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs text-[var(--tone-ink)]`}
+        </ToneButton>
+        <ToneButton
+          variant="ghost"
+          size="xs"
           disabled={busy || Boolean(usageEnvironment) || usage.state === "checking"}
           onClick={usage.check}
         >
-          <RefreshCw size={13} strokeWidth={1.5} />
+          <RefreshCw size={12} strokeWidth={1.5} aria-hidden="true" />
           检查状态
-        </button>
+        </ToneButton>
         <UsageNote profile={profile} state={usage.state} />
       </div>
     </m.article>
@@ -144,7 +137,7 @@ export interface ProfileCardProps {
   onSwitchDone?: (message: string) => void;
 }
 
-/** Card for a managed Claude account profile with rename, toggle, exit binding, atomic switch, lifecycle, and quota display. */
+/** Card for a managed Claude account profile with progressive disclosure overflow actions and quota telemetry. */
 export function ProfileCard({
   profile,
   environment,
@@ -164,6 +157,7 @@ export function ProfileCard({
   const [renaming, setRenaming] = useState(false);
   const [label, setLabel] = useState("");
   const [switching, setSwitching] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const renameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -183,10 +177,167 @@ export function ProfileCard({
   const boundMismatch = Boolean(
     boundRaw && (boundMissing || (activeExitNode && boundValue !== activeExitNode)),
   );
+  const boundDisplayName = matchedNode?.name || boundRaw;
+  const canCancelDraft =
+    !fromTerminal &&
+    !profile.email &&
+    !active &&
+    ["pending", "signed_out", "duplicate"].includes(profile.status);
+  const canRemove = (profile.archived || profile.banned) && active === 0;
+  const canAtomicSwitch = !profile.banned && !profile.archived && profile.status === "ready";
+  const needsLoginAction =
+    !fromTerminal && !profile.banned && !profile.archived && !canAtomicSwitch;
+
+  const menuItems: ToneDropdownMenuItem[] = [
+    {
+      id: "check-usage",
+      label: "检查状态",
+      icon: <RefreshCw size={13} strokeWidth={1.5} aria-hidden="true" />,
+      disabled: busy || Boolean(usageEnvironment) || usage.state === "checking",
+      onSelect: () => {
+        void usage.check();
+      },
+    },
+    {
+      id: "rename",
+      label: "修改备注",
+      icon: <Pencil size={13} strokeWidth={1.5} aria-hidden="true" />,
+      disabled: busy,
+      onSelect: () => {
+        setLabel(profile.label === profile.email ? "" : profile.label || "");
+        setRenaming(true);
+      },
+    },
+    ...(!fromTerminal
+      ? [
+          {
+            id: "relogin",
+            label: profile.status === "ready" ? "重新登录" : "前往工作区登录",
+            icon: <TerminalSquare size={13} strokeWidth={1.5} aria-hidden="true" />,
+            disabled: busy || Boolean(environment) || active > 0,
+            onSelect: () => {
+              void perform(() => login(profile.id));
+            },
+          },
+        ]
+      : []),
+    {
+      id: "exit-node",
+      label: boundDisplayName ? `绑定出口 · ${boundDisplayName}` : "绑定出口节点",
+      icon: <Globe2 size={13} strokeWidth={1.5} aria-hidden="true" />,
+      disabled: busy,
+      children: [
+        {
+          type: "radio-group",
+          id: "exit-node-group",
+          label: `${displayName} 的绑定出口节点`,
+          value: boundValue,
+          disabled: busy,
+          onValueChange: (bound_exit_node) => {
+            void perform(() => change({ action: "update", id: profile.id, bound_exit_node }));
+          },
+          options: [
+            { value: "", label: "未绑定（跟随当前出口）" },
+            ...exitNodes.map((node) => ({ value: node.id, label: node.name })),
+            ...(boundMissing ? [{ value: boundRaw, label: `${boundRaw}（未找到）` }] : []),
+          ],
+        },
+      ],
+    },
+    { type: "separator", id: "sep-lifecycle" },
+    !profile.archived
+      ? {
+          id: "archive",
+          label: "归档",
+          icon: <Archive size={13} strokeWidth={1.5} aria-hidden="true" />,
+          disabled: busy || active > 0,
+          onSelect: () => {
+            void perform(() => change({ action: "archive", id: profile.id }));
+          },
+        }
+      : {
+          id: "restore",
+          label: "恢复",
+          icon: <ArchiveRestore size={13} strokeWidth={1.5} aria-hidden="true" />,
+          disabled: busy,
+          onSelect: () => {
+            void perform(() => change({ action: "restore", id: profile.id }));
+          },
+        },
+    !profile.banned
+      ? {
+          id: "mark-banned",
+          label: "标记封禁",
+          icon: <Ban size={13} strokeWidth={1.5} aria-hidden="true" />,
+          destructive: true,
+          disabled: busy,
+          onSelect: () => {
+            void (async () => {
+              if (
+                await onConfirm({
+                  title: `将「${displayName}」标记为已封禁？`,
+                  body: "暂停该账号调度，并对历史共享出口发出关联预警。",
+                  confirm: "标记封禁",
+                  danger: true,
+                })
+              ) {
+                await perform(() => change({ action: "mark_banned", id: profile.id }));
+              }
+            })();
+          },
+        }
+      : {
+          id: "unmark-banned",
+          label: "解除封禁标记",
+          icon: <Check size={13} strokeWidth={1.5} aria-hidden="true" />,
+          disabled: busy,
+          onSelect: () => {
+            void perform(() => change({ action: "unmark_banned", id: profile.id }));
+          },
+        },
+    ...(canCancelDraft
+      ? [
+          {
+            id: "cancel-draft",
+            label: "撤销添加",
+            destructive: true,
+            disabled: busy,
+            onSelect: () => {
+              void perform(() => cancelDraft(profile));
+            },
+          },
+        ]
+      : []),
+    ...(canRemove
+      ? [
+          {
+            id: "remove",
+            label: "移除",
+            icon: <Trash2 size={13} strokeWidth={1.5} aria-hidden="true" />,
+            destructive: true,
+            disabled: busy,
+            onSelect: () => {
+              void (async () => {
+                if (
+                  await onConfirm({
+                    title: `永久移除账号「${displayName}」？`,
+                    body: "永久删除账号记录及本地登录目录，不可撤销。",
+                    confirm: "永久移除",
+                    danger: true,
+                  })
+                ) {
+                  await perform(() => change({ action: "remove", id: profile.id }));
+                }
+              })();
+            },
+          },
+        ]
+      : []),
+  ];
 
   return (
     <m.article
-      className="claude-profile tone-card tone-hover-card mb-2.5 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-[9px] pt-2 pb-1.5 transition-[border-color] duration-[var(--tone-dur-micro)] @[391px]:px-4 @[391px]:pt-3.5 @[391px]:pb-3"
+      className="group claude-profile tone-card tone-hover-card mb-2.5 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-[9px] pt-2 pb-1.5 transition-[border-color] duration-[var(--tone-dur-micro)] @[391px]:px-4 @[391px]:pt-3.5 @[391px]:pb-3"
       aria-label={displayName}
       data-enabled={profile.enabled}
       initial={{ opacity: 0, y: 6 }}
@@ -197,7 +348,7 @@ export function ProfileCard({
         <span
           className={`claude-profile-avatar ${
             renaming ? "hidden @[391px]:grid" : "grid"
-          } h-[26px] w-[26px] place-items-center rounded-[var(--tone-radius-sm)] border border-[var(--tone-border)] @[391px]:h-[30px] @[391px]:w-[30px] ${
+          } h-[26px] w-[26px] place-items-center rounded-[var(--tone-radius-sm)] @[391px]:h-[30px] @[391px]:w-[30px] ${
             profile.enabled ? "bg-[var(--tone-accent-soft)]" : "bg-[var(--tone-bg-subtle)]"
           }`}
           aria-hidden="true"
@@ -231,7 +382,7 @@ export function ProfileCard({
                 <input
                   ref={renameInputRef}
                   aria-label="账号备注"
-                  className={`${INPUT_BASE} h-6 min-h-6 min-w-0 flex-1 text-xs`}
+                  className={`${INPUT_BASE} h-6 min-h-6 min-w-0 flex-1 px-2 text-xs`}
                   maxLength={64}
                   placeholder={profile.email || "账号名称"}
                   value={label}
@@ -242,22 +393,23 @@ export function ProfileCard({
                     }
                   }}
                 />
-                <button
+                <ToneButton
                   type="submit"
-                  className={`${BTN_BASE} min-h-6 px-2 py-0.5 text-xs`}
+                  variant="soft"
+                  size="xs"
                   disabled={busy || !savedLabel}
                   aria-label="保存备注"
                 >
-                  <Check size={14} strokeWidth={1.5} />
-                </button>
-                <button
-                  type="button"
-                  className={`${BTN_BASE} min-h-6 px-2 py-0.5 text-xs`}
+                  <Check size={13} strokeWidth={1.5} aria-hidden="true" />
+                </ToneButton>
+                <ToneButton
+                  variant="ghost"
+                  size="xs"
                   disabled={busy}
                   onClick={() => setRenaming(false)}
                 >
                   取消
-                </button>
+                </ToneButton>
               </m.form>
             ) : (
               <m.div
@@ -301,22 +453,10 @@ export function ProfileCard({
                       当前浏览器
                     </ToneBadge>
                   )}
-                <button
-                  type="button"
-                  className={`${BTN_ICON} h-5 min-h-5 w-5 flex-none p-0 text-[var(--tone-ink-muted)]`}
-                  disabled={busy}
-                  aria-label={`修改 ${displayName} 的备注`}
-                  onClick={() => {
-                    setLabel(profile.label === profile.email ? "" : profile.label || "");
-                    setRenaming(true);
-                  }}
-                >
-                  <Pencil size={13} strokeWidth={1.5} />
-                </button>
               </m.div>
             )}
           </AnimatePresence>
-          <div className="claude-profile-meta mt-px contents min-w-0 items-center gap-1.5 text-xs text-[var(--tone-ink-muted)] @[301px]:flex">
+          <div className="claude-profile-meta mt-px contents min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--tone-ink-muted)] @[301px]:flex">
             <span
               className={`claude-profile-status col-[1/3] row-start-2 inline-flex flex-none items-center gap-1 before:h-[5px] before:w-[5px] before:rounded-full before:content-[''] @[301px]:col-auto @[301px]:row-auto ${
                 profile.status === "ready"
@@ -337,6 +477,19 @@ export function ProfileCard({
                   .join(" · ")}
               </span>
             )}
+            {fromTerminal && (
+              <span className="claude-profile-source whitespace-nowrap text-[var(--tone-ink-muted)]">
+                · 普通终端账号
+              </span>
+            )}
+            {boundDisplayName && (
+              <span
+                className="claude-profile-exit truncate whitespace-nowrap text-[var(--tone-ink-muted)]"
+                title={`绑定出口：${boundDisplayName}`}
+              >
+                · 出口 {boundDisplayName}
+              </span>
+            )}
             {active > 0 && (
               <span className="claude-profile-active tone-tabular font-sans text-xs whitespace-nowrap text-[var(--tone-ink-muted)] tabular-nums">
                 {active} 个终端运行中
@@ -344,24 +497,51 @@ export function ProfileCard({
             )}
           </div>
         </div>
-        <label className="check-line claude-participation relative col-start-3 row-start-2 m-0 inline-flex min-h-6 cursor-[var(--control-cursor,pointer)] items-center gap-[5px] text-xs text-[var(--tone-ink-muted)] has-[:disabled]:cursor-default has-[:disabled]:opacity-60 @[301px]:col-auto @[301px]:row-auto">
-          <input
-            type="checkbox"
-            aria-label="参与自动分配"
-            className="peer cursor-inherit absolute inset-0 m-0 h-full w-full opacity-0"
-            checked={profile.enabled}
-            disabled={busy}
-            onChange={(e) => {
-              const enabled = e.target.checked;
-              void perform(() => change({ action: "update", id: profile.id, enabled }));
-            }}
+        <div className="col-start-3 row-start-2 flex shrink-0 items-center gap-1.5 @[301px]:col-auto @[301px]:row-auto">
+          <label className="check-line claude-participation relative m-0 inline-flex min-h-6 cursor-[var(--control-cursor,pointer)] items-center gap-[5px] text-xs text-[var(--tone-ink-muted)] has-[:disabled]:cursor-default has-[:disabled]:opacity-60">
+            <input
+              type="checkbox"
+              aria-label="参与自动分配"
+              className="peer cursor-inherit absolute inset-0 m-0 h-full w-full opacity-0"
+              checked={profile.enabled}
+              disabled={busy}
+              onChange={(e) => {
+                const enabled = e.target.checked;
+                void perform(() => change({ action: "update", id: profile.id, enabled }));
+              }}
+            />
+            <span
+              className="h-[16px] w-[28px] rounded-full border border-[var(--tone-border)] bg-[var(--tone-bg-muted)] p-0.5 peer-checked:border-[var(--tone-primary)] peer-checked:bg-[var(--tone-primary)] peer-focus-visible:shadow-[var(--tone-shadow-focus)] before:block before:h-2.5 before:w-2.5 before:rounded-full before:bg-[var(--tone-bg-card)] before:shadow-[var(--tone-shadow-xs)] before:transition-transform before:duration-[var(--tone-dur-control)] before:ease-[var(--tone-ease-spring-snappy)] before:content-[''] peer-checked:before:translate-x-3 peer-checked:before:bg-[var(--tone-ink-on-primary)]"
+              aria-hidden="true"
+            />
+            <span>{profile.enabled ? "参与分配" : "已暂停"}</span>
+          </label>
+          <ToneDropdownMenu
+            items={menuItems}
+            align="end"
+            side="bottom"
+            mobileSheet={false}
+            locale="zh"
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            trigger={
+              <ToneButton
+                variant="ghost"
+                size="icon-sm"
+                disabled={busy}
+                aria-label={`更多操作 ${displayName}`}
+                title="更多操作"
+                className={
+                  menuOpen
+                    ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)] opacity-100"
+                    : "text-[var(--tone-ink-muted)] opacity-60 transition-opacity duration-[var(--tone-dur-instant)] group-hover:opacity-100 focus-visible:opacity-100"
+                }
+              >
+                <MoreHorizontal size={14} strokeWidth={1.5} aria-hidden="true" />
+              </ToneButton>
+            }
           />
-          <span
-            className="h-[16px] w-[28px] rounded-full border border-[var(--tone-border)] bg-[var(--tone-bg-muted)] p-0.5 peer-checked:border-[var(--tone-primary)] peer-checked:bg-[var(--tone-primary)] peer-focus-visible:shadow-[var(--tone-shadow-focus)] before:block before:h-2.5 before:w-2.5 before:rounded-full before:bg-[var(--tone-bg-card)] before:shadow-[var(--tone-shadow-xs)] before:transition-transform before:duration-[var(--tone-dur-control)] before:ease-[var(--tone-ease-spring-snappy)] before:content-[''] peer-checked:before:translate-x-3 peer-checked:before:bg-[var(--tone-ink-on-primary)]"
-            aria-hidden="true"
-          />
-          <span>{profile.enabled ? "参与分配" : "已暂停"}</span>
-        </label>
+        </div>
       </div>
       <ProfileUsage quota={profile.quota} state={usage.state} />
       {boundMismatch && (
@@ -374,11 +554,12 @@ export function ProfileCard({
             : `绑定节点「${matchedNode?.name || boundRaw}」与当前「${activeNode?.name || activeExitNode}」不一致`}
         </ToneAlert>
       )}
-      <div className="claude-profile-actions mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-[var(--tone-border-subtle)] pt-2">
-        {!profile.banned && !profile.archived && profile.status === "ready" && (
-          <button
-            type="button"
-            className={`${BTN_QUIET} h-6 min-h-6 gap-1 px-2 py-0.5 text-xs`}
+      <div className="claude-profile-actions mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        {canAtomicSwitch && (
+          <ToneButton
+            variant="soft"
+            size="xs"
+            loading={switching}
             disabled={busy || Boolean(environment)}
             onClick={() =>
               void perform(async () => {
@@ -395,155 +576,21 @@ export function ProfileCard({
               })
             }
           >
-            {switching ? (
-              <LoaderCircle
-                size={13}
-                strokeWidth={1.5}
-                className="spin motion-reduce:animate-none"
-                aria-hidden="true"
-              />
-            ) : (
-              <ArrowRightLeft size={13} strokeWidth={1.5} aria-hidden="true" />
-            )}
+            {!switching && <ArrowRightLeft size={12} strokeWidth={1.5} aria-hidden="true" />}
             {switching ? "切换中…" : "一键切号"}
-          </button>
+          </ToneButton>
         )}
-        {fromTerminal ? (
-          <span className="claude-profile-source text-xs text-[var(--tone-ink-muted)]">
-            普通终端账号
-          </span>
-        ) : (
-          <button
-            type="button"
-            className={`${BTN_QUIET} min-h-[22px] gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs text-[var(--tone-ink)]`}
+        {needsLoginAction && (
+          <ToneButton
+            variant="soft"
+            size="xs"
             disabled={busy || Boolean(environment) || active > 0}
             onClick={() => perform(() => login(profile.id))}
           >
-            <TerminalSquare size={13} strokeWidth={1.5} />
-            {profile.status === "ready" ? "重新登录" : "前往工作区登录"}
-          </button>
-        )}
-        <button
-          type="button"
-          className={`${BTN_QUIET} min-h-[22px] gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs text-[var(--tone-ink)]`}
-          disabled={busy || Boolean(usageEnvironment) || usage.state === "checking"}
-          onClick={usage.check}
-        >
-          <RefreshCw size={13} strokeWidth={1.5} />
-          检查状态
-        </button>
-        {!profile.banned ? (
-          <ToneButton
-            variant="ghost"
-            size="xs"
-            className="quiet-button min-h-[22px] gap-1 px-1.5 py-0.5 text-xs text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]"
-            disabled={busy}
-            onClick={async () => {
-              if (
-                await onConfirm({
-                  title: `将「${displayName}」标记为已封禁？`,
-                  body: "暂停该账号调度，并对历史共享出口发出关联预警。",
-                  confirm: "标记封禁",
-                  danger: true,
-                })
-              ) {
-                await perform(() => change({ action: "mark_banned", id: profile.id }));
-              }
-            }}
-          >
-            <Ban size={12} strokeWidth={1.5} />
-            标记封禁
+            <TerminalSquare size={12} strokeWidth={1.5} aria-hidden="true" />
+            前往工作区登录
           </ToneButton>
-        ) : (
-          <button
-            type="button"
-            className={`${BTN_QUIET} min-h-[22px] gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs text-[var(--tone-ink-muted)]`}
-            disabled={busy}
-            onClick={() => void perform(() => change({ action: "unmark_banned", id: profile.id }))}
-          >
-            解除封禁标记
-          </button>
         )}
-        {!profile.archived ? (
-          <button
-            type="button"
-            className={`${BTN_QUIET} min-h-[22px] gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs text-[var(--tone-ink-muted)]`}
-            disabled={busy || active > 0}
-            onClick={() => void perform(() => change({ action: "archive", id: profile.id }))}
-          >
-            <Archive size={12} strokeWidth={1.5} />
-            归档
-          </button>
-        ) : (
-          <button
-            type="button"
-            className={`${BTN_QUIET} min-h-[22px] gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs text-[var(--tone-ink-muted)]`}
-            disabled={busy}
-            onClick={() => void perform(() => change({ action: "restore", id: profile.id }))}
-          >
-            <ArchiveRestore size={12} strokeWidth={1.5} />
-            恢复
-          </button>
-        )}
-        {(profile.archived || profile.banned) && active === 0 && (
-          <button
-            type="button"
-            className={`${BTN_QUIET_DANGER} min-h-[22px] gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs`}
-            disabled={busy}
-            onClick={async () => {
-              if (
-                await onConfirm({
-                  title: `永久移除账号「${displayName}」？`,
-                  body: "永久删除账号记录及本地登录目录，不可撤销。",
-                  confirm: "永久移除",
-                  danger: true,
-                })
-              ) {
-                await perform(() => change({ action: "remove", id: profile.id }));
-              }
-            }}
-          >
-            <Trash2 size={12} strokeWidth={1.5} aria-hidden="true" />
-            移除
-          </button>
-        )}
-        {!fromTerminal &&
-          !profile.email &&
-          !active &&
-          ["pending", "signed_out", "duplicate"].includes(profile.status) && (
-            <button
-              type="button"
-              className={BTN_TEXT}
-              disabled={busy}
-              onClick={() => perform(() => cancelDraft(profile))}
-            >
-              撤销添加
-            </button>
-          )}
-        <div className="claude-exit-binding inline-flex h-[22px] max-w-full min-w-0 items-center gap-1 rounded-[var(--tone-radius-xs)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] pr-1 pl-2 [&_.inline-select-trigger]:h-5 [&_.inline-select-trigger]:min-h-5 [&_.inline-select-trigger]:w-auto [&_.inline-select-trigger]:max-w-[14em] [&_.inline-select-trigger]:min-w-[6.5em] [&_.inline-select-trigger]:rounded-[var(--tone-radius-xs)] [&_.inline-select-trigger]:border-0 [&_.inline-select-trigger]:bg-transparent [&_.inline-select-trigger]:px-1 [&_.inline-select-trigger]:py-0 [&_.inline-select-trigger]:text-xs [&_.inline-select-trigger]:text-[var(--tone-ink)]">
-          <span
-            className="claude-handoff-tag text-xs whitespace-nowrap text-[var(--tone-ink-muted)]"
-            aria-hidden="true"
-          >
-            出口
-          </span>
-          <InlineSelect
-            aria-label={`${displayName} 的绑定出口节点`}
-            value={boundValue}
-            disabled={busy}
-            onValueChange={(bound_exit_node) =>
-              void perform(() => change({ action: "update", id: profile.id, bound_exit_node }))
-            }
-          >
-            <option value="">未绑定（跟随当前出口）</option>
-            {exitNodes.map((node) => (
-              <option key={node.id} value={node.id}>
-                {node.name}
-              </option>
-            ))}
-            {boundMissing && <option value={boundRaw}>{boundRaw}（未找到）</option>}
-          </InlineSelect>
-        </div>
         <UsageNote profile={profile} state={usage.state} />
       </div>
     </m.article>

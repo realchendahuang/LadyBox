@@ -542,9 +542,11 @@ describe("NativeBrowserView", () => {
 
     // 1. Full-width <-> split view mode transitions NativeBrowserView slot between "main" and "ide-drawer"
     expect(screen.getByTestId("native-browser-view")).toHaveAttribute("data-slot", "ide-drawer");
-    fireEvent.click(screen.getByRole("button", { name: "全幅展开浏览器" }));
+    fireEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "全幅展开浏览器" }));
     expect(screen.getByTestId("native-browser-view")).toHaveAttribute("data-slot", "main");
-    fireEvent.click(screen.getByRole("button", { name: "与工作区分屏对照" }));
+    fireEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "与工作区分屏对照" }));
     expect(screen.getByTestId("native-browser-view")).toHaveAttribute("data-slot", "ide-drawer");
 
     // 2. Drag-resize masks NativeBrowserView during drag and persists width on pointerUp

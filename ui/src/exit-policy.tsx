@@ -95,7 +95,7 @@ export function ExitPolicyFields({
               <span className="inline-flex flex-wrap items-center gap-1.5">
                 {locationSummary && <span>{locationSummary}</span>}
                 {shown.ip && (
-                  <code className="tone-tabular rounded-[var(--tone-radius-xs)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-1.5 py-px font-mono text-xs text-[var(--tone-ink)] tabular-nums select-text">
+                  <code className="tone-tabular rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-subtle)] px-1.5 py-px font-mono text-xs text-[var(--tone-ink)] tabular-nums select-text">
                     {shown.ip}
                   </code>
                 )}
@@ -105,11 +105,11 @@ export function ExitPolicyFields({
             )
           }
         >
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1">
             <ToneButton
               type="button"
               size="xs"
-              variant="secondary"
+              variant="ghost"
               loading={probing}
               disabled={busy}
               onClick={onProbe}
@@ -117,24 +117,11 @@ export function ExitPolicyFields({
               <Globe2 size={12} strokeWidth={1.5} aria-hidden="true" />
               检测
             </ToneButton>
-            <ToneButton
-              type="button"
-              size="xs"
-              variant="secondary"
-              disabled={
-                busy || !observation || (policy.mode === "dynamic" && policy.scope === "any")
-              }
-              title={
-                !observation
-                  ? "请先点击「检测」获取当前出口信息"
-                  : policy.mode === "dynamic" && policy.scope === "any"
-                    ? "当前允许范围为「不限地区」，无需填入地区"
-                    : undefined
-              }
-              onClick={bind}
-            >
-              填入
-            </ToneButton>
+            {observation && !(policy.mode === "dynamic" && policy.scope === "any") && (
+              <ToneButton type="button" size="xs" variant="ghost" disabled={busy} onClick={bind}>
+                填入
+              </ToneButton>
+            )}
           </div>
         </SettingsRow>
 
@@ -246,11 +233,11 @@ export function ExitPolicyFields({
       <div className={`${SECTION_TITLE} mb-3 pb-2`}>
         <h3 className={`${SECTION_HEADING} text-md font-medium`}>IP 变化规则</h3>
       </div>
-      <div className="probe-line mt-1.5 mb-2.5 flex flex-wrap items-center gap-2">
+      <div className="probe-line mt-1.5 mb-2.5 flex flex-wrap items-center gap-1.5">
         <ToneButton
           type="button"
           size="sm"
-          variant="secondary"
+          variant="ghost"
           loading={probing}
           disabled={busy}
           onClick={onProbe}
@@ -258,22 +245,18 @@ export function ExitPolicyFields({
           <Globe2 size={13} strokeWidth={1.5} aria-hidden="true" />
           检测当前出口
         </ToneButton>
-        <ToneButton
-          type="button"
-          size="sm"
-          variant="secondary"
-          disabled={busy || !observation || (policy.mode === "dynamic" && policy.scope === "any")}
-          onClick={bind}
-        >
-          用检测结果填写
-        </ToneButton>
+        {observation && !(policy.mode === "dynamic" && policy.scope === "any") && (
+          <ToneButton type="button" size="sm" variant="ghost" disabled={busy} onClick={bind}>
+            用检测结果填写
+          </ToneButton>
+        )}
       </div>
       {shown && (
-        <div className="exit-observation my-2 flex flex-wrap items-center gap-x-2.5 gap-y-2 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-2.5 py-2 text-sm">
+        <div className="exit-observation my-2 flex flex-wrap items-center gap-x-2.5 gap-y-2 rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)] px-3 py-2 text-sm">
           <strong className="font-medium text-[var(--tone-ink)]">
             {[shown.country, shown.region, shown.city].filter(Boolean).join(" · ")}
           </strong>
-          <code className="tone-tabular rounded-[var(--tone-radius-xs)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-[5px] py-px font-mono text-xs tabular-nums select-text">
+          <code className="tone-tabular rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-surface)] px-[5px] py-px font-mono text-xs tabular-nums select-text">
             {shown.ip}
           </code>
           <small className="tone-tabular ml-auto font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">

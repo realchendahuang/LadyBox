@@ -656,7 +656,7 @@ export function SafetyOverviewSection({
         <>
           {alert.apply_action && (
             <ToneButton
-              variant="primary"
+              variant={high ? "primary" : "soft"}
               size="sm"
               loading={isBusy}
               disabled={applyMutation.isPending || batchOptimizing}
@@ -676,7 +676,7 @@ export function SafetyOverviewSection({
             </ToneButton>
           )}
           {target && (
-            <ToneButton variant="secondary" size="sm" onClick={() => onNavigateTarget(target)}>
+            <ToneButton variant="ghost" size="sm" onClick={() => onNavigateTarget(target)}>
               {target.label}
               {target.kind !== "checks" && (
                 <ArrowUpRight
@@ -722,7 +722,7 @@ export function SafetyOverviewSection({
       <>
         {mod.apply_action && (
           <ToneButton
-            variant="primary"
+            variant={isFault ? "primary" : "soft"}
             size="sm"
             loading={isBusy}
             disabled={applyMutation.isPending || batchOptimizing}
@@ -751,7 +751,7 @@ export function SafetyOverviewSection({
         )}
         {pendingVerify && running === false && onStartEnvironment && (
           <ToneButton
-            variant="primary"
+            variant="soft"
             size="sm"
             loading={startingEnv}
             disabled={startingEnv}
@@ -770,7 +770,7 @@ export function SafetyOverviewSection({
         )}
         {pendingVerify && running === true && (
           <ToneButton
-            variant="primary"
+            variant="soft"
             size="sm"
             loading={isScanning}
             disabled={isScanning}
@@ -789,7 +789,7 @@ export function SafetyOverviewSection({
         )}
         {target &&
           !(pendingVerify && ((running === false && onStartEnvironment) || running === true)) && (
-            <ToneButton variant="secondary" size="sm" onClick={() => onNavigateTarget(target)}>
+            <ToneButton variant="ghost" size="sm" onClick={() => onNavigateTarget(target)}>
               {target.label}
               {target.kind !== "checks" && (
                 <ArrowUpRight
@@ -875,7 +875,7 @@ export function SafetyOverviewSection({
             <div className="flex flex-wrap items-center justify-end gap-1.5">
               {canDisableResolutionLock && (
                 <ToneButton
-                  variant="secondary"
+                  variant="soft"
                   size="xs"
                   loading={
                     applyingAction === "lock_standard_resolution:off" && applyMutation.isPending
@@ -888,7 +888,7 @@ export function SafetyOverviewSection({
               )}
               {canDisableHostingBlock && (
                 <ToneButton
-                  variant="secondary"
+                  variant="soft"
                   size="xs"
                   disabled={applyMutation.isPending || batchOptimizing}
                   onClick={() => void runApply("disable_hosting_shield", false)}
@@ -898,7 +898,7 @@ export function SafetyOverviewSection({
               )}
               {mod.id === "project_guard" && (
                 <ToneButton
-                  variant="secondary"
+                  variant="ghost"
                   size="xs"
                   onClick={() =>
                     onNavigateTarget({
@@ -920,7 +920,7 @@ export function SafetyOverviewSection({
                 </ToneButton>
               )}
               {target && (
-                <ToneButton variant="secondary" size="xs" onClick={() => onNavigateTarget(target)}>
+                <ToneButton variant="ghost" size="xs" onClick={() => onNavigateTarget(target)}>
                   {target.kind === "checks" ? "查看实测证据" : target.label}
                   {target.kind !== "checks" && (
                     <ArrowUpRight
@@ -1103,7 +1103,7 @@ export function SafetyOverviewSection({
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
             {quickFixItems.length > 0 && (
               <ToneButton
-                variant="secondary"
+                variant="soft"
                 size="sm"
                 loading={batchOptimizing}
                 disabled={batchOptimizing || applyMutation.isPending}
@@ -1201,7 +1201,7 @@ export function SafetyOverviewSection({
             actions={
               <>
                 <ToneButton
-                  variant="secondary"
+                  variant="soft"
                   size="sm"
                   loading={
                     applyingAction === "disable_hosting_shield:off" && applyMutation.isPending
@@ -1212,7 +1212,7 @@ export function SafetyOverviewSection({
                   关闭机房拦截
                 </ToneButton>
                 <ToneButton
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   onClick={() =>
                     onNavigateTarget({

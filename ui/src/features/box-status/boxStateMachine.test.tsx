@@ -563,6 +563,10 @@ describe("SetupProgress & BoxStatusPage regressions", () => {
       fireEvent.click(screen.getByRole("button", { name: "LadyBox" }));
       expect(onSelectProject).toHaveBeenCalledWith("/Users/demo/LadyBox");
 
+      // Low-frequency audition & share card actions live inside the collapsible showcase drawer
+      expect(screen.queryByRole("button", { name: "保存 PNG" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: /状态预览/ }));
+
       // Native NSSavePanel rename still triggers saved Toast via suggestedFilename matching
       fireEvent.click(screen.getByRole("button", { name: "保存 PNG" }));
       await waitFor(() => {
@@ -580,7 +584,6 @@ describe("SetupProgress & BoxStatusPage regressions", () => {
       expect(onNotify).toHaveBeenCalledWith("已保存脱敏后的 LadyBox 状态名片 PNG");
 
       // Status preview capsules expose aria-pressed matching selected state
-      fireEvent.click(screen.getByRole("button", { name: /状态预览/ }));
       const workingCapsule = screen.getByRole("button", { name: "工作中" });
       const peekingCapsule = screen.getByRole("button", { name: "待命" });
       expect(workingCapsule).toHaveAttribute("aria-pressed", "false");
@@ -900,6 +903,7 @@ describe("SetupProgress & BoxStatusPage regressions", () => {
         </QueryClientProvider>,
       );
 
+      fireEvent.click(screen.getByRole("button", { name: /状态预览/ }));
       fireEvent.click(screen.getByRole("button", { name: "保存 PNG" }));
       await waitFor(() => {
         expect(renderSpy).toHaveBeenCalledWith(

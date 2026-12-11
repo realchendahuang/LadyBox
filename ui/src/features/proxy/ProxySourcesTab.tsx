@@ -1,8 +1,26 @@
-import { Download, FileText, Globe2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { type Dispatch, type FormEvent, type SetStateAction, useEffect, useRef } from "react";
+import {
+  Download,
+  FileText,
+  Globe2,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
+import {
+  type Dispatch,
+  type FormEvent,
+  type SetStateAction,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   ToneAlert,
   ToneButton,
+  ToneDropdownMenu,
+  type ToneDropdownMenuItem,
   ToneEmptyState,
   ToneInput,
   ToneSegmentedControl,
@@ -65,6 +83,7 @@ export function ProxySourcesTab({
 }: ProxySourcesTabProps) {
   const manualSSH = manual.type === "ssh";
   const manualValid = isManualNodeValid(manual);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const formOpenKey = form ? (form.id ? `edit:${form.id}` : "new") : "";
@@ -100,16 +119,8 @@ export function ProxySourcesTab({
         <span className="tone-tabular mr-auto font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
           {proxy.sources.length} 个来源 · {nodeCount} 个节点
         </span>
-        <label className="check-line proxy-host-refresh inline-flex items-center gap-[5px] text-xs text-[var(--tone-ink-muted)]">
-          <input
-            type="checkbox"
-            checked={hostRefresh}
-            onChange={(e) => onHostRefreshChange(e.target.checked)}
-          />
-          手动更新走主机网络
-        </label>
         <ToneButton
-          variant="secondary"
+          variant="soft"
           size="sm"
           disabled={busy}
           onClick={() => {
@@ -122,69 +133,42 @@ export function ProxySourcesTab({
         </ToneButton>
       </div>
 
-      {proxy.sources.map((src) => {
-        const usage = usageLabel(src.usage);
-        return (
-          <div
-            className="proxy-source flex items-center gap-2.5 border-b border-[var(--tone-border-subtle)] py-2.5"
-            key={src.id}
-          >
-            <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-              <strong className="block text-sm font-medium text-[var(--tone-ink)]">
-                {src.name}
-              </strong>
-              <small className="tone-tabular mt-0.5 block font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
-                {src.remote ? src.host : "本地导入"} · {src.nodes.length} 节点 ·{" "}
-                {src.interval_hours && src.remote ? `每 ${src.interval_hours}h` : "手动"}
-                {" · "}
-                {new Date(src.updated_at).toLocaleString()}
-                {usage && ` · ${usage}`}
-              </small>
-              {src.error && (
-                <ToneAlert tone="destructive" className="proxy-source-error mt-1.5 py-1.5 text-xs">
-                  {src.error}
-                </ToneAlert>
-              )}
-              {src.skipped && src.skipped.length > 0 && (
-                <details className="proxy-source-skipped mt-1 text-xs leading-[1.5]">
-                  <summary className="tone-tabular cursor-[var(--control-cursor,default)] text-[var(--tone-ink-muted)] tabular-nums">
-                    跳过 {src.skipped.length} 个 · 查看原因
-                  </summary>
-                  <ul className="mt-1 mb-0 pl-[18px]">
-                    {src.skipped.map((issue) => (
-                      <li key={issue.index}>
-                        #{issue.index}
-                        {issue.name && `「${issue.name}」`}
-                        {issue.type && `（${issue.type}）`}：{issue.reason}
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-            </div>
-            <div className="proxy-source-actions flex gap-0.5">
-              {src.remote && (
-                <ToneButton
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={busy}
-                  aria-label={`更新 ${src.name}`}
-                  onClick={() =>
-                    onMutate("refresh", {
-                      id: src.id,
-                      host_download: hostRefresh,
-                    })
-                  }
-                >
-                  <RefreshCw size={13} strokeWidth={1.5} />
-                </ToneButton>
-              )}
-              <ToneButton
-                variant="ghost"
-                size="icon-sm"
-                disabled={busy}
-                aria-label={`编辑 ${src.name}`}
-                onClick={() => {
+      {proxy.sources.length > 0 && (
+        <div className="tone-card divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
+          {proxy.sources.map((src) => {
+            const usage = usageLabel(src.usage);
+            const menuOpen = openMenuId === src.id;
+            const menuItems: ToneDropdownMenuItem[] = [
+              ...(src.remote
+                ? [
+                    {
+                      id: "refresh",
+                      label: "更新订阅",
+                      icon: <RefreshCw size={13} strokeWidth={1.5} aria-hidden="true" />,
+                      disabled: busy,
+                      onSelect: () =>
+                        onMutate("refresh", {
+                          id: src.id,
+                          host_download: hostRefresh,
+                        }),
+                    },
+                    {
+                      type: "checkbox" as const,
+                      id: "host-refresh",
+                      label: "手动更新走主机网络",
+                      checked: hostRefresh,
+                      disabled: busy,
+                      onCheckedChange: onHostRefreshChange,
+                    },
+                    { type: "separator" as const, id: "sep-remote" },
+                  ]
+                : []),
+              {
+                id: "edit",
+                label: "编辑",
+                icon: <Pencil size={13} strokeWidth={1.5} aria-hidden="true" />,
+                disabled: busy,
+                onSelect: () => {
                   onFormChange({
                     ...EMPTY_FORM,
                     id: src.id,
@@ -193,41 +177,106 @@ export function ProxySourcesTab({
                     remote: src.remote,
                   });
                   onModeChange("url");
-                }}
-              >
-                <Pencil size={13} strokeWidth={1.5} />
-              </ToneButton>
-              <ToneButton
-                variant="ghost"
-                size="icon-sm"
-                className="hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger)]"
-                disabled={busy}
-                aria-label={`删除 ${src.name}`}
-                onClick={async () => {
-                  if (
-                    await onConfirm({
-                      title: `删除来源「${src.name}」？`,
-                      body: src.nodes.some((n) => n.id === proxy.selected)
-                        ? "当前出口来自此来源，删除后将暂停联网。"
-                        : "将移除此来源及其节点。",
-                      confirm: "删除来源",
-                      danger: true,
-                    })
-                  ) {
-                    onMutate("delete", { id: src.id });
+                },
+              },
+              { type: "separator", id: "sep-delete" },
+              {
+                id: "delete",
+                label: "删除",
+                icon: <Trash2 size={13} strokeWidth={1.5} aria-hidden="true" />,
+                destructive: true,
+                disabled: busy,
+                onSelect: () => {
+                  void (async () => {
+                    if (
+                      await onConfirm({
+                        title: `删除来源「${src.name}」？`,
+                        body: src.nodes.some((n) => n.id === proxy.selected)
+                          ? "当前出口来自此来源，删除后将暂停联网。"
+                          : "将移除此来源及其节点。",
+                        confirm: "删除来源",
+                        danger: true,
+                      })
+                    ) {
+                      onMutate("delete", { id: src.id });
+                    }
+                  })();
+                },
+              },
+            ];
+
+            return (
+              <div className="group proxy-source flex items-center gap-2.5 px-4 py-3" key={src.id}>
+                <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                  <strong className="block text-sm font-medium text-[var(--tone-ink)]">
+                    {src.name}
+                  </strong>
+                  <small className="tone-tabular mt-0.5 block font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
+                    {src.remote ? src.host : "本地导入"} · {src.nodes.length} 节点 ·{" "}
+                    {src.interval_hours && src.remote ? `每 ${src.interval_hours}h` : "手动"}
+                    {" · "}
+                    {new Date(src.updated_at).toLocaleString()}
+                    {usage && ` · ${usage}`}
+                  </small>
+                  {src.error && (
+                    <ToneAlert
+                      tone="destructive"
+                      className="proxy-source-error mt-1.5 py-1.5 text-xs"
+                    >
+                      {src.error}
+                    </ToneAlert>
+                  )}
+                  {src.skipped && src.skipped.length > 0 && (
+                    <details className="proxy-source-skipped mt-1 text-xs leading-[1.5]">
+                      <summary className="tone-tabular cursor-[var(--control-cursor,default)] text-[var(--tone-ink-muted)] tabular-nums">
+                        跳过 {src.skipped.length} 个 · 查看原因
+                      </summary>
+                      <ul className="mt-1 mb-0 pl-[18px]">
+                        {src.skipped.map((issue) => (
+                          <li key={issue.index}>
+                            #{issue.index}
+                            {issue.name && `「${issue.name}」`}
+                            {issue.type && `（${issue.type}）`}：{issue.reason}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </div>
+                <ToneDropdownMenu
+                  items={menuItems}
+                  align="end"
+                  side="bottom"
+                  mobileSheet={false}
+                  locale="zh"
+                  open={menuOpen}
+                  onOpenChange={(next) => setOpenMenuId(next ? src.id : null)}
+                  trigger={
+                    <ToneButton
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={busy}
+                      aria-label={`更多操作 ${src.name}`}
+                      title="更多操作"
+                      className={
+                        menuOpen
+                          ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)] opacity-100"
+                          : "text-[var(--tone-ink-muted)] opacity-60 transition-opacity duration-[var(--tone-dur-instant)] group-hover:opacity-100 focus-visible:opacity-100"
+                      }
+                    >
+                      <MoreHorizontal size={14} strokeWidth={1.5} aria-hidden="true" />
+                    </ToneButton>
                   }
-                }}
-              >
-                <Trash2 size={13} strokeWidth={1.5} />
-              </ToneButton>
-            </div>
-          </div>
-        );
-      })}
+                />
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {proxy.sources.length === 0 && !form && (
         <ToneEmptyState
-          className="proxy-empty border border-dashed border-[var(--tone-border)]"
+          className="proxy-empty rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-subtle)]/70"
           icon={<Download size={18} strokeWidth={1.5} aria-hidden="true" />}
           title="尚未添加代理来源"
           action={
@@ -245,7 +294,7 @@ export function ProxySourcesTab({
                 导入订阅链接
               </ToneButton>
               <ToneButton
-                variant="secondary"
+                variant="soft"
                 size="sm"
                 disabled={busy}
                 onClick={() => {
@@ -257,7 +306,7 @@ export function ProxySourcesTab({
                 导入配置文件
               </ToneButton>
               <ToneButton
-                variant="secondary"
+                variant="soft"
                 size="sm"
                 disabled={busy}
                 onClick={() => {
@@ -561,7 +610,7 @@ export function ProxySourcesTab({
 
           <div className="proxy-form-actions mt-2.5 flex justify-end gap-1.5">
             <ToneButton
-              variant="secondary"
+              variant="ghost"
               size="sm"
               disabled={busy}
               onClick={() => {

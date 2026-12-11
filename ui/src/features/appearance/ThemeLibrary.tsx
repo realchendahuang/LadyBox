@@ -1,4 +1,4 @@
-import { Download, Upload } from "lucide-react";
+import { Download, MoreHorizontal, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { native, nativeAvailable } from "../../api";
 import {
@@ -12,7 +12,7 @@ import {
   themeFileLimit,
   validateThemeName,
 } from "../../appearance-state";
-import { ToneButton, ToneInput } from "../../components/tone";
+import { ToneButton, ToneDropdownMenu, ToneInput } from "../../components/tone";
 import { InlineSelect } from "../../inline-select";
 import { Modal } from "../../modal";
 import { AnimatePresence } from "../../motion";
@@ -274,28 +274,40 @@ export function ThemeLibrary({
         <div>
           <h4 className="m-0 text-sm font-medium text-[var(--tone-ink)]">我的主题</h4>
         </div>
-        <div className="theme-file-actions flex gap-1.5">
-          <ToneButton
-            type="button"
-            size="sm"
-            variant="secondary"
-            disabled={busy || saving}
-            onClick={importFile}
-          >
-            <Upload size={13} strokeWidth={1.5} aria-hidden="true" />
-            导入主题
-          </ToneButton>
-          <ToneButton
-            type="button"
-            size="sm"
-            variant="secondary"
-            disabled={busy}
-            onClick={exportFile}
-          >
-            <Download size={13} strokeWidth={1.5} aria-hidden="true" />
-            导出主题
-          </ToneButton>
-        </div>
+        <ToneDropdownMenu
+          align="end"
+          mobileTitle="主题文件操作"
+          trigger={
+            <ToneButton
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label="更多主题操作"
+              title="导入或导出主题文件"
+              disabled={busy}
+            >
+              <MoreHorizontal size={14} strokeWidth={1.5} aria-hidden="true" />
+            </ToneButton>
+          }
+          items={[
+            {
+              id: "import-theme",
+              label: "导入主题",
+              icon: <Upload size={13} strokeWidth={1.5} aria-hidden="true" />,
+              disabled: busy || saving,
+              onSelect: importFile,
+            },
+            {
+              id: "export-theme",
+              label: "导出主题",
+              icon: <Download size={13} strokeWidth={1.5} aria-hidden="true" />,
+              disabled: busy,
+              onSelect: () => {
+                void exportFile();
+              },
+            },
+          ]}
+        />
       </div>
       <input
         ref={input}
@@ -356,7 +368,7 @@ export function ThemeLibrary({
         <ToneButton
           type="button"
           size="sm"
-          variant="secondary"
+          variant="soft"
           disabled={busy || saving || !name.trim()}
           onClick={() => save(false)}
         >
@@ -364,7 +376,7 @@ export function ThemeLibrary({
         </ToneButton>
       </div>
       {current && (
-        <div className="theme-library-manage mt-2.5 flex flex-wrap items-center gap-2">
+        <div className="group theme-library-manage mt-2.5 flex flex-wrap items-center justify-end gap-1.5">
           {dirty && (
             <span className="min-w-[120px] flex-1 text-xs text-[var(--tone-ink-muted)]">
               当前配色有未保存修改
@@ -373,8 +385,8 @@ export function ThemeLibrary({
           {dirty && (
             <ToneButton
               type="button"
-              size="sm"
-              variant="secondary"
+              size="xs"
+              variant="ghost"
               disabled={busy || saving}
               onClick={() => apply(current, currentIndex)}
             >
@@ -383,8 +395,8 @@ export function ThemeLibrary({
           )}
           <ToneButton
             type="button"
-            size="sm"
-            variant="secondary"
+            size="xs"
+            variant="ghost"
             disabled={busy || saving || !name.trim()}
             onClick={() => save(true)}
           >
@@ -392,9 +404,9 @@ export function ThemeLibrary({
           </ToneButton>
           <ToneButton
             type="button"
-            size="sm"
-            variant="soft-danger"
-            className="whitespace-nowrap text-danger"
+            size="xs"
+            variant="ghost"
+            className="whitespace-nowrap text-danger opacity-80 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-danger hover:enabled:opacity-100"
             disabled={busy || saving}
             onClick={() => setPendingDelete({ item: current, index: currentIndex })}
           >

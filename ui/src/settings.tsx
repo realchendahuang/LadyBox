@@ -48,7 +48,6 @@ import { AnimatedPill, AnimatedView, LayoutGroup, MOTION_EASE, m } from "./motio
 import { isHostNativeBrowserMode } from "./native-browser";
 import {
   BTN_PRIMARY,
-  BTN_QUIET,
   BTN_TEXT,
   ERROR_BANNER,
   INPUT_BASE,
@@ -1210,7 +1209,7 @@ export function SettingsPanel({
                           <ToneButton
                             type="button"
                             size="xs"
-                            variant="secondary"
+                            variant="ghost"
                             onClick={() => setShortcutSheetOpen(true)}
                           >
                             打开速查表
@@ -1225,7 +1224,7 @@ export function SettingsPanel({
                               {group.items.map(({ label, keyText }) => (
                                 <div
                                   key={`${group.scope}-${label}`}
-                                  className="flex items-center justify-between gap-2 rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-3 py-2 text-[var(--tone-ink)]"
+                                  className="flex items-center justify-between gap-2 rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-subtle)] px-3 py-2 text-[var(--tone-ink)]"
                                 >
                                   <span className="text-[var(--tone-ink-muted)]">{label}</span>
                                   <ToneKbd>{keyText}</ToneKbd>
@@ -1257,18 +1256,19 @@ export function SettingsPanel({
                       >
                         <div className="flex items-center gap-2.5">
                           {draft.auto_timezone && (
-                            <span className="inline-flex items-center gap-2 text-xs text-[var(--tone-ink-muted)]">
+                            <span className="inline-flex items-center gap-1.5 text-xs text-[var(--tone-ink-muted)]">
                               <span className="tone-tabular font-mono tabular-nums">
                                 {probe ? probe.timezone : "未检测"}
                               </span>
-                              <button
+                              <ToneButton
                                 type="button"
-                                className={BTN_QUIET}
+                                size="xs"
+                                variant="ghost"
                                 onClick={() => void check()}
                                 disabled={busy}
                               >
                                 检测
-                              </button>
+                              </ToneButton>
                             </span>
                           )}
                           <ToneSwitch
@@ -1302,10 +1302,14 @@ export function SettingsPanel({
                               ))}
                             </InlineSelect>
                           </div>
-                          <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1">
                             <button
                               type="button"
-                              className={BTN_QUIET}
+                              className={`tone-focus inline-flex h-6 cursor-[var(--control-cursor,pointer)] items-center rounded-full border-0 px-2.5 text-xs font-medium transition-colors disabled:cursor-default disabled:opacity-45 ${
+                                !draft.auto_timezone && draft.timezone === "Asia/Singapore"
+                                  ? "bg-[var(--tone-bg-selected)] text-[var(--tone-ink)]"
+                                  : "bg-transparent text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)]"
+                              }`}
                               disabled={busy}
                               onClick={() => {
                                 setDraft((prev) => ({
@@ -1321,7 +1325,11 @@ export function SettingsPanel({
                             </button>
                             <button
                               type="button"
-                              className={BTN_QUIET}
+                              className={`tone-focus inline-flex h-6 cursor-[var(--control-cursor,pointer)] items-center rounded-full border-0 px-2.5 text-xs font-medium transition-colors disabled:cursor-default disabled:opacity-45 ${
+                                !draft.auto_timezone && draft.timezone === "Asia/Taipei"
+                                  ? "bg-[var(--tone-bg-selected)] text-[var(--tone-ink)]"
+                                  : "bg-transparent text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)]"
+                              }`}
                               disabled={busy}
                               onClick={() => {
                                 setDraft((prev) => ({
@@ -1391,7 +1399,7 @@ export function SettingsPanel({
                             !draft.auto_browser_language && (
                               <button
                                 type="button"
-                                className={BTN_QUIET}
+                                className={BTN_TEXT}
                                 disabled={busy}
                                 onClick={() =>
                                   update(
@@ -1567,17 +1575,17 @@ export function SettingsPanel({
                               spellCheck="false"
                               className={`${INPUT_BASE} h-8 w-full px-3 font-mono text-xs`}
                             />
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1">
                               {DOH_PRESETS.map((preset) => {
                                 const active = (draft.dns_url ?? "").trim() === preset.url;
                                 return (
                                   <button
                                     key={preset.label}
                                     type="button"
-                                    className={`${BTN_QUIET} h-6 px-2 text-xs ${
+                                    className={`tone-focus inline-flex h-6 cursor-[var(--control-cursor,pointer)] items-center rounded-full border-0 px-2.5 text-xs font-medium transition-colors disabled:cursor-default disabled:opacity-45 ${
                                       active
-                                        ? "border-[var(--tone-accent)] text-[var(--tone-ink)]"
-                                        : ""
+                                        ? "bg-[var(--tone-bg-selected)] text-[var(--tone-ink)]"
+                                        : "bg-transparent text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)]"
                                     }`}
                                     disabled={busy}
                                     onClick={() => update("dns_url", preset.url)}
@@ -1706,15 +1714,16 @@ export function SettingsPanel({
                           searchId="maintenance.restore"
                           responsiveStack
                         >
-                          <button
+                          <ToneButton
                             type="button"
-                            className={BTN_QUIET}
+                            size="sm"
+                            variant="ghost"
                             disabled={busy || !status.can_restore}
                             onClick={() => void restoreConfig()}
                           >
                             <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
                             恢复上一配置
-                          </button>
+                          </ToneButton>
                         </SettingsRow>
                       </SettingsGroup>
                     </Suspense>
@@ -1799,9 +1808,15 @@ export function SettingsPanel({
               )}
 
               {changed && !busy && (
-                <button type="button" className={`${BTN_QUIET} rounded-full`} onClick={resetDraft}>
+                <ToneButton
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  className="rounded-full"
+                  onClick={resetDraft}
+                >
                   放弃
-                </button>
+                </ToneButton>
               )}
 
               {changed && (

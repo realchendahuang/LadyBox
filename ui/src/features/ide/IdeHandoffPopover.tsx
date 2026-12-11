@@ -2,7 +2,6 @@ import { ArrowRightLeft, LoaderCircle, RefreshCw, Send } from "lucide-react";
 import type { ClaudeAccountProfile } from "../../claude-accounts";
 import {
   ToneAlert,
-  ToneBadge,
   ToneButton,
   ToneCopyButton,
   ToneDialog,
@@ -91,7 +90,7 @@ export function IdeHandoffPopover({
               value={handoff.summary}
               label="复制摘要"
               copiedLabel="已复制"
-              variant="outline"
+              variant="ghost"
               size="sm"
               locale="zh"
               onCopied={() => onCopy(handoff.summary)}
@@ -111,23 +110,18 @@ export function IdeHandoffPopover({
     >
       <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <div className="flex min-w-0 items-center gap-2">
             <ArrowRightLeft
               size={14}
               strokeWidth={1.5}
               className="shrink-0 text-[var(--tone-accent)]"
               aria-hidden="true"
             />
-            {metaParts.map((part) => (
-              <ToneBadge
-                key={part}
-                tone="neutral"
-                variant="soft"
-                className="max-w-[180px] truncate"
-              >
-                {part}
-              </ToneBadge>
-            ))}
+            {metaParts.length > 0 && (
+              <span className="truncate font-mono text-xs text-[var(--tone-ink-muted)]">
+                {metaParts.join(" · ")}
+              </span>
+            )}
           </div>
           <ToneButton
             variant="ghost"
@@ -159,7 +153,7 @@ export function IdeHandoffPopover({
           <ToneAlert
             tone="destructive"
             action={
-              <ToneButton variant="outline" size="xs" onClick={onRefresh}>
+              <ToneButton variant="ghost" size="xs" onClick={onRefresh}>
                 重试
               </ToneButton>
             }
@@ -185,10 +179,10 @@ export function IdeHandoffPopover({
                   return (
                     <ToneButton
                       key={acc.id}
-                      variant="outline"
+                      variant="ghost"
                       size="xs"
                       disabled={switchingTarget}
-                      className="tone-tabular h-6 px-2 font-sans text-xs tabular-nums"
+                      className="tone-tabular h-6 bg-[var(--tone-bg-subtle)] px-2 font-sans text-xs tabular-nums hover:enabled:bg-[var(--tone-bg-hover)]"
                       onClick={() =>
                         onSwitchAndHandoff(
                           { kind: "account", id: accountSwitchId(acc) },
@@ -210,10 +204,10 @@ export function IdeHandoffPopover({
                 {alternateProviders.slice(0, 2).map((prov) => (
                   <ToneButton
                     key={prov.id}
-                    variant="outline"
+                    variant="ghost"
                     size="xs"
                     disabled={switchingTarget}
-                    className="h-6 px-2 text-xs"
+                    className="h-6 bg-[var(--tone-bg-subtle)] px-2 text-xs hover:enabled:bg-[var(--tone-bg-hover)]"
                     onClick={() =>
                       onSwitchAndHandoff({ kind: "provider", id: prov.id }, handoff.summary)
                     }

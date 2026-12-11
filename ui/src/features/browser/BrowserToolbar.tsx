@@ -1,4 +1,5 @@
 import {
+  ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
   Camera,
@@ -17,16 +18,16 @@ import {
   SquareCode,
   X,
 } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { writeClipboard } from "../../api";
 import { BrowserDownloads, type DownloadItem } from "../../browser-downloads";
-import {
-  TONE_ICON_STROKE,
-  ToneButton,
-  ToneCopyButton,
-  ToneGlassBar,
-  TonePopover,
-} from "../../components/tone";
+import { TONE_ICON_STROKE, ToneButton, ToneGlassBar, TonePopover } from "../../components/tone";
 import { isImeComposing } from "../../panel-helpers";
 import type { BrowserDisplayMode } from "../../stores/ide";
 import type { WorkspaceTab } from "../../stores/workspace";
@@ -123,6 +124,37 @@ export function BrowserToolbar({
 
   const [addressFocused, setAddressFocused] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [downloadsOpen, setDownloadsOpen] = useState(false);
+
+  const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setMenuOpen(false);
+      menuTriggerRef.current?.focus();
+      return;
+    }
+    const items = Array.from(
+      menuBodyRef.current?.querySelectorAll<HTMLElement>(
+        '[role="menuitem"]:not(:disabled):not([aria-disabled="true"])',
+      ) ?? [],
+    );
+    if (!items.length) return;
+    const currentIndex = items.indexOf(document.activeElement as HTMLElement);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      items[(currentIndex + 1 + items.length) % items.length]?.focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      items[(currentIndex - 1 + items.length) % items.length]?.focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0]?.focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items.at(-1)?.focus();
+    }
+  };
 
   useEffect(() => {
     if (!menuOpen) return undefined;
@@ -144,6 +176,9 @@ export function BrowserToolbar({
   const copyableUrl = !isBlank && /^https?:\/\//i.test(address.trim()) ? address.trim() : "";
   const isFullMode = displayMode === "full";
   const zoomPercent = Math.round(zoom * 100);
+  const hasFailedDownload = Boolean(
+    downloads?.some((item) => item.state === "failed" || Boolean(item.openError)),
+  );
 
   const handleCopyCurrentUrl = () => {
     if (!copyableUrl) return;
@@ -165,7 +200,9 @@ export function BrowserToolbar({
   };
 
   const menuItemClass =
-    "tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-left text-xs text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]";
+    "tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2.5 py-1.5 text-left text-xs text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-instant)] hover:enabled:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] disabled:cursor-default disabled:opacity-45";
+  const menuKbdClass =
+    "tone-tabular shrink-0 border-0 bg-transparent px-0 font-mono text-xs leading-none font-normal text-[var(--tone-ink-faint)] shadow-none select-none";
 
   return (
     <ToneGlassBar
@@ -313,93 +350,49 @@ export function BrowserToolbar({
           />
         </div>
 
-        {/* Inline subtle controls inside right side of Omnibox */}
-        <div className="flex shrink-0 items-center gap-0.5">
-          {zoomPercent !== 100 && (
-            <ToneButton
-              variant="ghost"
-              size="xs"
-              onClick={onResetZoom}
-              aria-label={`当前缩放 ${zoomPercent}%，点击重置至 100%`}
-              title="点击重置缩放至 100%"
-              className="tone-tabular h-5 rounded-full px-1.5 font-sans text-xs font-medium tabular-nums enabled:text-[var(--tone-ink-muted)] enabled:hover:text-[var(--tone-ink)]"
-            >
-              {zoomPercent}%
-            </ToneButton>
-          )}
-          {copyableUrl && (
-            <ToneCopyButton
-              value={copyableUrl}
-              variant="ghost"
-              size="icon-sm"
-              onCopied={() => {
-                void writeClipboard(copyableUrl).catch(() => {});
-                onNotify("已复制当前网址");
-              }}
-              className={`h-5 w-5 rounded-full text-[var(--tone-ink-muted)] transition-opacity duration-[var(--tone-dur-instant)] hover:text-[var(--tone-ink)] [&_svg]:size-3 ${
-                addressFocused
-                  ? "opacity-100"
-                  : "opacity-0 group-hover/omnibox:opacity-100 focus-visible:opacity-100"
-              }`}
-            />
-          )}
-        </div>
+        {/* Inline zoom reset pill — only surfaced when zoom !== 100% */}
+        {zoomPercent !== 100 && (
+          <ToneButton
+            variant="ghost"
+            size="xs"
+            onClick={onResetZoom}
+            aria-label={`当前缩放 ${zoomPercent}%，点击重置至 100%`}
+            title="点击重置缩放至 100%"
+            className="tone-tabular h-5 shrink-0 rounded-full px-1.5 font-sans text-xs font-medium tabular-nums enabled:text-[var(--tone-ink-muted)] enabled:hover:text-[var(--tone-ink)]"
+          >
+            {zoomPercent}%
+          </ToneButton>
+        )}
       </form>
 
-      {/* Right: High-signal actions + Overflow Menu */}
+      {/* Right: On-demand Downloads + Overflow Menu + Docked Close */}
       <div className="flex flex-none items-center gap-0.5">
-        <ToneButton
-          variant="ghost"
-          size="xs"
-          loading={capturingFeedback}
-          disabled={!canCaptureFeedback || capturingFeedback}
-          onClick={onCaptureFeedback}
-          aria-label="发给 Claude"
-          title="截取当前页面与控制台报错发给 Claude"
-          className="h-[26px] shrink-0 rounded-[7px] px-2 text-xs"
-        >
-          <Camera size={12.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-          <span className="@max-[520px]/drawer:hidden">发给 Claude</span>
-        </ToneButton>
-
-        {/* Full-Width <-> Split-View Mode Switcher */}
-        <ToneButton
-          variant="ghost"
-          size="xs"
-          className="h-[26px] shrink-0 rounded-[7px] px-2 text-xs"
-          onClick={onToggleDisplayMode}
-          aria-label={isFullMode ? "与工作区分屏对照" : "全幅展开浏览器"}
-          title={isFullMode ? "切回右侧分屏对照" : "独立全幅展示浏览器"}
-        >
-          {isFullMode ? (
-            <>
-              <Columns2 size={13.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-              <span className="max-[680px]:hidden">分屏</span>
-            </>
-          ) : (
-            <>
-              <Maximize2 size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-              <span className="@max-[560px]/drawer:hidden">全幅</span>
-            </>
-          )}
-        </ToneButton>
-
-        {/* Downloads */}
-        <div className="flex flex-none items-center [&_.browser-download-button]:h-[26px] [&_.browser-download-button]:min-h-[26px] [&_.browser-download-button]:w-[26px] [&_.browser-download-button]:rounded-[7px] [&_.browser-download-button]:text-[var(--tone-ink-muted)] [&_.browser-download-button_svg]:h-[13.5px] [&_.browser-download-button_svg]:w-[13.5px]">
-          <BrowserDownloads downloads={downloads} ready={ready && !busy} onStatus={onNotify} />
-        </div>
+        {/* Downloads button surfaces on-demand only while active/unread; otherwise accessed inside ⋯ */}
+        <BrowserDownloads
+          downloads={downloads}
+          ready={ready && !busy}
+          onStatus={onNotify}
+          open={downloadsOpen}
+          onOpenChange={(next) => {
+            if (next) setMenuOpen(false);
+            setDownloadsOpen(next);
+          }}
+          hideTriggerWhenIdle
+          anchorRef={menuTriggerRef}
+        />
 
         {/* Overflow Menu (⋯) */}
         <TonePopover
           open={menuOpen}
           onOpenChange={(next) => {
             if (next && !ready) return;
+            if (next) setDownloadsOpen(false);
             setMenuOpen(next);
           }}
           side="bottom"
           align="end"
           sideOffset={6}
-          className="w-[236px] min-w-[236px] p-1.5"
+          className="w-[244px] min-w-[244px] p-1.5"
           trigger={
             <ToneButton
               ref={menuTriggerRef}
@@ -420,7 +413,14 @@ export function BrowserToolbar({
             </ToneButton>
           }
         >
-          <div ref={menuBodyRef} role="menu" aria-label="更多浏览器操作" className="space-y-0.5">
+          <div
+            ref={menuBodyRef}
+            role="menu"
+            aria-label="更多浏览器操作"
+            onKeyDown={handleMenuKeyDown}
+            className="space-y-0.5"
+          >
+            {/* Group 1: Tabs & Layout */}
             <button
               type="button"
               role="menuitem"
@@ -434,9 +434,7 @@ export function BrowserToolbar({
                 <Plus size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>新建标签页</span>
               </span>
-              <kbd className="tone-tabular shrink-0 border-0 bg-transparent px-0 font-mono text-xs leading-none font-normal text-[var(--tone-ink-faint)] shadow-none select-none">
-                ⌘T
-              </kbd>
+              <kbd className={menuKbdClass}>⌘T</kbd>
             </button>
 
             <button
@@ -452,12 +450,84 @@ export function BrowserToolbar({
                 <EyeOff size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>新建无痕标签页</span>
               </span>
-              <kbd className="tone-tabular shrink-0 border-0 bg-transparent px-0 font-mono text-xs leading-none font-normal text-[var(--tone-ink-faint)] shadow-none select-none">
-                ⌘⇧N
-              </kbd>
+              <kbd className={menuKbdClass}>⌘⇧N</kbd>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              className={menuItemClass}
+              aria-label={isFullMode ? "与工作区分屏对照" : "全幅展开浏览器"}
+              onClick={() => {
+                setMenuOpen(false);
+                onToggleDisplayMode();
+              }}
+            >
+              <span className="inline-flex items-center gap-2">
+                {isFullMode ? (
+                  <Columns2 size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
+                ) : (
+                  <Maximize2 size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
+                )}
+                <span>{isFullMode ? "与工作区分屏对照" : "全幅展开浏览器"}</span>
+              </span>
             </button>
 
             <div className="my-1 border-t border-[var(--tone-border-subtle)]" />
+
+            {/* Group 2: Page, Capture & Tools */}
+            <button
+              type="button"
+              role="menuitem"
+              className={menuItemClass}
+              disabled={!canCaptureFeedback || capturingFeedback}
+              aria-label="发给 Claude"
+              title="截取当前页面与控制台报错发给 Claude"
+              onClick={() => {
+                setMenuOpen(false);
+                onCaptureFeedback();
+              }}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Camera size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
+                <span>{capturingFeedback ? "正在捕获页面…" : "发给 Claude"}</span>
+              </span>
+            </button>
+
+            {copyableUrl && (
+              <button
+                type="button"
+                role="menuitem"
+                className={menuItemClass}
+                onClick={() => {
+                  setMenuOpen(false);
+                  handleCopyCurrentUrl();
+                }}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Copy size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
+                  <span>复制当前网址</span>
+                </span>
+              </button>
+            )}
+
+            {nativeBrowser && (
+              <button
+                type="button"
+                role="menuitem"
+                className={menuItemClass}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenFind();
+                }}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Search size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
+                  <span>在网页中查找</span>
+                </span>
+                <kbd className={menuKbdClass}>⌘F</kbd>
+              </button>
+            )}
 
             {/* Compact Zoom Control Row */}
             <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-[var(--tone-ink)]">
@@ -495,42 +565,26 @@ export function BrowserToolbar({
               </div>
             </div>
 
-            {nativeBrowser && (
-              <button
-                type="button"
-                role="menuitem"
-                className={menuItemClass}
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenFind();
-                }}
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Search size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-                  <span>在网页中查找</span>
-                </span>
-                <kbd className="tone-tabular shrink-0 border-0 bg-transparent px-0 font-mono text-xs leading-none font-normal text-[var(--tone-ink-faint)] shadow-none select-none">
-                  ⌘F
-                </kbd>
-              </button>
-            )}
-
-            {copyableUrl && (
-              <button
-                type="button"
-                role="menuitem"
-                className={menuItemClass}
-                onClick={() => {
-                  setMenuOpen(false);
-                  handleCopyCurrentUrl();
-                }}
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Copy size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-                  <span>复制当前网址</span>
-                </span>
-              </button>
-            )}
+            <button
+              type="button"
+              role="menuitem"
+              className={menuItemClass}
+              onClick={() => {
+                setMenuOpen(false);
+                setDownloadsOpen(true);
+              }}
+            >
+              <span className="inline-flex items-center gap-2">
+                <ArrowDownToLine size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
+                <span>查看下载</span>
+              </span>
+              {hasFailedDownload && (
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--tone-danger)]"
+                  aria-hidden="true"
+                />
+              )}
+            </button>
 
             {nativeBrowser && (
               <button
@@ -546,14 +600,13 @@ export function BrowserToolbar({
                   <SquareCode size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                   <span>开发者工具</span>
                 </span>
-                <kbd className="tone-tabular shrink-0 border-0 bg-transparent px-0 font-mono text-xs leading-none font-normal text-[var(--tone-ink-faint)] shadow-none select-none">
-                  ⌥⌘I
-                </kbd>
+                <kbd className={menuKbdClass}>⌥⌘I</kbd>
               </button>
             )}
 
             <div className="my-1 border-t border-[var(--tone-border-subtle)]" />
 
+            {/* Group 3: Privacy & Settings */}
             <button
               type="button"
               role="menuitem"

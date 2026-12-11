@@ -165,12 +165,7 @@ export function BrowserSettingsSection({
 
       {/* 1. Startup & Layout */}
       <SettingsGroup title="启动与视图">
-        <SettingsRow
-          label="默认展示方式"
-          meta="点击顶栏浏览器标签页时的默认视图"
-          searchId="browser.displayMode"
-          responsiveStack
-        >
+        <SettingsRow label="默认展示方式" searchId="browser.displayMode" responsiveStack>
           <SettingsSegmented
             ariaLabel="浏览器默认展示方式"
             value={browserPreferredMode}
@@ -243,7 +238,7 @@ export function BrowserSettingsSection({
                 {HOME_PRESETS.map((preset) => (
                   <ToneButton
                     key={preset.url}
-                    variant={home === preset.url ? "secondary" : "outline"}
+                    variant="ghost"
                     size="xs"
                     disabled={saving || loadingPrefs}
                     onClick={() => {
@@ -252,8 +247,8 @@ export function BrowserSettingsSection({
                     }}
                     className={
                       home === preset.url
-                        ? "h-6 rounded-full border-[var(--tone-primary)] px-2.5 text-xs font-medium text-[var(--tone-ink)]"
-                        : "h-6 rounded-full px-2.5 text-xs text-[var(--tone-ink-muted)]"
+                        ? "h-6 rounded-full bg-[var(--tone-bg-active)] px-2.5 text-xs font-medium text-[var(--tone-ink)]"
+                        : "h-6 rounded-full px-2.5 text-xs text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
                     }
                   >
                     {preset.label}
@@ -291,22 +286,26 @@ export function BrowserSettingsSection({
             onSessionModeChange={setCookieSession}
           />
         ) : (
-          <div className="px-5 py-4 text-xs text-[var(--tone-ink-muted)]">
-            启动隔离环境后可查看和清理各会话的 Cookie 与网站存储数据。
-          </div>
+          <div className="px-5 py-4 text-xs text-[var(--tone-ink-muted)]">启动隔离环境后可用</div>
         )}
         {ready && supportsInternalPages && onInternal && (
-          <SettingsRow label="高级浏览器隐私选项" meta="管理网站权限或清除浏览数据">
-            <div className="flex flex-wrap items-center gap-2">
+          <SettingsRow label="高级浏览器隐私选项">
+            <div className="flex flex-wrap items-center gap-1">
               <ToneButton
-                variant="secondary"
+                variant="ghost"
                 size="xs"
+                className="text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
                 onClick={() => void onInternal("permissions")}
               >
                 <ExternalLink size={12.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>网站权限</span>
               </ToneButton>
-              <ToneButton variant="secondary" size="xs" onClick={() => void onInternal("clear")}>
+              <ToneButton
+                variant="ghost"
+                size="xs"
+                className="text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
+                onClick={() => void onInternal("clear")}
+              >
                 <ExternalLink size={12.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>清除普通会话浏览数据</span>
               </ToneButton>
@@ -325,9 +324,7 @@ export function BrowserSettingsSection({
             onConfirm={onConfirm}
           />
         ) : (
-          <div className="px-5 py-4 text-xs text-[var(--tone-ink-muted)]">
-            启动隔离环境后可管理与导入隔离浏览器 ZIP 扩展。
-          </div>
+          <div className="px-5 py-4 text-xs text-[var(--tone-ink-muted)]">启动隔离环境后可用</div>
         )}
       </SettingsGroup>
 

@@ -300,7 +300,7 @@ export function SettingsSearch({
         data-no-press="true"
         data-testid="settings-search-open"
         aria-label="搜索设置"
-        className="tone-focus tone-pressable flex h-9 w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] px-3.5 text-left text-[13px] text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)] focus-visible:border-[var(--tone-accent)]"
+        className="tone-focus tone-pressable flex h-9 w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-full border-0 bg-[var(--tone-bg-subtle)] px-3.5 text-left text-[13px] text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
         onClick={openDialog}
       >
         <span className="flex min-w-0 items-center gap-2">

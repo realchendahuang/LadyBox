@@ -253,7 +253,7 @@ export function BrowserPane({
       {/* In-Page Find Bar */}
       {nativeBrowser && findOpen && (
         <form
-          className="flex flex-none items-center gap-1.5 border-b border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-3 py-1.5"
+          className="flex flex-none items-center gap-1.5 border-b border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-3 py-1.5"
           aria-label="页内查找"
           onSubmit={(event) => event.preventDefault()}
         >
@@ -324,9 +324,9 @@ export function BrowserPane({
           className="flex-none items-center rounded-none border-x-0 border-t-0 px-3 py-1.5 text-xs"
           action={
             <ToneButton
-              variant="outline"
+              variant="ghost"
               size="xs"
-              className="h-6 shrink-0 px-2.5 text-xs"
+              className="h-6 shrink-0 px-2.5 text-xs text-[var(--tone-ink)]"
               onClick={() => {
                 if (setupProxy) {
                   (onConfigureProxy ?? onOpenSettings)();
@@ -346,7 +346,7 @@ export function BrowserPane({
       {/* Optional Vertical Tabs Sidebar + Main Web Viewport */}
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {ready && useVerticalTabs && (
-          <div className="flex min-h-0 w-[184px] flex-none flex-col border-r border-[var(--tone-border)] bg-[var(--tone-bg-subtle)]">
+          <div className="flex min-h-0 w-[184px] flex-none flex-col border-r border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)]">
             <div
               role="tablist"
               aria-orientation="vertical"
@@ -365,10 +365,10 @@ export function BrowserPane({
                   <div
                     key={tab.id}
                     role="presentation"
-                    className={`group flex items-center rounded-md border transition-colors duration-[60ms] ${
+                    className={`group flex items-center rounded-md transition-colors duration-[60ms] ${
                       isCurrent
-                        ? "border-[var(--tone-border)] bg-[var(--tone-bg-surface)] font-medium text-[var(--tone-ink)] shadow-[var(--tone-shadow-xs)]"
-                        : "border-transparent bg-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+                        ? "bg-[var(--tone-bg-surface)] font-medium text-[var(--tone-ink)] shadow-[var(--tone-shadow-xs)]"
+                        : "bg-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
                     }`}
                   >
                     <button
@@ -408,11 +408,11 @@ export function BrowserPane({
                 );
               })}
             </div>
-            <div className="flex flex-none items-center gap-1 border-t border-[var(--tone-border)] p-1.5">
+            <div className="flex flex-none items-center gap-1 border-t border-[var(--tone-border-subtle)] p-1.5">
               <ToneButton
-                variant="secondary"
+                variant="ghost"
                 size="xs"
-                className="h-7 flex-1 px-2 text-xs"
+                className="h-7 flex-1 justify-start px-2 text-xs text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
                 onClick={onNewTab}
                 aria-label="新建标签页"
                 title="新建标签页 ⌘T"
@@ -528,7 +528,7 @@ export function BrowserPane({
                       </ToneButton>
                     }
                     secondaryAction={
-                      <ToneButton variant="secondary" size="sm" onClick={onBypassOffline}>
+                      <ToneButton variant="ghost" size="sm" onClick={onBypassOffline}>
                         查看浏览器画面
                       </ToneButton>
                     }

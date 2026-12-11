@@ -17,12 +17,12 @@ export interface ProjectRecoveryProps {
 export function ProjectRecovery({ recovery, disabled, onRetry, onSettings }: ProjectRecoveryProps) {
   const targetSection = recoverySettingsSection(recovery);
   return (
-    <div className="project-recovery-actions mt-1.5 flex flex-wrap items-center gap-1.5">
+    <div className="project-recovery-actions mt-1.5 flex flex-wrap items-center gap-1">
       {["environment-update", "environment-restart"].includes(recovery) && onSettings && (
         <ToneButton
           type="button"
           size="xs"
-          variant="secondary"
+          variant="ghost"
           disabled={disabled}
           onClick={() => onSettings(targetSection)}
         >
@@ -33,14 +33,14 @@ export function ProjectRecovery({ recovery, disabled, onRetry, onSettings }: Pro
         <ToneButton
           type="button"
           size="xs"
-          variant="secondary"
+          variant="ghost"
           disabled={disabled}
           onClick={() => onSettings(targetSection)}
         >
           查看诊断记录
         </ToneButton>
       )}
-      <ToneButton type="button" size="xs" variant="secondary" disabled={disabled} onClick={onRetry}>
+      <ToneButton type="button" size="xs" variant="soft" disabled={disabled} onClick={onRetry}>
         重新连接项目
       </ToneButton>
     </div>

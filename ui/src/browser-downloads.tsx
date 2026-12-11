@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDownToLine, File as FileIcon, FolderOpen, Save, X } from "lucide-react";
 import {
   type RefObject,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -24,7 +25,7 @@ import {
   ToneProgressiveBlur,
 } from "./components/tone";
 import { isKeyboardModality } from "./focus-modality";
-import { BTN_ICON, BTN_MENU_ITEM } from "./panel-ui";
+import { BTN_MENU_ITEM } from "./panel-ui";
 import { runtimeURL, useNativeOverlayMask, useWorkspaceStore } from "./stores";
 
 export interface DownloadItem {
@@ -48,6 +49,10 @@ export interface BrowserDownloadsProps {
   onStatus: (message: string) => void;
   menu?: boolean;
   anchorRef?: RefObject<HTMLButtonElement | null>;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** When true, hide the toolbar trigger while there are no active or unread downloads. */
+  hideTriggerWhenIdle?: boolean;
 }
 
 async function saveDownload(item: DownloadItem): Promise<unknown> {
@@ -181,6 +186,9 @@ export function BrowserDownloads({
   onStatus,
   menu = false,
   anchorRef,
+  open: controlledOpen,
+  onOpenChange,
+  hideTriggerWhenIdle = false,
 }: BrowserDownloadsProps) {
   const queryClient = useQueryClient();
   const { data: wsDownloads } = useQuery<ControlDownloadsPayload>({
@@ -200,11 +208,30 @@ export function BrowserDownloads({
   const panelId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : uncontrolledOpen;
+  const setOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      const resolved = typeof next === "function" ? next(open) : next;
+      if (!isControlled) setUncontrolledOpen(resolved);
+      onOpenChange?.(resolved);
+    },
+    [isControlled, onOpenChange, open],
+  );
+  const [seenLiveIds, setSeenLiveIds] = useState<string[]>([]);
   const [savingId, setSavingId] = useState("");
   const [retryingId, setRetryingId] = useState("");
 
   useNativeOverlayMask(open);
+
+  useEffect(() => {
+    if (!open || activeDownloads.length === 0) return;
+    setSeenLiveIds((prev) => {
+      const missing = activeDownloads.filter((item) => !prev.includes(item.id)).map((i) => i.id);
+      return missing.length > 0 ? [...prev, ...missing] : prev;
+    });
+  }, [open, activeDownloads]);
 
   const savedQueryKey = useMemo(() => [...queryKeys.browser.downloads(), "saved"] as const, []);
   const { data: saved = [] } = useQuery<DownloadItem[]>({
@@ -288,7 +315,7 @@ export function BrowserDownloads({
       document.removeEventListener("cage-close-modal", restoreFocusOnCommand);
       window.removeEventListener("resize", position);
     };
-  }, [open, anchorRef]);
+  }, [open, anchorRef, setOpen]);
 
   const retryMutation = useMutation({
     mutationFn: (item: DownloadItem) =>
@@ -320,6 +347,16 @@ export function BrowserDownloads({
     }
   }
   const failed = items.some((item) => item.state === "failed" || item.openError);
+  const hasActiveTask = activeDownloads.some(
+    (item) =>
+      item.state === "downloading" ||
+      item.state === "saving" ||
+      item.state === "failed" ||
+      Boolean(item.openError),
+  );
+  const hasUnreadLiveItem = activeDownloads.some((item) => !seenLiveIds.includes(item.id));
+  const showTrigger = !hideTriggerWhenIdle || open || hasActiveTask || hasUnreadLiveItem;
+
   const labels: Record<string, string> = {
     downloading: "正在下载",
     saving: "正在保存到本机",
@@ -336,31 +373,45 @@ export function BrowserDownloads({
 
   return (
     <>
-      <button
-        type="button"
-        ref={trigger}
-        className={
-          menu
-            ? `${BTN_MENU_ITEM} browser-menu-item browser-download-button flex-none`
-            : `${BTN_ICON} browser-download-button relative flex-none aria-[expanded=true]:bg-[var(--tone-bg-selected)]`
-        }
-        role={menu ? "menuitem" : undefined}
-        aria-label="浏览器下载"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={open ? panelId : undefined}
-        title={failed ? "有下载需要处理，点击查看" : "下载文件"}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <ArrowDownToLine size={16} strokeWidth={TONE_ICON_STROKE} />
-        {failed && !menu && (
-          <span
-            className="browser-download-warning absolute top-[3px] right-[3px] h-[5px] w-[5px] rounded-full bg-[var(--tone-danger)]"
-            aria-hidden="true"
-          />
-        )}
-        {menu && <span>下载</span>}
-      </button>
+      {showTrigger &&
+        (menu ? (
+          <button
+            type="button"
+            ref={trigger}
+            className={`${BTN_MENU_ITEM} browser-menu-item browser-download-button flex-none`}
+            role="menuitem"
+            aria-label="浏览器下载"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            aria-controls={open ? panelId : undefined}
+            title={failed ? "有下载需要处理，点击查看" : "下载文件"}
+            onClick={() => setOpen((value) => !value)}
+          >
+            <ArrowDownToLine size={16} strokeWidth={TONE_ICON_STROKE} />
+            <span>下载</span>
+          </button>
+        ) : (
+          <ToneButton
+            ref={trigger}
+            variant="ghost"
+            size="icon-sm"
+            className="browser-download-button relative h-[26px] w-[26px] flex-none rounded-[7px] text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] aria-[expanded=true]:bg-[var(--tone-bg-active)] aria-[expanded=true]:text-[var(--tone-ink)]"
+            aria-label="浏览器下载"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            aria-controls={open ? panelId : undefined}
+            title={failed ? "有下载需要处理，点击查看" : "下载文件"}
+            onClick={() => setOpen((value) => !value)}
+          >
+            <ArrowDownToLine size={13.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
+            {failed && (
+              <span
+                className="browser-download-warning absolute top-[3px] right-[3px] h-[5px] w-[5px] rounded-full bg-[var(--tone-danger)]"
+                aria-hidden="true"
+              />
+            )}
+          </ToneButton>
+        ))}
       {open && (
         <TonePortal>
           <ToneGlass
@@ -375,7 +426,7 @@ export function BrowserDownloads({
             aria-label="下载文件"
             data-browser-dialog
           >
-            <header className="browser-download-heading flex flex-none items-center justify-between border-b border-[var(--tone-border)] px-3 py-2 pr-2.5">
+            <header className="browser-download-heading flex flex-none items-center justify-between border-b border-[var(--tone-border-subtle)] px-3 py-2 pr-2.5">
               <h2 className="m-0 text-[15px] font-semibold tracking-[-0.015em] text-[var(--tone-ink)]">
                 下载
               </h2>
@@ -395,7 +446,7 @@ export function BrowserDownloads({
                 <X size={15} strokeWidth={TONE_ICON_STROKE} />
               </ToneButton>
             </header>
-            <div className="browser-download-list tone-scrollbar relative max-h-[420px] min-h-0 overflow-auto overscroll-contain px-1.5 py-1">
+            <div className="browser-download-list tone-scrollbar relative max-h-[420px] min-h-0 space-y-0.5 overflow-auto overscroll-contain p-1.5">
               {!items.length && (
                 <ToneEmptyState
                   compact
@@ -416,10 +467,17 @@ export function BrowserDownloads({
                   item.totalBytes > 0
                     ? ` · ${Math.min(100, Math.floor(((item.receivedBytes || 0) / item.totalBytes) * 100))}%`
                     : "";
+                const alwaysShowActions = Boolean(
+                  item.retryable ||
+                  item.state === "failed" ||
+                  item.openError ||
+                  savingId === item.id ||
+                  retryingId === item.id,
+                );
                 return (
                   <article
                     key={item.id}
-                    className="browser-download-item relative flex gap-2.5 border-b border-[var(--tone-border-subtle)] p-2 last:border-b-0"
+                    className="browser-download-item group/dl-item relative flex gap-2.5 rounded-lg p-2 transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]/65"
                   >
                     <FileIcon
                       size={16}
@@ -473,12 +531,18 @@ export function BrowserDownloads({
                         </ToneAlert>
                       )}
                       {(item.state === "saved" || item.retryable) && (
-                        <div className="download-actions mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <div
+                          className={`download-actions mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 transition-opacity duration-[var(--tone-dur-instant)] ${
+                            alwaysShowActions
+                              ? "opacity-100"
+                              : "opacity-0 group-focus-within/dl-item:opacity-100 group-hover/dl-item:opacity-100"
+                          }`}
+                        >
                           {(item.state === "saved" || item.target !== "desktop") && (
                             <ToneButton
-                              variant="link"
+                              variant="ghost"
                               size="xs"
-                              className="download-text-action h-auto min-h-5 px-0 py-0.5 text-xs text-[var(--tone-ink)] hover:text-[var(--tone-ink)]"
+                              className="download-text-action h-6 px-1.5 text-xs text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
                               disabled={Boolean(savingId || retryingId)}
                               onClick={async () => {
                                 setSavingId(item.id);
@@ -491,7 +555,7 @@ export function BrowserDownloads({
                                 }
                               }}
                             >
-                              <Save size={13} strokeWidth={TONE_ICON_STROKE} />
+                              <Save size={12.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                               {savingId === item.id ? "正在保存…" : "另存为…"}
                             </ToneButton>
                           )}
@@ -508,7 +572,7 @@ export function BrowserDownloads({
                                   key={operation}
                                   variant="ghost"
                                   size="icon-sm"
-                                  className="download-reveal ml-auto h-[22px] w-[22px] text-[var(--tone-ink-muted)]"
+                                  className="download-reveal ml-auto h-6 w-6 text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
                                   aria-label={label}
                                   title={label}
                                   onClick={async () => {
@@ -522,14 +586,18 @@ export function BrowserDownloads({
                                     }
                                   }}
                                 >
-                                  <FolderOpen size={15} strokeWidth={TONE_ICON_STROKE} />
+                                  <FolderOpen
+                                    size={14}
+                                    strokeWidth={TONE_ICON_STROKE}
+                                    aria-hidden="true"
+                                  />
                                 </ToneButton>
                               ) : (
                                 <ToneButton
                                   key={operation}
-                                  variant="link"
+                                  variant="ghost"
                                   size="xs"
-                                  className="download-text-action h-auto min-h-5 px-0 py-0.5 text-xs text-[var(--tone-ink)] hover:text-[var(--tone-ink)]"
+                                  className="download-text-action h-6 px-1.5 text-xs text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
                                   aria-label={label}
                                   title={label}
                                   onClick={async () => {
@@ -549,9 +617,9 @@ export function BrowserDownloads({
                             )}
                           {item.retryable && (
                             <ToneButton
-                              variant="link"
+                              variant="ghost"
                               size="xs"
-                              className="download-text-action h-auto min-h-5 px-0 py-0.5 text-xs text-[var(--tone-ink)] hover:text-[var(--tone-ink)]"
+                              className="download-text-action h-6 px-1.5 text-xs text-[var(--tone-ink)]"
                               disabled={!ready || Boolean(savingId || retryingId)}
                               onClick={() => retryMutation.mutate(item)}
                             >

@@ -422,6 +422,14 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
     const deleteBtn = screen.getByRole("button", { name: "删除" });
     expect(deleteBtn.className).toContain("text-danger");
     expect(deleteBtn.className).not.toContain("text-ink");
+
+    // Import/export actions stay tucked inside the ⋯ overflow menu until opened
+    expect(screen.queryByRole("button", { name: "导入主题" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "导出主题" })).toBeNull();
+    const moreBtn = screen.getByRole("button", { name: "更多主题操作" });
+    fireEvent.click(moreBtn);
+    expect(screen.getByText("导入主题")).toBeInTheDocument();
+    expect(screen.getByText("导出主题")).toBeInTheDocument();
   });
 
   it("exposes Tone UI v12 material/glass clarity, Flexoki accent, density, and LadyBox/Code Server/Claude typography controls with IME guard", async () => {

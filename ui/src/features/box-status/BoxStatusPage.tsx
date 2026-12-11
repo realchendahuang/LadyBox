@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Camera,
   Check,
+  ChevronDown,
   Cpu,
   Download,
   HardDrive,
@@ -17,12 +18,12 @@ import { apiClient, nativeAvailable, unwrapApi } from "../../api";
 import { queryKeys } from "../../api/query-client";
 import { useAppearance } from "../../appearance";
 import type { UseClaudeAccountsResult } from "../../claude-accounts";
-import { ToneFluidPill, ToneGlassBar } from "../../components/tone";
+import { ToneFluidPill } from "../../components/tone";
 import { WarmRayMark } from "../../components/WarmRayMark";
 import { reducedMotionMode, useReducedMotionActive } from "../../motion";
 import { useNetworkLatency } from "../../network-latency";
 import { useActiveQueryClient } from "../../panel-helpers";
-import { BTN_BASE, BTN_PRIMARY, BTN_TEXT, STATUS_BADGE } from "../../panel-ui";
+import { BTN_PRIMARY, BTN_TEXT, STATUS_BADGE } from "../../panel-ui";
 import type { EnvironmentResources } from "../../resources";
 import type { NetworkStateResult } from "../../safety-state";
 import type { SetupProgressDetails } from "../../setup-progress";
@@ -499,22 +500,26 @@ export function BoxStatusPage({
     .join(" · ");
   const hasComputeBody = hasLiveComputeTelemetry || Boolean(configuredQuotaHeadline);
 
+  const ghostToolbarBtnClass =
+    "tone-pressable tone-focus inline-flex min-h-control-md cursor-[var(--control-cursor,pointer)] items-center justify-center gap-1.5 rounded-full border-0 bg-transparent px-3 py-1.5 text-sm font-medium leading-[1.25] whitespace-nowrap text-muted transition-colors duration-[var(--tone-dur-micro)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-strong disabled:cursor-default disabled:opacity-45";
+  const ghostDrawerBtnClass =
+    "tone-pressable tone-focus inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center justify-center gap-1.5 rounded-full border-0 bg-transparent px-2.5 text-xs font-medium whitespace-nowrap text-muted transition-colors duration-[var(--tone-dur-micro)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-strong disabled:cursor-default disabled:opacity-45";
+
   return (
     <div className="box-status-page tn-prose-cjk mx-auto my-auto flex w-[min(100%,920px)] flex-col gap-5 py-2 pb-6">
-      {/* Action & Showcase Floating Glass Toolbar */}
-      <ToneGlassBar
-        as="div"
-        edge="floating"
-        className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5"
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <button type="button" className={BTN_BASE} onClick={onBackToWorkspace}>
-            <ArrowLeft size={14} strokeWidth={1.5} aria-hidden="true" />
-            <span>返回工作区</span>
-          </button>
+      {/* Quiet Frameless Header: Back on left, progressive Showcase/Share toggle + Power on right */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <button type="button" className={ghostToolbarBtnClass} onClick={onBackToWorkspace}>
+          <ArrowLeft size={14} strokeWidth={1.5} aria-hidden="true" />
+          <span>返回工作区</span>
+        </button>
+
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            className={`${BTN_BASE} tone-tabular font-sans tabular-nums ${showcaseOpen ? "bg-[var(--tone-bg-selected)] text-strong" : ""}`}
+            className={`${ghostToolbarBtnClass} tone-tabular font-sans tabular-nums ${
+              showcaseOpen ? "bg-[var(--tone-bg-selected)] text-strong" : ""
+            }`}
             onClick={() => {
               setShowcaseOpen((open) => {
                 if (open) setPreviewSprite(null);
@@ -524,34 +529,13 @@ export function BoxStatusPage({
             aria-expanded={showcaseOpen}
           >
             <WarmRayMark size={13} className="text-[var(--tone-accent)]" />
-            <span>{showcaseOpen ? "收起状态预览" : `状态预览 · ${TOTAL_SPRITE_COUNT} 项`}</span>
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            className={BTN_BASE}
-            disabled={exporting}
-            onClick={() => void handleShareCard("copy")}
-          >
-            {exporting ? (
-              <LoaderCircle size={14} strokeWidth={1.5} className="spin" />
-            ) : copiedCard ? (
-              <Check size={14} strokeWidth={1.5} className="text-success" />
-            ) : (
-              <Camera size={14} strokeWidth={1.5} />
-            )}
-            <span>{copiedCard ? "已复制名片" : "复制分享名片"}</span>
-          </button>
-          <button
-            type="button"
-            className={BTN_BASE}
-            disabled={exporting}
-            onClick={() => void handleShareCard("download")}
-          >
-            <Download size={14} strokeWidth={1.5} aria-hidden="true" />
-            <span>保存 PNG</span>
+            <span>{showcaseOpen ? "收起试演与分享" : `状态预览 · ${TOTAL_SPRITE_COUNT}`}</span>
+            <ChevronDown
+              size={13}
+              strokeWidth={1.5}
+              aria-hidden="true"
+              className={`transition-transform duration-150 ${showcaseOpen ? "rotate-180" : ""}`}
+            />
           </button>
 
           {!running ? (
@@ -575,7 +559,7 @@ export function BoxStatusPage({
           ) : (
             <button
               type="button"
-              className={`${BTN_BASE} hover:enabled:border-[color-mix(in_srgb,var(--tone-danger)_40%,transparent)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]`}
+              className={`${ghostToolbarBtnClass} hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]`}
               disabled={busy || stopping || Boolean(connectionError)}
               aria-busy={busy || stopping || undefined}
               title="手动停止虚拟机，释放内存与 CPU"
@@ -593,9 +577,9 @@ export function BoxStatusPage({
             </button>
           )}
         </div>
-      </ToneGlassBar>
+      </div>
 
-      {/* Collapsible 15-Sprite Interactive Audition Gallery with smooth grid-rows transition */}
+      {/* Collapsible 15-Sprite Interactive Audition & Share Card Drawer */}
       <div
         className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${
           showcaseOpen
@@ -607,23 +591,52 @@ export function BoxStatusPage({
         <div className="min-h-0 overflow-hidden">
           {showcaseOpen && (
             <section
-              className="tone-card flex flex-col gap-2.5 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-3.5"
+              className="tone-card flex flex-col gap-3 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-3.5"
               aria-label="状态预览切换栏"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="tone-tabular font-sans text-xs font-medium text-strong tabular-nums">
-                  全部 {TOTAL_SPRITE_COUNT} 种状态预览
-                </span>
-                {previewSprite && (
+                <div className="flex items-center gap-2">
+                  <span className="tone-tabular font-sans text-xs font-medium text-strong tabular-nums">
+                    全部 {TOTAL_SPRITE_COUNT} 种状态预览
+                  </span>
+                  {previewSprite && (
+                    <button
+                      type="button"
+                      className={`${BTN_TEXT} text-xs`}
+                      onClick={() => setPreviewSprite(null)}
+                    >
+                      <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
+                      <span>恢复实时状态</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1">
                   <button
                     type="button"
-                    className={`${BTN_TEXT} text-xs`}
-                    onClick={() => setPreviewSprite(null)}
+                    className={ghostDrawerBtnClass}
+                    disabled={exporting}
+                    onClick={() => void handleShareCard("copy")}
                   >
-                    <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
-                    <span>恢复实时状态</span>
+                    {exporting ? (
+                      <LoaderCircle size={13} strokeWidth={1.5} className="spin" />
+                    ) : copiedCard ? (
+                      <Check size={13} strokeWidth={1.5} className="text-success" />
+                    ) : (
+                      <Camera size={13} strokeWidth={1.5} />
+                    )}
+                    <span>{copiedCard ? "已复制名片" : "复制分享名片"}</span>
                   </button>
-                )}
+                  <button
+                    type="button"
+                    className={ghostDrawerBtnClass}
+                    disabled={exporting}
+                    onClick={() => void handleShareCard("download")}
+                  >
+                    <Download size={13} strokeWidth={1.5} aria-hidden="true" />
+                    <span>保存 PNG</span>
+                  </button>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
@@ -755,14 +768,14 @@ export function BoxStatusPage({
             </div>
 
             {hasLiveComputeTelemetry ? (
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-3">
                 {derived.cpuPercent !== null && (
-                  <div className="rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-2.5">
+                  <div className="rounded-lg bg-[var(--tone-bg-subtle)]/75 px-3 py-2.5">
                     <div className="text-xs text-muted">CPU</div>
                     <div className="tone-tabular mt-1 font-sans text-[21px] leading-tight font-semibold tracking-[-0.02em] text-strong tabular-nums">
                       {derived.cpuPercent}%
                     </div>
-                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--tone-glass-nested-fill)]">
+                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--tone-bg-hover)]">
                       <div
                         className="h-full rounded-full bg-[var(--tone-primary)] transition-[width] duration-300"
                         style={{ width: `${derived.cpuPercent}%` }}
@@ -772,14 +785,14 @@ export function BoxStatusPage({
                 )}
                 {derived.memoryPercent !== null && (
                   <div
-                    className="rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-2.5"
+                    className="rounded-lg bg-[var(--tone-bg-subtle)]/75 px-3 py-2.5"
                     title={derived.memorySummary || undefined}
                   >
                     <div className="text-xs text-muted">内存</div>
                     <div className="tone-tabular mt-1 truncate font-sans text-[21px] leading-tight font-semibold tracking-[-0.02em] text-strong tabular-nums">
                       {derived.memoryPercent}%
                     </div>
-                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--tone-glass-nested-fill)]">
+                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--tone-bg-hover)]">
                       <div
                         className="h-full rounded-full bg-[var(--tone-success)] transition-[width] duration-300"
                         style={{ width: `${derived.memoryPercent}%` }}
@@ -789,7 +802,7 @@ export function BoxStatusPage({
                 )}
               </div>
             ) : configuredQuotaHeadline ? (
-              <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-2.5">
+              <div className="flex flex-col gap-1.5 rounded-lg bg-[var(--tone-bg-subtle)]/75 px-3 py-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="tone-tabular truncate font-sans text-sm font-medium text-strong tabular-nums">
                     {configuredQuotaHeadline}
@@ -887,7 +900,7 @@ export function BoxStatusPage({
                         };
 
                 return (
-                  <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-2.5">
+                  <div className="flex flex-col gap-1.5 rounded-lg bg-[var(--tone-bg-subtle)]/75 px-3 py-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-sm font-medium text-strong">
                         {activeProviderName || "自定义供应商"}
@@ -920,7 +933,7 @@ export function BoxStatusPage({
                 );
               })()
             ) : (
-              <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-2.5">
+              <div className="flex flex-col gap-1.5 rounded-lg bg-[var(--tone-bg-subtle)]/75 px-3 py-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="truncate text-sm font-medium text-strong">
                     {primaryAccount ? primaryAccount.label || primaryAccount.email : "未登录"}

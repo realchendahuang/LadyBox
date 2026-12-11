@@ -505,7 +505,10 @@ describe("7-Feature Claude Interaction Upgrades", () => {
     expect(diffDrawer).toBeInTheDocument();
     expect(diffDrawer).toHaveTextContent("+const newVal = 2;");
 
-    fireEvent.click(screen.getByRole("button", { name: "放弃改动 src/app.ts" }));
+    const revertBtn = screen.getByRole("button", { name: "放弃改动 src/app.ts" });
+    expect(revertBtn).toHaveAttribute("data-tone-variant", "ghost");
+    expect(revertBtn.className).toContain("opacity-0");
+    fireEvent.click(revertBtn);
     fireEvent.click(screen.getByRole("button", { name: "确认放弃" }));
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/api/ide/diff/revert", {
@@ -574,7 +577,9 @@ describe("7-Feature Claude Interaction Upgrades", () => {
     act(() => {
       useIdeStore.getState().setBrowserDrawerOpen(true);
     });
-    fireEvent.click(await screen.findByRole("button", { name: "发给 Claude" }));
+    expect(screen.queryByRole("button", { name: "发给 Claude" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "更多浏览器操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "发给 Claude" }));
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/api/browser/capture-feedback", {
         project: "/host/alpha",

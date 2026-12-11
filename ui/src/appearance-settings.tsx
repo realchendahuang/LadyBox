@@ -277,10 +277,10 @@ export function AppearanceSettings() {
                     title={option.label}
                     disabled={!isDefaultCodexTheme}
                     onClick={() => patch({ dhAccent: option.value })}
-                    className={`tone-focus tone-pressable inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-[border-color,background-color,color,box-shadow] duration-[var(--tone-dur-micro)] ${
+                    className={`tone-focus tone-pressable inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-full border-0 px-2.5 text-xs font-medium transition-[background-color,color,box-shadow] duration-[var(--tone-dur-micro)] ${
                       selected
-                        ? "border border-[var(--tone-primary)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink)] shadow-[var(--tone-shadow-xs)]"
-                        : "border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+                        ? "bg-[var(--tone-bg-selected)] text-[var(--tone-ink)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--tone-primary)_35%,transparent)]"
+                        : "bg-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
                     }`}
                   >
                     <span
@@ -312,7 +312,7 @@ export function AppearanceSettings() {
               <ToneButton
                 type="button"
                 size="xs"
-                variant="secondary"
+                variant="ghost"
                 onClick={() => void resetTypography()}
               >
                 <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
@@ -412,7 +412,7 @@ export function AppearanceSettings() {
               </span>
             </div>
             <div
-              className="space-y-2 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-3.5"
+              className="space-y-2 rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-surface)] p-3.5"
               style={{
                 fontFamily: resolveClaudeFontFamily(claudeFontValue, uiFontValue),
                 fontSize: `${appearance.claudeFontSize}px`,
@@ -464,6 +464,7 @@ export function AppearanceSettings() {
         <SettingsCollapsible title="自定义配色与主题库" searchId="appearance.customThemes">
           <div className="space-y-3">
             <ThemeCard
+              embedded
               appearance={appearance}
               activeVariant={variant}
               selectedVariant={editingVariant}

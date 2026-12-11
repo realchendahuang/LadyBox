@@ -895,7 +895,7 @@ export function ProxySettings({
             )}
             {proxyMissingWhenStopped && onStartEnvironment && (
               <ToneButton
-                variant="secondary"
+                variant="soft"
                 size="sm"
                 className="shrink-0"
                 disabled={busy || environmentBusy}

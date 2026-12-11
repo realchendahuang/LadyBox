@@ -201,10 +201,10 @@ function ThemePresetStrip({ variant, value, active, selected, onSelect }: ThemeP
   const presetLabel = getPresetDisplayName(value.preset, variant);
   return (
     <div
-      className={`theme-preset-row flex flex-wrap items-center justify-between gap-2 rounded-[var(--tone-radius-md)] border px-2 py-[5px] transition-[border-color,background-color,box-shadow] duration-[var(--tone-dur-micro)] ${
+      className={`theme-preset-row flex flex-wrap items-center justify-between gap-2 rounded-[var(--tone-radius-md)] px-2 py-[5px] transition-[background-color,box-shadow] duration-[var(--tone-dur-micro)] ${
         selected
-          ? "selected border-[var(--tone-border)] bg-[var(--tone-bg-surface)] shadow-[var(--tone-shadow-xs)]"
-          : "border-transparent"
+          ? "selected bg-[var(--tone-bg-surface)] shadow-[var(--tone-shadow-xs)]"
+          : "bg-transparent hover:bg-[var(--tone-bg-hover)]/60"
       }`}
     >
       <button
@@ -229,7 +229,7 @@ function ThemePresetStrip({ variant, value, active, selected, onSelect }: ThemeP
         </span>
       </button>
       <section
-        className="theme-status-preview inline-flex shrink-0 flex-wrap items-center gap-3 rounded-[var(--tone-radius-sm)] border border-[var(--tone-border)] px-2.5 py-[5px]"
+        className="theme-status-preview inline-flex shrink-0 flex-wrap items-center gap-3 rounded-[var(--tone-radius-sm)] px-2.5 py-[5px] ring-1 ring-black/6 dark:ring-white/10"
         aria-label={`${label}状态配色预览`}
         style={{ background: value.surface }}
       >
@@ -268,6 +268,8 @@ export interface ThemeCardProps {
   onPresetApplied?: () => void;
   presetSwitchToken?: number;
   codeFonts: string[];
+  /** Suppresses outer card border when already seated inside a bordered SettingsCollapsible. */
+  embedded?: boolean;
 }
 
 /** Interactive theme palette editor and terminal preview card with lightweight edit revert. */
@@ -279,6 +281,7 @@ export function ThemeCard({
   onPatchVariant,
   presetSwitchToken = 0,
   codeFonts,
+  embedded = false,
 }: ThemeCardProps) {
   const [advanced, setAdvanced] = useState(false);
   const [baseline, setBaseline] = useState<Record<ThemeVariant, ThemeConfig>>(() => ({
@@ -347,9 +350,11 @@ export function ThemeCard({
 
   return (
     <section
-      className={`tone-card appearance-theme-card overflow-hidden rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]${
-        activeVariant === variant ? " current" : ""
-      }`}
+      className={`appearance-theme-card overflow-hidden ${
+        embedded
+          ? "rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)]/45"
+          : "tone-card rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]"
+      }${activeVariant === variant ? " current" : ""}`}
       aria-label="配色方案编辑器"
     >
       <fieldset
@@ -405,7 +410,7 @@ export function ThemeCard({
             <ToneButton
               type="button"
               size="xs"
-              variant="secondary"
+              variant="ghost"
               className="shrink-0"
               onClick={revertModifications}
             >
@@ -490,20 +495,21 @@ export function ThemeCard({
               })}
             </details>
           ))}
-          <ToneButton
-            type="button"
-            size="sm"
-            variant="secondary"
-            className="theme-reset-colors mt-2 mb-3 w-full"
-            disabled={!Object.keys(value.colors || {}).length}
-            onClick={() => {
-              manualKeysRef.current[variant].clear();
-              patch({ colors: {} });
-            }}
-          >
-            <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
-            恢复全部自动颜色
-          </ToneButton>
+          {Object.keys(value.colors || {}).length > 0 && (
+            <ToneButton
+              type="button"
+              size="xs"
+              variant="ghost"
+              className="theme-reset-colors mt-2 mb-3"
+              onClick={() => {
+                manualKeysRef.current[variant].clear();
+                patch({ colors: {} });
+              }}
+            >
+              <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
+              恢复全部自动颜色
+            </ToneButton>
+          )}
           <div className="theme-advanced-grid mb-2.5 grid grid-cols-1 gap-2.5 md:grid-cols-3">
             <div className="flex flex-col gap-1 text-xs font-medium text-[var(--tone-ink)]">
               <span className="flex items-center justify-between">

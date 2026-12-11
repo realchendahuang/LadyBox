@@ -496,7 +496,7 @@ export function ProjectDialog({
         {!status.ready && (
           <div
             role="status"
-            className="flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-3.5 py-2.5 text-xs"
+            className="flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)] px-3.5 py-2.5 text-xs"
           >
             <div className="flex min-w-0 flex-1 items-center gap-2 leading-[1.55] text-[var(--tone-ink)]">
               {busy ? (
@@ -539,7 +539,7 @@ export function ProjectDialog({
           {!adding ? (
             initialAction === "remove" && removeTarget ? (
               <>
-                <div className="flex items-center gap-2.5 rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-3 py-2.5">
+                <div className="flex items-center gap-2.5 rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-subtle)] px-3 py-2.5">
                   <FolderOpen
                     size={18}
                     strokeWidth={1.5}
@@ -573,7 +573,7 @@ export function ProjectDialog({
             ) : (
               <>
                 <fieldset
-                  className="project-picker-list m-0 flex max-h-[260px] min-w-0 flex-col gap-1 overflow-y-auto border-0 p-0 [&>legend]:mb-1.5 [&>legend]:text-xs [&>legend]:text-[var(--tone-ink-muted)]"
+                  className="project-picker-list tone-scrollbar m-0 flex max-h-[260px] min-w-0 flex-col gap-1 overflow-y-auto border-0 p-0 [&>legend]:mb-1.5 [&>legend]:text-xs [&>legend]:text-[var(--tone-ink-muted)]"
                   disabled={busy || Boolean(removeTarget)}
                 >
                   <legend>项目</legend>
@@ -679,8 +679,8 @@ export function ProjectDialog({
                 <ToneButton
                   type="button"
                   size="sm"
-                  variant="secondary"
-                  className="project-picker-add self-start"
+                  variant="ghost"
+                  className="project-picker-add -ml-2 self-start"
                   onClick={add}
                   disabled={busy || Boolean(removeTarget) || !status.ready}
                 >
@@ -744,7 +744,7 @@ export function ProjectDialog({
                       {folders.map((folder, index) => (
                         <li
                           key={folder}
-                          className="flex items-center gap-2.5 rounded-[var(--tone-radius-md)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-surface)] px-3 py-2"
+                          className="group flex items-center gap-2.5 rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-surface)] px-3 py-2 shadow-[var(--tone-shadow-xs)]"
                         >
                           <Folder
                             size={15}
@@ -886,7 +886,7 @@ export function ProjectDialog({
                           <ToneButton
                             type="button"
                             size="sm"
-                            variant="secondary"
+                            variant="soft"
                             className="flex-none"
                             disabled={busy}
                             onClick={() => appendFolder(path)}
@@ -898,7 +898,7 @@ export function ProjectDialog({
                           <ToneButton
                             type="button"
                             size="sm"
-                            variant="secondary"
+                            variant="ghost"
                             className="flex-none"
                             onClick={choose}
                             disabled={busy || browsing}
@@ -922,7 +922,7 @@ export function ProjectDialog({
                     (s.leaks || []).map((l) => ({ folder: s.path, ...l })),
                   );
                   return (
-                    <div className="flex flex-col gap-2 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] p-3 text-xs">
+                    <div className="flex flex-col gap-2 rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)] p-3 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 font-medium text-[var(--tone-ink)]">
                           {allLeaks.length > 0 ? (
@@ -952,7 +952,7 @@ export function ProjectDialog({
                         <ToneButton
                           type="button"
                           size="xs"
-                          variant="secondary"
+                          variant="ghost"
                           disabled={scanningGit}
                           onClick={() => {
                             for (const f of draftFolders) void runGitScan(f);
@@ -1009,7 +1009,7 @@ export function ProjectDialog({
                               <ToneButton
                                 type="button"
                                 size="xs"
-                                variant="secondary"
+                                variant="soft"
                                 disabled={
                                   !status.ready ||
                                   applyingGitOverride ||

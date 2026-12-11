@@ -195,7 +195,7 @@ export function ProxyYAMLInput({
           </strong>
         </span>
         <span
-          className="proxy-yaml-choose flex-none rounded-[var(--tone-radius-xs)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-2 py-[3px] text-xs text-[var(--tone-ink)]"
+          className="proxy-yaml-choose flex-none rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-subtle)] px-2 py-[3px] text-xs text-[var(--tone-ink-secondary)]"
           aria-hidden="true"
         >
           {selected ? "更换文件" : "选择文件"}

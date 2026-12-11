@@ -342,7 +342,7 @@ export function SafetyPanel({
         )}
         {(online || network.mode === "checking") && (
           <ToneButton
-            variant="secondary"
+            variant="ghost"
             size="sm"
             loading={pauseMutation.isPending}
             disabled={pauseMutation.isPending || runMutation.isPending || restartMutation.isPending}
@@ -362,7 +362,7 @@ export function SafetyPanel({
           status.ready &&
           safety.gate && (
             <ToneButton
-              variant="secondary"
+              variant="soft"
               size="sm"
               loading={restartMutation.isPending}
               disabled={actionBusy}
@@ -474,7 +474,7 @@ export function SafetyPanel({
               )}
             </div>
             <ToneButton
-              variant="secondary"
+              variant="ghost"
               size="sm"
               className="shrink-0"
               onClick={() => onSettings("network", "network.exitProbe")}
@@ -599,7 +599,7 @@ export function SafetyPanel({
                         {check.state !== "passed" && quickAction && (
                           <div className="check-remedy mt-2 flex justify-end">
                             <ToneButton
-                              variant="secondary"
+                              variant="ghost"
                               size="xs"
                               disabled={actionBusy}
                               onClick={quickAction.onClick}
@@ -680,7 +680,7 @@ export function SafetyPanel({
               {EXTERNAL_TOOLS.map((site) => (
                 <ToneButton
                   key={site.url}
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   disabled={!online || busy}
                   onClick={() => open(site.url)}
