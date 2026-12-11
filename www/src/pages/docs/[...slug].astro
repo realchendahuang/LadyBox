@@ -2,6 +2,7 @@
 import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
 import GoogleAnalytics from '../../components/GoogleAnalytics.astro';
+import '../../styles/tone-base.css';
 import '../../styles/cage.css';
 import '../../styles/guide.css';
 import { guidePages, guideGroups, guideURL, guideHTML } from '../../lib/guide';
@@ -28,8 +29,8 @@ const ogImage = new URL(`${base}ladybox-hero.png`, Astro.site);
   <GoogleAnalytics />
   <meta name="description" content={page.description} />
   <meta name="color-scheme" content="light dark" />
-  <meta name="theme-color" content="#edf1f8" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#06070c" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#fdfdfc" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#111110" media="(prefers-color-scheme: dark)" />
   <title>{pageTitle}</title>
   <link rel="canonical" href={canonical} />
   <link rel="icon" href={`${base}cage-icon.png`} />
@@ -41,12 +42,14 @@ const ogImage = new URL(`${base}ladybox-hero.png`, Astro.site);
 </head>
 <body class="guide-page">
   <a class="skip-link" href="#article">跳到正文</a>
-  <header class="nav wrap guide-header">
-    <a class="brand" href={base}><img src={`${base}cage-icon.png`} width="36" height="36" alt="" /><span>LadyBox</span></a>
-    <nav aria-label="网站导航"><a href={base}>官网首页</a><a href={guideURL('index')} aria-current="page">使用文档</a><a class="nav-download" href={`${base}#download`}>下载应用 ↓</a></nav>
+  <header class="nav guide-header">
+    <div class="nav-inner wrap">
+      <a class="brand" href={base}><img src={`${base}cage-icon.png`} width="26" height="26" alt="" /><span>LadyBox</span></a>
+      <nav aria-label="网站导航"><a href={base}>官网首页</a><a href={guideURL('index')} aria-current="page">使用文档</a><a class="nav-download" href={`${base}#download`}>下载应用 ↓</a></nav>
+    </div>
   </header>
   <div class="guide-shell wrap">
-    <aside class="guide-sidebar" aria-label="文档导航">
+    <aside class="guide-sidebar tone-scrollbar" aria-label="文档导航">
       <a class="guide-home" href={guideURL('index')}>使用文档</a>
       <div class="guide-search" hidden>
         <label for="guide-search">搜索文档</label>
@@ -62,7 +65,7 @@ const ogImage = new URL(`${base}ladybox-hero.png`, Astro.site);
       <section id="search-results" class="guide-results" aria-labelledby="search-title" hidden><div class="search-heading"><h2 id="search-title">搜索结果</h2><button id="close-search" type="button">返回正文</button></div><p id="search-status" role="status" aria-live="polite"></p><ul id="search-list"></ul></section>
       <article id="guide-article">
         <div class="guide-breadcrumb"><a href={guideURL('index')}>使用文档</a><span aria-hidden="true">/</span><span>{page.group}</span></div>
-        <header class="guide-title"><span class="eyebrow">LADYBOX · 使用手册</span><h1>{page.title}</h1><p>{page.description}</p></header>
+        <header class="guide-title"><span class="version-pill">使用手册</span><h1>{page.title}</h1><p>{page.description}</p></header>
         {headings.length > 0 && <details class="article-outline" open><summary>本页内容 <span aria-hidden="true">⌄</span></summary><nav aria-label="本页目录">{headings.map(heading => <a href={`#${heading.slug}`}>{heading.text}</a>)}</nav></details>}
         <div class="guide-prose" set:html={html} />
         <nav class="guide-pagination" aria-label="前后章节">{previous ? <a href={guideURL(previous.slug)}><span>← 上一篇</span><strong>{previous.title}</strong></a> : <span />}{next && <a href={guideURL(next.slug)}><span>下一篇 →</span><strong>{next.title}</strong></a>}</nav>
