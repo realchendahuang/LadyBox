@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2317  # Test stubs are invoked dynamically via eval
 #
 # Checks of agent-vm.setup.sh, the script `agent-vm setup` runs in the base
 # VM: its blocks lifted out and run against stubs, nothing installed. Run by
