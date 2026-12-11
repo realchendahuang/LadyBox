@@ -8,6 +8,12 @@ export interface SiteDocLink {
   href: string;
 }
 
+export interface CompareRow {
+  topic: string;
+  upstream: string;
+  ours: string;
+}
+
 const zhCopy = {
   ...languages[0],
   title: "LadyBox — 把 Claude 关进笼子，专门防封号",
@@ -29,25 +35,36 @@ const zhCopy = {
     "只放你选的项目文件夹，电脑上的其它私人文件一律碰不到",
     "真不想忍官方气了，也能随时一键换回国产模型",
   ] as readonly string[],
-  featureTitle: "比原版 Claude Cage 强在哪",
-  features: [
-    [
-      "原生浏览器窗口，不卡不糊",
-      "原版靠远程桌面看网页，字发糊、输入法也别扭。LadyBox 直接把独立浏览器嵌进 Mac 原生窗口里，打字滑动跟平时一样顺，照样不漏真实 IP。",
-    ],
-    [
-      "能切国产模型，Key 不进笼子",
-      "原版基本绑死 Claude 官方号。LadyBox 自带 DeepSeek、Kimi、GLM 等 10 个常用预设（也支持本地直连），真实 Key 只存在你 Mac 里，隔离环境拿不到。",
-    ],
-    [
-      "去掉花哨功能，专做 Apple Silicon Mac",
-      "砍掉用不上的手机远程控制和跨平台包袱，换来不重启就能随时加减文件夹、添加前先扫密码泄露、几秒退回上个快照，不用时自动休眠省电。",
-    ],
-    [
-      "更顺手的代码界面，顺带查清烂节点",
-      "默认左边对话、右边直接看代码改动，换号接着聊会自动清掉上个号的私密信息；连网前还会帮你查明代理是不是烂大街的机房段。",
-    ],
-  ] as ReadonlyArray<readonly [string, string]>,
+  compareTitle: "和原版 Claude Cage 相比",
+  compareUpstream: "原版 Claude Cage",
+  compareOurs: "LadyBox",
+  compareRows: [
+    {
+      topic: "浏览器体验",
+      upstream: "远程桌面看内置浏览器，字容易糊，中文输入也别扭",
+      ours: "Mac 原生窗口直开独立浏览器，打字滑动一样顺，照样不漏真实 IP",
+    },
+    {
+      topic: "模型与退路",
+      upstream: "基本绑死 Claude 官方号，被限流或封号就没法接着用",
+      ours: "自带 DeepSeek、Kimi、GLM 等 10 种预设（也支持本地直连），API Key 只留你 Mac 上",
+    },
+    {
+      topic: "写代码界面",
+      upstream: "在多个终端和独立窗口里来回切换",
+      ours: "左边对话、右边直接看代码改动，换号续聊自动擦掉上个号的私密信息",
+    },
+    {
+      topic: "节点防封排查",
+      upstream: "基础代理连通检查与出口查看",
+      ours: "连网前对照多家地址库，直接标出是不是烂大街的机房 IP，少踩封号坑",
+    },
+    {
+      topic: "定位与日常",
+      upstream: "兼顾 Windows / Linux / 手机控制 / VPS，功能比较散",
+      ours: "砍掉跨平台包袱专做 Apple Silicon Mac，随时加减文件夹、几秒退回快照、不用自动休眠",
+    },
+  ] as readonly CompareRow[],
   quickTitle: "交给 AI 助手安装",
   prompt:
     "请阅读 https://ladybox.chendahuang.com/agent.md ，协助我下载校验、安装并检查 LadyBox。先定位本机 CLI 并通过 version、doctor、info 与 status 确认实际状态，再按需要初始化配置或启动隔离环境；完成后告诉我版本、环境状态，以及需要在桌面工作台中继续完成的模型供应商或代理配置。保留所有现有账户、项目和虚拟机数据。",
@@ -68,6 +85,13 @@ const zhCopy = {
     { label: "多账号切换", href: "https://ladybox.chendahuang.com/docs/accounts/" },
     { label: "备份与维护", href: "https://ladybox.chendahuang.com/docs/maintenance/" },
     { label: "常见问题", href: "https://ladybox.chendahuang.com/docs/troubleshooting/" },
+  ] as readonly SiteDocLink[],
+  creditsTitle: "致谢 Claude Cage",
+  creditsText:
+    "LadyBox 是基于开源项目 Claude Cage 改出来的——把 Claude 关进独立 Linux 环境防封号、不配代理直接断网这套核心做法，最早就是 Claude Cage（以及底层依赖的 agent-vm）跑通的。没有原版项目就没有 LadyBox，也欢迎去原仓库逛逛、点个 Star。",
+  creditsLinks: [
+    { label: "Lee-xeo / Claude-Cage", href: "https://github.com/Lee-xeo/Claude-Cage" },
+    { label: "sylvinus / agent-vm", href: "https://github.com/sylvinus/agent-vm" },
   ] as readonly SiteDocLink[],
 };
 

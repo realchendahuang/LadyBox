@@ -97,7 +97,7 @@ export function initSiteMotion() {
 
   // Scroll-triggered staggered reveals (only pre-hide when strictly below fold)
   const cascadeContainers = document.querySelectorAll(
-    ".key-features, .tool-list, .steps, .doc-links",
+    ".key-features, .compare-rows, .steps, .doc-links",
   );
   cascadeContainers.forEach((container) => {
     const items = Array.from(container.children).filter(
@@ -125,7 +125,9 @@ export function initSiteMotion() {
     );
   });
 
-  const blockReveals = document.querySelectorAll(".manifesto-copy, .prompt-panel, .download-box");
+  const blockReveals = document.querySelectorAll(
+    ".manifesto-copy, .prompt-panel, .download-box, .credits-box",
+  );
   blockReveals.forEach((block) => {
     if (!(block instanceof HTMLElement)) return;
     if (block.getBoundingClientRect().top <= window.innerHeight * 0.94) return;
