@@ -10,7 +10,7 @@ export const languages = [
     closeLabel: "关闭",
     installGuideLabel: "安装说明",
     unavailableLabel: "尚无公开安装包",
-    releaseNotesLabel: "版本说明与校验文件",
+    releaseNotesLabel: "版本说明",
     issuesLabel: "问题反馈",
   },
 ] as const;

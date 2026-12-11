@@ -33,7 +33,7 @@ function initPromptCopy() {
   const button = document.querySelector<HTMLButtonElement>("[data-copy-prompt]");
   const code = document.querySelector<HTMLElement>("#agent-prompt-code");
   if (!button || !code) return;
-  const defaultLabel = button.textContent || "复制指令";
+  const defaultLabel = button.textContent || "复制";
   let resetTimer: number | undefined;
 
   button.addEventListener("click", () => {
@@ -97,7 +97,7 @@ export function initSiteMotion() {
 
   // Scroll-triggered staggered reveals (only pre-hide when strictly below fold)
   const cascadeContainers = document.querySelectorAll(
-    ".key-features, .tool-list, .evidence-grid, .steps, .boundary-list, .doc-links",
+    ".key-features, .tool-list, .steps, .doc-links",
   );
   cascadeContainers.forEach((container) => {
     const items = Array.from(container.children).filter(
@@ -125,9 +125,7 @@ export function initSiteMotion() {
     );
   });
 
-  const blockReveals = document.querySelectorAll(
-    ".manifesto-copy, .prompt-panel, .download-box, .license",
-  );
+  const blockReveals = document.querySelectorAll(".manifesto-copy, .prompt-panel, .download-box");
   blockReveals.forEach((block) => {
     if (!(block instanceof HTMLElement)) return;
     if (block.getBoundingClientRect().top <= window.innerHeight * 0.94) return;

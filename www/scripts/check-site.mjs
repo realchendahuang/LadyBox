@@ -108,18 +108,17 @@ for (const code of codes) {
   assert.ok(html.includes('dir="ltr"'), `${code}: incorrect reading direction`);
   assert.ok(html.includes("/ladybox-hero.png"), `${code}: new hero artwork is missing`);
   assert.ok(!html.includes("claude-cage-character.png"), `${code}: legacy iron-cage hero remains`);
-  assert.ok(html.includes("<h2>为什么需要 LadyBox</h2>"), `${code}: manifesto heading missing`);
   assert.ok(
-    html.includes("LadyBox — 独立、安全的本机 Claude 隔离工作区"),
+    html.includes("<h2>为什么要把 Claude 关起来</h2>"),
+    `${code}: manifesto heading missing`,
+  );
+  assert.ok(
+    html.includes("LadyBox — 把 Claude 关进笼子，专门防封号"),
     `${code}: updated brand title missing`,
   );
   assert.ok(
-    html.includes("把 Claude 放进") && html.includes("独立隔离环境"),
+    html.includes("把 Claude 关进笼子") && html.includes("专门防封号"),
     `${code}: updated hero headline missing`,
-  );
-  assert.ok(
-    !html.includes("为什么需要 LadyBox</h2><p>源码与安装包公开"),
-    `${code}: manifesto paragraph drifted`,
   );
 
   for (const match of html.matchAll(/(?:src|href)="(\/[^"#]+)"/g)) {
