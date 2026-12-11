@@ -299,7 +299,7 @@ footer a:hover {
 }
 
 .story-copy h1 {
-  margin-top: 18px;
+  margin-top: 0;
 }
 
 .hero-intro {
@@ -375,9 +375,9 @@ footer a:hover {
 
 .key-features li {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
+  grid-template-columns: 8px minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
   padding: 16px 18px;
   border-radius: var(--tone-radius-lg);
   background-color: var(--tone-bg-card);
@@ -387,20 +387,12 @@ footer a:hover {
   color: var(--tone-ink);
 }
 
-.key-index {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 24px;
-  border-radius: var(--tone-radius-sm);
-  background-color: var(--tone-bg-subtle);
-  box-shadow: var(--tone-shadow-border);
-  color: var(--tone-accent-ink);
-  font-family: var(--tone-font-mono);
-  font-size: var(--tone-text-xs);
-  font-weight: var(--tone-weight-semibold);
-  font-variant-numeric: tabular-nums;
-  margin-top: 2px;
+.key-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--tone-accent);
+  flex: none;
 }
 
 /* Core Capabilities Bento Cards */
@@ -507,17 +499,11 @@ footer a:hover {
 .prompt-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   padding: 10px 16px;
   background-color: var(--tone-bg-subtle);
   border-bottom: 1px solid var(--tone-border-subtle);
-}
-
-.prompt-label {
-  font-family: var(--tone-font-mono);
-  font-size: var(--tone-text-sm);
-  color: var(--tone-ink-muted);
 }
 
 .copy-prompt-btn {
@@ -588,22 +574,6 @@ footer a:hover {
   transition: box-shadow var(--tone-dur-control) var(--tone-ease-out);
 }
 
-.step-number {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: var(--tone-radius-pill);
-  background-color: var(--tone-accent-soft);
-  color: var(--tone-accent-ink);
-  font-family: var(--tone-font-mono);
-  font-size: var(--tone-text-xs);
-  font-weight: var(--tone-weight-semibold);
-  font-variant-numeric: tabular-nums;
-  margin-bottom: 14px;
-}
-
 .steps h3 {
   font-size: 17px;
 }
@@ -651,22 +621,11 @@ footer a:hover {
 }
 
 .download-box h2 {
-  margin: 14px 0 22px;
-}
-
-.download-meta {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px 18px;
-  margin-top: 18px;
-  color: var(--tone-ink-muted);
-  font-size: var(--tone-text-sm);
-  font-variant-numeric: tabular-nums;
+  margin: 0 0 22px;
 }
 
 .download-box .text-link {
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 /* Docs & Community */
@@ -737,12 +696,6 @@ footer > div {
   gap: 14px 24px;
   font-size: var(--tone-text-caption);
   color: var(--tone-ink-secondary);
-}
-
-footer > small {
-  width: 100%;
-  font-size: var(--tone-text-xs);
-  color: var(--tone-ink-faint);
 }
 
 /* Tier 4 Floating Overlay Glass Download Dialog */

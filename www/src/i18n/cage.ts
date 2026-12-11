@@ -49,7 +49,6 @@ const zhCopy = {
     ],
   ] as ReadonlyArray<readonly [string, string]>,
   quickTitle: "交给 AI 助手安装",
-  quickText: "把下面这段话发给你的本地 AI 助手：",
   prompt:
     "请阅读 https://ladybox.chendahuang.com/agent.md ，协助我下载校验、安装并检查 LadyBox。先定位本机 CLI 并通过 version、doctor、info 与 status 确认实际状态，再按需要初始化配置或启动隔离环境；完成后告诉我版本、环境状态，以及需要在桌面工作台中继续完成的模型供应商或代理配置。保留所有现有账户、项目和虚拟机数据。",
   stepsTitle: "自己动手就两步",
@@ -70,7 +69,6 @@ const zhCopy = {
     { label: "备份与维护", href: "https://ladybox.chendahuang.com/docs/maintenance/" },
     { label: "常见问题", href: "https://ladybox.chendahuang.com/docs/troubleshooting/" },
   ] as readonly SiteDocLink[],
-  independent: "基于 Lee-xeo/Claude-Cage 与 agent-vm 改写 · MIT 开源 · 与 Anthropic 无关",
 };
 
 export const cageCopy: Record<CageLocale, typeof zhCopy> = {
