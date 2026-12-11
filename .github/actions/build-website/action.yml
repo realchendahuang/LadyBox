@@ -18,6 +18,10 @@ runs:
     - shell: bash
       run: npm ci --prefix www
     - shell: bash
+      run: npm run --prefix www fmt:check
+    - shell: bash
+      run: npm run --prefix www lint
+    - shell: bash
       run: node --test www/scripts/sync-release.test.mjs
     - name: Check CI path classification
       shell: bash

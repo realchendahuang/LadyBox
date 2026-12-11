@@ -1,12 +1,6 @@
 import { Timer } from "lucide-react";
-import {
-  type CSSProperties,
-  createContext,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useState,
-} from "react";
+import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { ToneMeter, type ToneMeterTone, ToneRollingNumber } from "../../components/tone";
 import { useWorkbenchStore } from "../../stores";
 import { useWindowVisibility } from "../../window-visibility";
 import type {
@@ -199,12 +193,12 @@ function QuotaWindow({
   label,
   snapshot,
   state,
-  fillVar,
+  baseTone,
 }: {
   label: string;
   snapshot?: ClaudeQuotaSnapshot;
   state: string;
-  fillVar: string;
+  baseTone: Exclude<ToneMeterTone, "auto">;
 }) {
   const now = useContext(QuotaTime);
   const reset = snapshot?.resets_at;
@@ -226,21 +220,25 @@ function QuotaWindow({
           ? "查询中"
           : "暂无读数";
   const burnHint = known ? burnDepletionHint(label, usedPercentage, remaining) : "";
+  const meterTone: Exclude<ToneMeterTone, "auto"> =
+    known && usedPercentage >= 90 ? "danger" : known && usedPercentage >= 75 ? "warning" : baseTone;
   return (
     <fieldset
       className="claude-quota-row col-span-full m-0 grid min-w-0 grid-cols-subgrid items-center border-0 p-0"
       aria-label={`${label} 额度`}
-      style={{ "--fill": fillVar } as CSSProperties}
     >
-      <span className="claude-quota-period tone-tabular dh-tabular font-sans text-xs leading-[1.35] font-medium text-[var(--tone-ink)] tabular-nums">
+      <span className="claude-quota-period tone-tabular font-sans text-xs leading-[1.35] font-medium text-[var(--tone-ink)] tabular-nums">
         {label}
       </span>
       {known ? (
-        <progress
-          aria-label={`${label} 已用额度`}
-          className="block h-1.5 w-full min-w-0 appearance-none overflow-hidden rounded-full border-0 bg-[var(--tone-bg-muted)] [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-[var(--fill)] [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-[var(--tone-bg-muted)] [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-[var(--fill)]"
+        <ToneMeter
+          ariaLabel={`${label} 已用额度`}
           value={usedPercentage}
           max={100}
+          showValue={false}
+          size="sm"
+          tone={meterTone}
+          className="space-y-0"
         />
       ) : (
         <span
@@ -248,7 +246,7 @@ function QuotaWindow({
           aria-hidden="true"
         />
       )}
-      <div className="claude-quota-reading tone-tabular dh-tabular flex max-w-[8.5em] flex-wrap items-baseline justify-end gap-1 font-sans whitespace-nowrap tabular-nums @[391px]:max-w-none @[391px]:flex-nowrap @[391px]:gap-1.5">
+      <div className="claude-quota-reading tone-tabular flex max-w-[8.5em] flex-wrap items-baseline justify-end gap-1 font-sans whitespace-nowrap tabular-nums @[391px]:max-w-none @[391px]:flex-nowrap @[391px]:gap-1.5">
         {stale && (
           <span
             className="claude-quota-stale text-xs text-[var(--tone-ink-muted)]"
@@ -259,14 +257,14 @@ function QuotaWindow({
         )}
         {known && (
           <strong
-            className="tone-tabular dh-tabular font-sans font-semibold text-[var(--tone-ink)] tabular-nums"
+            className="tone-tabular font-sans font-semibold text-[var(--tone-ink)] tabular-nums"
             title={lastSeen ? `已用额度 · 读取于 ${timeLabel(lastSeen)}` : "已用额度"}
           >
-            {usedPercentage}%
+            <ToneRollingNumber value={usedPercentage} suffix="%" decimals={0} />
           </strong>
         )}
         <span
-          className="claude-quota-reset tone-tabular dh-tabular inline-flex items-center gap-[3px] text-[var(--tone-ink-muted)] tabular-nums"
+          className="claude-quota-reset tone-tabular inline-flex items-center gap-[3px] text-[var(--tone-ink-muted)] tabular-nums"
           title={reset ? `${timeLabel(reset)} 重置` : "尚无重置时间"}
         >
           {remaining !== null && remaining > 0 && (
@@ -281,12 +279,12 @@ function QuotaWindow({
         </span>
       </div>
       {burnHint && (
-        <small className="tone-tabular dh-tabular col-start-2 col-end-[-1] min-w-0 font-sans text-xs text-[var(--tone-warning-ink)] tabular-nums">
+        <small className="tone-tabular col-start-2 col-end-[-1] min-w-0 font-sans text-xs text-[var(--tone-warning-ink)] tabular-nums">
           {burnHint}
         </small>
       )}
       {hasReading && (expired || ((stale || state === "partial") && Boolean(lastSeen))) && (
-        <small className="claude-quota-history tone-tabular dh-tabular col-start-2 col-end-[-1] min-w-0 font-sans text-xs break-words text-[var(--tone-ink-muted)] tabular-nums">
+        <small className="claude-quota-history tone-tabular col-start-2 col-end-[-1] min-w-0 font-sans text-xs break-words text-[var(--tone-ink-muted)] tabular-nums">
           {expired && `上次 ${usedPercentage}% · `}
           {lastSeen && lastSeen > 0 ? (
             <>
@@ -305,19 +303,9 @@ function QuotaWindow({
 /** Renders 5-hour and 7-day quota rows for a Claude profile. */
 export function ProfileUsage({ quota, state }: { quota?: ClaudeAccountQuota; state: string }) {
   return (
-    <div className="claude-quota-grid tone-tabular dh-tabular my-[5px] mb-1 grid grid-cols-[auto_minmax(2rem,1fr)_auto] items-center gap-x-1.5 gap-y-0.5 font-sans text-xs tabular-nums @[391px]:gap-x-2.5">
-      <QuotaWindow
-        label="5h"
-        snapshot={quota?.five_hour}
-        state={state}
-        fillVar="var(--quota-five)"
-      />
-      <QuotaWindow
-        label="7d"
-        snapshot={quota?.seven_day}
-        state={state}
-        fillVar="var(--quota-seven)"
-      />
+    <div className="claude-quota-grid tone-tabular my-[5px] mb-1 grid grid-cols-[auto_minmax(2rem,1fr)_auto] items-center gap-x-1.5 gap-y-0.5 font-sans text-xs tabular-nums @[391px]:gap-x-2.5">
+      <QuotaWindow label="5h" snapshot={quota?.five_hour} state={state} baseTone="accent" />
+      <QuotaWindow label="7d" snapshot={quota?.seven_day} state={state} baseTone="success" />
     </div>
   );
 }
@@ -327,7 +315,7 @@ export function UsageNote({ profile, state }: { profile: ClaudeAccountProfile; s
   const now = useContext(QuotaTime);
   const updated = usageUpdatedAt(profile);
   return (
-    <small className="claude-quota-age tone-tabular dh-tabular ml-0 flex w-full flex-wrap gap-x-1.5 gap-y-0.5 font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums @[391px]:ml-auto @[391px]:w-auto">
+    <small className="claude-quota-age tone-tabular ml-0 flex w-full flex-wrap gap-x-1.5 gap-y-0.5 font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums @[391px]:ml-auto @[391px]:w-auto">
       <span>{USAGE_LABELS[state] || "暂无额度"}</span>
       {updated > 0 && (
         <span>

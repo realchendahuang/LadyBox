@@ -2,7 +2,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AboutSettings, formatCooldownRemaining } from "./about-settings";
-import { AppUpdateButton, formatUpdateVersion, useAppUpdates } from "./app-updates";
+import { queryKeys } from "./api/query-client";
+import {
+  AppUpdateButton,
+  formatUpdateVersion,
+  normalizeReleaseTag,
+  useAppUpdates,
+} from "./app-updates";
 
 const mockGet = vi.fn();
 const mockPost = vi.fn();
@@ -450,7 +456,7 @@ describe("AboutSettings & AppUpdates", () => {
     const topBtn = screen.getByRole("button", { name: "前往下载更新" });
     expect(topBtn).toHaveAttribute(
       "title",
-      "发现 v0.1.11-rc.1（测试版）（点击前往 GitHub Releases 下载安装包覆盖升级）",
+      "发现 v0.1.11-rc.1 测试版（点击前往 GitHub Releases 下载安装包覆盖升级）",
     );
     fireEvent.click(topBtn);
     await waitFor(() => {
@@ -459,5 +465,225 @@ describe("AboutSettings & AppUpdates", () => {
         tag: "v0.1.11-rc.1",
       });
     });
+  });
+
+  it("never triggers auto-install on manual-mode failures even with stale latestVersion, and validates release tags strictly", async () => {
+    mockNativeAvailable = true;
+    mockGet.mockResolvedValue({
+      version: "0.1.10",
+      commit: "abcdef1234567890",
+      updateChannel: "prerelease",
+    });
+    mockPost.mockResolvedValue({
+      build: { version: "0.1.10", commit: "abcdef1234567890" },
+      updateChannel: "prerelease",
+      source: { status: "current", commit: "abcdef1234567890" },
+      release: { status: "available", version: "0.1.11-01" },
+    });
+    mockNative.mockResolvedValue(true);
+
+    // Strict SemVer 2.0 release tag validation aligned with native-bridge.mjs
+    expect(normalizeReleaseTag("0.1.10")).toBe("v0.1.10");
+    expect(normalizeReleaseTag("V0.1.11-rc.1")).toBe("v0.1.11-rc.1");
+    expect(normalizeReleaseTag("0.1.11-0.alpha")).toBe("v0.1.11-0.alpha");
+    expect(normalizeReleaseTag("0.1.11-01")).toBe("");
+    expect(normalizeReleaseTag("0.1.11-rc.01")).toBe("");
+    expect(normalizeReleaseTag("0.1.11..1")).toBe("");
+    expect(normalizeReleaseTag("0.1.11+build.1")).toBe("");
+    expect(normalizeReleaseTag("0.1.11/../evil")).toBe("");
+
+    const run = vi.fn().mockResolvedValue(undefined);
+    const failedManualUpdates = {
+      available: true,
+      startupFailure: "",
+      coolingDown: false,
+      installingPreflight: false,
+      run,
+      state: {
+        phase: "failed",
+        latestVersion: "0.1.11-rc.1",
+        prerelease: true,
+        channel: "prerelease",
+        installMode: "manual" as const,
+        manualReason: "adhoc" as const,
+        message: "更新源连接超时",
+      },
+    };
+
+    const { rerender } = render(
+      <QueryClientProvider client={makeClient()}>
+        <AboutSettings appUpdates={failedManualUpdates} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("v0.1.10")).toBeInTheDocument();
+    // Manual build failure with stale latestVersion must offer "重试检查", NEVER "重试安装"
+    expect(screen.queryByRole("button", { name: "重试安装" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "重试检查" }));
+    await waitFor(() => {
+      expect(run).toHaveBeenCalledWith("check", { manual: true });
+      expect(mockPost).toHaveBeenCalledTimes(1);
+    });
+    expect(run).not.toHaveBeenCalledWith("install", expect.anything());
+
+    // RepositoryLink omits invalid release tag (leading-zero prerelease "0.1.11-01") when calling native appReference
+    const releaseLink = await screen.findByRole("link", { name: "发行说明" });
+    expect(releaseLink).toHaveAttribute(
+      "href",
+      "https://github.com/realchendahuang/LadyBox/releases",
+    );
+    fireEvent.click(releaseLink);
+    await waitFor(() => {
+      expect(mockNative).toHaveBeenCalledWith("appReference", { kind: "releases" });
+    });
+
+    // Current-phase copy uses nativeUpdateState.channel rather than prematurely adopting switched activeChannel
+    rerender(
+      <QueryClientProvider client={makeClient()}>
+        <AboutSettings
+          appUpdates={{
+            ...failedManualUpdates,
+            state: { phase: "current", channel: "stable", installMode: "manual" as const },
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("当前已是最新桌面版本")).toBeInTheDocument();
+
+    // Top-bar AppUpdateButton in manual failed state invokes check (not install)
+    run.mockClear();
+    rerender(
+      <QueryClientProvider client={makeClient()}>
+        <AppUpdateButton updates={failedManualUpdates} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "重试检查" }));
+    expect(run).toHaveBeenCalledWith("check", { manual: true });
+    expect(run).not.toHaveBeenCalledWith("install", expect.anything());
+
+    // Top-bar AppUpdateButton distinguishes checking vs install preflight
+    rerender(
+      <QueryClientProvider client={makeClient()}>
+        <AppUpdateButton
+          updates={{
+            ...failedManualUpdates,
+            installingPreflight: false,
+            state: { phase: "checking", latestVersion: "0.1.11-rc.1" },
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("button", { name: "正在检查更新" })).toBeInTheDocument();
+
+    rerender(
+      <QueryClientProvider client={makeClient()}>
+        <AppUpdateButton
+          updates={{
+            ...failedManualUpdates,
+            installingPreflight: true,
+            state: { phase: "checking", latestVersion: "0.1.11-rc.1" },
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("button", { name: "正在准备更新" })).toBeInTheDocument();
+  });
+
+  it("prevents channel-switch and check race conditions by locking controls, cancelling stale GETs, and re-checking cleanly", async () => {
+    mockNativeAvailable = true;
+    mockGet.mockResolvedValue({
+      version: "0.1.10",
+      commit: "abcdef1234567890",
+      updateChannel: "stable",
+    });
+
+    let resolveFirstCheck!: (value: unknown) => void;
+    const firstCheckPromise = new Promise((resolve) => {
+      resolveFirstCheck = resolve;
+    });
+    let resolvePut!: (value: unknown) => void;
+    const putPromise = new Promise((resolve) => {
+      resolvePut = resolve;
+    });
+
+    mockPost.mockReturnValueOnce(firstCheckPromise).mockResolvedValueOnce({
+      build: { version: "0.1.10", commit: "abcdef1234567890" },
+      updateChannel: "prerelease",
+      checkedAt: "2026-12-11T10:00:00Z",
+      source: { status: "current", commit: "abcdef1234567890" },
+      release: { status: "available", version: "0.1.11-rc.1", prerelease: true },
+    });
+    mockPut.mockReturnValueOnce(putPromise);
+
+    const run = vi.fn().mockResolvedValue(undefined);
+    const updates = {
+      available: true,
+      startupFailure: "",
+      coolingDown: false,
+      run,
+      state: {
+        phase: "available",
+        latestVersion: "0.1.10",
+        channel: "stable",
+        installMode: "manual" as const,
+        manualReason: "adhoc" as const,
+      },
+    };
+
+    const client = makeClient();
+    const cancelSpy = vi.spyOn(client, "cancelQueries");
+
+    render(
+      <QueryClientProvider client={client}>
+        <AboutSettings appUpdates={updates} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("v0.1.10")).toBeInTheDocument();
+
+    // 1. While POST /api/client/about is in flight, channel switcher is disabled to prevent races
+    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "测试版" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "正式版" })).toBeDisabled();
+    });
+
+    // Finish first check (stable)
+    act(() => {
+      resolveFirstCheck({
+        build: { version: "0.1.10", commit: "abcdef1234567890" },
+        updateChannel: "stable",
+        checkedAt: "2026-12-11T09:59:00Z",
+        source: { status: "current", commit: "abcdef1234567890" },
+        release: { status: "current", version: "0.1.10" },
+      });
+    });
+    expect(await screen.findByText(/已是最新版/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "测试版" })).toBeEnabled();
+
+    // 2. While PUT /api/client/about is pending, primary download button is disabled and in-flight GET queries are cancelled
+    fireEvent.click(screen.getByRole("button", { name: "测试版" }));
+    await waitFor(() => {
+      expect(cancelSpy).toHaveBeenCalledWith({ queryKey: queryKeys.client.about() });
+      expect(screen.getByRole("button", { name: "前往下载 v0.1.10" })).toBeDisabled();
+    });
+
+    // Resolve PUT -> triggers native check + fresh POST check for prerelease without reverting channel
+    act(() => {
+      resolvePut({
+        version: "0.1.10",
+        commit: "abcdef1234567890",
+        updateChannel: "prerelease",
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "测试版" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(screen.getByText(/发现新发行版 · v0\.1\.11-rc\.1 · 测试版/)).toBeInTheDocument();
+    });
+    expect(mockPost).toHaveBeenCalledTimes(2);
   });
 });

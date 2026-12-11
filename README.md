@@ -119,7 +119,7 @@ LadyBox works offline right out of the box — **2 steps** to start coding safel
 Copy this prompt to any coding agent (full guide in [AGENT-USE.md](AGENT-USE.md) and [Agent Guide](https://ladybox.chendahuang.com/docs/agent/)):
 
 ```text
-Please read https://ladybox.chendahuang.com/agent.md and help me download, verify, install, and inspect LadyBox. First locate the local CLI and check real status with version, doctor, info, and status before initializing or starting the environment. Keep all existing accounts, projects, and VM disks intact.
+Please read https://ladybox.chendahuang.com/agent.md and help me download, verify, install, and inspect LadyBox. First locate the local CLI and check real status with version, doctor, info, and status before initializing or starting the environment; when done, report the version, environment status, and any model provider or proxy setup to complete in the desktop workbench. Keep all existing accounts, projects, and VM disks intact.
 ```
 
 > LadyBox bundles a managed proxy core and a host-side model bridge, but **does not provide proxy servers, API credits, or Claude accounts**. Bring your own proxy configuration, API key, or official subscription.
@@ -132,21 +132,21 @@ LadyBox exclusively targets **Apple Silicon Mac (`darwin/arm64`, macOS 14+)**. I
 
 ### Prebuilt Installer
 
-1. Download `LadyBox-<version>-macos-arm64.dmg` and `SHA256SUMS` from the [Website](https://ladybox.chendahuang.com/#download) or [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases), and verify the SHA-256 checksum (`shasum -a 256 -c SHA256SUMS`).
+1. Download `LadyBox-<version>-macos-arm64.dmg` and `SHA256SUMS` from the [Website](https://ladybox.chendahuang.com/#download) or [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases), and verify the SHA-256 checksum (`shasum -a 256 --ignore-missing -c SHA256SUMS`).
 2. Open the `.dmg` and drag **LadyBox.app** into **Applications**.
 3. **First launch (Ad-hoc signed open-source release)**: Current open-source releases use Ad-hoc signing without Apple Developer ID notarization. After confirming `SHA256SUMS` matches, if macOS Gatekeeper blocks the first launch, open **System Settings → Privacy & Security** and click **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/LadyBox.app` (never disable Gatekeeper globally).
-4. No preinstalled Go, Node.js, Docker, or Clash is required — the app bundles the Electron desktop shell (with embedded isolated Chromium), Go control plane, and Mihomo proxy core.
+4. No preinstalled Go, Node.js, Docker, or Clash is required — the app bundles the Electron desktop shell (with embedded isolated Chromium), Go control plane, and Mihomo proxy core ([image build guide](deploy/image/README.md)).
 
-> **Upgrading**: LadyBox checks for updates automatically in the background (and on demand via **LadyBox → Check for Updates…** or **Settings → About**):
+> **Upgrading**: LadyBox checks for updates automatically in the background (and on demand via **LadyBox → Check for App Updates…** or **Settings → About**). You can switch the **Update Channel** under **Settings → About → Update Channel** between **Stable** (stable releases only) and **Prerelease** (early-access prereleases; automatically graduates to the next stable release when published):
 > - **Developer ID notarized builds**: In-app updates download the release `.dmg`, independently verify SHA-256, Apple code signature, notarization/Gatekeeper (`spctl`), and bundle integrity, then hand off atomic replacement, rollback protection, and relaunch to `CageUpdateInstaller`.
-> - **Open-source Ad-hoc releases**: In-app update discovery alerts you to new versions and directs you to download the new `.dmg` from [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases), verify `SHA256SUMS`, quit LadyBox, and overwrite **LadyBox.app** in **Applications**.
+> - **Open-source Ad-hoc releases**: In-app update discovery follows your selected update channel, alerts you to new versions with a direct release download link, and guides you to download the new `.dmg` from [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases), verify `SHA256SUMS`, quit LadyBox, and overwrite **LadyBox.app** in **Applications**.
 > - **Local source builds**: In-app update discovery still works; upgrade by rebuilding from source (`bash scripts/build-app.sh --install`) or installing a verified `.dmg` from [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases).
 >
 > All profiles (`~/.ladybox/`), projects, and VM disks are preserved across upgrades.
 
 ### Build from Source (Apple Silicon macOS)
 
-Requires Go `1.27+` (matching [go.mod](go.mod)), Node.js `24+`, Xcode Command Line Tools (`swiftc`), and `uv`:
+Requires Go `1.27+` (matching [go.mod](go.mod)), Node.js `24+`, and Xcode Command Line Tools (`swiftc`):
 
 ```bash
 git clone https://github.com/realchendahuang/LadyBox.git

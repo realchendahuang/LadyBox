@@ -123,19 +123,16 @@ func cgoReleaseVsockHandles(vmPtr, queuePtr unsafe.Pointer) {
 	}
 }
 
-func cgoVsockConnectFD(ctx context.Context, vmPtr, queuePtr unsafe.Pointer, port uint32) (int, error) {
-	if err := ctx.Err(); err != nil {
-		return -1, err
-	}
-	if vmPtr == nil || queuePtr == nil {
-		return -1, errors.New("vsock VM handles unavailable")
-	}
+func cgoStartVsockConnect(vmPtr, queuePtr unsafe.Pointer, port uint32) *vsockDialState {
 	st := &vsockDialState{
 		ch: make(chan vsockFDResult, 1),
 	}
 	h := cgo.NewHandle(st)
 	C.lbvzVsockConnectToPort(vmPtr, queuePtr, C.uint32_t(port), C.uintptr_t(h))
+	return st
+}
 
+func waitVsockDialState(ctx context.Context, st *vsockDialState) (int, error) {
 	select {
 	case res := <-st.ch:
 		return res.fd, res.err

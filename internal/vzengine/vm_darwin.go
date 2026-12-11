@@ -1051,6 +1051,33 @@ func captureSuspendStateMeta(
 	return meta
 }
 
+func restorePreSuspendBalloon(preSuspendTarget uint64, setMemoryTarget func(context.Context, uint64) error) {
+	if preSuspendTarget >= 512<<20 && setMemoryTarget != nil {
+		_ = setMemoryTarget(context.Background(), preSuspendTarget)
+	}
+}
+
+func squeezeBalloonOrRestore(ctx context.Context, memBytes, preSuspendTarget uint64, deps suspendPrepDeps, logger *slog.Logger) error {
+	squeezed := false
+	origSet := deps.setMemoryTarget
+	if origSet != nil {
+		deps.setMemoryTarget = func(callCtx context.Context, target uint64) error {
+			if err := origSet(callCtx, target); err != nil {
+				return err
+			}
+			squeezed = true
+			return nil
+		}
+	}
+	if err := squeezeBalloonBeforeSuspend(ctx, memBytes, deps, logger); err != nil {
+		if squeezed {
+			restorePreSuspendBalloon(preSuspendTarget, origSet)
+		}
+		return err
+	}
+	return nil
+}
+
 // Suspend drops clean guest page cache, squeezes idle guest memory via balloon
 // until convergence, pauses the VM, atomically writes vz-state.vzmstate +
 // vz-state.meta.json, and cleanly stops the VM so the next Start instant-resumes.
@@ -1063,6 +1090,9 @@ func (m *Machine) Suspend(ctx context.Context) error {
 	}
 
 	preSuspendTarget := resolvePreSuspendMemoryTarget(m.instDir, m.cfg.MemoryBytes)
+	restoreBalloonOnAbort := func() {
+		restorePreSuspendBalloon(preSuspendTarget, m.SetMemoryTarget)
+	}
 
 	var prepDeps suspendPrepDeps
 	prepDeps.setMemoryTarget = m.SetMemoryTarget
@@ -1070,14 +1100,8 @@ func (m *Machine) Suspend(ctx context.Context) error {
 		prepDeps.prepareSuspend = m.rpc.PrepareSuspend
 		prepDeps.sampleResources = m.rpc.SampleResources
 	}
-	if err := squeezeBalloonBeforeSuspend(ctx, uint64(m.cfg.MemoryBytes), prepDeps, m.logger); err != nil {
+	if err := squeezeBalloonOrRestore(ctx, uint64(m.cfg.MemoryBytes), preSuspendTarget, prepDeps, m.logger); err != nil {
 		return err
-	}
-
-	restoreBalloonOnAbort := func() {
-		if preSuspendTarget >= 512<<20 {
-			_ = m.SetMemoryTarget(context.Background(), preSuspendTarget)
-		}
 	}
 
 	if err := m.vm.Pause(); err != nil {

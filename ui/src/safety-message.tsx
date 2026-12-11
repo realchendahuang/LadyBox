@@ -1,5 +1,5 @@
 import { createContext, type ReactNode, useContext } from "react";
-import { BTN_TEXT } from "./panel-helpers";
+import { ToneButton } from "./components/tone";
 import { isSafetyCheckMessage } from "./safety-state";
 
 export const SafetyChecklistContext = createContext<(() => void) | null>(null);
@@ -17,13 +17,14 @@ export function SafetyMessage({ message }: SafetyMessageProps): ReactNode {
   return (
     <>
       <span className="safety-message-text overflow-hidden text-ellipsis">{message}</span>
-      <button
-        type="button"
-        className={`${BTN_TEXT} safety-checklist-link ms-2 shrink-0 whitespace-nowrap`}
+      <ToneButton
+        variant="link"
+        size="xs"
+        className="safety-checklist-link ms-2 h-auto shrink-0 p-0 whitespace-nowrap"
         onClick={openChecklist}
       >
         查看检查清单
-      </button>
+      </ToneButton>
     </>
   );
 }

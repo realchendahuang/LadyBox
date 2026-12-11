@@ -123,8 +123,6 @@ export function resolveRemoteCanvasBackground(
   if (paper) return paper;
   const toneBg = computedRoot.getPropertyValue("--tone-bg").trim();
   if (toneBg) return toneBg;
-  const dhBg = computedRoot.getPropertyValue("--dh-bg").trim();
-  if (dhBg) return dhBg;
   const theme = root.dataset.theme;
   const isDark =
     theme === "dark" ||

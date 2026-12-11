@@ -1,24 +1,41 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MotionRoot } from "../../motion";
+import { useNativeOverlayStore } from "../../stores/native-overlay";
 import {
-  getToneLiquidEngine,
-  isToneLiquidOpticsRestricted,
-  isToneLiquidReducedMotion,
-  isToneLiquidWindowHidden,
-  type ToneLiquidView,
-} from "./glass";
-import {
+  createToneDiffHunks,
   formatToneNumber,
+  ToneBreakdownBar,
+  ToneCommandDialog,
+  ToneConfirmDialog,
+  ToneDialog,
+  ToneDiffViewer,
+  ToneDynamicPill,
   ToneFluidPill,
   ToneFluidTabs,
   ToneFluidToolbar,
+  ToneGlass,
   ToneGlassBar,
+  ToneGlassPill,
   ToneGlassSurface,
+  ToneInput,
   ToneKbd,
+  TonePopover,
   TonePortal,
   ToneProgressiveBlur,
+  ToneRadialGauge,
+  ToneSegmentedControl,
+  ToneSelect,
+  ToneSheet,
+  ToneSlider,
+  ToneSparkline,
+  ToneSplitPane,
+  ToneSwitch,
+  ToneTabPanel,
+  ToneTabs,
+  ToneToaster,
+  toneToast,
 } from "./index";
 
 function TabsHarness() {
@@ -39,17 +56,23 @@ function TabsHarness() {
   );
 }
 
-describe("Tone UI v12 Liquid Glass & Fluid primitives", () => {
+describe("Tone UI v12.0 Pure-CSS Glass, Base UI Overlays & Native Mask Kit", () => {
   afterEach(() => {
     delete document.documentElement.dataset.windowVisible;
     delete document.documentElement.dataset.reducedMotion;
-    delete (globalThis as Record<string, unknown>).__toneLiquidEngineV2__;
+    delete document.documentElement.dataset.toneMotion;
+    act(() => {
+      toneToast.dismiss();
+    });
+    useNativeOverlayStore.getState().reset();
     vi.restoreAllMocks();
   });
 
-  it("prevents nested glass-on-glass and respects explicit solid fallback", () => {
+  it("renders pure CSS ToneGlass / ToneGlassPill and prevents nested glass-on-glass", () => {
     render(
       <ToneGlassSurface data-testid="outer-glass" variant="elevated">
+        <ToneGlass data-testid="nested-tone-glass">纯 CSS 玻璃</ToneGlass>
+        <ToneGlassPill data-testid="nested-pill">胶囊</ToneGlassPill>
         <ToneGlassBar data-testid="nested-bar">顶部</ToneGlassBar>
         <ToneGlassSurface data-testid="nested-glass">内层</ToneGlassSurface>
         <ToneProgressiveBlur data-testid="nested-blur" edge="top" />
@@ -57,22 +80,186 @@ describe("Tone UI v12 Liquid Glass & Fluid primitives", () => {
     );
 
     const outer = screen.getByTestId("outer-glass");
+    const nestedToneGlass = screen.getByTestId("nested-tone-glass");
     const nestedBar = screen.getByTestId("nested-bar");
     const nestedGlass = screen.getByTestId("nested-glass");
     const nestedBlur = screen.getByTestId("nested-blur");
 
     expect(outer).toHaveAttribute("data-tone-glass-surface", "true");
+    expect(nestedToneGlass).toHaveAttribute("data-tone-surface", "solid");
     expect(nestedBar).toHaveAttribute("data-tone-surface", "solid");
     expect(nestedGlass).toHaveAttribute("data-tone-surface", "solid");
     expect(nestedBlur).toHaveAttribute("data-tone-surface", "solid");
-    expect(nestedBlur.querySelector('[data-tone-progressive-blur-layer="true"]')).toBeNull();
+    expect(nestedBlur.style.backdropFilter).toBe("");
   });
 
-  it("renders multi-stop progressive edge blur when outside glass", () => {
-    render(<ToneProgressiveBlur data-testid="top-blur" edge="top" layers={4} />);
+  it("renders pure-CSS progressive edge blur when outside glass", () => {
+    render(<ToneProgressiveBlur data-testid="top-blur" edge="top" intensity="regular" />);
     const blur = screen.getByTestId("top-blur");
+    expect(blur).toHaveAttribute("data-tone-progressive-blur", "top");
     expect(blur).not.toHaveAttribute("data-tone-surface", "solid");
-    expect(blur.querySelectorAll('[data-tone-progressive-blur-layer="true"]')).toHaveLength(5);
+    expect(blur.style.backdropFilter).toContain("blur(14px)");
+    expect(blur.style.maskImage || blur.style.webkitMaskImage).toContain("linear-gradient");
+  });
+
+  it("activates LadyBox native overlay mask on ToneDialog and dismisses via cage-close-modal", () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <MotionRoot reducedMotion="always">
+        <ToneDialog open={false} onClose={onClose} title="代理设置">
+          弹窗正文
+        </ToneDialog>
+      </MotionRoot>,
+    );
+
+    expect(useNativeOverlayStore.getState().maskCount).toBe(0);
+
+    rerender(
+      <MotionRoot reducedMotion="always">
+        <ToneDialog open onClose={onClose} title="代理设置">
+          弹窗正文
+        </ToneDialog>
+      </MotionRoot>,
+    );
+
+    expect(screen.getByText("代理设置")).toBeInTheDocument();
+    expect(screen.getByText("弹窗正文")).toBeInTheDocument();
+    expect(useNativeOverlayStore.getState().maskCount).toBe(1);
+
+    act(() => {
+      document.dispatchEvent(new Event("cage-close-modal"));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MotionRoot reducedMotion="always">
+        <ToneDialog open={false} onClose={onClose} title="代理设置">
+          弹窗正文
+        </ToneDialog>
+      </MotionRoot>,
+    );
+    expect(useNativeOverlayStore.getState().maskCount).toBe(0);
+  });
+
+  it("honors disableNativeOverlayMask opt-out on ToneDialog and ToneSheet", () => {
+    render(
+      <MotionRoot reducedMotion="always">
+        <ToneDialog open onClose={() => {}} title="免遮罩弹窗" disableNativeOverlayMask>
+          内容
+        </ToneDialog>
+        <ToneSheet open onClose={() => {}} title="免遮罩抽屉" disableNativeOverlayMask>
+          抽屉内容
+        </ToneSheet>
+      </MotionRoot>,
+    );
+
+    expect(screen.getByText("免遮罩弹窗")).toBeInTheDocument();
+    expect(screen.getByText("免遮罩抽屉")).toBeInTheDocument();
+    expect(useNativeOverlayStore.getState().maskCount).toBe(0);
+  });
+
+  it("wires stacked ToneConfirmDialog and ToneCommandDialog to native overlay mask and topmost cage-close-modal", () => {
+    const onConfirm = vi.fn();
+    const onConfirmClose = vi.fn();
+    const onCommandClose = vi.fn();
+    const { rerender } = render(
+      <MotionRoot reducedMotion="always">
+        <ToneConfirmDialog
+          open
+          onClose={onConfirmClose}
+          onConfirm={onConfirm}
+          title="删除环境"
+          message="确认移除该隔离环境？"
+          destructive
+        />
+        <ToneCommandDialog
+          open
+          onClose={onCommandClose}
+          items={[
+            { id: "start", label: "启动隔离盒", group: "操作", onSelect: () => {} },
+            { id: "logs", label: "打开日志", group: "视图", onSelect: () => {} },
+          ]}
+        />
+      </MotionRoot>,
+    );
+
+    expect(useNativeOverlayStore.getState().maskCount).toBe(2);
+    expect(screen.getByText("删除环境")).toBeInTheDocument();
+    expect(screen.getByText("启动隔离盒")).toBeInTheDocument();
+
+    // Topmost modal receives cage-close-modal first
+    act(() => {
+      document.dispatchEvent(new Event("cage-close-modal"));
+    });
+    expect(onCommandClose).toHaveBeenCalledTimes(1);
+    expect(onConfirmClose).not.toHaveBeenCalled();
+
+    rerender(
+      <MotionRoot reducedMotion="always">
+        <ToneConfirmDialog
+          open
+          onClose={onConfirmClose}
+          onConfirm={onConfirm}
+          title="删除环境"
+          message="确认移除该隔离环境？"
+          destructive
+        />
+        <ToneCommandDialog open={false} onClose={onCommandClose} items={[]} />
+      </MotionRoot>,
+    );
+    expect(useNativeOverlayStore.getState().maskCount).toBe(1);
+
+    act(() => {
+      document.dispatchEvent(new Event("cage-close-modal"));
+    });
+    expect(onConfirmClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("wires TonePopover, ToneSelect, and ToneToaster to native overlay mask", () => {
+    const { rerender } = render(
+      <MotionRoot reducedMotion="always">
+        <TonePopover open trigger={<button type="button">触发浮层</button>}>
+          浮层内容
+        </TonePopover>
+        <ToneSelect
+          ariaLabel="代理模式"
+          value="auto"
+          options={[
+            { value: "auto", label: "自动" },
+            { value: "rule", label: "规则" },
+          ]}
+        />
+        <ToneToaster />
+      </MotionRoot>,
+    );
+
+    // Popover open -> 1 active overlay mask
+    expect(useNativeOverlayStore.getState().maskCount).toBe(1);
+    expect(screen.getByText("浮层内容")).toBeInTheDocument();
+
+    // Opening ToneSelect adds another overlay mask
+    fireEvent.click(screen.getByRole("combobox", { name: "代理模式" }));
+    expect(useNativeOverlayStore.getState().maskCount).toBe(2);
+
+    // Emit toast -> adds 1 mask while active toast exists
+    let toastId = "";
+    act(() => {
+      toastId = toneToast.success("已同步规则");
+    });
+    expect(screen.getByText("已同步规则")).toBeInTheDocument();
+    expect(useNativeOverlayStore.getState().maskCount).toBe(3);
+
+    act(() => {
+      toneToast.dismiss(toastId);
+    });
+    expect(useNativeOverlayStore.getState().maskCount).toBe(2);
+
+    rerender(
+      <MotionRoot reducedMotion="always">
+        <ToneToaster />
+      </MotionRoot>,
+    );
+    expect(useNativeOverlayStore.getState().maskCount).toBe(0);
   });
 
   it("supports keyboard arrow/Home/End navigation and disabled skipping in ToneFluidTabs", () => {
@@ -89,10 +276,33 @@ describe("Tone UI v12 Liquid Glass & Fluid primitives", () => {
     expect(nodesTab).toHaveAttribute("aria-selected", "true");
   });
 
-  it("renders ToneFluidPill, ToneFluidToolbar, TonePortal, ToneKbd, and formatToneNumber cleanly", () => {
+  it("renders key form & navigation primitives (ToneInput, ToneSwitch, ToneSlider, ToneSegmentedControl, ToneTabs)", () => {
+    const onSwitch = vi.fn();
+    const onSegment = vi.fn();
     const onClear = vi.fn();
     const { container } = render(
       <MotionRoot reducedMotion="always">
+        <ToneInput aria-label="代理地址" defaultValue="127.0.0.1:7890" clearable />
+        <ToneSwitch label="启用规则分流" checked={false} onCheckedChange={onSwitch} />
+        <ToneSlider label="并发上限" defaultValue={50} min={0} max={100} />
+        <ToneSegmentedControl
+          value="light"
+          onChange={onSegment}
+          options={[
+            { value: "light", label: "浅色" },
+            { value: "dark", label: "深色" },
+          ]}
+        />
+        <ToneTabs
+          defaultValue="overview"
+          items={[
+            { value: "overview", label: "总览" },
+            { value: "rules", label: "规则" },
+          ]}
+        >
+          <ToneTabPanel value="overview">总览面板</ToneTabPanel>
+          <ToneTabPanel value="rules">规则面板</ToneTabPanel>
+        </ToneTabs>
         <ToneFluidPill active surface="primary">
           运行中
         </ToneFluidPill>
@@ -100,14 +310,23 @@ describe("Tone UI v12 Liquid Glass & Fluid primitives", () => {
           <ToneKbd>⌘K</ToneKbd>
         </ToneFluidToolbar>
         <TonePortal>
-          <div data-testid="portaled-node">浮层内容</div>
+          <div data-testid="portaled-node">门户内容</div>
         </TonePortal>
       </MotionRoot>,
     );
 
+    expect(screen.getByDisplayValue("127.0.0.1:7890")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("switch", { name: "启用规则分流" }));
+    expect(onSwitch).toHaveBeenCalledWith(true);
+
+    fireEvent.click(screen.getByRole("radio", { name: "深色" }));
+    expect(onSegment).toHaveBeenCalledWith("dark");
+
+    expect(screen.getByText("总览面板")).toBeInTheDocument();
     expect(screen.getByText("运行中")).toBeInTheDocument();
     expect(screen.getByText("3")).toBeInTheDocument();
     expect(screen.getByText("⌘K").tagName).toBe("KBD");
+
     const portaled = screen.getByTestId("portaled-node");
     expect(container.contains(portaled)).toBe(false);
     expect(document.body.contains(portaled)).toBe(true);
@@ -119,180 +338,56 @@ describe("Tone UI v12 Liquid Glass & Fluid primitives", () => {
     expect(formatToneNumber(null)).toBe("—");
   });
 
-  it("honors in-app dataset.reducedMotion and pauses WebGL2 liquid engine rAF/observers when backgrounded (P1-9)", async () => {
-    let osReducedMotion = false;
-    const prevMatchMedia = window.matchMedia;
-    Object.defineProperty(window, "matchMedia", {
-      configurable: true,
-      writable: true,
-      value: vi.fn((query: string) => ({
-        matches: query === "(prefers-reduced-motion: reduce)" ? osReducedMotion : false,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-      })),
-    });
+  it("renders ToneDiffViewer with zero-dep createToneDiffHunks, Charts, ToneDynamicPill, and ToneSplitPane", () => {
+    const oldCode = "port: 7890\nmode: rule\nallow-lan: false\n";
+    const newCode = "port: 7890\nmode: global\nallow-lan: true\n";
+    const hunks = createToneDiffHunks(oldCode, newCode);
+    expect(hunks).toHaveLength(1);
+    expect(hunks[0]?.lines.some((l) => l.kind === "del" && l.content === "mode: rule")).toBe(true);
+    expect(hunks[0]?.lines.some((l) => l.kind === "add" && l.content === "mode: global")).toBe(
+      true,
+    );
 
-    // 1. In-app dataset.reducedMotion overrides OS prefers-reduced-motion
-    expect(isToneLiquidReducedMotion()).toBe(false);
-    document.documentElement.dataset.reducedMotion = "true";
-    expect(isToneLiquidReducedMotion()).toBe(true);
-    osReducedMotion = true;
-    document.documentElement.dataset.reducedMotion = "false";
-    expect(isToneLiquidReducedMotion()).toBe(false);
-    delete document.documentElement.dataset.reducedMotion;
-    expect(isToneLiquidReducedMotion()).toBe(true);
-    osReducedMotion = false;
+    const onDecision = vi.fn();
+    render(
+      <MotionRoot reducedMotion="always">
+        <ToneDiffViewer
+          filename="mihomo.yaml"
+          language="yaml"
+          oldCode={oldCode}
+          newCode={newCode}
+          onDecision={onDecision}
+        />
+        <ToneSparkline data={[12, 18, 15, 24, 30]} ariaLabel="延迟趋势" />
+        <ToneBreakdownBar
+          title="流量分布"
+          segments={[
+            { id: "direct", label: "直连", value: 40 },
+            { id: "proxy", label: "代理", value: 60 },
+          ]}
+        />
+        <ToneRadialGauge value={72} label="CPU" />
+        <ToneDynamicPill status="loading" label="正在拉取订阅" progress={65} />
+        <ToneSplitPane first={<div>左栏</div>} second={<div>右栏</div>} />
+      </MotionRoot>,
+    );
 
-    // 2. Window visibility helper & optics restriction react to dataset.windowVisible and document.hidden
-    expect(isToneLiquidWindowHidden()).toBe(false);
-    document.documentElement.dataset.windowVisible = "false";
-    expect(isToneLiquidWindowHidden()).toBe(true);
-    expect(isToneLiquidOpticsRestricted()).toBe(true);
-    document.documentElement.dataset.windowVisible = "true";
-    expect(isToneLiquidWindowHidden()).toBe(false);
+    expect(screen.getByText("mihomo.yaml")).toBeInTheDocument();
+    expect(screen.getByText("+2")).toBeInTheDocument();
+    expect(screen.getByText("-2")).toBeInTheDocument();
 
-    // 3. Stub WebGL2 + 2D context so singleton engine boots in jsdom and verify wake/frame/observer gating
-    const fakeGlTarget: Record<string, unknown> = {
-      VERTEX_SHADER: 0x8b31,
-      FRAGMENT_SHADER: 0x8b30,
-      LINK_STATUS: 0x8b82,
-      ARRAY_BUFFER: 0x8892,
-      STATIC_DRAW: 0x88e4,
-      FLOAT: 0x1406,
-      TEXTURE_2D: 0x0de1,
-      TEXTURE0: 0x84c0,
-      RGBA: 0x1908,
-      UNSIGNED_BYTE: 0x1401,
-      UNPACK_FLIP_Y_WEBGL: 0x9240,
-      TEXTURE_MIN_FILTER: 0x2801,
-      TEXTURE_MAG_FILTER: 0x2800,
-      TEXTURE_WRAP_S: 0x2802,
-      TEXTURE_WRAP_T: 0x2803,
-      LINEAR: 0x2601,
-      LINEAR_MIPMAP_LINEAR: 0x2703,
-      CLAMP_TO_EDGE: 0x812f,
-      createShader: () => ({}),
-      createProgram: () => ({}),
-      getProgramParameter: () => true,
-      createBuffer: () => ({}),
-      getAttribLocation: () => 0,
-      getUniformLocation: () => ({}),
-      createTexture: () => ({}),
-    };
-    const fakeGl = new Proxy(fakeGlTarget, {
-      get(target, prop) {
-        if (typeof prop === "string" && prop in target) return target[prop];
-        return vi.fn();
-      },
-    });
-    const fake2d = {
-      clearRect: vi.fn(),
-      fillRect: vi.fn(),
-      drawImage: vi.fn(),
-      getImageData: () => ({ data: new Uint8ClampedArray([255, 255, 255, 255]) }),
-      fillStyle: "",
-    };
-    const getContextSpy = vi
-      .spyOn(HTMLCanvasElement.prototype, "getContext")
-      .mockImplementation((kind: string) => {
-        if (kind === "webgl2") return fakeGl as unknown as WebGL2RenderingContext;
-        if (kind === "2d") return fake2d as unknown as CanvasRenderingContext2D;
-        return null;
-      });
+    // Switch to Side-by-Side and accept hunk
+    fireEvent.click(screen.getByRole("radio", { name: "Side-by-Side" }));
+    fireEvent.click(screen.getByRole("button", { name: "接受" }));
+    expect(onDecision).toHaveBeenCalledWith("hunk-1", "accepted");
+    expect(screen.getByText("已接受")).toBeInTheDocument();
 
-    let rafSeq = 0;
-    const rafCallbacks = new Map<number, FrameRequestCallback>();
-    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      rafSeq += 1;
-      rafCallbacks.set(rafSeq, cb);
-      return rafSeq;
-    });
-    const cafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
-      rafCallbacks.delete(id);
-    });
-
-    try {
-      const engine = getToneLiquidEngine();
-      expect(engine).not.toBeNull();
-
-      const steppedWith: boolean[] = [];
-      const hostCanvas = document.createElement("canvas");
-      const view: ToneLiquidView = {
-        canvas: hostCanvas,
-        ctx: fake2d as unknown as CanvasRenderingContext2D,
-        visible: false,
-        dirty: true,
-        step: (_dt, reduced) => {
-          steppedWith.push(reduced);
-          return false;
-        },
-        lens: () => null,
-        lost: vi.fn(),
-      };
-      engine?.add(view);
-      expect(rafSpy).toHaveBeenCalledTimes(1);
-
-      // Enable in-app reducedMotion (OS prefers-reduced-motion is still false!) -> frame passes still=true
-      document.documentElement.dataset.reducedMotion = "true";
-      const firstCb = [...rafCallbacks.values()][0];
-      rafCallbacks.clear();
-      firstCb?.(16);
-      expect(steppedWith).toEqual([true]);
-
-      // Schedule a frame then transition windowVisible="false" -> active rAF is cancelled and future wake/events do nothing
-      engine?.wake();
-      expect(rafCallbacks.size).toBe(1);
-      rafSpy.mockClear();
-      cafSpy.mockClear();
-
-      document.documentElement.dataset.windowVisible = "false";
-      await Promise.resolve();
-      expect(cafSpy).toHaveBeenCalledTimes(1);
-      expect(rafCallbacks.size).toBe(0);
-
-      // While backgrounded: wake(), resize, keydown, and theme mutations must schedule ZERO rAF frames
-      engine?.wake();
-      window.dispatchEvent(new Event("resize"));
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
-      document.documentElement.setAttribute("data-theme", "dark");
-      await Promise.resolve();
-      expect(rafSpy).not.toHaveBeenCalled();
-
-      // Returning to foreground reconnects observers and schedules a single refresh frame
-      document.documentElement.dataset.windowVisible = "true";
-      await Promise.resolve();
-      expect(rafSpy).toHaveBeenCalledTimes(1);
-
-      // Transitioning document.hidden=true via visibilitychange also cancels rAF & blocks wake
-      rafSpy.mockClear();
-      cafSpy.mockClear();
-      Object.defineProperty(document, "hidden", { configurable: true, value: true });
-      document.dispatchEvent(new Event("visibilitychange"));
-      expect(cafSpy).toHaveBeenCalledTimes(1);
-      engine?.wake();
-      expect(rafSpy).not.toHaveBeenCalled();
-
-      // Restoring document.hidden=false resumes cleanly
-      Object.defineProperty(document, "hidden", { configurable: true, value: false });
-      document.dispatchEvent(new Event("visibilitychange"));
-      expect(rafSpy).toHaveBeenCalledTimes(1);
-
-      engine?.remove(view);
-    } finally {
-      Object.defineProperty(document, "hidden", { configurable: true, value: false });
-      getContextSpy.mockRestore();
-      rafSpy.mockRestore();
-      cafSpy.mockRestore();
-      Object.defineProperty(window, "matchMedia", {
-        configurable: true,
-        writable: true,
-        value: prevMatchMedia,
-      });
-    }
+    // Charts, DynamicPill, SplitPane render cleanly
+    expect(screen.getByRole("img", { name: "延迟趋势" })).toBeInTheDocument();
+    expect(screen.getByText("流量分布")).toBeInTheDocument();
+    expect(screen.getByRole("meter", { name: "CPU" })).toBeInTheDocument();
+    expect(screen.getByText("正在拉取订阅")).toBeInTheDocument();
+    expect(screen.getByText("左栏")).toBeInTheDocument();
+    expect(screen.getByText("右栏")).toBeInTheDocument();
   });
 });

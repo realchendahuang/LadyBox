@@ -21,12 +21,16 @@ import { NativeBridgeController } from "../src/native-bridge.mjs";
 import {
   AppUpdateController,
   AppUpdateError,
+  buildReleaseTagUrl,
+  buildUpdateNotification,
   defaultRunCommand,
   findStaleVerifiedDirectories,
   inspectSigningInfo,
   isNewerSemver,
   isVersionAtLeast,
   readCurrentBundleVersion,
+  RELEASES_BASE_URL,
+  resolveAppBundlePath,
   validateAppTree,
   verifyArm64MachO,
 } from "../src/updater.mjs";
@@ -146,6 +150,18 @@ test("validateAppTree allows internal symlinks and rejects escaping or broken sy
   const brokenApp = makeFakeAppBundle(root, { name: "Broken.app" });
   symlinkSync("./does-not-exist", join(brokenApp, "Contents", "Resources", "dangling"));
   assert.throws(() => validateAppTree(brokenApp), /越界/);
+
+  // Missing root and symlinked .app root must throw AppUpdateError without leaking raw ENOENT
+  assert.throws(
+    () => validateAppTree(join(root, "Missing.app")),
+    (err) => err instanceof AppUpdateError && /缺少有效的 LadyBox\.app/.test(err.message),
+  );
+  const symlinkRoot = join(root, "Linked.app");
+  symlinkSync(validApp, symlinkRoot);
+  assert.throws(
+    () => validateAppTree(symlinkRoot),
+    (err) => err instanceof AppUpdateError && /缺少有效的 LadyBox\.app/.test(err.message),
+  );
 });
 
 test("AppUpdateController loads last-result.json failure on startup and preserves referenced backup dir", async (t) => {
@@ -1053,4 +1069,277 @@ test("NativeBridgeController appReference opens exact release tag and rejects un
   ]) {
     await assert.rejects(() => bridge.handle(validEvent, invalid));
   }
+});
+
+test("AppUpdateController normalizes omitted prerelease to false and clears stale candidate on check failure", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ladybox-upd-stale-pre-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const appPath = makeFakeAppBundle(root, { version: "0.1.10" });
+  const configPath = join(root, "config.json");
+  const scripts = [
+    // 1. Prerelease channel reports v0.1.11-rc.1 with prerelease: true
+    (child) => {
+      child.stdout.write(
+        `${JSON.stringify({
+          phase: "available",
+          channel: "prerelease",
+          latestVersion: "0.1.11-rc.1",
+          prerelease: true,
+          message: "发现新测试版，可下载更新",
+        })}\n`,
+      );
+      child.finish(0);
+    },
+    // 2. Stable release (or graduation) omits `prerelease` as Go `omitempty` does when false
+    (child) => {
+      child.stdout.write(
+        `${JSON.stringify({
+          phase: "available",
+          channel: "stable",
+          latestVersion: "0.1.11",
+          message: "发现新版本，可下载更新",
+        })}\n`,
+      );
+      child.finish(0);
+    },
+    // 3. Re-seed prerelease: true, then simulate failed check after channel switch
+    (child) => {
+      child.stdout.write(
+        `${JSON.stringify({
+          phase: "available",
+          channel: "prerelease",
+          latestVersion: "0.1.12-rc.1",
+          prerelease: true,
+          message: "发现新测试版，可下载更新",
+        })}\n`,
+      );
+      child.finish(0);
+    },
+    (child) => {
+      child.stdout.write(
+        `${JSON.stringify({
+          phase: "failed",
+          channel: "stable",
+          message: "无法连接更新源",
+          retryable: true,
+          retryAt: "",
+        })}\n`,
+      );
+      child.finish(1);
+    },
+  ];
+  let idx = 0;
+
+  const ctrl = new AppUpdateController({
+    configPath,
+    bundlePath: appPath,
+    inspectSigning: async () => "TEAM123456",
+    spawnProcess: () => {
+      const child = makeFakeChild();
+      const fn = scripts[idx++];
+      queueMicrotask(() => fn(child));
+      return child;
+    },
+  });
+
+  ctrl.handle("check", { manual: true });
+  const preState = await ctrl.waitForSettled(2000);
+  assert.equal(preState.phase, "available");
+  assert.equal(preState.latestVersion, "0.1.11-rc.1");
+  assert.equal(preState.prerelease, true);
+
+  ctrl.handle("check", { manual: true });
+  const stableState = await ctrl.waitForSettled(2000);
+  assert.equal(stableState.phase, "available");
+  assert.equal(stableState.latestVersion, "0.1.11");
+  assert.equal(stableState.prerelease, false, "omitted prerelease from Go must reset stale prerelease: true");
+
+  ctrl.handle("check", { manual: true });
+  const preState2 = await ctrl.waitForSettled(2000);
+  assert.equal(preState2.latestVersion, "0.1.12-rc.1");
+  assert.equal(preState2.prerelease, true);
+
+  ctrl.handle("check", { manual: true });
+  const failedState = await ctrl.waitForSettled(2000);
+  assert.equal(failedState.phase, "failed");
+  assert.equal(failedState.latestVersion, undefined, "check failure must clear stale latestVersion");
+  assert.equal(failedState.prerelease, undefined, "check failure must clear stale prerelease");
+});
+
+test("manual check while prepared exists retains same version and clears prepared on newer version or current", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ladybox-upd-prep-check-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const appPath = makeFakeAppBundle(root, { version: "0.1.10" });
+  const configPath = join(root, "config.json");
+  const updatesRoot = join(root, "updates");
+
+  const responses = [
+    // 1. Same version as prepared -> keep prepared & stay ready
+    {
+      phase: "available",
+      channel: "prerelease",
+      latestVersion: "0.1.11-rc.1",
+      prerelease: true,
+      message: "发现新测试版",
+    },
+    // 2. Newer stable version -> clear prepared & enter available with prerelease=false
+    {
+      phase: "available",
+      channel: "prerelease",
+      latestVersion: "0.1.11",
+      message: "发现新版本",
+    },
+    // 3. Switched to stable with no newer release -> clear prepared & enter current
+    {
+      phase: "current",
+      channel: "stable",
+      message: "已是正式版通道的最新版本",
+    },
+  ];
+  let callIdx = 0;
+  const spawnedArgs = [];
+
+  const ctrl = new AppUpdateController({
+    configPath,
+    bundlePath: appPath,
+    inspectSigning: async () => "TEAM123456",
+    spawnProcess: (_cmd, args) => {
+      spawnedArgs.push(args);
+      const child = makeFakeChild();
+      const payload = responses[callIdx++];
+      queueMicrotask(() => {
+        child.stdout.write(`${JSON.stringify(payload)}\n`);
+        child.finish(0);
+      });
+      return child;
+    },
+  });
+
+  const staged1 = join(updatesRoot, "verified-rc1");
+  const cand1 = makeFakeAppBundle(staged1, { version: "0.1.11-rc.1" });
+  ctrl.prepared = { directory: staged1, appPath: cand1, version: "0.1.11-rc.1", team: "TEAM123456" };
+  ctrl.currentState = { ...ctrl.currentState, phase: "ready", latestVersion: "0.1.11-rc.1", prerelease: true };
+
+  // Non-manual check does not spawn when prepared is intact
+  ctrl.handle("check", { manual: false });
+  assert.equal(spawnedArgs.length, 0);
+
+  // Manual check with matching version keeps prepared & restores ready
+  ctrl.handle("check", { manual: true });
+  const sameState = await ctrl.waitForSettled(2000);
+  assert.equal(spawnedArgs.length, 1);
+  assert.deepEqual(spawnedArgs[0], ["app-update", "check", "--manual"]);
+  assert.equal(sameState.phase, "ready");
+  assert.equal(sameState.latestVersion, "0.1.11-rc.1");
+  assert.equal(sameState.prerelease, true);
+  assert.equal(ctrl.hasPreparedUpdate, true);
+  assert.equal(existsSync(staged1), true);
+
+  // Manual check returning newer stable version clears prepared & updates state
+  ctrl.handle("check", { manual: true });
+  const newerState = await ctrl.waitForSettled(2000);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(newerState.phase, "available");
+  assert.equal(newerState.latestVersion, "0.1.11");
+  assert.equal(newerState.prerelease, false);
+  assert.equal(ctrl.hasPreparedUpdate, false);
+  assert.equal(existsSync(staged1), false);
+
+  // Seed prepared again and switch channel -> current clears prepared
+  const staged2 = join(updatesRoot, "verified-rc2");
+  const cand2 = makeFakeAppBundle(staged2, { version: "0.1.12-rc.1" });
+  ctrl.prepared = { directory: staged2, appPath: cand2, version: "0.1.12-rc.1", team: "TEAM123456" };
+  ctrl.currentState = { ...ctrl.currentState, phase: "ready", latestVersion: "0.1.12-rc.1", prerelease: true };
+
+  ctrl.handle("check", { manual: true });
+  const currentState = await ctrl.waitForSettled(2000);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(currentState.phase, "current");
+  assert.equal(currentState.latestVersion, undefined);
+  assert.equal(currentState.prerelease, undefined);
+  assert.equal(ctrl.hasPreparedUpdate, false);
+  assert.equal(existsSync(staged2), false);
+});
+
+test("resolveAppBundlePath verifies LadyBox bundle ID and ignores Electron.app in dev mode", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ladybox-bundle-resolve-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const ladyboxApp = makeFakeAppBundle(root, { version: "0.1.10", name: "LadyBox.app" });
+  const ladyboxExec = join(ladyboxApp, "Contents", "MacOS", "Cage");
+
+  // Fake Electron.app with com.github.Electron bundle ID
+  const electronApp = join(root, "Electron.app");
+  mkdirSync(join(electronApp, "Contents", "MacOS"), { recursive: true });
+  writeFileSync(
+    join(electronApp, "Contents", "Info.plist"),
+    `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.github.Electron</string><key>CFBundleShortVersionString</key><string>45.6.1</string></dict></plist>`,
+    "utf8",
+  );
+  const electronExec = join(electronApp, "Contents", "MacOS", "Electron");
+  writeFileSync(electronExec, "#!/bin/sh\n", { mode: 0o755 });
+
+  assert.equal(resolveAppBundlePath(ladyboxExec, { isPackaged: true }), realpathSync(ladyboxApp));
+  assert.equal(resolveAppBundlePath(ladyboxExec, { isPackaged: false }), "");
+  assert.equal(resolveAppBundlePath(electronExec, { isPackaged: true }), "");
+  assert.equal(resolveAppBundlePath(electronExec, { isPackaged: undefined }), "");
+});
+
+test("buildReleaseTagUrl enforces strict SemVer 2.0 and falls back to releases base URL", () => {
+  assert.equal(buildReleaseTagUrl("0.1.11"), `${RELEASES_BASE_URL}/tag/v0.1.11`);
+  assert.equal(buildReleaseTagUrl("0.1.11-rc.1"), `${RELEASES_BASE_URL}/tag/v0.1.11-rc.1`);
+  assert.equal(buildReleaseTagUrl(" 0.1.11-beta.0 "), `${RELEASES_BASE_URL}/tag/v0.1.11-beta.0`);
+  for (const invalid of ["0.1.11-01", "0.1.11-a..b", "0.1.11/../../evil", "v0.1.11", "01.1.1", "", null, undefined]) {
+    assert.equal(buildReleaseTagUrl(invalid), RELEASES_BASE_URL);
+  }
+});
+
+test("buildUpdateNotification distinguishes manual/auto install modes and prerelease/stable labels", () => {
+  assert.equal(buildUpdateNotification(null), null);
+  assert.equal(buildUpdateNotification({ phase: "current", latestVersion: "0.1.10" }), null);
+
+  const manualPre = buildUpdateNotification({
+    phase: "available",
+    latestVersion: "0.1.11-rc.1",
+    prerelease: true,
+    installMode: "manual",
+  });
+  assert.equal(manualPre.notifyKey, "available:0.1.11-rc.1:pre:manual");
+  assert.match(manualPre.title, /v0\.1\.11-rc\.1（测试版）/);
+  assert.match(manualPre.body, /GitHub Releases/);
+  assert.doesNotMatch(manualPre.body, /一键升级/);
+
+  const autoStable = buildUpdateNotification({
+    phase: "available",
+    latestVersion: "0.1.11",
+    prerelease: false,
+    installMode: "auto",
+  });
+  assert.equal(autoStable.notifyKey, "available:0.1.11:stable:auto");
+  assert.doesNotMatch(autoStable.title, /测试版/);
+  assert.match(autoStable.body, /一键升级/);
+
+  const readyPre = buildUpdateNotification({
+    phase: "ready",
+    latestVersion: "0.1.11-rc.1",
+    prerelease: true,
+    installMode: "auto",
+  });
+  assert.equal(readyPre.notifyKey, "ready:0.1.11-rc.1:pre:auto");
+  assert.match(readyPre.title, /v0\.1\.11-rc\.1（测试版） 已准备就绪/);
+  assert.match(readyPre.body, /签名验证/);
+
+  const autoPre = buildUpdateNotification({
+    phase: "available",
+    latestVersion: "0.1.11-rc.1",
+    prerelease: true,
+    installMode: "auto",
+  });
+  assert.notEqual(manualPre.notifyKey, autoPre.notifyKey);
+  assert.notEqual(
+    buildUpdateNotification({ phase: "available", latestVersion: "0.1.11", prerelease: true, installMode: "auto" }).notifyKey,
+    autoStable.notifyKey,
+  );
 });

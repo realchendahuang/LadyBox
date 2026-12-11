@@ -43,7 +43,12 @@ import {
   sanitizeDownloadName,
   WORKBENCH_ALLOWED_PERMISSIONS,
 } from "./policy.mjs";
-import { AppUpdateController } from "./updater.mjs";
+import {
+  AppUpdateController,
+  buildReleaseTagUrl,
+  buildUpdateNotification,
+  RELEASES_BASE_URL,
+} from "./updater.mjs";
 
 // ---- 1. Pin environment & apply mandatory Chromium anti-leak switches BEFORE whenReady() ----
 const desktopEnv = resolveDesktopEnvironment();
@@ -488,7 +493,6 @@ function rebuildMenus() {
       const shouldStartCheck =
         !appUpdater.isBusy &&
         !appUpdater.hasPreparedUpdate &&
-        current.phase !== "available" &&
         current.phase !== "ready";
       let state = shouldStartCheck
         ? appUpdater.handle("check", { manual: true })
@@ -498,12 +502,8 @@ function rebuildMenus() {
       }
       if (!mainWindow || mainWindow.isDestroyed()) return;
 
-      const releasesUrl = "https://github.com/realchendahuang/LadyBox/releases";
-      const targetReleaseUrl =
-        state.latestVersion &&
-        /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?$/.test(state.latestVersion)
-          ? `${releasesUrl}/tag/v${state.latestVersion}`
-          : releasesUrl;
+      const releasesUrl = RELEASES_BASE_URL;
+      const targetReleaseUrl = buildReleaseTagUrl(state.latestVersion, releasesUrl);
       const showBox = (opts) =>
         nativeBridge?._withNativePanel
           ? nativeBridge._withNativePanel(() => dialog.showMessageBox(mainWindow, opts))
@@ -573,6 +573,37 @@ function rebuildMenus() {
         return;
       }
 
+      if (state.phase === "checking") {
+        await showBox({
+          type: "info",
+          title: "正在检查更新",
+          message: "仍在后台检查更新",
+          detail: "网络连接较慢，检查仍在进行中。完成后会在工作台顶栏或「设置 → 关于」中提示。",
+          buttons: ["好"],
+          defaultId: 0,
+          cancelId: 0,
+        });
+        return;
+      }
+
+      if (state.phase === "waiting") {
+        const choice = await showBox({
+          type: "warning",
+          title: "暂无法连接更新源",
+          message: `当前运行 LadyBox v${state.currentVersion}`,
+          detail: state.message || "主机网络暂不可达或所选代理未就绪，请检查网络后重试或前往 GitHub Releases 查看。",
+          buttons: ["重试检查", "打开 Releases", "好"],
+          defaultId: 0,
+          cancelId: 2,
+        });
+        if (choice.response === 0) {
+          appUpdater.handle("check", { manual: true });
+        } else if (choice.response === 1) {
+          void shell.openExternal(releasesUrl);
+        }
+        return;
+      }
+
       if (state.phase === "failed") {
         const choice = await showBox({
           type: "warning",
@@ -588,6 +619,19 @@ function rebuildMenus() {
         } else if (choice.response === 1) {
           void shell.openExternal(releasesUrl);
         }
+        return;
+      }
+
+      if (state.phase !== "current") {
+        await showBox({
+          type: "info",
+          title: "软件更新",
+          message: `当前运行 LadyBox v${state.currentVersion}`,
+          detail: state.message || "本次更新检查已中止，可随时重新检查。",
+          buttons: ["好"],
+          defaultId: 0,
+          cancelId: 0,
+        });
         return;
       }
 
@@ -623,6 +667,7 @@ function rebuildMenus() {
     onShowMainWindow: () => showMainWindow(),
     onQuitRequest: () => app.quit(),
     getControllerNeedsUpdate: () => controllerNeedsUpdate,
+    appVersion: appUpdater?.getState?.().currentVersion || app.getVersion(),
   });
 }
 
@@ -1275,22 +1320,18 @@ app.whenReady().then(async () => {
       const json = escapeScriptJSON(state);
       void evalInWorkbench(`window.dispatchEvent(new CustomEvent('cage-app-update',{detail:${json}}));`);
 
-      const notifyKey = `${state.phase}:${state.latestVersion || ""}`;
+      const notifInfo = buildUpdateNotification(state);
       if (
-        (state.phase === "ready" || state.phase === "available") &&
-        notifyKey !== lastNotifiedUpdateKey &&
+        notifInfo &&
+        notifInfo.notifyKey !== lastNotifiedUpdateKey &&
         mainWindow &&
         !mainWindow.isFocused() &&
         Notification.isSupported()
       ) {
-        lastNotifiedUpdateKey = notifyKey;
-        const ver = state.latestVersion ? `v${state.latestVersion}` : "新版本";
+        lastNotifiedUpdateKey = notifInfo.notifyKey;
         const n = new Notification({
-          title: state.phase === "ready" ? "LadyBox 更新已准备就绪" : `发现 LadyBox ${ver}`,
-          body:
-            state.phase === "ready"
-              ? `LadyBox ${ver} 已通过签名验证，点击返回窗口确认安装。`
-              : `点击返回 LadyBox 窗口查看并一键升级至 ${ver}。`,
+          title: notifInfo.title,
+          body: notifInfo.body,
         });
         activeUpdateNotifications.add(n);
         n.on("click", () => {

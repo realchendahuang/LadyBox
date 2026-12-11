@@ -607,7 +607,7 @@ export function BoxStatusPage({
         <div className="min-h-0 overflow-hidden">
           {showcaseOpen && (
             <section
-              className="dh-card tone-card flex flex-col gap-2.5 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-3.5"
+              className="tone-card flex flex-col gap-2.5 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-3.5"
               aria-label="状态预览切换栏"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -732,7 +732,7 @@ export function BoxStatusPage({
         }`}
       >
         {/* Card 1: Compute Resources & Power */}
-        <section className="dh-card tone-card flex flex-col justify-between gap-3 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4">
+        <section className="tone-card flex flex-col justify-between gap-3 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4">
           <div className="flex flex-col gap-3">
             <div className="flex min-h-6 items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-medium text-strong">
@@ -820,7 +820,7 @@ export function BoxStatusPage({
         </section>
 
         {/* Card 2: Active Model Source (Custom Provider Bridge or Official Claude Accounts) */}
-        <section className="dh-card tone-card flex flex-col justify-between gap-3 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4">
+        <section className="tone-card flex flex-col justify-between gap-3 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4">
           <div className="flex flex-col gap-3">
             <div className="flex min-h-6 items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-medium text-strong">

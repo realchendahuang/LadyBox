@@ -3,7 +3,7 @@ import { ArrowDownToLine, ExternalLink, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { native, nativeAvailable } from "./api";
 import { queryKeys } from "./api/query-client";
-import { ToneGlassSurface, TonePortal } from "./components/tone";
+import { ToneGlass, TonePortal } from "./components/tone";
 import { useActiveQueryClient } from "./panel-helpers";
 
 declare global {
@@ -67,7 +67,7 @@ function errorMessage(error: unknown): string {
 
 const RELEASES_BASE_URL = "https://github.com/realchendahuang/LadyBox/releases";
 const CANONICAL_TAG_RE =
-  /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+  /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$/;
 
 /** Normalizes a version string to always display with a single lowercase `v` prefix. */
 export function formatUpdateVersion(version?: string): string {
@@ -76,10 +76,15 @@ export function formatUpdateVersion(version?: string): string {
   return /^v/i.test(trimmed) ? `v${trimmed.slice(1)}` : `v${trimmed}`;
 }
 
+/** Validates and normalizes a release version into a strict SemVer 2.0 `vX.Y.Z[-pre]` tag. */
+export function normalizeReleaseTag(version?: string): string {
+  const formatted = formatUpdateVersion(version);
+  return CANONICAL_TAG_RE.test(formatted) ? formatted : "";
+}
+
 /** Opens either the exact GitHub release tag page or the releases index in the external browser. */
 export async function openReleaseDownload(version?: string): Promise<void> {
-  const formatted = formatUpdateVersion(version);
-  const tag = CANONICAL_TAG_RE.test(formatted) ? formatted : "";
+  const tag = normalizeReleaseTag(version);
   if (nativeAvailable()) {
     await native("appReference", tag ? { kind: "releases", tag } : { kind: "releases" });
     return;
@@ -310,7 +315,7 @@ export interface AppUpdateButtonProps {
 
 /** Renders the circular native app update indicator button and transient error banner. */
 export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
-  const { state, run, available, startupFailure, coolingDown } = updates;
+  const { state, run, available, startupFailure, coolingDown, installingPreflight } = updates;
   const busy = ACTIVE_PHASES.has(state.phase);
   const failed = state.phase === "failed";
   const visible = Boolean(
@@ -339,7 +344,8 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
   if (!available || (!visible && !startupFailure)) return null;
 
   const downloading = state.phase === "downloading";
-  const manualDownload = state.phase === "available" && state.installMode === "manual";
+  const isManualBuild = state.installMode === "manual";
+  const manualDownload = isManualBuild && (state.phase === "available" || state.phase === "ready");
   const totalBytes = state.totalBytes ?? 0;
   const percent =
     totalBytes > 0
@@ -347,7 +353,7 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
       : null;
 
   const formattedVersion = formatUpdateVersion(state.latestVersion);
-  const preSuffix = state.prerelease ? "（测试版）" : "";
+  const versionWithChannel = state.prerelease ? `${formattedVersion} 测试版` : formattedVersion;
 
   const label = downloading
     ? `正在下载更新${percent === null ? "" : ` ${percent}%`}`
@@ -356,9 +362,13 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
       : state.phase === "installing"
         ? "正在安装更新，完成后自动重启"
         : state.phase === "checking"
-          ? "正在准备更新"
+          ? installingPreflight
+            ? "正在准备更新"
+            : "正在检查更新"
           : coolingDown || failed
-            ? "重试更新"
+            ? isManualBuild
+              ? "重试检查"
+              : "重试更新"
             : manualDownload
               ? "前往下载更新"
               : "下载更新";
@@ -370,8 +380,8 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
       : busy
         ? label
         : manualDownload
-          ? `发现 ${formattedVersion}${preSuffix}（点击前往 GitHub Releases 下载安装包覆盖升级）`
-          : `更新至 ${formattedVersion}${preSuffix}（安装后自动重启）`;
+          ? `发现 ${versionWithChannel}（点击前往 GitHub Releases 下载安装包覆盖升级）`
+          : `更新至 ${versionWithChannel}（安装后自动重启）`;
 
   const showDownloadPercent = downloading && percent !== null;
   const circumference = 2 * Math.PI * 15;
@@ -382,14 +392,14 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
       {visible && (
         <button
           type="button"
-          className={`app-update-button tone-pressable dh-press relative cursor-[var(--control-cursor,default)] rounded-full border-0 transition-[background-color,color,opacity,box-shadow] duration-[var(--tone-dur-micro,110ms)] focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] focus-visible:outline-none disabled:cursor-progress disabled:opacity-100 ${
+          className={`app-update-button tone-focus tone-pressable relative cursor-[var(--control-cursor,default)] rounded-full border-0 transition-[background-color,color,opacity,box-shadow] duration-[var(--tone-dur-micro)] disabled:cursor-progress disabled:opacity-100 ${
             showDownloadPercent
               ? "inline-flex h-[26px] min-h-[26px] flex-none items-center justify-center gap-1.5 px-2.5"
               : "grid h-6 min-h-6 w-6 flex-[0_0_24px] place-items-center p-0"
           } ${
             failed
-              ? "bg-[var(--tone-danger-solid,var(--dh-danger-solid))] text-[var(--tone-ink-on-danger,var(--dh-ink-on-danger))] hover:enabled:opacity-90"
-              : "bg-[var(--tone-primary,var(--dh-primary))] text-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))] hover:enabled:bg-[var(--tone-primary-hover,var(--dh-primary-hover))]"
+              ? "bg-[var(--tone-danger-solid)] text-[var(--tone-ink-on-danger)] hover:enabled:opacity-90"
+              : "bg-[var(--tone-primary)] text-[var(--tone-ink-on-primary)] hover:enabled:bg-[var(--tone-primary-hover)]"
           }${busy ? " busy" : ""}${failed ? " failed" : ""}`}
           aria-label={label}
           title={hint}
@@ -400,6 +410,10 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
               void openReleaseDownload(state.latestVersion).catch((err) => {
                 setFailure(errorMessage(err));
               });
+              return;
+            }
+            if (isManualBuild) {
+              void run("check", { manual: true });
               return;
             }
             void run("install", { manual: true });
@@ -434,7 +448,7 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
                   strokeDashoffset={miniCircumference * (1 - percent / 100)}
                 />
               </svg>
-              <span className="app-update-percent tone-tabular dh-tabular font-sans text-xs leading-none font-medium tabular-nums">
+              <span className="app-update-percent tone-tabular font-sans text-xs leading-none font-medium tabular-nums">
                 {percent}%
               </span>
             </>
@@ -478,11 +492,11 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
       )}
       {(failure || startupFailure) && (
         <TonePortal>
-          <ToneGlassSurface
+          <ToneGlass
             as="div"
-            variant="elevated"
+            tier="floating"
             rounded="xl"
-            className="app-update-error fixed bottom-3.5 left-3.5 z-[var(--tone-z-toast,70)] max-w-[min(340px,calc(100vw-28px))] px-3.5 py-2.5 text-sm leading-[1.45] text-[var(--tone-ink,var(--dh-ink))]"
+            className="app-update-error fixed bottom-3.5 left-3.5 z-[var(--tone-z-toast)] max-w-[min(340px,calc(100vw-28px))] px-3.5 py-2.5 text-sm leading-[1.45] text-[var(--tone-ink)]"
             role="alert"
           >
             {(() => {
@@ -491,7 +505,7 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
               const trimmed = rawMessage.replace(/[。.!！]+$/, "");
               return `${trimmed}${coolingDown ? "。自动检查冷却中，可点击更新按钮手动重试。" : "。可点击更新按钮重试。"}`;
             })()}
-          </ToneGlassSurface>
+          </ToneGlass>
         </TonePortal>
       )}
     </>

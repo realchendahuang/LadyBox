@@ -147,7 +147,7 @@ if [[ "$skip_notarization" == 1 ]]; then
 cat > "$dmg_root/安装说明 - Read Me.txt" <<'EOF'
 LadyBox — 独立、安全的本机 Claude 隔离工作台（开源 Ad-hoc 自签名直发版）
 
-1. 下载本安装包后，请先使用随发 `SHA256SUMS` 校验 `.dmg` 文件完整性（例如 `shasum -a 256 -c SHA256SUMS`）。
+1. 下载本安装包后，请先使用随发 `SHA256SUMS` 校验 `.dmg` 文件完整性（例如 `shasum -a 256 --ignore-missing -c SHA256SUMS`）。
 2. 将 LadyBox.app 拖入 Applications（应用程序）。
 3. 首次打开（Ad-hoc 签名放行）：本开源分发包采用本地 Ad-hoc 自签名、未经 Apple Developer ID 公证。首次打开若遇 macOS Gatekeeper 安全拦截，请在确认 `SHA256SUMS` 校验一致后，前往「系统设置 → 隐私与安全性」点击「仍要打开」，或在终端运行：
    xattr -dr com.apple.quarantine /Applications/LadyBox.app
@@ -165,7 +165,7 @@ LadyBox 不提供代理服务、模型额度或 Claude 账户。仅您明确共�
 
 LadyBox — Isolated local Claude workbench (Open-source Ad-hoc signed release)
 
-1. Verify the downloaded `.dmg` against `SHA256SUMS` (`shasum -a 256 -c SHA256SUMS`).
+1. Verify the downloaded `.dmg` against `SHA256SUMS` (`shasum -a 256 --ignore-missing -c SHA256SUMS`).
 2. Drag LadyBox.app into Applications.
 3. First launch (macOS Gatekeeper for Ad-hoc builds): this open-source build is Ad-hoc signed without Apple notarization. After confirming `SHA256SUMS` matches, if macOS blocks the first launch, go to System Settings > Privacy & Security and click "Open Anyway", or run:
    xattr -dr com.apple.quarantine /Applications/LadyBox.app
@@ -198,7 +198,7 @@ LadyBox — 独立、安全的本机 Claude 隔离工作台
 
 运行要求：Apple Silicon Mac、macOS 14 或更新版本。无需在本机预装 Go、Node.js 或 Clash。
 LadyBox 不提供代理服务、模型额度或 Claude 账户。仅您明确共享的项目目录会挂载到隔离环境，请定期备份重要项目。
-应用支持自动发现更新与菜单栏「检查更新…」：正式签名发布版可在应用内校验签名后一键原子替换并重启（失败自动回滚）；也可随时从 GitHub Releases 下载最新 .dmg 安装包手动替换（您的配置、登录状态与项目文件都会完整保留）。
+应用支持自动发现更新与菜单栏「检查应用更新…」：正式签名发布版可在应用内校验签名后一键原子替换并重启（失败自动回滚）；也可随时从 GitHub Releases 下载最新 .dmg 安装包手动替换（您的配置、登录状态与项目文件都会完整保留）。
 
 ---
 

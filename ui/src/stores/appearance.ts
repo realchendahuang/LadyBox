@@ -4,9 +4,13 @@ import {
   defaultAppearance,
   isHighContrastTheme,
   normalizeAppearance,
+  normalizeToneAccent,
+  normalizeToneDensity,
+  normalizeToneSurface,
   resolveClaudeFontFamily,
   type ThemeConfig,
   type ThemeVariant,
+  type ToneSurfaceMode,
   themeVariables,
 } from "../appearance-state";
 
@@ -81,8 +85,8 @@ function buildThemeSignature(
     theme.contrast,
     theme.opaqueWindows,
     theme.colors,
-    appearance.dhAccent,
-    appearance.dhSurface,
+    normalizeToneAccent(appearance.dhAccent),
+    normalizeToneSurface(appearance.dhSurface),
   ]);
 }
 
@@ -142,25 +146,16 @@ export function applyAppearanceToDocument(
     if (!("--tone-canvas-base" in variables)) {
       root.style.removeProperty("--tone-canvas-base");
     }
-    if (!("--tone-canvas-mesh" in variables)) {
-      root.style.removeProperty("--tone-canvas-mesh");
-    }
     const uiFontSize = `${appearance.uiFontSize}px`;
     if (root.style.getPropertyValue("--ui-font-size") !== uiFontSize) {
       root.style.setProperty("--ui-font-size", uiFontSize);
-    }
-    if (root.style.getPropertyValue("--dh-ui-font-size") !== uiFontSize) {
-      root.style.setProperty("--dh-ui-font-size", uiFontSize);
     }
     if (root.style.getPropertyValue("--tone-ui-font-size") !== uiFontSize) {
       root.style.setProperty("--tone-ui-font-size", uiFontSize);
     }
     if (appearance.uiFontSize >= 13 && appearance.uiFontSize <= 16) {
-      const fontSizeAttr = String(appearance.uiFontSize);
-      root.dataset.dhFontSize = fontSizeAttr;
-      root.dataset.toneFontSize = fontSizeAttr;
+      root.dataset.toneFontSize = String(appearance.uiFontSize);
     } else {
-      delete root.dataset.dhFontSize;
       delete root.dataset.toneFontSize;
     }
     const codeFontSize = `${appearance.codeFontSize}px`;
@@ -179,19 +174,19 @@ export function applyAppearanceToDocument(
     if (root.style.getPropertyValue("--control-cursor") !== controlCursor) {
       root.style.setProperty("--control-cursor", controlCursor);
     }
+    const resolvedAccent = normalizeToneAccent(appearance.dhAccent);
+    const resolvedDensity = normalizeToneDensity(appearance.dhDensity);
+    const resolvedSurface: ToneSurfaceMode =
+      !translucent || normalizeToneSurface(appearance.dhSurface) === "solid" ? "solid" : "glass";
+    const resolvedMotion = appearance.dhMotion ?? "crisp";
     root.dataset.theme = variant;
     root.dataset.toneMode = variant;
     root.classList.toggle("dark", variant === "dark");
-    root.dataset.dhAccent = appearance.dhAccent;
-    root.dataset.dhRadius = appearance.dhRadius;
-    root.dataset.dhDensity = appearance.dhDensity;
-    root.dataset.dhSurface = appearance.dhSurface;
-    root.dataset.dhMotion = appearance.dhMotion;
-    root.dataset.toneMotion = appearance.dhMotion ?? "crisp";
-    root.dataset.toneDensity =
-      appearance.dhDensity === "micro" ? "dense" : (appearance.dhDensity ?? "comfortable");
-    root.dataset.toneSurface =
-      !translucent || appearance.dhSurface !== "liquid-glass" ? "solid" : "liquid-glass";
+    root.dataset.toneAccent = resolvedAccent;
+    root.dataset.toneRadius = appearance.dhRadius;
+    root.dataset.toneDensity = resolvedDensity;
+    root.dataset.toneSurface = resolvedSurface;
+    root.dataset.toneMotion = resolvedMotion;
     root.dataset.toneGlassClarity = appearance.glassClarity ?? "regular";
     root.dataset.highContrast = String(highContrast);
     root.dataset.translucent = String(translucent);

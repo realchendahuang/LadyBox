@@ -1,5 +1,6 @@
 import { RefreshCw, Square } from "lucide-react";
-import { BTN_BASE, INPUT_BASE, isImeComposing } from "../../panel-helpers";
+import { ToneButton, ToneInput } from "../../components/tone";
+import { isImeComposing } from "../../panel-helpers";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "../../stores";
 import type { ProxySettingsStatus, ProxyView } from "./types";
 
@@ -41,16 +42,16 @@ export function ProxyDiagnosticsTab({
   return (
     <>
       {proxy.version && (
-        <div className="tone-tabular dh-tabular mb-2 font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
+        <div className="tone-tabular mb-2 font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
           核心 {proxy.version}
         </div>
       )}
       <div
-        className="proxy-diagnostics tone-code-surface dh-code-surface tone-scrollbar tone-tabular dh-tabular mb-2.5 max-h-[200px] overflow-y-auto px-3 py-2.5 leading-[1.55] [overflow-wrap:anywhere] tabular-nums"
+        className="proxy-diagnostics tone-code-surface tone-scrollbar tone-tabular mb-2.5 max-h-[200px] overflow-y-auto px-3 py-2.5 leading-[1.55] [overflow-wrap:anywhere] tabular-nums"
         role="log"
       >
         {logs.length === 0 ? (
-          <div className="text-[var(--tone-ink-faint,var(--dh-ink-faint))]">暂无代理核心日志</div>
+          <div className="text-[var(--tone-ink-faint)]">暂无代理核心日志</div>
         ) : (
           (() => {
             const counts = new Map<string, number>();
@@ -63,9 +64,14 @@ export function ProxyDiagnosticsTab({
         )}
       </div>
       <div className="proxy-port-row flex flex-wrap items-end gap-2.5">
-        <label className="mb-0 flex w-[140px] flex-col gap-[5px] text-xs font-medium text-[var(--tone-ink,var(--dh-ink))]">
+        <label
+          htmlFor="proxy-diagnostics-port"
+          className="mb-0 flex w-[140px] flex-col gap-[5px] text-xs font-medium text-[var(--tone-ink)]"
+        >
           独立代理端口
-          <input
+          <ToneInput
+            id="proxy-diagnostics-port"
+            size="sm"
             type="number"
             min="1024"
             max="65535"
@@ -76,13 +82,13 @@ export function ProxyDiagnosticsTab({
                 e.preventDefault();
               }
             }}
-            className={`${INPUT_BASE} tone-tabular dh-tabular h-[32px] w-full px-2.5 py-1 font-sans text-sm font-normal tabular-nums`}
+            className="tone-tabular font-sans font-normal tabular-nums"
           />
         </label>
         <div className="proxy-toolbar m-0 flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            className={BTN_BASE}
+          <ToneButton
+            variant="secondary"
+            size="sm"
             disabled={busy || !hasSelectedNode}
             title={restartDisabledReason}
             onClick={async () => {
@@ -102,17 +108,17 @@ export function ProxyDiagnosticsTab({
           >
             <RefreshCw size={13} strokeWidth={1.5} />
             应用端口并重启核心
-          </button>
-          <button
-            type="button"
-            className={BTN_BASE}
+          </ToneButton>
+          <ToneButton
+            variant="secondary"
+            size="sm"
             disabled={busy || !proxy.running}
             title={stopDisabledReason}
             onClick={() => onMutate("stop")}
           >
             <Square size={13} strokeWidth={1.5} />
             停止核心
-          </button>
+          </ToneButton>
         </div>
       </div>
     </>

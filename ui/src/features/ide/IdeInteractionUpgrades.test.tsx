@@ -220,13 +220,13 @@ describe("7-Feature Claude Interaction Upgrades", () => {
     // or when occluded by Settings or Status (managementPage)
     const companionImg = () =>
       screen.getByRole("button", { name: "LadyBox 迷你伴侣" }).querySelector("img");
-    expect(screen.getByRole("status", { name: "运行中" }).className).toContain("dh-dot-pulse");
+    expect(screen.getByRole("status", { name: "运行中" }).className).toContain("animate-pulse");
     expect(companionImg()?.getAttribute("src")).not.toContain("-poster");
 
     act(() => {
       useWorkbenchStore.getState().setWindowVisible(false);
     });
-    expect(screen.getByRole("status", { name: "运行中" }).className).not.toContain("dh-dot-pulse");
+    expect(screen.getByRole("status", { name: "运行中" }).className).not.toContain("animate-pulse");
     expect(companionImg()?.getAttribute("src")).toContain("-poster");
     act(() => {
       useWorkbenchStore.getState().setWindowVisible(true);
@@ -236,7 +236,7 @@ describe("7-Feature Claude Interaction Upgrades", () => {
     act(() => {
       useWorkbenchStore.getState().openSettings("network");
     });
-    expect(screen.getByRole("status", { name: "运行中" }).className).not.toContain("dh-dot-pulse");
+    expect(screen.getByRole("status", { name: "运行中" }).className).not.toContain("animate-pulse");
     expect(companionImg()?.getAttribute("src")).toContain("-poster");
     act(() => {
       useWorkbenchStore.getState().closeSettings();
@@ -246,7 +246,7 @@ describe("7-Feature Claude Interaction Upgrades", () => {
     act(() => {
       useWorkbenchStore.getState().setManagementPage("box-status");
     });
-    expect(screen.getByRole("status", { name: "运行中" }).className).not.toContain("dh-dot-pulse");
+    expect(screen.getByRole("status", { name: "运行中" }).className).not.toContain("animate-pulse");
     expect(companionImg()?.getAttribute("src")).toContain("-poster");
     act(() => {
       useWorkbenchStore.getState().setManagementPage("");
@@ -505,8 +505,9 @@ describe("7-Feature Claude Interaction Upgrades", () => {
       name: "查看 Git 改动：2 文件 +42 -11",
     });
     fireEvent.click(diffBtn);
-    expect(await screen.findByLabelText("Git 改动抽屉")).toBeInTheDocument();
-    expect(screen.getByText("+const newVal = 2;")).toBeInTheDocument();
+    const diffDrawer = await screen.findByLabelText("Git 改动抽屉");
+    expect(diffDrawer).toBeInTheDocument();
+    expect(diffDrawer).toHaveTextContent("+const newVal = 2;");
 
     fireEvent.click(screen.getByRole("button", { name: "放弃改动 src/app.ts" }));
     fireEvent.click(screen.getByRole("button", { name: "确认放弃" }));

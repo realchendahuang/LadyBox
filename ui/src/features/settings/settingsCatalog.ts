@@ -136,9 +136,9 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchEntry[] = [
     section: "appearance",
     sectionLabel: "外观与字体",
     setting: "appearance.dhSurface",
-    label: "窗口材质",
+    label: "浮层材质",
     keywords:
-      "surface material liquid glass solid translucent opaque 窗口半透明 材质 液态玻璃 纯色",
+      "surface material glass solid translucent opaque 浮层材质 窗口材质 窗口半透明 材质 浮层玻璃 液态玻璃 纯色",
   },
   {
     section: "appearance",
@@ -153,7 +153,14 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchEntry[] = [
     setting: "appearance.dhAccent",
     label: "强调色",
     keywords:
-      "accent color blue emerald violet amber rose mono 强调色 功能蓝 翠绿 靛紫 琥珀 玫瑰 纯墨",
+      "accent color terracotta cobalt forest indigo crimson obsidian blue emerald violet amber rose mono 强调色 赤陶 钴蓝 松绿 靛蓝 绯红 曜石 功能蓝 翠绿 靛紫 琥珀 玫瑰 纯墨",
+  },
+  {
+    section: "appearance",
+    sectionLabel: "外观与字体",
+    setting: "appearance.dhDensity",
+    label: "界面密度",
+    keywords: "density compact default spacious 界面密度 紧凑 默认 舒展 间距",
   },
   {
     section: "appearance",

@@ -10,10 +10,15 @@ import {
 } from "lucide-react";
 import { lazy, type PointerEvent as ReactPointerEvent, type RefObject, Suspense } from "react";
 import type { DownloadItem } from "../../browser-downloads";
-import { TONE_ICON_STROKE } from "../../components/tone";
+import {
+  TONE_ICON_STROKE,
+  ToneAlert,
+  ToneButton,
+  ToneEmptyState,
+  ToneInput,
+} from "../../components/tone";
 import { MOTION_EASE, m } from "../../motion";
 import { isImeComposing } from "../../panel-helpers";
-import { BTN_ICON, BTN_SM_BASE, BTN_SM_PRIMARY } from "../../panel-ui";
 import type { BrowserDisplayMode } from "../../stores/ide";
 import type { WorkspaceTab } from "../../stores/workspace";
 import type { WorkbenchRemoteHandle } from "../../types/workbench";
@@ -248,23 +253,21 @@ export function BrowserPane({
       {/* In-Page Find Bar */}
       {nativeBrowser && findOpen && (
         <form
-          className="flex flex-none items-center gap-1.5 border-b border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-1.5"
+          className="flex flex-none items-center gap-1.5 border-b border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-3 py-1.5"
           aria-label="页内查找"
           onSubmit={(event) => event.preventDefault()}
         >
-          <Search
-            size={12.5}
-            strokeWidth={TONE_ICON_STROKE}
-            className="flex-none text-[var(--tone-ink-muted)]"
-            aria-hidden="true"
-          />
-          <input
+          <ToneInput
             ref={findInputRef}
             type="text"
+            size="sm"
+            surface="ghost"
+            leadingIcon={<Search size={12.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />}
             value={findQuery}
             aria-label="查找网页内容"
             placeholder="在网页中查找…"
-            className="h-[24px] min-w-0 flex-1 border-0 bg-transparent text-xs text-[var(--tone-ink)] outline-none placeholder:text-[var(--tone-ink-faint)]"
+            wrapperClassName="min-w-0 flex-1"
+            className="h-6 pl-8 text-xs"
             onChange={(event) => onFindQueryChange(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape" && !isImeComposing(event)) {
@@ -279,65 +282,71 @@ export function BrowserPane({
               }
             }}
           />
-          <button
-            type="button"
-            className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)]`}
+          <ToneButton
+            variant="ghost"
+            size="icon-sm"
+            className="h-[22px] w-[22px] text-[var(--tone-ink-muted)]"
             disabled={!findQuery.trim()}
             onClick={() => onFindStep(false)}
             aria-label="上一个匹配"
             title="上一个"
           >
             <ChevronUp size={12.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)]`}
+          </ToneButton>
+          <ToneButton
+            variant="ghost"
+            size="icon-sm"
+            className="h-[22px] w-[22px] text-[var(--tone-ink-muted)]"
             disabled={!findQuery.trim()}
             onClick={() => onFindStep(true)}
             aria-label="下一个匹配"
             title="下一个"
           >
             <ChevronDown size={12.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)]`}
+          </ToneButton>
+          <ToneButton
+            variant="ghost"
+            size="icon-sm"
+            className="h-[22px] w-[22px] text-[var(--tone-ink-muted)]"
             onClick={onCloseFind}
             aria-label="关闭页内查找"
             title="关闭查找"
           >
             <X size={12} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-          </button>
+          </ToneButton>
         </form>
       )}
 
       {/* Fail-closed egress notice */}
       {nativeBrowser && failClosedBlocked && !showOfflineOverlay && (
-        <div
-          role="status"
-          className="flex flex-none items-center justify-between gap-2 border-b border-[var(--tone-warning-border)] bg-[var(--tone-warning-soft)] px-3 py-1.5 text-xs text-[var(--tone-ink)]"
+        <ToneAlert
+          tone="warning"
+          className="flex-none items-center rounded-none border-x-0 border-t-0 px-3 py-1.5 text-xs"
+          action={
+            <ToneButton
+              variant="outline"
+              size="xs"
+              className="h-6 shrink-0 px-2.5 text-xs"
+              onClick={() => {
+                if (setupProxy) {
+                  (onConfigureProxy ?? onOpenSettings)();
+                } else {
+                  (onOpenSafety ?? onOpenSettings)();
+                }
+              }}
+            >
+              {setupProxy ? "去配置代理" : "查看网络检查"}
+            </ToneButton>
+          }
         >
           <span className="truncate">外网直连已阻断，当前页面需要通过代理隧道访问</span>
-          <button
-            type="button"
-            className={`${BTN_SM_BASE} h-6 shrink-0 px-2.5 text-[11px]`}
-            onClick={() => {
-              if (setupProxy) {
-                (onConfigureProxy ?? onOpenSettings)();
-              } else {
-                (onOpenSafety ?? onOpenSettings)();
-              }
-            }}
-          >
-            {setupProxy ? "去配置代理" : "查看网络检查"}
-          </button>
-        </div>
+        </ToneAlert>
       )}
 
       {/* Optional Vertical Tabs Sidebar + Main Web Viewport */}
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {ready && useVerticalTabs && (
-          <div className="flex min-h-0 w-[184px] flex-none flex-col border-r border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)]">
+          <div className="flex min-h-0 w-[184px] flex-none flex-col border-r border-[var(--tone-border)] bg-[var(--tone-bg-subtle)]">
             <div
               role="tablist"
               aria-orientation="vertical"
@@ -356,10 +365,10 @@ export function BrowserPane({
                   <div
                     key={tab.id}
                     role="presentation"
-                    className={`group flex items-center rounded-md transition-colors duration-[60ms] ${
+                    className={`group flex items-center rounded-md border transition-colors duration-[60ms] ${
                       isCurrent
-                        ? "tone-glass-pill-active font-medium text-[var(--tone-ink)]"
-                        : "border border-transparent bg-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-glass-nested-fill)] hover:text-[var(--tone-ink)]"
+                        ? "border-[var(--tone-border)] bg-[var(--tone-bg-surface)] font-medium text-[var(--tone-ink)] shadow-[var(--tone-shadow-xs)]"
+                        : "border-transparent bg-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
                     }`}
                   >
                     <button
@@ -373,7 +382,7 @@ export function BrowserPane({
                           onCloseTab(tab);
                         }
                       }}
-                      className="inline-flex min-w-0 flex-1 cursor-[var(--control-cursor,pointer)] items-center gap-2 border-0 bg-transparent py-1.5 pr-1 pl-2 text-left text-xs text-inherit"
+                      className="tone-focus inline-flex min-w-0 flex-1 cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-md border-0 bg-transparent py-1.5 pr-1 pl-2 text-left text-xs text-inherit"
                       title={tab.title || tab.url}
                     >
                       <BrowserTabFavicon tab={tab} size={13} />
@@ -381,7 +390,7 @@ export function BrowserPane({
                     </button>
                     <button
                       type="button"
-                      className={`mr-0.5 inline-flex h-[20px] w-[20px] shrink-0 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-xs border-0 bg-transparent text-[var(--tone-ink-muted)] transition-opacity duration-[60ms] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)] ${
+                      className={`tone-focus mr-0.5 inline-flex h-[20px] w-[20px] shrink-0 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-xs border-0 bg-transparent text-[var(--tone-ink-muted)] transition-opacity duration-[60ms] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)] ${
                         isCurrent
                           ? "opacity-75 hover:opacity-100"
                           : "opacity-0 group-hover:opacity-75 hover:opacity-100 focus-visible:opacity-100"
@@ -400,25 +409,27 @@ export function BrowserPane({
               })}
             </div>
             <div className="flex flex-none items-center gap-1 border-t border-[var(--tone-border)] p-1.5">
-              <button
-                type="button"
-                className={`${BTN_SM_BASE} h-7 flex-1 px-2 text-xs`}
+              <ToneButton
+                variant="secondary"
+                size="xs"
+                className="h-7 flex-1 px-2 text-xs"
                 onClick={onNewTab}
                 aria-label="新建标签页"
                 title="新建标签页 ⌘T"
               >
                 <Plus size={12} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>新建标签</span>
-              </button>
-              <button
-                type="button"
-                className={`${BTN_ICON} h-7 min-h-7 w-7 shrink-0 text-[var(--tone-ink-muted)]`}
+              </ToneButton>
+              <ToneButton
+                variant="ghost"
+                size="icon-sm"
+                className="h-7 w-7 shrink-0 text-[var(--tone-ink-muted)]"
                 onClick={onNewIncognitoTab}
                 aria-label="新建无痕标签页"
                 title="新建无痕标签页 ⌘⇧N"
               >
                 <EyeOff size={12.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-              </button>
+              </ToneButton>
             </div>
           </div>
         )}
@@ -475,54 +486,63 @@ export function BrowserPane({
               {showOfflineOverlay && (
                 <div
                   role="status"
-                  className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3.5 bg-[var(--tone-bg)] px-6 text-center"
+                  className="absolute inset-0 z-20 flex items-center justify-center bg-[var(--tone-bg)] px-6"
                 >
-                  <span className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] text-[var(--tone-accent)]">
-                    {setupProxy ? (
-                      <WifiOff size={19} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-                    ) : (
-                      <ShieldAlert size={19} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-                    )}
-                  </span>
-                  <div className="space-y-1">
-                    <p className="m-0 text-sm font-semibold text-[var(--tone-ink)]">
-                      {setupProxy ? "离线模式" : "外网已关闭"}
-                    </p>
-                    <p className="m-0 text-xs text-[var(--tone-ink-muted)]">
-                      {setupProxy
+                  <ToneEmptyState
+                    icon={
+                      setupProxy ? (
+                        <WifiOff
+                          size={19}
+                          strokeWidth={TONE_ICON_STROKE}
+                          className="text-[var(--tone-accent)]"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <ShieldAlert
+                          size={19}
+                          strokeWidth={TONE_ICON_STROKE}
+                          className="text-[var(--tone-accent)]"
+                          aria-hidden="true"
+                        />
+                      )
+                    }
+                    title={setupProxy ? "离线模式" : "外网已关闭"}
+                    description={
+                      setupProxy
                         ? "当前未配置代理，仅允许访问隔离环境本地端口"
-                        : "请先完成安全自检以放行代理出口"}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      className={`${BTN_SM_PRIMARY} px-3.5`}
-                      onClick={() => {
-                        if (setupProxy) {
-                          (onConfigureProxy ?? onOpenSettings)();
-                        } else {
-                          (onOpenSafety ?? onOpenSettings)();
-                        }
-                      }}
-                    >
-                      {setupProxy ? "去配置代理" : "查看网络检查"}
-                    </button>
-                    <button
-                      type="button"
-                      className={`${BTN_SM_BASE} px-3.5`}
-                      onClick={onBypassOffline}
-                    >
-                      查看浏览器画面
-                    </button>
-                  </div>
+                        : "请先完成安全自检以放行代理出口"
+                    }
+                    action={
+                      <ToneButton
+                        variant="primary"
+                        size="sm"
+                        onClick={() => {
+                          if (setupProxy) {
+                            (onConfigureProxy ?? onOpenSettings)();
+                          } else {
+                            (onOpenSafety ?? onOpenSettings)();
+                          }
+                        }}
+                      >
+                        {setupProxy ? "去配置代理" : "查看网络检查"}
+                      </ToneButton>
+                    }
+                    secondaryAction={
+                      <ToneButton variant="secondary" size="sm" onClick={onBypassOffline}>
+                        查看浏览器画面
+                      </ToneButton>
+                    }
+                    className="max-w-sm bg-transparent"
+                  />
                 </div>
               )}
             </>
           ) : (
-            <div className="flex h-full items-center justify-center px-4 text-center text-xs text-[var(--tone-ink-muted)]">
-              浏览器未就绪
-            </div>
+            <ToneEmptyState
+              compact
+              title="浏览器未就绪"
+              className="h-full rounded-none bg-transparent"
+            />
           )}
         </div>
       </div>

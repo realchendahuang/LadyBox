@@ -12,9 +12,19 @@ import {
 import { api, native, nativeAvailable } from "./api";
 import type { ControlDownloadsPayload } from "./api/control-ws";
 import { queryKeys } from "./api/query-client";
-import { ToneGlassSurface, TonePortal, ToneProgressiveBlur } from "./components/tone";
+import {
+  TONE_ICON_STROKE,
+  ToneAlert,
+  ToneBadge,
+  type ToneBadgeTone,
+  ToneButton,
+  ToneEmptyState,
+  ToneGlass,
+  TonePortal,
+  ToneProgressiveBlur,
+} from "./components/tone";
 import { isKeyboardModality } from "./focus-modality";
-import { BTN_ICON, BTN_MENU_ITEM, GLASS_ELEVATED } from "./panel-ui";
+import { BTN_ICON, BTN_MENU_ITEM } from "./panel-ui";
 import { runtimeURL, useNativeOverlayMask, useWorkspaceStore } from "./stores";
 
 export interface DownloadItem {
@@ -230,7 +240,14 @@ export function BrowserDownloads({
       setOpen(false);
       if (restoreFocus) anchor?.focus();
     };
-    const restoreFocusOnCommand = () => closeWithFocus(isKeyboardModality());
+    const restoreFocusOnCommand = () => {
+      const topmost = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].at(
+        -1,
+      );
+      if (topmost === content) {
+        closeWithFocus(isKeyboardModality());
+      }
+    };
     const position = () => {
       const toolbar = anchor?.closest(".navigation-row");
       const bounds = toolbar?.getBoundingClientRect();
@@ -310,6 +327,12 @@ export function BrowserDownloads({
     failed: "保存失败",
     canceled: "下载已取消",
   };
+  const badgeToneFor = (item: DownloadItem): ToneBadgeTone => {
+    if (item.localSaved || item.state === "saved") return "success";
+    if (item.state === "failed" || item.openError) return "danger";
+    if (item.state === "downloading" || item.state === "saving") return "info";
+    return "neutral";
+  };
 
   return (
     <>
@@ -329,7 +352,7 @@ export function BrowserDownloads({
         title={failed ? "有下载需要处理，点击查看" : "下载文件"}
         onClick={() => setOpen((value) => !value)}
       >
-        <ArrowDownToLine size={16} strokeWidth={1.5} />
+        <ArrowDownToLine size={16} strokeWidth={TONE_ICON_STROKE} />
         {failed && !menu && (
           <span
             className="browser-download-warning absolute top-[3px] right-[3px] h-[5px] w-[5px] rounded-full bg-[var(--tone-danger)]"
@@ -340,14 +363,14 @@ export function BrowserDownloads({
       </button>
       {open && (
         <TonePortal>
-          <ToneGlassSurface
+          <ToneGlass
             as="section"
             ref={panel}
             id={panelId}
             tabIndex={-1}
-            variant="elevated"
+            tier="floating"
             rounded="xl"
-            className={`browser-download-panel ${GLASS_ELEVATED} fixed top-11 right-2.5 z-40 flex w-[min(340px,calc(100vw-20px))] flex-col overflow-hidden border-[var(--tone-border-strong)] focus:outline-none`}
+            className="browser-download-panel tone-focus fixed top-11 right-2.5 z-40 flex w-[min(340px,calc(100vw-20px))] flex-col overflow-hidden"
             role="dialog"
             aria-label="下载文件"
             data-browser-dialog
@@ -356,9 +379,10 @@ export function BrowserDownloads({
               <h2 className="m-0 text-[15px] font-semibold tracking-[-0.015em] text-[var(--tone-ink)]">
                 下载
               </h2>
-              <button
-                type="button"
-                className={BTN_ICON}
+              <ToneButton
+                variant="ghost"
+                size="icon-sm"
+                className="h-7 w-7 text-[var(--tone-ink-muted)]"
                 aria-label="关闭面板"
                 title="关闭下载"
                 onClick={() => {
@@ -368,151 +392,183 @@ export function BrowserDownloads({
                   }
                 }}
               >
-                <X size={15} strokeWidth={1.5} />
-              </button>
+                <X size={15} strokeWidth={TONE_ICON_STROKE} />
+              </ToneButton>
             </header>
-            <div className="browser-download-list dh-overscroll-contain relative max-h-[420px] min-h-0 overflow-auto px-1.5 py-1">
+            <div className="browser-download-list tone-scrollbar relative max-h-[420px] min-h-0 overflow-auto overscroll-contain px-1.5 py-1">
               {!items.length && (
-                <div className="browser-download-empty grid justify-items-center gap-1.5 px-3.5 py-6 text-[var(--tone-ink-muted)]">
-                  <ArrowDownToLine size={20} strokeWidth={1.5} />
-                  <strong className="text-sm font-medium text-[var(--tone-ink)]">暂无下载</strong>
-                </div>
+                <ToneEmptyState
+                  compact
+                  icon={
+                    <ArrowDownToLine size={18} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
+                  }
+                  title="暂无下载"
+                  className="browser-download-empty bg-transparent py-6"
+                />
               )}
-              {items.map((item) => (
-                <article
-                  key={item.id}
-                  className="browser-download-item relative flex gap-2.5 border-b border-[var(--tone-border-subtle)] p-2 last:border-b-0 [&_p]:my-0.5 [&_p]:text-xs [&_p]:break-words [&_p]:text-[var(--tone-ink-muted)]"
-                >
-                  <FileIcon
-                    size={16}
-                    strokeWidth={1.5}
-                    className="browser-download-file-icon mt-0.5 flex-none text-[var(--tone-ink-muted)]"
-                    aria-hidden="true"
-                  />
-                  <div className="browser-download-content min-w-0 flex-1">
-                    <strong
-                      className="block truncate text-sm font-medium text-[var(--tone-ink)]"
-                      title={item.name}
-                    >
-                      {item.name}
-                    </strong>
-                    <p className="download-status tone-tabular flex items-baseline gap-1.5 font-sans tabular-nums">
-                      <span className="download-state flex-none">
-                        {item.localSaved
-                          ? "已保存到本机"
-                          : (item.state && labels[item.state]) || "状态待确认"}
-                        {item.state === "downloading" &&
-                          typeof item.totalBytes === "number" &&
-                          item.totalBytes > 0 &&
-                          ` · ${Math.min(100, Math.floor(((item.receivedBytes || 0) / item.totalBytes) * 100))}%`}
-                      </span>
-                      {item.path && (
-                        <span
-                          className="download-path truncate text-2xs select-text"
-                          title={item.path}
+              {items.map((item) => {
+                const statusLabel = item.localSaved
+                  ? "已保存到本机"
+                  : (item.state && labels[item.state]) || "状态待确认";
+                const percentSuffix =
+                  item.state === "downloading" &&
+                  typeof item.totalBytes === "number" &&
+                  item.totalBytes > 0
+                    ? ` · ${Math.min(100, Math.floor(((item.receivedBytes || 0) / item.totalBytes) * 100))}%`
+                    : "";
+                return (
+                  <article
+                    key={item.id}
+                    className="browser-download-item relative flex gap-2.5 border-b border-[var(--tone-border-subtle)] p-2 last:border-b-0"
+                  >
+                    <FileIcon
+                      size={16}
+                      strokeWidth={TONE_ICON_STROKE}
+                      className="browser-download-file-icon mt-0.5 flex-none text-[var(--tone-ink-muted)]"
+                      aria-hidden="true"
+                    />
+                    <div className="browser-download-content min-w-0 flex-1 space-y-1">
+                      <strong
+                        className="block truncate text-sm font-medium text-[var(--tone-ink)]"
+                        title={item.name}
+                      >
+                        {item.name}
+                      </strong>
+                      <div className="download-status flex flex-wrap items-center gap-1.5">
+                        <ToneBadge
+                          tone={badgeToneFor(item)}
+                          variant="soft"
+                          className="download-state flex-none"
                         >
-                          {item.path}
-                        </span>
-                      )}
-                    </p>
-                    {item.state === "downloading" && (
-                      <progress
-                        className="my-1.5 block h-[3px] w-full accent-[var(--tone-accent)]"
-                        aria-label={`${item.name} 下载进度`}
-                        value={
-                          item.totalBytes && item.totalBytes > 0 ? item.receivedBytes : undefined
-                        }
-                        max={item.totalBytes && item.totalBytes > 0 ? item.totalBytes : 1}
-                      />
-                    )}
-                    {item.error && (
-                      <p role="status" className="!text-[var(--tone-danger-ink)]">
-                        {item.error}
-                      </p>
-                    )}
-                    {item.openError && (
-                      <p role="status" className="!text-[var(--tone-danger-ink)]">
-                        {item.openError}
-                      </p>
-                    )}
-                    {(item.state === "saved" || item.retryable) && (
-                      <div className="download-actions mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                        {(item.state === "saved" || item.target !== "desktop") && (
-                          <button
-                            type="button"
-                            className="download-text-action inline-flex min-h-5 cursor-[var(--control-cursor,default)] items-center gap-1 border-0 bg-transparent px-0 py-0.5 text-xs text-strong hover:underline disabled:opacity-45"
-                            disabled={Boolean(savingId || retryingId)}
-                            onClick={async () => {
-                              setSavingId(item.id);
-                              try {
-                                await saveDownload(item);
-                              } catch (err) {
-                                onStatus(err instanceof Error ? err.message : String(err));
-                              } finally {
-                                setSavingId("");
-                              }
-                            }}
+                          {statusLabel}
+                          {percentSuffix}
+                        </ToneBadge>
+                        {item.path && (
+                          <span
+                            className="download-path truncate font-mono text-xs text-[var(--tone-ink-faint)] select-text"
+                            title={item.path}
                           >
-                            <Save size={13} strokeWidth={1.5} />
-                            {savingId === item.id ? "正在保存…" : "另存为…"}
-                          </button>
+                            {item.path}
+                          </span>
                         )}
-                        {nativeAvailable() &&
-                          item.state === "saved" &&
-                          (
-                            [
-                              ["open", "打开文件"],
-                              ["reveal", "在文件夹中显示"],
-                            ] as const
-                          ).map(([operation, label]) => (
-                            <button
-                              type="button"
-                              className={
-                                operation === "open"
-                                  ? "download-text-action inline-flex min-h-5 cursor-[var(--control-cursor,default)] items-center gap-1 border-0 bg-transparent px-0 py-0.5 text-xs text-strong hover:underline"
-                                  : `${BTN_ICON} download-reveal ml-auto !h-[22px] !min-h-[22px] !w-[22px]`
-                              }
-                              key={operation}
-                              aria-label={label}
-                              title={label}
+                      </div>
+                      {item.state === "downloading" && (
+                        <progress
+                          className="my-1 block h-[4px] w-full overflow-hidden rounded-full accent-[var(--tone-accent)]"
+                          aria-label={`${item.name} 下载进度`}
+                          value={
+                            item.totalBytes && item.totalBytes > 0 ? item.receivedBytes : undefined
+                          }
+                          max={item.totalBytes && item.totalBytes > 0 ? item.totalBytes : 1}
+                        />
+                      )}
+                      {item.error && (
+                        <ToneAlert tone="danger" role="status" className="px-2.5 py-1.5 text-xs">
+                          {item.error}
+                        </ToneAlert>
+                      )}
+                      {item.openError && (
+                        <ToneAlert tone="danger" role="status" className="px-2.5 py-1.5 text-xs">
+                          {item.openError}
+                        </ToneAlert>
+                      )}
+                      {(item.state === "saved" || item.retryable) && (
+                        <div className="download-actions mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                          {(item.state === "saved" || item.target !== "desktop") && (
+                            <ToneButton
+                              variant="link"
+                              size="xs"
+                              className="download-text-action h-auto min-h-5 px-0 py-0.5 text-xs text-[var(--tone-ink)] hover:text-[var(--tone-ink)]"
+                              disabled={Boolean(savingId || retryingId)}
                               onClick={async () => {
+                                setSavingId(item.id);
                                 try {
-                                  await native("browserDownloadAction", {
-                                    operation,
-                                    id: item.id,
-                                  });
+                                  await saveDownload(item);
                                 } catch (err) {
                                   onStatus(err instanceof Error ? err.message : String(err));
+                                } finally {
+                                  setSavingId("");
                                 }
                               }}
                             >
-                              {operation === "reveal" ? (
-                                <FolderOpen size={16} strokeWidth={1.5} />
+                              <Save size={13} strokeWidth={TONE_ICON_STROKE} />
+                              {savingId === item.id ? "正在保存…" : "另存为…"}
+                            </ToneButton>
+                          )}
+                          {nativeAvailable() &&
+                            item.state === "saved" &&
+                            (
+                              [
+                                ["open", "打开文件"],
+                                ["reveal", "在文件夹中显示"],
+                              ] as const
+                            ).map(([operation, label]) =>
+                              operation === "reveal" ? (
+                                <ToneButton
+                                  key={operation}
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  className="download-reveal ml-auto h-[22px] w-[22px] text-[var(--tone-ink-muted)]"
+                                  aria-label={label}
+                                  title={label}
+                                  onClick={async () => {
+                                    try {
+                                      await native("browserDownloadAction", {
+                                        operation,
+                                        id: item.id,
+                                      });
+                                    } catch (err) {
+                                      onStatus(err instanceof Error ? err.message : String(err));
+                                    }
+                                  }}
+                                >
+                                  <FolderOpen size={15} strokeWidth={TONE_ICON_STROKE} />
+                                </ToneButton>
                               ) : (
-                                label
-                              )}
-                            </button>
-                          ))}
-                        {item.retryable && (
-                          <button
-                            type="button"
-                            className="download-text-action inline-flex min-h-5 cursor-[var(--control-cursor,default)] items-center gap-1 border-0 bg-transparent px-0 py-0.5 text-xs text-strong hover:underline disabled:opacity-45"
-                            disabled={!ready || Boolean(savingId || retryingId)}
-                            onClick={() => retryMutation.mutate(item)}
-                          >
-                            {retryingId === item.id ? "正在重试…" : "重试保存"}
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </article>
-              ))}
+                                <ToneButton
+                                  key={operation}
+                                  variant="link"
+                                  size="xs"
+                                  className="download-text-action h-auto min-h-5 px-0 py-0.5 text-xs text-[var(--tone-ink)] hover:text-[var(--tone-ink)]"
+                                  aria-label={label}
+                                  title={label}
+                                  onClick={async () => {
+                                    try {
+                                      await native("browserDownloadAction", {
+                                        operation,
+                                        id: item.id,
+                                      });
+                                    } catch (err) {
+                                      onStatus(err instanceof Error ? err.message : String(err));
+                                    }
+                                  }}
+                                >
+                                  {label}
+                                </ToneButton>
+                              ),
+                            )}
+                          {item.retryable && (
+                            <ToneButton
+                              variant="link"
+                              size="xs"
+                              className="download-text-action h-auto min-h-5 px-0 py-0.5 text-xs text-[var(--tone-ink)] hover:text-[var(--tone-ink)]"
+                              disabled={!ready || Boolean(savingId || retryingId)}
+                              onClick={() => retryMutation.mutate(item)}
+                            >
+                              {retryingId === item.id ? "正在重试…" : "重试保存"}
+                            </ToneButton>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
               {items.length > 0 && (
                 <ToneProgressiveBlur edge="bottom" height={16} intensity="subtle" sticky />
               )}
             </div>
-          </ToneGlassSurface>
+          </ToneGlass>
         </TonePortal>
       )}
     </>

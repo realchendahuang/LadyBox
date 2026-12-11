@@ -1,13 +1,27 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Cookie, Copy, Eye, EyeOff, RefreshCw, Search, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Cookie, Eye, EyeOff, RefreshCw, Search, Trash2 } from "lucide-react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api, writeClipboard } from "./api";
 import { queryKeys } from "./api/query-client";
-import { TONE_ICON_STROKE } from "./components/tone";
+import {
+  TONE_ICON_STROKE,
+  ToneAlert,
+  ToneBadge,
+  ToneButton,
+  ToneCopyButton,
+  ToneEmptyState,
+  ToneInput,
+  ToneSkeleton,
+  ToneTable,
+  ToneTableBody,
+  ToneTableCell,
+  ToneTableHead,
+  ToneTableHeader,
+  ToneTableRow,
+} from "./components/tone";
 import { SettingsSegmented } from "./features/settings/SettingsPrimitives";
 import { InlineSelect } from "./inline-select";
 import { isImeComposing } from "./panel-helpers";
-import { BTN_ICON, BTN_QUIET, BTN_QUIET_DANGER } from "./panel-ui";
 import type { WorkspaceTab } from "./stores";
 
 interface CookieRecord {
@@ -86,7 +100,6 @@ export function BrowserCookies({
   const [page, setPage] = useState(0);
   const [revision, setRevision] = useState(0);
   const [revealed, setRevealed] = useState<{ key: string; value: string } | null>(null);
-  const [copiedKey, setCopiedKey] = useState("");
   const [mutationError, setMutationError] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
 
@@ -102,12 +115,6 @@ export function BrowserCookies({
     setConfirmClear(false);
     setMutationError("");
   }, [sessionMode, tab?.id]);
-
-  useEffect(() => {
-    if (!copiedKey) return undefined;
-    const timer = window.setTimeout(() => setCopiedKey(""), 1500);
-    return () => window.clearTimeout(timer);
-  }, [copiedKey]);
 
   useEffect(() => {
     if (embedded || !onCloseRef.current) return undefined;
@@ -211,7 +218,7 @@ export function BrowserCookies({
       className={`browser-cookies ${
         embedded
           ? "space-y-3 px-5 py-4"
-          : "dh-card tone-card space-y-3 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4"
+          : "tone-card space-y-3 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4"
       } text-sm`}
       aria-label="Cookie 管理"
     >
@@ -248,50 +255,38 @@ export function BrowserCookies({
           </InlineSelect>
         )}
 
-        <label className="flex h-8 min-w-[160px] flex-1 items-center gap-2 rounded-md border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-2.5 transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] focus-within:border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)] hover:border-[var(--tone-border-hover)]">
-          <Search
-            size={13}
-            strokeWidth={TONE_ICON_STROKE}
-            className="shrink-0 text-[var(--tone-ink-faint)]"
-            aria-hidden="true"
-          />
-          <input
-            type="text"
-            className="w-full min-w-0 border-0 bg-transparent p-0 text-xs text-[var(--tone-ink)] outline-none placeholder:text-[var(--tone-ink-faint)]"
-            aria-label="搜索 Cookie"
-            placeholder="搜索域名或 Cookie 名称…"
-            maxLength={200}
-            value={query}
-            disabled={busy}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && isImeComposing(event)) {
-                event.preventDefault();
-              }
-            }}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setPage(0);
-            }}
-          />
-          {query && (
-            <button
-              type="button"
-              aria-label="清空搜索"
-              onClick={() => {
-                setQuery("");
-                setPage(0);
-              }}
-              className="inline-flex h-4 w-4 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-xs border-0 bg-transparent text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
-            >
-              <X size={11} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-            </button>
-          )}
-        </label>
+        <ToneInput
+          type="text"
+          size="sm"
+          leadingIcon={<Search size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />}
+          clearable
+          onClear={() => {
+            setQuery("");
+            setPage(0);
+          }}
+          aria-label="搜索 Cookie"
+          placeholder="搜索域名或 Cookie 名称…"
+          maxLength={200}
+          value={query}
+          disabled={busy}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && isImeComposing(event)) {
+              event.preventDefault();
+            }
+          }}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setPage(0);
+          }}
+          wrapperClassName="min-w-[160px] flex-1"
+          className="h-8 text-xs"
+        />
 
         <div className="flex flex-none items-center gap-1.5">
-          <button
-            type="button"
-            className={`${BTN_ICON} tone-glass-lens tone-glass-interactive h-8 min-h-8 w-8 rounded-md`}
+          <ToneButton
+            variant="outline"
+            size="icon-sm"
+            className="h-8 w-8 rounded-md"
             aria-label="刷新 Cookie"
             title="刷新列表"
             disabled={busy || loading}
@@ -303,212 +298,225 @@ export function BrowserCookies({
               className={loading ? "spin" : ""}
               aria-hidden="true"
             />
-          </button>
+          </ToneButton>
 
-          <button
-            type="button"
-            className={`${BTN_QUIET_DANGER} h-8 px-3`}
+          <ToneButton
+            variant="soft-danger"
+            size="sm"
+            className="h-8 px-3 text-xs"
             disabled={busy || loading || !data || totalCount === 0}
             onClick={() => setConfirmClear((prev) => !prev)}
           >
             <Trash2 size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
             <span>清空{effectiveScope === "site" ? "当前网站" : "全部数据"}</span>
-          </button>
+          </ToneButton>
         </div>
       </div>
 
       {/* Inline danger confirmation banner */}
       {confirmClear && (
-        <div
-          className="cookie-confirm flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tone-danger-border)] bg-[var(--tone-danger-soft)] px-3.5 py-2.5"
-          role="alert"
+        <ToneAlert
+          tone="danger"
+          className="cookie-confirm items-center text-xs"
+          action={
+            <div className="flex flex-none items-center gap-1.5">
+              <ToneButton
+                variant="destructive"
+                size="xs"
+                className="h-7 px-3 text-xs"
+                disabled={busy}
+                onClick={() => run("clear")}
+              >
+                {busy ? "正在清空…" : "确认清空"}
+              </ToneButton>
+              <ToneButton
+                variant="outline"
+                size="xs"
+                className="h-7 px-2.5 text-xs"
+                disabled={busy}
+                onClick={() => setConfirmClear(false)}
+              >
+                取消
+              </ToneButton>
+            </div>
+          }
         >
-          <span className="text-xs leading-snug text-[var(--tone-danger-ink)]">
-            确认清空
-            {effectiveScope === "site" && data?.hostname
-              ? ` ${data.hostname} `
-              : sessionMode === "private" || tab?.incognito
-                ? "无痕会话的全部"
-                : "普通会话的全部"}
-            Cookie、本地存储与缓存？相关网站需要重新登录。
-          </span>
-          <div className="flex flex-none items-center gap-1.5">
-            <button
-              type="button"
-              className="dh-press inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-md border border-transparent bg-[var(--tone-danger-solid)] px-3 text-xs font-medium text-[var(--tone-ink-on-danger)] hover:enabled:opacity-90 disabled:opacity-45"
-              disabled={busy}
-              onClick={() => run("clear")}
-            >
-              {busy ? "正在清空…" : "确认清空"}
-            </button>
-            <button
-              type="button"
-              className={`${BTN_QUIET} h-7 px-2.5`}
-              disabled={busy}
-              onClick={() => setConfirmClear(false)}
-            >
-              取消
-            </button>
-          </div>
-        </div>
+          确认清空
+          {effectiveScope === "site" && data?.hostname
+            ? ` ${data.hostname} `
+            : sessionMode === "private" || tab?.incognito
+              ? "无痕会话的全部"
+              : "普通会话的全部"}
+          Cookie、本地存储与缓存？相关网站需要重新登录。
+        </ToneAlert>
       )}
 
       {/* Clean inline error state with retry */}
       {errorMessage && (
-        <div
-          className="cookie-error flex items-center justify-between gap-3 rounded-lg border border-[var(--tone-danger-border)] bg-[var(--tone-danger-soft)] px-3.5 py-2.5 text-xs text-[var(--tone-danger-ink)]"
-          role="alert"
+        <ToneAlert
+          tone="danger"
+          className="cookie-error items-center text-xs"
+          action={
+            <ToneButton
+              variant="outline"
+              size="xs"
+              className="h-7 shrink-0 px-2.5 text-xs"
+              onClick={() => setRevision((prev) => prev + 1)}
+            >
+              重试
+            </ToneButton>
+          }
         >
-          <span className="min-w-0 leading-relaxed break-words">{errorMessage}</span>
-          <button
-            type="button"
-            className={`${BTN_QUIET} h-7 shrink-0 px-2.5`}
-            onClick={() => setRevision((prev) => prev + 1)}
-          >
-            重试
-          </button>
-        </div>
+          <span className="min-w-0 break-words">{errorMessage}</span>
+        </ToneAlert>
       )}
 
-      {/* Cookie list container */}
-      <div
-        className="cookie-list tone-scrollbar max-h-[320px] divide-y divide-[var(--tone-glass-nested-border)] overflow-y-auto rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)]"
-        aria-busy={busy || loading}
-      >
+      {/* Cookie list / table container */}
+      <div className="cookie-list" aria-busy={busy || loading}>
         {loading ? (
-          <div className="space-y-2.5 p-4">
-            <div className="dh-skeleton h-4 w-1/3 rounded-xs" />
-            <div className="dh-skeleton h-9 w-full rounded-md" />
-            <div className="dh-skeleton h-9 w-5/6 rounded-md" />
+          <div className="space-y-2.5 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4">
+            <ToneSkeleton variant="text" lines={3} />
           </div>
         ) : cookiesList.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-8 text-center text-[var(--tone-ink-muted)]">
-            <Cookie
-              size={18}
-              strokeWidth={TONE_ICON_STROKE}
-              className="opacity-60"
-              aria-hidden="true"
-            />
-            <span className="text-xs font-medium text-[var(--tone-ink)]">
-              {query.trim()
+          <ToneEmptyState
+            compact
+            icon={<Cookie size={18} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />}
+            title={
+              query.trim()
                 ? "没有找到匹配的 Cookie"
                 : sessionMode === "private" && !hasPrivateSession
                   ? "当前未开启无痕会话"
-                  : "暂无 Cookie 数据"}
-            </span>
-          </div>
+                  : "暂无 Cookie 数据"
+            }
+          />
         ) : (
-          cookiesList.map((cookie) => {
-            const isRevealed = revealed?.key === cookie.key;
-            return (
-              <article
-                className="cookie-record bg-transparent px-3.5 py-2.5 transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-glass-nested-fill)]"
-                key={cookie.key}
-              >
-                <div className="cookie-record-heading flex min-w-0 items-center gap-2">
-                  <div className="flex min-w-0 flex-1 items-baseline gap-2">
-                    <strong className="truncate text-[13px] font-medium text-[var(--tone-ink)]">
-                      {cookie.name || "（空名称）"}
-                    </strong>
-                    <span className="truncate font-mono text-xs text-[var(--tone-ink-muted)]">
-                      {cookie.domain}
-                    </span>
-                  </div>
-                  <div className="flex flex-none items-center gap-1">
-                    <button
-                      type="button"
-                      className={`${BTN_QUIET} h-6 px-2 text-[11px]`}
-                      disabled={busy}
-                      onClick={() => (isRevealed ? setRevealed(null) : run("details", cookie.key))}
-                    >
-                      {isRevealed ? (
-                        <>
-                          <EyeOff size={11.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-                          <span>隐藏</span>
-                        </>
-                      ) : (
-                        <>
-                          <Eye size={11.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-                          <span>查看值</span>
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      className={`${BTN_ICON} h-6 min-h-6 w-6 text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]`}
-                      disabled={busy || cookie.partitionKeyOpaque}
-                      aria-label={`删除 Cookie ${cookie.name || ""}`}
-                      title={cookie.partitionKeyOpaque ? "分区 Cookie 需清空全部" : "删除此 Cookie"}
-                      onClick={() => run("delete", cookie.key)}
-                    >
-                      <Trash2 size={12.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Metadata pills */}
-                <div className="cookie-metadata tone-tabular mt-1 flex flex-wrap items-center gap-1.5 font-sans text-[11px] text-[var(--tone-ink-muted)] tabular-nums">
-                  <span className="font-mono text-[10.5px] text-[var(--tone-ink-faint)]">
-                    {cookie.path}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>{formatCookieBytes(cookie.size)}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{formatCookieExpiry(cookie)}</span>
-                  {cookie.secure && (
-                    <span className="rounded-xs border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-1.5 py-px text-[10px]">
-                      Secure
-                    </span>
-                  )}
-                  {cookie.httpOnly && (
-                    <span className="rounded-xs border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-1.5 py-px text-[10px]">
-                      HttpOnly
-                    </span>
-                  )}
-                  {cookie.sameSite && (
-                    <span className="rounded-xs border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-1.5 py-px text-[10px]">
-                      SameSite={cookie.sameSite}
-                    </span>
-                  )}
-                  {(cookie.partitionKey || cookie.partitionKeyOpaque) && (
-                    <span className="rounded-xs border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-1.5 py-px text-[10px]">
-                      分区：{cookie.partitionKey?.topLevelSite || "不透明"}
-                    </span>
-                  )}
-                </div>
-
-                {/* Revealed value block */}
-                {isRevealed && (
-                  <div className="group/val relative mt-2">
-                    <pre className="cookie-value tone-code-surface m-0 max-h-[92px] overflow-auto rounded-md p-2 pr-8 font-mono text-[11.5px] break-all whitespace-pre-wrap text-[var(--tone-ink)] select-text">
-                      {revealed.value || "（空值）"}
-                    </pre>
-                    {revealed.value && (
-                      <button
-                        type="button"
-                        aria-label="复制 Cookie 值"
-                        title={copiedKey === cookie.key ? "已复制" : "复制值"}
-                        onClick={() => {
-                          void writeClipboard(revealed.value).then(() => setCopiedKey(cookie.key));
-                        }}
-                        className="tone-glass-lens tone-glass-interactive absolute top-1.5 right-1.5 inline-flex h-6 w-6 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-sm text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
-                      >
-                        {copiedKey === cookie.key ? (
-                          <Check
-                            size={11.5}
-                            strokeWidth={TONE_ICON_STROKE}
-                            className="text-[var(--tone-success-ink)]"
-                          />
-                        ) : (
-                          <Copy size={11.5} strokeWidth={TONE_ICON_STROKE} />
-                        )}
-                      </button>
+          <ToneTable density="compact" stickyHeader wrapperClassName="max-h-[340px]">
+            <ToneTableHeader>
+              <ToneTableRow>
+                <ToneTableHead>名称与域名</ToneTableHead>
+                <ToneTableHead className="w-[168px]">大小与有效期</ToneTableHead>
+                <ToneTableHead className="w-[116px] text-right">操作</ToneTableHead>
+              </ToneTableRow>
+            </ToneTableHeader>
+            <ToneTableBody>
+              {cookiesList.map((cookie) => {
+                const isRevealed = revealed?.key === cookie.key;
+                return (
+                  <Fragment key={cookie.key}>
+                    <ToneTableRow className="cookie-record">
+                      <ToneTableCell className="max-w-[320px]">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex min-w-0 items-baseline gap-2">
+                            <strong className="truncate text-[13px] font-medium text-[var(--tone-ink)]">
+                              {cookie.name || "（空名称）"}
+                            </strong>
+                            <span className="truncate font-mono text-xs text-[var(--tone-ink-muted)]">
+                              {cookie.domain}
+                            </span>
+                          </div>
+                          <div className="cookie-metadata flex flex-wrap items-center gap-1.5 text-xs text-[var(--tone-ink-muted)]">
+                            <span className="font-mono text-xs text-[var(--tone-ink-faint)]">
+                              {cookie.path}
+                            </span>
+                            {cookie.secure && (
+                              <ToneBadge tone="neutral" variant="soft">
+                                Secure
+                              </ToneBadge>
+                            )}
+                            {cookie.httpOnly && (
+                              <ToneBadge tone="neutral" variant="soft">
+                                HttpOnly
+                              </ToneBadge>
+                            )}
+                            {cookie.sameSite && (
+                              <ToneBadge tone="neutral" variant="soft">
+                                SameSite={cookie.sameSite}
+                              </ToneBadge>
+                            )}
+                            {(cookie.partitionKey || cookie.partitionKeyOpaque) && (
+                              <ToneBadge tone="neutral" variant="soft">
+                                分区：{cookie.partitionKey?.topLevelSite || "不透明"}
+                              </ToneBadge>
+                            )}
+                          </div>
+                        </div>
+                      </ToneTableCell>
+                      <ToneTableCell className="tone-tabular text-xs whitespace-nowrap text-[var(--tone-ink-muted)] tabular-nums">
+                        <div>{formatCookieBytes(cookie.size)}</div>
+                        <div className="text-[var(--tone-ink-faint)]">
+                          {formatCookieExpiry(cookie)}
+                        </div>
+                      </ToneTableCell>
+                      <ToneTableCell className="text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <ToneButton
+                            variant="outline"
+                            size="xs"
+                            className="h-6 px-2 text-xs"
+                            disabled={busy}
+                            onClick={() =>
+                              isRevealed ? setRevealed(null) : run("details", cookie.key)
+                            }
+                          >
+                            {isRevealed ? (
+                              <>
+                                <EyeOff
+                                  size={12}
+                                  strokeWidth={TONE_ICON_STROKE}
+                                  aria-hidden="true"
+                                />
+                                <span>隐藏</span>
+                              </>
+                            ) : (
+                              <>
+                                <Eye size={12} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
+                                <span>查看值</span>
+                              </>
+                            )}
+                          </ToneButton>
+                          <ToneButton
+                            variant="ghost"
+                            size="icon-sm"
+                            className="h-6 w-6 text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]"
+                            disabled={busy || cookie.partitionKeyOpaque}
+                            aria-label={`删除 Cookie ${cookie.name || ""}`}
+                            title={
+                              cookie.partitionKeyOpaque ? "分区 Cookie 需清空全部" : "删除此 Cookie"
+                            }
+                            onClick={() => run("delete", cookie.key)}
+                          >
+                            <Trash2 size={12.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
+                          </ToneButton>
+                        </div>
+                      </ToneTableCell>
+                    </ToneTableRow>
+                    {isRevealed && (
+                      <ToneTableRow className="bg-[var(--tone-bg-subtle)]/50 hover:bg-[var(--tone-bg-subtle)]/50">
+                        <ToneTableCell colSpan={3} className="py-2">
+                          <div className="group/val relative">
+                            <pre className="cookie-value tone-code-surface tone-scrollbar m-0 max-h-[92px] overflow-auto rounded-md p-2 pr-9 font-mono text-xs break-all whitespace-pre-wrap text-[var(--tone-ink)] select-text">
+                              {revealed.value || "（空值）"}
+                            </pre>
+                            {revealed.value && (
+                              <ToneCopyButton
+                                value={revealed.value}
+                                variant="ghost"
+                                size="icon-sm"
+                                onCopied={() => {
+                                  void writeClipboard(revealed.value).catch(() => {});
+                                }}
+                                className="absolute top-1.5 right-1.5 h-6 w-6 rounded-sm text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] [&_svg]:size-3"
+                              />
+                            )}
+                          </div>
+                        </ToneTableCell>
+                      </ToneTableRow>
                     )}
-                  </div>
-                )}
-              </article>
-            );
-          })
+                  </Fragment>
+                );
+              })}
+            </ToneTableBody>
+          </ToneTable>
         )}
       </div>
 
@@ -520,22 +528,24 @@ export function BrowserCookies({
           </span>
           {totalCount > 50 && (
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                className={`${BTN_QUIET} h-7 px-2.5`}
+              <ToneButton
+                variant="outline"
+                size="xs"
+                className="h-7 px-2.5 text-xs"
                 disabled={busy || loading || data.page === 0}
                 onClick={() => setPage(data.page - 1)}
               >
                 上一页
-              </button>
-              <button
-                type="button"
-                className={`${BTN_QUIET} h-7 px-2.5`}
+              </ToneButton>
+              <ToneButton
+                variant="outline"
+                size="xs"
+                className="h-7 px-2.5 text-xs"
                 disabled={busy || loading || (data.page + 1) * 50 >= totalCount}
                 onClick={() => setPage(data.page + 1)}
               >
                 下一页
-              </button>
+              </ToneButton>
             </div>
           )}
         </div>

@@ -270,7 +270,7 @@ export function InlineSelect({
       aria-hidden={!visible || undefined}
       tabIndex={-1}
       aria-label={`${props["aria-label"] || ""}选项`}
-      className={`inline-select-list tone-glass-floating tone-chrome-glass dh-chrome-glass fixed z-[10000] grid gap-0.5 box-border m-0 p-1.5 max-h-[min(15rem,36vh)] overflow-auto border rounded-[16px] text-[var(--tone-ink)] font-normal leading-[1.4] text-start overscroll-contain focus:outline-none ${
+      className={`inline-select-list tone-glass-floating tone-chrome-glass tone-focus fixed z-[var(--tone-z-popover)] grid gap-0.5 box-border m-0 p-1.5 max-h-[min(15rem,36vh)] overflow-auto border rounded-[var(--tone-radius-xl)] text-[var(--tone-ink)] font-normal leading-[1.4] text-start overscroll-contain focus:outline-none focus-visible:shadow-[var(--tone-shadow-focus)] ${
         popupClassName || "text-sm"
       } ${visible ? "" : "pointer-events-none"}`.trim()}
       style={popupStyle}

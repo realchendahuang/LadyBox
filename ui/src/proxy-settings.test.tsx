@@ -175,7 +175,7 @@ describe("ProxySettings", () => {
     );
 
     await screen.findByText("出口 · Singapore 01");
-    fireEvent.click(screen.getByRole("button", { name: "链式代理" }));
+    fireEvent.click(screen.getByRole("radio", { name: "链式代理" }));
     expect(screen.getByLabelText("待应用链路")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("combobox", { name: "中转节点" }));
@@ -222,9 +222,9 @@ describe("ProxySettings", () => {
     );
 
     await screen.findByText("出口 · Singapore 01");
-    fireEvent.click(screen.getByRole("button", { name: "订阅" }));
+    fireEvent.click(screen.getByRole("tab", { name: "订阅" }));
     fireEvent.click(screen.getByRole("button", { name: "添加来源" }));
-    fireEvent.click(screen.getByRole("button", { name: "手动节点" }));
+    fireEvent.click(screen.getByRole("radio", { name: "手动节点" }));
 
     fireEvent.change(screen.getByLabelText("来源名称"), { target: { value: "自建" } });
     fireEvent.change(screen.getByLabelText("节点名称"), { target: { value: "Edge" } });
@@ -299,7 +299,7 @@ describe("ProxySettings", () => {
     expect(screen.getByLabelText("通过主机网络下载")).toBeChecked();
 
     // Diagnostics tab keeps disabled state on restart/stop buttons when no node is selected
-    fireEvent.click(screen.getByRole("button", { name: "诊断" }));
+    fireEvent.click(screen.getByRole("tab", { name: "诊断" }));
     const restartBtn = screen.getByRole("button", { name: "应用端口并重启核心" });
     const stopBtn = screen.getByRole("button", { name: "停止核心" });
     expect(restartBtn).toBeDisabled();
@@ -307,7 +307,7 @@ describe("ProxySettings", () => {
     expect(stopBtn).toBeDisabled();
     expect(stopBtn).toHaveAttribute("title", "内置代理核心当前未运行");
 
-    fireEvent.click(screen.getByRole("button", { name: "节点" }));
+    fireEvent.click(screen.getByRole("tab", { name: "节点" }));
     fireEvent.click(screen.getByRole("button", { name: "手动添加节点" }));
     expect(screen.getByPlaceholderText("例如：日本节点")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("代理服务器域名或 IP")).toBeInTheDocument();
@@ -346,9 +346,9 @@ describe("ProxySettings", () => {
     await screen.findByText("出口 · Singapore 01");
 
     // Edit port on Diagnostics tab then go back to Nodes and click Apply -> must prompt port change confirmation
-    fireEvent.click(screen.getByRole("button", { name: "诊断" }));
+    fireEvent.click(screen.getByRole("tab", { name: "诊断" }));
     fireEvent.change(screen.getByLabelText("独立代理端口"), { target: { value: "17900" } });
-    fireEvent.click(screen.getByRole("button", { name: "节点" }));
+    fireEvent.click(screen.getByRole("tab", { name: "节点" }));
     fireEvent.click(screen.getByRole("button", { name: "重新应用" }));
 
     await waitFor(() => {
@@ -358,9 +358,9 @@ describe("ProxySettings", () => {
     });
 
     // Reset port back to 17896 and switch exit node under autoTimezone -> must prompt cross-timezone confirmation
-    fireEvent.click(screen.getByRole("button", { name: "诊断" }));
+    fireEvent.click(screen.getByRole("tab", { name: "诊断" }));
     fireEvent.change(screen.getByLabelText("独立代理端口"), { target: { value: "17896" } });
-    fireEvent.click(screen.getByRole("button", { name: "节点" }));
+    fireEvent.click(screen.getByRole("tab", { name: "节点" }));
     fireEvent.click(screen.getByRole("button", { name: "选择节点 US West 02" }));
     fireEvent.click(screen.getByRole("button", { name: "应用代理" }));
 
@@ -418,7 +418,7 @@ describe("ProxySettings", () => {
     act(() => {
       useWorkbenchStore.getState().setWindowVisible(false);
     });
-    fireEvent.click(screen.getByRole("button", { name: "连接" }));
+    fireEvent.click(screen.getByRole("tab", { name: "连接" }));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(mockApi).not.toHaveBeenCalledWith("/proxy/connections");
 
@@ -448,7 +448,7 @@ describe("ProxySettings", () => {
         />
       </QueryClientProvider>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "订阅" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "订阅" }));
     expect(await screen.findByText("尚未添加代理来源")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "导入订阅链接" }));
     expect(await screen.findByRole("heading", { name: "添加节点来源" })).toBeInTheDocument();
@@ -727,7 +727,7 @@ describe("ProxySettings", () => {
         />
       </QueryClientProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "诊断" }));
+    fireEvent.click(screen.getByRole("tab", { name: "诊断" }));
     fireEvent.click(screen.getByRole("button", { name: "停止核心" }));
     await waitFor(() => {
       expect(delaySignals.every((s) => s.aborted)).toBe(true);
@@ -915,7 +915,7 @@ describe("ProxySettings", () => {
     );
 
     await screen.findByText("出口 · Singapore 01");
-    fireEvent.click(screen.getByRole("button", { name: "连接" }));
+    fireEvent.click(screen.getByRole("tab", { name: "连接" }));
     expect(await screen.findByText("仅显示前 2 / 共 142 条")).toBeInTheDocument();
   });
 

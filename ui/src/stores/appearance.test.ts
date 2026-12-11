@@ -14,12 +14,9 @@ describe("appearance store", () => {
     document.documentElement.removeAttribute("data-translucent");
     document.documentElement.removeAttribute("data-font-smoothing");
     document.documentElement.removeAttribute("data-reduced-motion");
-    document.documentElement.removeAttribute("data-dh-accent");
-    document.documentElement.removeAttribute("data-dh-radius");
-    document.documentElement.removeAttribute("data-dh-density");
-    document.documentElement.removeAttribute("data-dh-surface");
-    document.documentElement.removeAttribute("data-dh-motion");
-    document.documentElement.removeAttribute("data-dh-font-size");
+    document.documentElement.removeAttribute("data-tone-accent");
+    document.documentElement.removeAttribute("data-tone-radius");
+    document.documentElement.removeAttribute("data-tone-motion");
     document.documentElement.removeAttribute("data-tone-font-size");
     document.documentElement.removeAttribute("data-tone-density");
     document.documentElement.removeAttribute("data-tone-surface");
@@ -264,15 +261,23 @@ describe("appearance store", () => {
     expect(cached.lightTheme.fonts.ui).toBe("");
   });
 
-  it("applies all 5 Dahuang UI v10.0 data-dh-* attributes and scoped data-dh-font-size to document root", () => {
+  it("applies Tone UI v12 data-tone-* attributes, default compact desktop density, and overlay-only glass/solid surface", () => {
+    // Default desktop appearance emits data-tone-density="compact" and data-tone-surface="glass".
+    applyAppearanceToDocument(defaultAppearance, false, false, document);
+    const root = document.documentElement;
+    expect(root.dataset.toneDensity).toBe("compact");
+    expect(root.dataset.toneSurface).toBe("glass");
+    expect(root.dataset.toneAccent).toBe("terracotta");
+    expect(root.style.getPropertyValue("--tone-ui-font-size")).toBe("13px");
+
     applyAppearanceToDocument(
       {
         ...defaultAppearance,
         mode: "light",
         uiFontSize: 15,
-        dhAccent: "emerald",
+        dhAccent: "forest",
         dhRadius: "soft",
-        dhDensity: "compact",
+        dhDensity: "default",
         dhSurface: "liquid-glass",
         dhMotion: "fluid",
       },
@@ -281,28 +286,31 @@ describe("appearance store", () => {
       document,
     );
 
-    const root = document.documentElement;
-    expect(root.dataset.dhAccent).toBe("emerald");
-    expect(root.dataset.dhRadius).toBe("soft");
-    expect(root.dataset.dhDensity).toBe("compact");
-    expect(root.dataset.dhSurface).toBe("liquid-glass");
-    expect(root.dataset.dhMotion).toBe("fluid");
-    expect(root.dataset.dhFontSize).toBe("15");
-    expect(root.style.getPropertyValue("--dh-ui-font-size")).toBe("15px");
-    expect(root.style.getPropertyValue("--dh-accent")).toBe("#10b981");
+    expect(root.dataset.toneAccent).toBe("forest");
+    expect(root.dataset.toneRadius).toBe("soft");
+    expect(root.dataset.toneDensity).toBe("default");
+    expect(root.dataset.toneSurface).toBe("glass");
+    expect(root.dataset.toneMotion).toBe("fluid");
+    expect(root.dataset.toneFontSize).toBe("15");
+    expect(root.style.getPropertyValue("--tone-ui-font-size")).toBe("15px");
+    expect(root.style.getPropertyValue("--tone-accent")).toBe("#1a7e64");
+    expect(root.dataset.dhAccent).toBeUndefined();
+    expect(root.dataset.dhSurface).toBeUndefined();
+    expect(root.dataset.dhFontSize).toBeUndefined();
+    expect(root.style.getPropertyValue("--dh-ui-font-size")).toBe("");
 
-    // Out-of-preset font size (e.g. 18px) clears data-dh-font-size while keeping inline --dh-ui-font-size.
+    // Out-of-preset font size (e.g. 18px) clears data-tone-font-size while keeping inline --tone-ui-font-size,
+    // and legacy "crisp" maps to data-tone-surface="solid".
     applyAppearanceToDocument(
       { ...defaultAppearance, uiFontSize: 18, dhSurface: "crisp", glassClarity: "frosted" },
       false,
       false,
       document,
     );
-    expect(root.dataset.dhFontSize).toBeUndefined();
     expect(root.dataset.toneFontSize).toBeUndefined();
     expect(root.dataset.toneSurface).toBe("solid");
     expect(root.dataset.toneGlassClarity).toBe("frosted");
-    expect(root.style.getPropertyValue("--dh-ui-font-size")).toBe("18px");
     expect(root.style.getPropertyValue("--tone-ui-font-size")).toBe("18px");
+    expect(root.style.getPropertyValue("--dh-ui-font-size")).toBe("");
   });
 });

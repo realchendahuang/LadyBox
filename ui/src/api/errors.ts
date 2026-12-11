@@ -21,7 +21,9 @@ export class ApiError extends Error {
 
 export function operationName(path = "", method = "GET"): string {
   const reading = method === "GET";
-  if (path === "/client/about") return reading ? "读取软件版本" : "检测应用更新";
+  if (path === "/client/about") {
+    return reading ? "读取软件版本" : method === "PUT" ? "保存更新通道" : "检测应用更新";
+  }
   if (path.startsWith("/environment/resources")) return reading ? "读取资源配置" : "应用资源配置";
   if (path === "/environment/initialization") return reading ? "读取初始化进度" : "保存初始化状态";
   if (path.startsWith("/environment/versions")) return "读取环境组件版本";
@@ -166,6 +168,7 @@ const NATIVE_ACTION_NAMES: Record<string, string> = {
   uploadHostFiles: "上传本机文件",
   openHostPath: "打开本机文件",
   exportDiagnostics: "导出诊断包",
+  appReference: "打开项目发布页面",
   appUpdate: "检查或安装应用更新",
   clipboardRead: "读取剪贴板",
   clipboardWrite: "写入剪贴板",

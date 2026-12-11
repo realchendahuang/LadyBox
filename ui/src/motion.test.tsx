@@ -20,6 +20,12 @@ import {
   MotionRoot,
   type ReducedMotionMode,
   reducedMotionMode,
+  resolveToneTransition,
+  TONE_INSTANT_TRANSITION,
+  TONE_PRESS,
+  TONE_REDUCED_TRANSITION,
+  TONE_SPRING_SNAPPY,
+  toneStaggerDelay,
   useGlassGlint,
   useReducedMotionActive,
 } from "./motion";
@@ -78,18 +84,19 @@ function GlassProbe() {
     <button
       type="button"
       data-testid="glass-btn"
-      className="dh-glass-btn dh-glass-interactive relative"
+      className="tone-glass-btn tone-glass-interactive relative"
       {...glint}
     >
       <AnimatedPill layoutId="glass-pill" className="motion-pill--glass" />
-      液态按钮
+      浮层玻璃按钮
     </button>
   );
 }
 
-describe("motion reduced-motion propagation", () => {
+describe("motion reduced-motion propagation & Tone v12 physics", () => {
   afterEach(() => {
     delete document.documentElement.dataset.reducedMotion;
+    delete document.documentElement.dataset.toneMotion;
     animateMock.mockReset();
     vi.restoreAllMocks();
   });
@@ -99,6 +106,20 @@ describe("motion reduced-motion propagation", () => {
     expect(reducedMotionMode({ reducedMotion: "off" })).toBe("never");
     expect(reducedMotionMode({ reducedMotion: "system" })).toBe("user");
     expect(reducedMotionMode(undefined)).toBe("user");
+  });
+
+  it("resolves three-state Tone transitions and bounded stagger delays", () => {
+    expect(resolveToneTransition(TONE_SPRING_SNAPPY, "normal")).toBe(TONE_SPRING_SNAPPY);
+    expect(resolveToneTransition(TONE_SPRING_SNAPPY, "reduced")).toBe(TONE_REDUCED_TRANSITION);
+    expect(resolveToneTransition(TONE_SPRING_SNAPPY, "instant")).toBe(TONE_INSTANT_TRANSITION);
+    expect(toneStaggerDelay(0)).toBe(0);
+    expect(toneStaggerDelay(2)).toBe(0.08);
+    expect(toneStaggerDelay(20)).toBe(0.16);
+    expect(TONE_PRESS).toEqual({ control: 0.98, card: 0.99, icon: 0.95 });
+
+    installReducedMotionMedia(false);
+    document.documentElement.setAttribute("data-tone-motion", "instant");
+    expect(isReducedMotionActive("user")).toBe(true);
   });
 
   it("forces reduced motion when MotionRoot is always even if OS prefers motion", () => {
@@ -120,7 +141,6 @@ describe("motion reduced-motion propagation", () => {
     );
     expect(screen.getByTestId("reduced-state")).toHaveTextContent("animated");
 
-    // Passing default "user" from appearance also inherits contextMode="never".
     rerender(
       <MotionRoot reducedMotion="never">
         <MotionProbe mode="user" />
@@ -154,6 +174,7 @@ describe("motion reduced-motion propagation", () => {
 describe("MotionRoot single-engine tactile press", () => {
   afterEach(() => {
     delete document.documentElement.dataset.reducedMotion;
+    delete document.documentElement.dataset.toneMotion;
     animateMock.mockReset();
     vi.restoreAllMocks();
   });
@@ -163,7 +184,7 @@ describe("MotionRoot single-engine tactile press", () => {
 
     render(
       <MotionRoot reducedMotion="never">
-        <button type="button" className="dh-press">
+        <button type="button" className="tone-pressable">
           CSS按压按钮
         </button>
         <button type="button" className="inline-select-trigger">
@@ -230,7 +251,6 @@ describe("MotionRoot single-engine tactile press", () => {
     );
 
     const btn = screen.getByRole("button", { name: "紧凑按钮" });
-    // Rapid double click before first settle finishes.
     fireEvent.pointerDown(btn, { button: 0, pointerType: "mouse" });
     fireEvent.pointerUp(window);
     fireEvent.pointerDown(btn, { button: 0, pointerType: "mouse" });
@@ -245,7 +265,7 @@ describe("MotionRoot single-engine tactile press", () => {
     expect(btn.style.transform).toBe("translateX(4px)");
   });
 
-  it("renders AnimatedPill as deterministic non-floating highlight and switches AnimatedView immediately without mode=wait", () => {
+  it("renders AnimatedPill as deterministic non-floating highlight without WebGL2 data attributes", () => {
     installReducedMotionMedia(false);
     const { container, rerender } = render(
       <MotionRoot reducedMotion="never">
@@ -262,6 +282,7 @@ describe("MotionRoot single-engine tactile press", () => {
     const pill = container.querySelector('[data-pill-id="seg-pill"]');
     expect(pill).not.toBeNull();
     expect(pill?.className).toContain("-z-10");
+    expect(pill?.hasAttribute("data-tone-glass-highlight")).toBe(false);
     expect(screen.getByText("内容 A")).toBeInTheDocument();
 
     rerender(
@@ -275,7 +296,7 @@ describe("MotionRoot single-engine tactile press", () => {
     expect(screen.queryByText("内容 A")).toBeNull();
   });
 
-  it("supports motion-pill--glass, skips JS press on .dh-glass-interactive, and tracks mouse glint via useGlassGlint", () => {
+  it("supports motion-pill--glass, skips JS press on .tone-glass-interactive, and tracks mouse glint via useGlassGlint", () => {
     installReducedMotionMedia(false);
 
     const { container } = render(
@@ -285,7 +306,8 @@ describe("MotionRoot single-engine tactile press", () => {
     );
 
     const glassPill = container.querySelector('[data-pill-id="glass-pill"]');
-    expect(glassPill?.className).toContain("dh-glass-pill-active");
+    expect(glassPill?.className).toContain("tone-glass-pill-active");
+    expect(glassPill?.hasAttribute("data-tone-glass-highlight")).toBe(false);
 
     const glassBtn = screen.getByTestId("glass-btn");
     vi.spyOn(glassBtn, "getBoundingClientRect").mockReturnValue({
@@ -300,18 +322,16 @@ describe("MotionRoot single-engine tactile press", () => {
       toJSON: () => ({}),
     });
 
-    // MotionRoot must skip CSS-animated Liquid Glass interactive buttons.
     fireEvent.pointerDown(glassBtn, { button: 0, pointerType: "mouse" });
     fireEvent.pointerUp(window);
     expect(animateMock).not.toHaveBeenCalled();
 
-    // Fine pointer move writes --dh-glint-x/y/o; pointer leave clears --dh-glint-o.
     fireEvent.pointerMove(glassBtn, { pointerType: "mouse", clientX: 70, clientY: 30 });
-    expect(glassBtn.style.getPropertyValue("--dh-glint-x")).toBe("50%");
-    expect(glassBtn.style.getPropertyValue("--dh-glint-y")).toBe("50%");
-    expect(glassBtn.style.getPropertyValue("--dh-glint-o")).toBe("1");
+    expect(glassBtn.style.getPropertyValue("--tone-glint-x")).toBe("50%");
+    expect(glassBtn.style.getPropertyValue("--tone-glint-y")).toBe("50%");
+    expect(glassBtn.style.getPropertyValue("--tone-glint-o")).toBe("1");
 
     fireEvent.pointerLeave(glassBtn);
-    expect(glassBtn.style.getPropertyValue("--dh-glint-o")).toBe("0");
+    expect(glassBtn.style.getPropertyValue("--tone-glint-o")).toBe("0");
   });
 });

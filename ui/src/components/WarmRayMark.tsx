@@ -17,7 +17,7 @@ export function WarmRayMark({
       height={size}
       viewBox="0 0 24 24"
       fill="none"
-      className={`shrink-0 ${animated ? "dh-ray-orbit" : ""} ${className}`.trim()}
+      className={`shrink-0 ${animated ? "animate-[spin_3.2s_ease-in-out_infinite] motion-reduce:animate-none" : ""} ${className}`.trim()}
       aria-hidden="true"
     >
       <g stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">

@@ -2,8 +2,8 @@ import { AlertTriangle, RotateCcw } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { reportDiagnostic } from "../api/diagnostics";
 import { getNativeBrowserBridge } from "../native-browser";
-import { BTN_BASE, BTN_PRIMARY } from "../panel-ui";
 import { useNativeOverlayStore } from "../stores/native-overlay";
+import { TONE_ICON_STROKE, ToneButton } from "./tone";
 
 export interface SectionErrorBoundaryProps {
   /** Short identifier reported to diagnostics (e.g. "settings", "ide-workspace"). */
@@ -133,27 +133,37 @@ export class SectionErrorBoundary extends Component<
         data-section-error-boundary={this.props.section}
         className={`${className} items-center justify-center overflow-auto bg-[var(--tone-bg)] p-6 text-[var(--tone-ink)]`}
       >
-        <div className="tone-card dh-card tn-prose-cjk flex w-full max-w-[440px] flex-col gap-3 border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-6">
+        <div className="tone-card tn-prose-cjk flex w-full max-w-[440px] flex-col gap-3 border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-6">
           <div className="flex items-center gap-2.5 text-[var(--tone-danger)]">
-            <AlertTriangle size={18} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
+            <AlertTriangle
+              size={18}
+              strokeWidth={TONE_ICON_STROKE}
+              absoluteStrokeWidth
+              aria-hidden="true"
+            />
             <h2 className="m-0 font-sans text-[length:var(--tone-text-lg)] leading-[1.3] font-semibold tracking-[-0.015em] text-[var(--tone-ink)]">
               {title}
             </h2>
           </div>
           {this.state.errorMessage && (
-            <p className="m-0 rounded-[var(--tone-radius-md)] border border-[var(--tone-glass-border)] bg-[var(--tone-glass-nested-recessed-bg)] px-2.5 py-2 font-mono text-[length:var(--tone-text-xs)] break-words text-[var(--tone-ink-muted)]">
+            <p className="m-0 rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-2.5 py-2 font-mono text-[length:var(--tone-text-xs)] break-words text-[var(--tone-ink-muted)]">
               {this.state.errorMessage}
             </p>
           )}
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button type="button" className={BTN_PRIMARY} onClick={this.handleRetry}>
-              <RotateCcw size={13} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
-              重试此区域
-            </button>
+            <ToneButton variant="primary" size="sm" onClick={this.handleRetry}>
+              <RotateCcw
+                size={13}
+                strokeWidth={TONE_ICON_STROKE}
+                absoluteStrokeWidth
+                aria-hidden="true"
+              />
+              <span>重试此区域</span>
+            </ToneButton>
             {onBackToWorkbench && (
-              <button type="button" className={BTN_BASE} onClick={this.handleBack}>
+              <ToneButton variant="outline" size="sm" onClick={this.handleBack}>
                 {backLabel}
-              </button>
+              </ToneButton>
             )}
           </div>
         </div>

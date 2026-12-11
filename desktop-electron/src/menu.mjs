@@ -28,9 +28,18 @@ export function setupApplicationMenus({
   onShowMainWindow,
   onQuitRequest,
   getControllerNeedsUpdate,
+  appVersion = "",
   electron = defaultElectron,
 }) {
   const { app, Menu, shell } = electron || {};
+  if (appVersion && typeof app?.setAboutPanelOptions === "function") {
+    app.setAboutPanelOptions({
+      applicationName: "LadyBox",
+      applicationVersion: String(appVersion),
+      version: "",
+      copyright: "Copyright © 2026 LadyBox. All rights reserved.",
+    });
+  }
   const sendEdit = (roleMethod, command) => {
     const embedded = browserManager?.hasFocusedEmbeddedView?.();
     if (embedded && !embedded.isDestroyed()) {

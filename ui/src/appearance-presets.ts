@@ -123,7 +123,83 @@ const dark = (
   terminal,
 });
 
-const dahuangLightColors: Partial<Record<ThemeColorKey, string>> = {
+const toneSandLightColors: Partial<Record<ThemeColorKey, string>> = {
+  chrome: "#f9f9f8",
+  chromeDark: "#f3f3f2",
+  sidebar: "#f9f9f8",
+  sidebarInk: "#1a1a17",
+  toolbar: "#ffffff",
+  toolbarInk: "#1a1a17",
+  strong: "#111110",
+  muted: "#5b5a55",
+  line: "#e3e3e0",
+  input: "#ffffff",
+  hover: "#f3f3f2",
+  selected: "#feebe7",
+  selection: "#f9c6bc",
+  button: "#1a1a17",
+  buttonInk: "#fdfdfc",
+  accentInk: "#ffffff",
+  link: "#b92c11",
+  focus: "#cc3a1d",
+  success: "#156f57",
+  warning: "#945400",
+  danger: "#ce2d32",
+  inactive: "#6e6d68",
+};
+
+const toneSandDarkColors: Partial<Record<ThemeColorKey, string>> = {
+  chrome: "#151514",
+  chromeDark: "#1c1c1a",
+  sidebar: "#181817",
+  sidebarInk: "#f0f0ec",
+  toolbar: "#151514",
+  toolbarInk: "#f0f0ec",
+  strong: "#ffffff",
+  muted: "#adaba3",
+  line: "#2e2d2a",
+  input: "#161615",
+  hover: "#222220",
+  selected: "#2e2d2a",
+  selection: "#4a231c",
+  button: "#f0f0ec",
+  buttonInk: "#111110",
+  accentInk: "#ffffff",
+  link: "#ff977d",
+  focus: "#ff977d",
+  success: "#1fd8a4",
+  warning: "#ffca16",
+  danger: "#ff9592",
+  inactive: "#8d8b83",
+};
+
+const toneSandLightTerminal: Partial<Record<TerminalColorKey, string>> = {
+  black: "#1a1a17",
+  red: "#ce2d32",
+  green: "#156f57",
+  yellow: "#945400",
+  blue: "#0863b5",
+  magenta: "#5753c6",
+  cyan: "#1a7e64",
+  white: "#5b5a55",
+  brightBlack: "#6e6d68",
+  brightWhite: "#111110",
+};
+
+const toneSandDarkTerminal: Partial<Record<TerminalColorKey, string>> = {
+  black: "#222220",
+  red: "#ff9592",
+  green: "#1fd8a4",
+  yellow: "#ffca16",
+  blue: "#70b8ff",
+  magenta: "#b1a9ff",
+  cyan: "#5eead4",
+  white: "#cfcdc6",
+  brightBlack: "#8d8b83",
+  brightWhite: "#f0f0ec",
+};
+
+const zincStudioLightColors: Partial<Record<ThemeColorKey, string>> = {
   chrome: "#fafafa",
   chromeDark: "#f4f4f5",
   sidebar: "#ffffff",
@@ -139,7 +215,7 @@ const dahuangLightColors: Partial<Record<ThemeColorKey, string>> = {
   selection: "#dbeafe",
   button: "#09090b",
   buttonInk: "#ffffff",
-  accentInk: "#09090b",
+  accentInk: "#ffffff",
   link: "#0066dd",
   focus: "#0b7fff",
   success: "#15803d",
@@ -148,7 +224,7 @@ const dahuangLightColors: Partial<Record<ThemeColorKey, string>> = {
   inactive: "#63636b",
 };
 
-const dahuangDarkColors: Partial<Record<ThemeColorKey, string>> = {
+const zincStudioDarkColors: Partial<Record<ThemeColorKey, string>> = {
   chrome: "#111113",
   chromeDark: "#141416",
   sidebar: "#09090b",
@@ -173,7 +249,7 @@ const dahuangDarkColors: Partial<Record<ThemeColorKey, string>> = {
   inactive: "#8e8e96",
 };
 
-const dahuangLightTerminal: Partial<Record<TerminalColorKey, string>> = {
+const zincStudioLightTerminal: Partial<Record<TerminalColorKey, string>> = {
   black: "#09090b",
   red: "#dc2626",
   green: "#15803d",
@@ -186,7 +262,7 @@ const dahuangLightTerminal: Partial<Record<TerminalColorKey, string>> = {
   brightWhite: "#18181b",
 };
 
-const dahuangDarkTerminal: Partial<Record<TerminalColorKey, string>> = {
+const zincStudioDarkTerminal: Partial<Record<TerminalColorKey, string>> = {
   black: "#18181b",
   red: "#f87171",
   green: "#34d399",
@@ -323,12 +399,21 @@ const deepseekDarkColors: Partial<Record<ThemeColorKey, string>> = {
 export const themeCatalog: ThemeCatalogItem[] = [
   {
     id: "codex",
-    name: "默认 · 大黄纯白",
-    darkName: "默认 · 大黄曜石",
+    name: "默认 · 暖沙纸",
+    darkName: "默认 · 暖炭石",
     group: "经典",
-    description: "纯白画布与深曜石暗色工作区，搭配液态玻璃浮层、1px 描边与功能蓝焦点。",
-    light: light("#0b7fff", "#ffffff", "#09090b", dahuangLightColors, dahuangLightTerminal),
-    dark: dark("#4099ff", "#09090b", "#fafafa", dahuangDarkColors, dahuangDarkTerminal),
+    description: "Tone UI v12 Radix Sand 暖沙纸与暖炭石工作区，90/9/1 克制层级与赤陶红焦点。",
+    light: light("#cc3a1d", "#fdfdfc", "#1a1a17", toneSandLightColors, toneSandLightTerminal),
+    dark: dark("#c43519", "#111110", "#f0f0ec", toneSandDarkColors, toneSandDarkTerminal),
+  },
+  {
+    id: "zinc-studio",
+    name: "冷白画室 · Zinc",
+    darkName: "曜石画室 · Zinc",
+    group: "经典",
+    description: "经典冷白画布与深曜石暗色工作区，搭配高对比黑白层级与功能蓝焦点。",
+    light: light("#0b7fff", "#ffffff", "#09090b", zincStudioLightColors, zincStudioLightTerminal),
+    dark: dark("#4099ff", "#09090b", "#fafafa", zincStudioDarkColors, zincStudioDarkTerminal),
   },
   {
     id: "claude-warm",

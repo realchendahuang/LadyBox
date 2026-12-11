@@ -12,16 +12,11 @@ import {
   themeFileLimit,
   validateThemeName,
 } from "../../appearance-state";
+import { ToneButton, ToneInput } from "../../components/tone";
 import { InlineSelect } from "../../inline-select";
 import { Modal } from "../../modal";
 import { AnimatePresence } from "../../motion";
-import {
-  BTN_BASE,
-  BTN_BASE_DANGER,
-  BTN_DANGER,
-  INPUT_BASE,
-  isImeComposing,
-} from "../../panel-helpers";
+import { isImeComposing } from "../../panel-helpers";
 import type { AppearanceUpdater } from "../../stores";
 
 const WINDOWS_RESERVED_BASENAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
@@ -272,32 +267,34 @@ export function ThemeLibrary({
 
   return (
     <section
-      className="theme-library mt-4 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] pt-4"
+      className="theme-library mt-4 border-t border-[var(--tone-border-subtle)] pt-4"
       aria-label="我的主题"
     >
       <div className="theme-library-heading mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h4 className="m-0 text-sm font-medium text-[var(--tone-ink,var(--dh-ink))]">我的主题</h4>
+          <h4 className="m-0 text-sm font-medium text-[var(--tone-ink)]">我的主题</h4>
         </div>
         <div className="theme-file-actions flex gap-1.5">
-          <button
+          <ToneButton
             type="button"
-            className={`${BTN_BASE} whitespace-nowrap`}
+            size="sm"
+            variant="secondary"
             disabled={busy || saving}
             onClick={importFile}
           >
             <Upload size={13} strokeWidth={1.5} aria-hidden="true" />
             导入主题
-          </button>
-          <button
+          </ToneButton>
+          <ToneButton
             type="button"
-            className={`${BTN_BASE} whitespace-nowrap`}
+            size="sm"
+            variant="secondary"
             disabled={busy}
             onClick={exportFile}
           >
             <Download size={13} strokeWidth={1.5} aria-hidden="true" />
             导出主题
-          </button>
+          </ToneButton>
         </div>
       </div>
       <input
@@ -341,9 +338,9 @@ export function ThemeLibrary({
             );
           })}
         </InlineSelect>
-        <input
+        <ToneInput
+          size="sm"
           aria-label="主题名称"
-          className={`${INPUT_BASE} h-control-md px-3 text-sm`}
           placeholder="主题名称"
           value={name}
           maxLength={80}
@@ -356,50 +353,60 @@ export function ThemeLibrary({
             }
           }}
         />
-        <button
+        <ToneButton
           type="button"
-          className={`${BTN_BASE} whitespace-nowrap`}
+          size="sm"
+          variant="secondary"
           disabled={busy || saving || !name.trim()}
           onClick={() => save(false)}
         >
           另存为主题
-        </button>
+        </ToneButton>
       </div>
       {current && (
         <div className="theme-library-manage mt-2.5 flex flex-wrap items-center gap-2">
           {dirty && (
-            <span className="min-w-[120px] flex-1 text-xs text-muted">当前配色有未保存修改</span>
+            <span className="min-w-[120px] flex-1 text-xs text-[var(--tone-ink-muted)]">
+              当前配色有未保存修改
+            </span>
           )}
           {dirty && (
-            <button
+            <ToneButton
               type="button"
-              className={`${BTN_BASE} whitespace-nowrap`}
+              size="sm"
+              variant="secondary"
               disabled={busy || saving}
               onClick={() => apply(current, currentIndex)}
             >
               恢复已保存配色
-            </button>
+            </ToneButton>
           )}
-          <button
+          <ToneButton
             type="button"
-            className={`${BTN_BASE} whitespace-nowrap`}
+            size="sm"
+            variant="secondary"
             disabled={busy || saving || !name.trim()}
             onClick={() => save(true)}
           >
             更新此主题
-          </button>
-          <button
+          </ToneButton>
+          <ToneButton
             type="button"
-            className={`${BTN_BASE_DANGER} whitespace-nowrap`}
+            size="sm"
+            variant="soft-danger"
+            className="whitespace-nowrap text-danger"
             disabled={busy || saving}
             onClick={() => setPendingDelete({ item: current, index: currentIndex })}
           >
             删除
-          </button>
+          </ToneButton>
         </div>
       )}
       {notice && (
-        <p className="theme-library-notice mt-2.5 mb-0 text-xs text-success" role="status">
+        <p
+          className="theme-library-notice mt-2.5 mb-0 text-xs text-[var(--tone-success-ink)]"
+          role="status"
+        >
           {notice}
         </p>
       )}
@@ -411,12 +418,17 @@ export function ThemeLibrary({
             onClose={() => setPendingDelete(null)}
             footer={
               <>
-                <button type="button" className={BTN_BASE} onClick={() => setPendingDelete(null)}>
+                <ToneButton
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setPendingDelete(null)}
+                >
                   取消
-                </button>
-                <button type="button" className={BTN_DANGER} onClick={confirmDelete}>
+                </ToneButton>
+                <ToneButton type="button" size="sm" variant="destructive" onClick={confirmDelete}>
                   删除主题
-                </button>
+                </ToneButton>
               </>
             }
           >

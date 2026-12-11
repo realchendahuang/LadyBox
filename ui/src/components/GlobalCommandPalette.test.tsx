@@ -1,8 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { IdeProjectsSessionsResponse } from "../features/ide/useIdeWorkspace";
 import { useNativeOverlayStore } from "../stores";
 import { GlobalCommandPalette, type GlobalCommandPaletteProps } from "./GlobalCommandPalette";
+import { ToneConfirmDialog } from "./tone";
 
 function buildProps(overrides: Partial<GlobalCommandPaletteProps> = {}): GlobalCommandPaletteProps {
   const sessionsData: IdeProjectsSessionsResponse = {
@@ -203,5 +204,63 @@ describe("GlobalCommandPalette", () => {
     rerender(<GlobalCommandPalette {...buildProps({ browserDrawerOpen: true })} />);
     expect(screen.getByRole("option", { name: /收起内置浏览器/ })).toBeInTheDocument();
     expect(screen.getByText("已展开")).toBeInTheDocument();
+  });
+
+  it("traps Tab and Shift+Tab keyboard focus inside the modal dialog", () => {
+    render(
+      <>
+        <button type="button">background-trigger</button>
+        <GlobalCommandPalette {...buildProps()} />
+      </>,
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "全局命令面板" });
+    const input = screen.getByRole("textbox", { name: "搜索全局命令" });
+    const options = dialog.querySelectorAll<HTMLButtonElement>('button[role="option"]');
+    const lastOption = options[options.length - 1];
+    expect(lastOption).toBeDefined();
+    expect(document.activeElement).toBe(input);
+
+    // Shift+Tab on first focusable wraps to the last option inside the dialog
+    fireEvent.keyDown(window, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(lastOption);
+
+    // Tab on last focusable wraps back to the search input
+    fireEvent.keyDown(window, { key: "Tab" });
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("defers Escape and cage-close-modal to topmost alertdialog and avoids double focus ring on search input", () => {
+    const props = buildProps();
+    const onConfirmClose = vi.fn();
+    render(
+      <>
+        <GlobalCommandPalette {...props} />
+        <ToneConfirmDialog
+          open
+          destructive
+          title="顶层危险确认"
+          message="确认执行？"
+          onClose={onConfirmClose}
+          onConfirm={vi.fn()}
+        />
+      </>,
+    );
+
+    // Search input delegates focus ring to its focus-within container (no duplicate .tone-focus ring)
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="搜索全局命令"]');
+    expect(input).not.toBeNull();
+    expect(input).not.toHaveClass("tone-focus");
+
+    // Topmost alertdialog receives Escape and cage-close-modal without closing underlying GlobalCommandPalette
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onConfirmClose).toHaveBeenCalledTimes(1);
+    expect(props.onClose).not.toHaveBeenCalled();
+
+    act(() => {
+      document.dispatchEvent(new Event("cage-close-modal"));
+    });
+    expect(onConfirmClose).toHaveBeenCalledTimes(2);
+    expect(props.onClose).not.toHaveBeenCalled();
   });
 });

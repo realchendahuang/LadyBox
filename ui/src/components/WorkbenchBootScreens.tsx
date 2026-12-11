@@ -3,9 +3,8 @@ import { native, nativeAvailable } from "../api";
 import { useAppearance } from "../appearance";
 import { selectMoodImage } from "../features/box-status/boxAssets";
 import { MOTION_EASE, m, reducedMotionMode, useReducedMotionActive } from "../motion";
-import { BTN_PRIMARY } from "../panel-ui";
 import { useWorkbenchStore } from "../stores";
-import { TONE_ICON_STROKE } from "./tone";
+import { TONE_ICON_STROKE, ToneButton } from "./tone";
 
 export interface FatalBootScreenProps {
   message: string;
@@ -26,7 +25,7 @@ export function FatalBootScreen({ message }: FatalBootScreenProps) {
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.2, ease: MOTION_EASE }}
     >
-      <div className="tone-card dh-card relative flex h-[176px] w-[176px] items-center justify-center overflow-hidden rounded-[var(--tone-radius-2xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-3">
+      <div className="tone-card relative flex h-[176px] w-[176px] items-center justify-center overflow-hidden rounded-[var(--tone-radius-2xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-3">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-6 bottom-3 h-4 rounded-full"
@@ -44,17 +43,18 @@ export function FatalBootScreen({ message }: FatalBootScreenProps) {
       </div>
 
       <div className="flex max-w-[460px] flex-col items-center gap-2 text-center">
-        <h1 className="tone-display-heading dh-display-heading m-0 font-sans text-[length:var(--tone-text-2xl)] leading-[1.3] font-semibold tracking-[-0.025em] text-[var(--tone-ink)]">
+        <h1 className="tone-display-heading m-0 font-sans text-[length:var(--tone-text-2xl)] leading-[1.3] font-semibold tracking-[-0.025em] text-[var(--tone-ink)]">
           连接 LadyBox 工作台
         </h1>
-        <p className="tone-wrap-phrase dh-wrap-phrase m-0 rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-3.5 py-2 text-[length:var(--tone-text-sm)] [overflow-wrap:anywhere] text-[var(--tone-ink-muted)]">
+        <p className="tone-wrap-phrase m-0 rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-3.5 py-2 text-[length:var(--tone-text-sm)] [overflow-wrap:anywhere] text-[var(--tone-ink-muted)]">
           {message}
         </p>
       </div>
 
-      <button
-        type="button"
-        className={`${BTN_PRIMARY} min-h-[38px] px-5`}
+      <ToneButton
+        variant="primary"
+        size="md"
+        className="min-h-[38px] px-5"
         onClick={() => (nativeAvailable() ? void native("reconnect") : location.reload())}
       >
         <RefreshCw
@@ -64,7 +64,7 @@ export function FatalBootScreen({ message }: FatalBootScreenProps) {
           aria-hidden="true"
         />
         <span>重新连接</span>
-      </button>
+      </ToneButton>
     </m.div>
   );
 }
@@ -85,7 +85,7 @@ export function ConnectingBootScreen() {
       transition={{ duration: 0.2, ease: MOTION_EASE }}
     >
       <div className="relative flex items-center justify-center">
-        <div className="tone-card dh-card relative flex h-[184px] w-[184px] items-center justify-center overflow-hidden rounded-[var(--tone-radius-2xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-3">
+        <div className="tone-card relative flex h-[184px] w-[184px] items-center justify-center overflow-hidden rounded-[var(--tone-radius-2xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-3">
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-x-6 bottom-3 h-4 rounded-full"
@@ -104,7 +104,7 @@ export function ConnectingBootScreen() {
       </div>
 
       <div className="flex flex-col items-center gap-2 text-center">
-        <h1 className="tone-display-heading dh-display-heading m-0 font-sans text-[length:var(--tone-text-2xl)] leading-[1.3] font-semibold tracking-[-0.025em] text-[var(--tone-ink)]">
+        <h1 className="tone-display-heading m-0 font-sans text-[length:var(--tone-text-2xl)] leading-[1.3] font-semibold tracking-[-0.025em] text-[var(--tone-ink)]">
           LadyBox
         </h1>
         <div

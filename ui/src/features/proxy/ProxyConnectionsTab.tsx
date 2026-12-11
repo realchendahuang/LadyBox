@@ -1,5 +1,17 @@
-import { ShieldAlert, ShieldCheck, ShieldOff } from "lucide-react";
-import { STATUS_BADGE } from "../../panel-helpers";
+import { ArrowDown, ArrowUp, ShieldAlert, ShieldCheck, ShieldOff } from "lucide-react";
+import {
+  ToneBadge,
+  type ToneBadgeTone,
+  ToneEmptyState,
+  ToneKpiCard,
+  ToneRollingNumber,
+  ToneTable,
+  ToneTableBody,
+  ToneTableCell,
+  ToneTableHead,
+  ToneTableHeader,
+  ToneTableRow,
+} from "../../components/tone";
 import {
   formatBytes,
   type ProxyConnectionItem,
@@ -56,33 +68,41 @@ function classifyHost(rawHost: string): DomainCluster {
   return "other";
 }
 
+function splitByteRate(bytes: number | undefined): {
+  value: number;
+  unit: string;
+  decimals: number;
+} {
+  const n = Math.max(0, Number(bytes) || 0);
+  if (n < 1024) return { value: Math.round(n), unit: "B/s", decimals: 0 };
+  if (n < 1024 ** 2) return { value: n / 1024, unit: "KB/s", decimals: 1 };
+  if (n < 1024 ** 3) return { value: n / 1024 ** 2, unit: "MB/s", decimals: 1 };
+  return { value: n / 1024 ** 3, unit: "GB/s", decimals: 2 };
+}
+
 const CLUSTER_META: Record<
   DomainCluster,
-  { label: string; badge: string; tone: string; dot: string }
+  { label: string; badge: string; badgeTone: ToneBadgeTone }
 > = {
   core: {
     label: "Claude 核心",
     badge: "核心",
-    tone: "bg-[var(--tone-success-soft,var(--dh-success-soft))] text-[var(--tone-success-ink,var(--dh-success-ink))]",
-    dot: "bg-[var(--tone-success,var(--dh-success))]",
+    badgeTone: "success",
   },
   auth: {
     label: "认证 / KYC",
     badge: "认证",
-    tone: "bg-[var(--tone-accent-soft,var(--dh-accent-soft))] text-[var(--tone-accent-ink,var(--dh-accent-ink))]",
-    dot: "bg-[var(--tone-accent,var(--dh-accent))]",
+    badgeTone: "accent",
   },
   telemetry: {
     label: "遥测 / 风控",
     badge: "遥测",
-    tone: "bg-[var(--tone-warning-soft,var(--dh-warning-soft))] text-[var(--tone-warning-ink,var(--dh-warning-ink))]",
-    dot: "bg-[var(--tone-warning,var(--dh-warning))]",
+    badgeTone: "warning",
   },
   other: {
     label: "其他出口",
     badge: "其他",
-    tone: "bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]",
-    dot: "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]",
+    badgeTone: "neutral",
   },
 };
 
@@ -110,6 +130,10 @@ export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnect
   const ipv6Denied = counters?.ipv6_denied ?? 0;
   const dnsDenied = counters?.dns_denied ?? 0;
   const tcpDenied = counters?.tcp_denied ?? 0;
+  const totalDenied = udpDenied + ipv6Denied + dnsDenied + tcpDenied;
+
+  const upRate = splitByteRate(rates.up);
+  const downRate = splitByteRate(rates.down);
 
   const clusterCounts: Record<DomainCluster, { count: number; bytes: number }> = {
     core: { count: 0, bytes: 0 },
@@ -132,53 +156,64 @@ export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnect
 
   return (
     <>
-      <div className="proxy-metrics tone-card dh-card tone-tabular dh-tabular mb-2.5 grid grid-cols-2 gap-3 rounded-[var(--tone-radius-xl,12px)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-3.5 font-sans text-xs tabular-nums [&_small]:text-[var(--tone-ink-muted,var(--dh-ink-muted))] [&_strong]:mx-1 [&_strong]:text-md [&_strong]:font-semibold [&_strong]:tracking-[-0.015em] [&_strong]:text-[var(--tone-ink,var(--dh-ink))]">
-        <span>
-          上传 <strong>{formatBytes(rates.up)}/s</strong>{" "}
-          <small>累计 {formatBytes(connections.uploadTotal)}</small>
-        </span>
-        <span>
-          下载 <strong>{formatBytes(rates.down)}/s</strong>{" "}
-          <small>累计 {formatBytes(connections.downloadTotal)}</small>
-        </span>
+      <div className="proxy-metrics mb-2.5 grid grid-cols-3 gap-2.5 max-[640px]:grid-cols-1">
+        <ToneKpiCard
+          label="上传速率"
+          value={upRate.value}
+          suffix={` ${upRate.unit}`}
+          decimals={upRate.decimals}
+          icon={<ArrowUp size={14} strokeWidth={1.5} aria-hidden="true" />}
+          comparison={`累计 ${formatBytes(connections.uploadTotal)}`}
+        />
+        <ToneKpiCard
+          label="下载速率"
+          value={downRate.value}
+          suffix={` ${downRate.unit}`}
+          decimals={downRate.decimals}
+          icon={<ArrowDown size={14} strokeWidth={1.5} aria-hidden="true" />}
+          comparison={`累计 ${formatBytes(connections.downloadTotal)}`}
+        />
+        <ToneKpiCard
+          label="EgressGate 拦截"
+          value={totalDenied}
+          suffix=" 次"
+          decimals={0}
+          icon={<ShieldOff size={14} strokeWidth={1.5} aria-hidden="true" />}
+          status={
+            <ToneBadge tone={gate?.mode === "open" ? "success" : "warning"} dot>
+              {gate?.mode === "open" ? "已放行" : "已保护"}
+            </ToneBadge>
+          }
+          comparison={totalDenied > 0 ? "已阻断直连泄露" : "零泄露记录"}
+        />
       </div>
 
       {/* Real-Time Anti-Leak Network Radar */}
       <section
         aria-label="网络防泄露实时雷达"
-        className="tone-card dh-card mb-2.5 flex flex-col gap-2.5 rounded-[var(--tone-radius-xl,12px)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-3"
+        className="tone-card mb-2.5 flex flex-col gap-2.5 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="inline-flex flex-wrap items-center gap-1.5 text-xs font-medium text-[var(--tone-ink,var(--dh-ink))]">
+          <span className="inline-flex flex-wrap items-center gap-1.5 text-xs font-medium text-[var(--tone-ink)]">
             {gate?.mode === "open" ? (
-              <ShieldCheck
-                size={14}
-                strokeWidth={1.5}
-                className="text-[var(--tone-success,var(--dh-success))]"
-              />
+              <ShieldCheck size={14} strokeWidth={1.5} className="text-[var(--tone-success)]" />
             ) : (
-              <ShieldAlert
-                size={14}
-                strokeWidth={1.5}
-                className="text-[var(--tone-warning,var(--dh-warning))]"
-              />
+              <ShieldAlert size={14} strokeWidth={1.5} className="text-[var(--tone-warning)]" />
             )}
             网络防泄露雷达
             {isTruncated && (
-              <span
-                role="status"
-                className="tone-tabular dh-tabular rounded-full bg-[var(--tone-warning-soft,var(--dh-warning-soft))] px-2 py-[1px] font-sans text-2xs font-medium text-[var(--tone-warning-ink,var(--dh-warning-ink))] tabular-nums"
-              >
+              <ToneBadge role="status" tone="warning">
                 仅显示前 {enriched.length} / 共 {totalConnections} 条
-              </span>
+              </ToneBadge>
             )}
           </span>
-          <span className="tone-tabular dh-tabular inline-flex flex-wrap items-center gap-2 font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
+          <span className="tone-tabular inline-flex flex-wrap items-center gap-2 font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
             <span className="inline-flex items-center gap-1">
               <ShieldOff
                 size={12}
                 strokeWidth={1.5}
-                className="text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+                className="text-[var(--tone-ink-muted)]"
+                aria-hidden="true"
               />
               已拦截：UDP {udpDenied} · IPv6 {ipv6Denied} · DNS {dnsDenied} · TCP {tcpDenied}
             </span>
@@ -192,23 +227,17 @@ export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnect
             return (
               <div
                 key={cluster}
-                className="tone-tabular dh-tabular flex flex-col gap-0.5 rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-2.5 py-1.5 font-sans tabular-nums"
+                className="tone-tabular flex flex-col gap-1 rounded-[var(--tone-radius-md)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-2.5 py-2 font-sans tabular-nums"
               >
                 <div className="flex items-center justify-between gap-1">
-                  <span className="truncate text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+                  <span className="truncate text-xs text-[var(--tone-ink-muted)]">
                     {meta.label}
                   </span>
-                  <span
-                    className={`${STATUS_BADGE} tone-tabular rounded-full px-1.5 py-[1px] font-sans text-2xs tabular-nums ${meta.tone}`}
-                  >
-                    <span
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${meta.dot}`}
-                      aria-hidden="true"
-                    />
-                    {stat.count}
-                  </span>
+                  <ToneBadge tone={meta.badgeTone} dot>
+                    <ToneRollingNumber value={stat.count} decimals={0} />
+                  </ToneBadge>
                 </div>
-                <span className="text-xs font-medium text-[var(--tone-ink,var(--dh-ink))]">
+                <span className="text-xs font-medium text-[var(--tone-ink)]">
                   {stat.bytes > 0 ? formatBytes(stat.bytes) : "0 B"}
                 </span>
               </div>
@@ -218,39 +247,50 @@ export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnect
       </section>
 
       {enriched.length > 0 ? (
-        <div className="proxy-node-list tone-card dh-card tone-scrollbar max-h-[260px] overflow-x-hidden overflow-y-auto rounded-[var(--tone-radius-xl,12px)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
-          {enriched.map((conn) => {
-            const meta = CLUSTER_META[conn.cluster];
-            return (
-              <div
-                className="proxy-connection flex items-center justify-between gap-2 border-b border-[var(--tone-border-subtle,var(--dh-border-subtle))] px-3 py-1.5 text-xs [overflow-wrap:anywhere] last:border-b-0 [&_small]:ml-1.5 [&_small]:text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
-                key={conn.id}
-              >
-                <span className="inline-flex min-w-0 items-center gap-1.5">
-                  <span
-                    className={`${STATUS_BADGE} shrink-0 rounded-full px-1.5 py-[1px] ${meta.tone}`}
-                  >
-                    <span
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${meta.dot}`}
-                      aria-hidden="true"
-                    />
-                    {meta.badge}
-                  </span>
-                  <span className="truncate font-mono text-[11.5px]">
-                    {conn.host}:{conn.port} <small className="font-sans">{conn.network}</small>
-                  </span>
-                </span>
-                <small className="tone-tabular dh-tabular shrink-0 font-sans tabular-nums">
-                  ↑ {formatBytes(conn.upload)} · ↓ {formatBytes(conn.download)}
-                </small>
-              </div>
-            );
-          })}
-        </div>
+        <ToneTable
+          density="compact"
+          stickyHeader
+          wrapperClassName="proxy-node-list max-h-[260px]"
+          aria-label="活跃代理连接"
+        >
+          <ToneTableHeader>
+            <ToneTableRow>
+              <ToneTableHead className="w-[82px]">类型</ToneTableHead>
+              <ToneTableHead>目标主机</ToneTableHead>
+              <ToneTableHead className="w-[72px]">协议</ToneTableHead>
+              <ToneTableHead className="text-right">流量</ToneTableHead>
+            </ToneTableRow>
+          </ToneTableHeader>
+          <ToneTableBody>
+            {enriched.map((conn) => {
+              const meta = CLUSTER_META[conn.cluster];
+              return (
+                <ToneTableRow key={conn.id} className="proxy-connection">
+                  <ToneTableCell>
+                    <ToneBadge tone={meta.badgeTone} dot>
+                      {meta.badge}
+                    </ToneBadge>
+                  </ToneTableCell>
+                  <ToneTableCell className="max-w-[260px] truncate font-mono text-xs text-[var(--tone-ink)]">
+                    {conn.host}:{conn.port}
+                  </ToneTableCell>
+                  <ToneTableCell className="text-xs text-[var(--tone-ink-muted)]">
+                    {conn.network || "tcp"}
+                  </ToneTableCell>
+                  <ToneTableCell className="tone-tabular text-right font-sans text-xs whitespace-nowrap text-[var(--tone-ink-muted)] tabular-nums">
+                    ↑ {formatBytes(conn.upload)} · ↓ {formatBytes(conn.download)}
+                  </ToneTableCell>
+                </ToneTableRow>
+              );
+            })}
+          </ToneTableBody>
+        </ToneTable>
       ) : (
-        <p className="proxy-empty m-0 flex flex-col items-center justify-center gap-1.5 rounded-[var(--tone-radius-xl,12px)] border !border-dashed border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-3.5 py-6 text-center text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
-          暂无活动连接
-        </p>
+        <ToneEmptyState
+          compact
+          title="暂无活动连接"
+          className="proxy-empty border border-dashed border-[var(--tone-border)]"
+        />
       )}
     </>
   );

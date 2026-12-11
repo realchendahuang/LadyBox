@@ -217,9 +217,15 @@ test('exact requested version is retained on preparation and resume, with reserv
   await assert.rejects(f.candidate(), /another requested version/);
   const reserved = await repositoryFixture(t);
   reserved.context.requestedVersion = '99.1.0-rc.1';
-  reserved.state.otherReleases.push({ tag_name: 'v99.1.0-rc.1', draft: true });
+  reserved.state.otherReleases.push({ tag_name: null, draft: true }, { tag_name: '', draft: true }, { tag_name: 'v99.1.0-rc.1', draft: true });
   await assert.rejects(reserved.candidate(), /reserved/);
   assert.equal(reserved.state.calls.some(call => call.method !== 'GET'), false);
+
+  const untaggedDrafts = await repositoryFixture(t);
+  untaggedDrafts.context.requestedVersion = '99.1.0-rc.2';
+  untaggedDrafts.state.otherReleases.push({ tag_name: null, draft: true }, { tag_name: '', draft: true }, { draft: true });
+  const preparedWithDrafts = await untaggedDrafts.candidate();
+  assert.equal(preparedWithDrafts.version, '99.1.0-rc.2');
 });
 
 test('custom release notes come from the immutable source and are published with RC status', async t => {

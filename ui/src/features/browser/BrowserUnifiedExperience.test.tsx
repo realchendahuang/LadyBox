@@ -8,6 +8,7 @@ import { BrowserSettingsSection } from "./BrowserSettingsSection";
 import { BrowserSitePopover } from "./BrowserSitePopover";
 import { BrowserStartPage } from "./BrowserStartPage";
 import { BrowserTabFavicon, isSafeFaviconUrl } from "./BrowserTabFavicon";
+import { BrowserToolbar } from "./BrowserToolbar";
 
 const VALID_PNG_FAVICON =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -280,5 +281,55 @@ describe("Unified browser experience (topbar tabs, start page, unified browser s
       document.dispatchEvent(new Event("cage-close-modal"));
     });
     expect(screen.queryByRole("dialog", { name: "网站信息" })).toBeNull();
+  });
+
+  it("keeps all BrowserToolbar actions borderless ghost while retaining a clean omnibox boundary", () => {
+    const client = createAppQueryClient();
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <BrowserToolbar
+          tab={{ id: "tab-1", kind: "web", url: "https://claude.ai/", title: "Claude" }}
+          address="https://claude.ai/"
+          onAddressChange={vi.fn()}
+          onSubmitAddress={vi.fn()}
+          ready
+          busy={false}
+          loading={false}
+          canGoBack
+          canGoForward
+          isOffline={false}
+          nativeBrowser
+          displayMode="docked"
+          zoom={1.1}
+          canCaptureFeedback
+          capturingFeedback={false}
+          onBack={vi.fn()}
+          onForward={vi.fn()}
+          onReload={vi.fn()}
+          onStopLoading={vi.fn()}
+          onCaptureFeedback={vi.fn()}
+          onAdjustZoom={vi.fn()}
+          onResetZoom={vi.fn()}
+          onOpenFind={vi.fn()}
+          onOpenDevTools={vi.fn()}
+          onToggleDisplayMode={vi.fn()}
+          onNewTab={vi.fn()}
+          onNewIncognitoTab={vi.fn()}
+          onOpenBrowserSettings={vi.fn()}
+          onCloseDrawer={vi.fn()}
+          onNotify={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const toolbar = container.querySelector(".navigation-row") as HTMLElement;
+    const toneButtons = [...toolbar.querySelectorAll("button[data-tone-variant]")];
+    expect(toneButtons.length).toBeGreaterThanOrEqual(7);
+    for (const btn of toneButtons) {
+      expect(btn).toHaveAttribute("data-tone-variant", "ghost");
+    }
+    expect(toolbar.querySelector("form")?.className).toContain(
+      "border-[var(--tone-border-control)]",
+    );
   });
 });

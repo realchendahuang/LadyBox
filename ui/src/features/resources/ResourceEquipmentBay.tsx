@@ -2,7 +2,7 @@ import { Cpu, Gauge, Minus, Plus, RotateCcw } from "lucide-react";
 import { useMotionValue, useSpring, useTransform } from "motion/react";
 import { type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useAppearance } from "../../appearance";
-import { ToneSlider } from "../../components/tone";
+import { ToneButton, ToneSlider } from "../../components/tone";
 import {
   AnimatePresence,
   MOTION_EASE,
@@ -11,7 +11,7 @@ import {
   SPRING_SNAPPY,
   useReducedMotionActive,
 } from "../../motion";
-import { BTN_PRIMARY, BTN_QUIET, INPUT_BASE, isImeComposing } from "../../panel-helpers";
+import { INPUT_BASE, isImeComposing } from "../../panel-helpers";
 import { useWorkbenchStore } from "../../stores";
 import { useSettingsSearchTarget } from "../settings/SettingsPrimitives";
 import { type EquipmentSpriteId, selectEquipmentImage } from "./equipmentAssets";
@@ -126,16 +126,16 @@ function getCpuTier(ratio: number): { label: string; tone: "sage" | "clay" | "am
 
 const TIER_TONE_CLASS = {
   sage: {
-    text: "text-[var(--tone-success-ink,var(--dh-success-ink))]",
-    dot: "bg-[var(--tone-success,var(--dh-success))]",
+    text: "text-[var(--tone-success-ink)]",
+    dot: "bg-[var(--tone-success)]",
   },
   clay: {
-    text: "text-[var(--tone-ink,var(--dh-ink))]",
-    dot: "bg-[var(--tone-accent,var(--dh-accent))]",
+    text: "text-[var(--tone-ink)]",
+    dot: "bg-[var(--tone-accent)]",
   },
   amber: {
-    text: "text-[var(--tone-ink-muted,var(--dh-ink-muted))]",
-    dot: "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]",
+    text: "text-[var(--tone-ink-muted)]",
+    dot: "bg-[var(--tone-ink-faint)]",
   },
 } as const;
 
@@ -212,13 +212,13 @@ function EquipmentStage({
   const auraOpacity = 0.14 + clamp(energyRatio, 0, 1) * 0.22;
   const auraColor =
     accentHue === "elixir"
-      ? "radial-gradient(circle, color-mix(in srgb, var(--tone-accent, var(--dh-accent)) 34%, transparent) 0%, color-mix(in srgb, var(--tone-success, var(--dh-success)) 18%, transparent) 48%, transparent 72%)"
-      : "radial-gradient(circle, color-mix(in srgb, var(--tone-accent, var(--dh-accent)) 38%, transparent) 0%, color-mix(in srgb, var(--tone-info, var(--dh-info)) 22%, transparent) 46%, transparent 72%)";
+      ? "radial-gradient(circle, color-mix(in srgb, var(--tone-accent) 34%, transparent) 0%, color-mix(in srgb, var(--tone-success) 18%, transparent) 48%, transparent 72%)"
+      : "radial-gradient(circle, color-mix(in srgb, var(--tone-accent) 38%, transparent) 0%, color-mix(in srgb, var(--tone-info) 22%, transparent) 46%, transparent 72%)";
 
   const src = selectEquipmentImage(spriteId, { animated: animateSprites });
 
   return (
-    <div className="equipment-stage relative flex h-[168px] items-center justify-center overflow-hidden rounded-[18px] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-stage)] select-none [perspective:700px]">
+    <div className="equipment-stage relative flex h-[168px] items-center justify-center overflow-hidden rounded-[var(--tone-radius-xl)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-stage)] select-none [perspective:700px]">
       {/* Subtle editorial compass rings behind the equipment */}
       <svg
         viewBox="0 0 220 168"
@@ -230,7 +230,7 @@ function EquipmentStage({
           cy="86"
           r="56"
           fill="none"
-          stroke="var(--tone-border, var(--dh-border))"
+          stroke="var(--tone-border)"
           strokeWidth="1"
           strokeDasharray="3 5"
           className={animateSprites ? "equipment-orbit-ring" : undefined}
@@ -240,7 +240,7 @@ function EquipmentStage({
           cy="86"
           r="74"
           fill="none"
-          stroke="var(--tone-border, var(--dh-border))"
+          stroke="var(--tone-border)"
           strokeWidth="0.75"
           opacity="0.65"
         />
@@ -272,13 +272,13 @@ function EquipmentStage({
           animateSprites ? { scale: bouncing ? 1.07 : 1, translateY: bouncing ? -4 : 0 } : undefined
         }
         transition={SPRING_SNAPPY}
-        className="relative z-10 flex h-full w-full cursor-[var(--control-cursor,pointer)] items-center justify-center border-0 bg-transparent p-0 focus-visible:rounded-xl focus-visible:shadow-[var(--dh-shadow-focus)] focus-visible:outline-none"
+        className="tone-focus relative z-10 flex h-full w-full cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-[var(--tone-radius-xl)] border-0 bg-transparent p-0"
       >
         <img
           src={src}
           alt={alt}
           draggable={false}
-          className={`h-[136px] w-[136px] object-contain drop-shadow-[0_10px_18px_color-mix(in_srgb,var(--dh-ink)_12%,transparent)] dark:drop-shadow-[0_12px_20px_var(--dh-scrim)] ${
+          className={`h-[136px] w-[136px] object-contain drop-shadow-[0_10px_18px_color-mix(in_srgb,var(--tone-ink)_12%,transparent)] dark:drop-shadow-[0_12px_20px_var(--tone-scrim)] ${
             animateSprites ? "equipment-float" : ""
           }`}
         />
@@ -294,7 +294,7 @@ function EquipmentStage({
             animate={{ opacity: 0, scale: 1.45 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.55, ease: MOTION_EASE }}
-            className="pointer-events-none absolute z-0 h-24 w-24 rounded-full border border-[var(--dh-accent)]"
+            className="pointer-events-none absolute z-0 h-24 w-24 rounded-full border border-[var(--tone-accent)]"
           />
         )}
       </AnimatePresence>
@@ -421,10 +421,8 @@ export function ResourceEquipmentBay({
           tabIndex={-1}
           data-settings-search-id="resources.memory"
           data-settings-search-highlighted={memorySearch.highlighted ? "true" : undefined}
-          className={`equipment-card tone-card dh-card relative flex flex-col overflow-hidden rounded-[24px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] transition-shadow duration-150 ${
-            memorySearch.highlighted
-              ? "shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))]"
-              : ""
+          className={`equipment-card tone-card relative flex flex-col overflow-hidden rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] transition-shadow duration-150 ${
+            memorySearch.highlighted ? "shadow-[var(--tone-shadow-focus)]" : ""
           }`}
         >
           <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-3">
@@ -432,12 +430,12 @@ export function ResourceEquipmentBay({
               <Gauge
                 size={15}
                 strokeWidth={1.5}
-                className="flex-none text-[var(--tone-ink,var(--dh-ink))]"
+                className="flex-none text-[var(--tone-ink)]"
                 aria-hidden="true"
               />
               <label
                 htmlFor="resource-memory-input"
-                className="truncate text-[14px] font-medium text-[var(--tone-ink,var(--dh-ink))]"
+                className="truncate text-[14px] font-medium text-[var(--tone-ink)]"
               >
                 内存上限
               </label>
@@ -445,7 +443,7 @@ export function ResourceEquipmentBay({
             <div className="flex flex-none items-center gap-2.5">
               {data.running && liveMemPercent !== null && (
                 <span
-                  className="tone-tabular dh-tabular font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums"
+                  className="tone-tabular font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums"
                   title={liveMemTitle}
                 >
                   实占 {liveMemPercent}%
@@ -480,23 +478,23 @@ export function ResourceEquipmentBay({
                     className="relative w-full overflow-hidden rounded-full"
                     style={{
                       background:
-                        "linear-gradient(180deg, color-mix(in srgb, var(--dh-accent) 84%, var(--dh-bg)) 0%, var(--dh-primary) 100%)",
+                        "linear-gradient(180deg, color-mix(in srgb, var(--tone-accent) 84%, var(--tone-bg)) 0%, var(--tone-primary) 100%)",
                     }}
                     animate={{ height: `${memLiquidPercent}%` }}
                     transition={SPRING_SNAPPY}
                   >
                     <div
-                      className={`absolute inset-x-0 top-0 h-[3px] bg-[color-mix(in_srgb,var(--dh-neutral-0)_55%,transparent)] ${
+                      className={`absolute inset-x-0 top-0 h-[3px] bg-white/55 ${
                         animateSprites ? "equipment-shimmer" : ""
                       }`}
                     />
                   </m.div>
                   {/* Subtle graduation ticks */}
                   <div className="pointer-events-none absolute inset-x-1 inset-y-2.5 flex flex-col justify-between">
-                    <span className="ml-auto h-px w-2 bg-[var(--dh-border-strong)]" />
-                    <span className="ml-auto h-px w-1.5 bg-[var(--dh-border)]" />
-                    <span className="ml-auto h-px w-2 bg-[var(--dh-border-strong)]" />
-                    <span className="ml-auto h-px w-1.5 bg-[var(--dh-border)]" />
+                    <span className="ml-auto h-px w-2 bg-[var(--tone-border-strong)]" />
+                    <span className="ml-auto h-px w-1.5 bg-[var(--tone-border)]" />
+                    <span className="ml-auto h-px w-2 bg-[var(--tone-border-strong)]" />
+                    <span className="ml-auto h-px w-1.5 bg-[var(--tone-border)]" />
                   </div>
                 </div>
               }
@@ -507,14 +505,12 @@ export function ResourceEquipmentBay({
           <div className="flex flex-1 flex-col gap-3.5 px-5 pt-4 pb-4">
             <div className="flex items-baseline justify-between gap-2">
               <div className="flex items-baseline gap-1.5">
-                <span className="tone-tabular dh-tabular font-sans text-[32px] leading-none font-semibold tracking-[-0.03em] text-[var(--tone-ink,var(--dh-ink))] tabular-nums">
+                <span className="tone-tabular font-sans text-[32px] leading-none font-semibold tracking-[-0.03em] text-[var(--tone-ink)] tabular-nums">
                   {draft.memory_gib === "" ? "—" : draft.memory_gib}
                 </span>
-                <span className="text-xs font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
-                  GB
-                </span>
+                <span className="text-xs font-medium text-[var(--tone-ink-muted)]">GB</span>
               </div>
-              <span className="tone-tabular dh-tabular font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
+              <span className="tone-tabular font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
                 {minMem}–{maxMem} GB
                 {formatGb(data.recommended_memory_bytes)
                   ? ` · 默认 ${formatGb(data.recommended_memory_bytes)}`
@@ -522,7 +518,7 @@ export function ResourceEquipmentBay({
               </span>
             </div>
 
-            {/* Tone UI WebGL2 Liquid Glass range slider */}
+            {/* Tone UI v12 range slider */}
             <ToneSlider
               aria-label="拖动调整内存上限"
               min={minMem}
@@ -551,19 +547,17 @@ export function ResourceEquipmentBay({
                     disabled={busy}
                     aria-pressed={active}
                     onClick={() => onEdit("memory_gib", String(preset))}
-                    className={`tone-pressable dh-press tone-tabular dh-tabular inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1 rounded-full px-3 font-sans text-xs tabular-nums transition-colors disabled:cursor-default disabled:opacity-45 ${
+                    className={`tone-focus tone-pressable tone-tabular inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1 rounded-full px-3 font-sans text-xs tabular-nums transition-colors disabled:cursor-default disabled:opacity-45 ${
                       active
-                        ? "border border-transparent bg-[var(--tone-primary)] font-medium text-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))] shadow-[var(--tone-shadow-xs)] hover:enabled:bg-[var(--tone-primary-hover)]"
-                        : "border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink,var(--dh-ink))]"
+                        ? "border border-transparent bg-[var(--tone-primary)] font-medium text-[var(--tone-ink-on-primary)] shadow-[var(--tone-shadow-xs)] hover:enabled:bg-[var(--tone-primary-hover)]"
+                        : "border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)]"
                     }`}
                   >
                     <span>{preset} GB</span>
                     {isRec && (
                       <span
                         className={`h-1.5 w-1.5 rounded-full ${
-                          active
-                            ? "bg-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))]"
-                            : "bg-[var(--tone-accent,var(--dh-accent))]"
+                          active ? "bg-[var(--tone-ink-on-primary)]" : "bg-[var(--tone-accent)]"
                         }`}
                         title="推荐配额"
                         aria-hidden="true"
@@ -575,24 +569,22 @@ export function ResourceEquipmentBay({
             </fieldset>
 
             {/* Precision stepper + accessible numeric input */}
-            <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] pt-3">
-              <span className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
-                精确设定
-              </span>
+            <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--tone-border-subtle)] pt-3">
+              <span className="text-xs text-[var(--tone-ink-muted)]">精确设定</span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   aria-label="减少 1 GB 内存"
                   disabled={busy || numericMem <= minMem}
                   onClick={() => stepMemory(-1)}
-                  className="tone-pressable dh-press inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink,var(--dh-ink))] disabled:opacity-40"
+                  className="tone-focus tone-pressable tone-press-icon inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40"
                 >
                   <Minus size={12} strokeWidth={1.5} absoluteStrokeWidth />
                 </button>
                 <input
                   id="resource-memory-input"
                   aria-label="内存上限（GB）"
-                  className={`${INPUT_BASE} tone-tabular dh-tabular h-7 w-16 [appearance:textfield] px-2 text-center font-sans text-xs tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
+                  className={`${INPUT_BASE} tone-tabular h-7 w-16 [appearance:textfield] px-2 text-center font-sans text-xs tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
                   type="number"
                   min={minMem}
                   max={maxMem}
@@ -615,13 +607,11 @@ export function ResourceEquipmentBay({
                   aria-label="增加 1 GB 内存"
                   disabled={busy || numericMem >= maxMem}
                   onClick={() => stepMemory(1)}
-                  className="tone-pressable dh-press inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink,var(--dh-ink))] disabled:opacity-40"
+                  className="tone-focus tone-pressable tone-press-icon inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40"
                 >
                   <Plus size={12} strokeWidth={1.5} absoluteStrokeWidth />
                 </button>
-                <span className="w-6 text-right text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
-                  GB
-                </span>
+                <span className="w-6 text-right text-xs text-[var(--tone-ink-muted)]">GB</span>
               </div>
             </div>
           </div>
@@ -633,8 +623,8 @@ export function ResourceEquipmentBay({
           tabIndex={-1}
           data-settings-search-id="resources.cpus"
           data-settings-search-highlighted={cpuSearch.highlighted ? "true" : undefined}
-          className={`equipment-card tone-card dh-card relative flex flex-col overflow-hidden rounded-[24px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] transition-shadow duration-150 ${
-            cpuSearch.highlighted ? "shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))]" : ""
+          className={`equipment-card tone-card relative flex flex-col overflow-hidden rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] transition-shadow duration-150 ${
+            cpuSearch.highlighted ? "shadow-[var(--tone-shadow-focus)]" : ""
           }`}
         >
           <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-3">
@@ -642,19 +632,19 @@ export function ResourceEquipmentBay({
               <Cpu
                 size={15}
                 strokeWidth={1.5}
-                className="flex-none text-[var(--tone-ink,var(--dh-ink))]"
+                className="flex-none text-[var(--tone-ink)]"
                 aria-hidden="true"
               />
               <label
                 htmlFor="resource-cpu-input"
-                className="truncate text-[14px] font-medium text-[var(--tone-ink,var(--dh-ink))]"
+                className="truncate text-[14px] font-medium text-[var(--tone-ink)]"
               >
                 CPU 核心
               </label>
             </div>
             <div className="flex flex-none items-center gap-2.5">
               {data.running && liveCpuPercent !== null && (
-                <span className="tone-tabular dh-tabular font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
+                <span className="tone-tabular font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
                   负载 {liveCpuPercent}%
                 </span>
               )}
@@ -680,7 +670,7 @@ export function ResourceEquipmentBay({
             />
             {/* Interactive CPU Core Matrix placed cleanly below the illustration stage */}
             <fieldset
-              className="m-0 flex flex-wrap items-center justify-center gap-2 rounded-[14px] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-3 py-2"
+              className="m-0 flex flex-wrap items-center justify-center gap-2 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-3 py-2"
               onMouseLeave={() => setHoveredCore(null)}
               aria-label="点选点亮核心数"
             >
@@ -713,10 +703,10 @@ export function ResourceEquipmentBay({
                         : undefined
                     }
                     transition={{ duration: 0.16, ease: MOTION_EASE }}
-                    className={`h-3.5 w-3.5 rotate-45 cursor-[var(--control-cursor,pointer)] rounded-xs p-0 transition-colors duration-150 disabled:cursor-default ${
+                    className={`tone-focus h-3.5 w-3.5 rotate-45 cursor-[var(--control-cursor,pointer)] rounded-xs p-0 transition-colors duration-150 disabled:cursor-default ${
                       lit
-                        ? "border border-[var(--tone-primary,var(--dh-primary))] bg-[var(--tone-primary,var(--dh-primary))] shadow-[0_0_8px_color-mix(in_srgb,var(--tone-accent,var(--dh-accent))_32%,transparent)]"
-                        : "border-[1.5px] border-[var(--tone-border-strong,var(--dh-border-strong))] bg-transparent hover:enabled:border-[var(--tone-accent,var(--dh-accent))]"
+                        ? "border border-[var(--tone-primary)] bg-[var(--tone-primary)] shadow-[0_0_8px_color-mix(in_srgb,var(--tone-accent)_32%,transparent)]"
+                        : "border-[1.5px] border-[var(--tone-border-strong)] bg-transparent hover:enabled:border-[var(--tone-accent)]"
                     }`}
                   />
                 );
@@ -728,14 +718,12 @@ export function ResourceEquipmentBay({
           <div className="flex flex-1 flex-col gap-3.5 px-5 pt-3.5 pb-4">
             <div className="flex items-baseline justify-between gap-2">
               <div className="flex items-baseline gap-1.5">
-                <span className="tone-tabular dh-tabular font-sans text-[32px] leading-none font-semibold tracking-[-0.03em] text-[var(--tone-ink,var(--dh-ink))] tabular-nums">
+                <span className="tone-tabular font-sans text-[32px] leading-none font-semibold tracking-[-0.03em] text-[var(--tone-ink)] tabular-nums">
                   {draft.cpus === "" ? "—" : draft.cpus}
                 </span>
-                <span className="text-xs font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
-                  核
-                </span>
+                <span className="text-xs font-medium text-[var(--tone-ink-muted)]">核</span>
               </div>
-              <span className="tone-tabular dh-tabular font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
+              <span className="tone-tabular font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
                 {minCpus}–{maxCpus} 核
                 {typeof data.recommended_cpus === "number"
                   ? ` · 默认 ${data.recommended_cpus} 核`
@@ -743,7 +731,7 @@ export function ResourceEquipmentBay({
               </span>
             </div>
 
-            {/* Tone UI WebGL2 Liquid Glass range slider */}
+            {/* Tone UI v12 range slider */}
             <ToneSlider
               aria-label="拖动调整 CPU 核心数"
               min={minCpus}
@@ -772,19 +760,17 @@ export function ResourceEquipmentBay({
                     disabled={busy}
                     aria-pressed={active}
                     onClick={() => onEdit("cpus", String(preset))}
-                    className={`tone-pressable dh-press tone-tabular dh-tabular inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1 rounded-full px-3 font-sans text-xs tabular-nums transition-colors disabled:cursor-default disabled:opacity-45 ${
+                    className={`tone-focus tone-pressable tone-tabular inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1 rounded-full px-3 font-sans text-xs tabular-nums transition-colors disabled:cursor-default disabled:opacity-45 ${
                       active
-                        ? "border border-transparent bg-[var(--tone-primary)] font-medium text-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))] shadow-[var(--tone-shadow-xs)] hover:enabled:bg-[var(--tone-primary-hover)]"
-                        : "border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink,var(--dh-ink))]"
+                        ? "border border-transparent bg-[var(--tone-primary)] font-medium text-[var(--tone-ink-on-primary)] shadow-[var(--tone-shadow-xs)] hover:enabled:bg-[var(--tone-primary-hover)]"
+                        : "border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)]"
                     }`}
                   >
                     <span>{preset} 核</span>
                     {isRec && (
                       <span
                         className={`h-1.5 w-1.5 rounded-full ${
-                          active
-                            ? "bg-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))]"
-                            : "bg-[var(--tone-accent,var(--dh-accent))]"
+                          active ? "bg-[var(--tone-ink-on-primary)]" : "bg-[var(--tone-accent)]"
                         }`}
                         title="推荐配额"
                         aria-hidden="true"
@@ -796,24 +782,22 @@ export function ResourceEquipmentBay({
             </fieldset>
 
             {/* Precision stepper + accessible numeric input */}
-            <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] pt-3">
-              <span className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
-                精确设定
-              </span>
+            <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--tone-border-subtle)] pt-3">
+              <span className="text-xs text-[var(--tone-ink-muted)]">精确设定</span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   aria-label="减少 1 个核心"
                   disabled={busy || numericCpus <= minCpus}
                   onClick={() => stepCpus(-1)}
-                  className="tone-pressable dh-press inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink,var(--dh-ink))] disabled:opacity-40"
+                  className="tone-focus tone-pressable tone-press-icon inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40"
                 >
                   <Minus size={12} strokeWidth={1.5} absoluteStrokeWidth />
                 </button>
                 <input
                   id="resource-cpu-input"
                   aria-label="CPU 逻辑核心数"
-                  className={`${INPUT_BASE} tone-tabular dh-tabular h-7 w-16 [appearance:textfield] px-2 text-center font-sans text-xs tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
+                  className={`${INPUT_BASE} tone-tabular h-7 w-16 [appearance:textfield] px-2 text-center font-sans text-xs tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
                   type="number"
                   min={minCpus}
                   max={maxCpus}
@@ -836,13 +820,11 @@ export function ResourceEquipmentBay({
                   aria-label="增加 1 个核心"
                   disabled={busy || numericCpus >= maxCpus}
                   onClick={() => stepCpus(1)}
-                  className="tone-pressable dh-press inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink,var(--dh-ink))] disabled:opacity-40"
+                  className="tone-focus tone-pressable tone-press-icon inline-flex h-7 w-7 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-40"
                 >
                   <Plus size={12} strokeWidth={1.5} absoluteStrokeWidth />
                 </button>
-                <span className="w-6 text-right text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
-                  核
-                </span>
+                <span className="w-6 text-right text-xs text-[var(--tone-ink-muted)]">核</span>
               </div>
             </div>
           </div>
@@ -850,22 +832,22 @@ export function ResourceEquipmentBay({
       </div>
 
       {/* Unified Save & Status Bar */}
-      <div className="resource-save-bar tone-card dh-card flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-3 text-xs">
+      <div className="resource-save-bar tone-card flex flex-wrap items-center justify-between gap-3 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-3 text-xs">
         <div className="flex min-w-0 items-center gap-2">
           <span
             aria-hidden="true"
             className={`h-2 w-2 flex-none rounded-full ${
               dirty
-                ? "bg-[var(--tone-accent,var(--dh-accent))]"
+                ? "bg-[var(--tone-accent)]"
                 : saved
-                  ? "bg-[var(--tone-success,var(--dh-success))]"
+                  ? "bg-[var(--tone-success)]"
                   : data.restart_required
-                    ? "bg-[var(--tone-warning,var(--dh-warning))]"
-                    : "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]"
+                    ? "bg-[var(--tone-warning)]"
+                    : "bg-[var(--tone-ink-faint)]"
             }`}
           />
           <span
-            className="truncate text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+            className="truncate text-[var(--tone-ink-muted)]"
             role={saved ? "status" : undefined}
           >
             {saved
@@ -878,42 +860,58 @@ export function ResourceEquipmentBay({
 
         <div className="flex flex-none items-center gap-2">
           {data.running && data.restart_required && !dirty && (
-            <button type="button" className={BTN_QUIET} disabled={busy} onClick={onApplyRestart}>
-              <RotateCcw size={12} strokeWidth={1.5} />
+            <ToneButton
+              type="button"
+              size="xs"
+              variant="secondary"
+              disabled={busy}
+              onClick={onApplyRestart}
+            >
+              <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
               重启生效
-            </button>
+            </ToneButton>
           )}
-          <button
-            className={BTN_QUIET}
+          <ToneButton
             type="button"
+            size="xs"
+            variant="secondary"
             disabled={busy || isDefaultAllocation}
             onClick={onReset}
           >
             恢复默认
-          </button>
+          </ToneButton>
           {data.running && dirty && onSaveAndRestart ? (
             <>
-              <button className={BTN_QUIET} type="submit" disabled={busy || !dirty}>
+              <ToneButton
+                type="submit"
+                size="xs"
+                variant="secondary"
+                loading={starting}
+                disabled={busy || !dirty}
+              >
                 {starting ? "保存中" : "保存"}
-              </button>
-              <button
-                className={`${BTN_PRIMARY} h-7 min-h-control-sm px-3.5 py-1 text-xs`}
+              </ToneButton>
+              <ToneButton
                 type="button"
+                size="xs"
+                variant="primary"
                 disabled={busy}
                 onClick={onSaveAndRestart}
               >
-                <RotateCcw size={12} strokeWidth={1.5} />
+                <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
                 保存并重启
-              </button>
+              </ToneButton>
             </>
           ) : (
-            <button
-              className={`${BTN_PRIMARY} h-7 min-h-control-sm px-3.5 py-1 text-xs`}
+            <ToneButton
               type="submit"
+              size="xs"
+              variant="primary"
+              loading={starting}
               disabled={busy || !dirty}
             >
               {starting ? "保存中" : "保存"}
-            </button>
+            </ToneButton>
           )}
         </div>
       </div>

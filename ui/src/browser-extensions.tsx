@@ -1,10 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Puzzle, RefreshCw, SlidersHorizontal, Trash2, Upload } from "lucide-react";
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
-import { api, uploadFile } from "./api";
+import { api, uploadFile, writeClipboard } from "./api";
 import { queryKeys } from "./api/query-client";
-import { TONE_ICON_STROKE, ToneSwitch } from "./components/tone";
-import { BTN_ICON, BTN_QUIET, BTN_QUIET_DANGER, BTN_SM_PRIMARY, ERROR_BANNER } from "./panel-ui";
+import {
+  TONE_ICON_STROKE,
+  ToneAlert,
+  ToneBadge,
+  ToneButton,
+  ToneCopyButton,
+  ToneEmptyState,
+  ToneSkeleton,
+  ToneSwitch,
+} from "./components/tone";
 import { getClientContext, useWorkspaceStore } from "./stores";
 
 export interface BrowserExtensionItem {
@@ -61,17 +69,17 @@ function Permissions({
       className="extension-permissions mt-2 text-xs text-[var(--tone-ink-muted)]"
       open={expanded || undefined}
     >
-      <summary className="tone-tabular cursor-[var(--control-cursor,pointer)] py-0.5 font-sans text-[var(--tone-ink-muted)] tabular-nums select-none hover:text-[var(--tone-ink)]">
+      <summary className="tone-tabular tone-focus cursor-[var(--control-cursor,pointer)] rounded py-0.5 font-sans text-[var(--tone-ink-muted)] tabular-nums select-none hover:text-[var(--tone-ink)]">
         权限与网站访问{permissions.length ? `（${permissions.length}）` : ""}
       </summary>
       {permissions.length ? (
-        <ul className="my-1.5 max-h-[140px] list-disc overflow-auto pl-4 text-[11.5px] leading-[1.55] break-words">
+        <ul className="tone-scrollbar my-1.5 max-h-[140px] list-disc overflow-auto pl-4 text-xs leading-[1.55] break-words">
           {permissions.map((value) => (
             <li key={value}>{value}</li>
           ))}
         </ul>
       ) : (
-        <p className="my-1 text-[11.5px]">无额外权限</p>
+        <p className="my-1 text-xs">无额外权限</p>
       )}
     </details>
   );
@@ -225,41 +233,45 @@ export function BrowserExtensions({
         <div className="flex flex-wrap items-center gap-1.5">
           {supportsExtensions && (
             <>
-              <button
-                type="button"
-                className={`${BTN_SM_PRIMARY} h-8 px-3`}
+              <ToneButton
+                variant="primary"
+                size="sm"
+                className="h-8 px-3 text-xs"
                 disabled={Boolean(busy || preview)}
                 onClick={() => file.current?.click()}
               >
                 <Upload size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>添加 ZIP 扩展</span>
-              </button>
-              <button
-                type="button"
-                className={`${BTN_QUIET} h-8 px-2.5`}
+              </ToneButton>
+              <ToneButton
+                variant="secondary"
+                size="sm"
+                className="h-8 px-2.5 text-xs"
                 onClick={() =>
                   void onOpenPage({ url: "https://chromewebstore.google.com/", kind: "web" })
                 }
               >
                 <ExternalLink size={12.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>扩展商店</span>
-              </button>
+              </ToneButton>
             </>
           )}
           {supportsInternalPages && (
-            <button
-              type="button"
-              className={`${BTN_QUIET} h-8 px-2.5`}
+            <ToneButton
+              variant="secondary"
+              size="sm"
+              className="h-8 px-2.5 text-xs"
               onClick={() => void onInternal("extensions")}
             >
               <ExternalLink size={12.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
               <span>Chromium 管理页</span>
-            </button>
+            </ToneButton>
           )}
           {supportsExtensions && (
-            <button
-              type="button"
-              className={`${BTN_ICON} tone-glass-lens tone-glass-interactive h-8 min-h-8 w-8 rounded-md`}
+            <ToneButton
+              variant="outline"
+              size="icon-sm"
+              className="h-8 w-8 rounded-md"
               aria-label="刷新扩展"
               title="刷新扩展列表"
               disabled={Boolean(busy)}
@@ -274,7 +286,7 @@ export function BrowserExtensions({
                 className={isFetching ? "spin" : ""}
                 aria-hidden="true"
               />
-            </button>
+            </ToneButton>
           )}
         </div>
       </div>
@@ -293,15 +305,15 @@ export function BrowserExtensions({
       />
 
       {error && (
-        <div className={`${ERROR_BANNER} mt-0`} role="alert">
+        <ToneAlert tone="danger" className="text-xs">
           {error}
-        </div>
+        </ToneAlert>
       )}
 
       {busy === "upload" && (
-        <p role="status" className="m-0 text-xs text-[var(--tone-ink-muted)]">
+        <ToneAlert tone="info" className="text-xs">
           正在读取并校验扩展包…
-        </p>
+        </ToneAlert>
       )}
 
       {/* Pending install confirmation card */}
@@ -315,9 +327,9 @@ export function BrowserExtensions({
               确认安装 {preview.name}
             </h4>
             {preview.version && (
-              <span className="tone-tabular rounded-full border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-2 py-0.5 font-sans text-[11px] text-[var(--tone-ink-muted)] tabular-nums">
+              <ToneBadge tone="neutral" variant="outline" className="rounded-full">
                 v{preview.version}
-              </span>
+              </ToneBadge>
             )}
           </div>
           {preview.description && (
@@ -327,47 +339,41 @@ export function BrowserExtensions({
           )}
           <Permissions item={preview} expanded />
           <div className="flex items-center gap-2 pt-1">
-            <button
-              type="button"
-              className={`${BTN_SM_PRIMARY} h-8 px-3.5`}
+            <ToneButton
+              variant="primary"
+              size="sm"
+              className="h-8 px-3.5 text-xs"
               disabled={Boolean(busy)}
               onClick={() => void act("install")}
             >
               安装扩展
-            </button>
-            <button
-              type="button"
-              className={`${BTN_QUIET} h-8 px-3`}
+            </ToneButton>
+            <ToneButton
+              variant="outline"
+              size="sm"
+              className="h-8 px-3 text-xs"
               disabled={Boolean(busy)}
               onClick={() => void cancel()}
             >
               取消
-            </button>
+            </ToneButton>
           </div>
         </section>
       )}
 
       {/* Installed extensions list */}
       {items === null && !error ? (
-        <div className="space-y-2">
-          <div className="dh-skeleton h-14 w-full rounded-lg" />
-        </div>
+        <ToneSkeleton variant="card" />
       ) : items?.length === 0 ? (
-        <div className="extension-empty flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-4 py-7 text-center text-[var(--tone-ink-muted)]">
-          <Puzzle
-            size={19}
-            strokeWidth={TONE_ICON_STROKE}
-            absoluteStrokeWidth
-            className="opacity-60"
-            aria-hidden="true"
-          />
-          <strong className="text-xs font-medium text-[var(--tone-ink)]">暂无已安装扩展</strong>
-          <span className="text-[11.5px] text-[var(--tone-ink-faint)]">
-            支持导入 Chrome 扩展 ZIP 包，自动隔离在当前账号分区内运行
-          </span>
-        </div>
+        <ToneEmptyState
+          compact
+          icon={<Puzzle size={19} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />}
+          title="暂无已安装扩展"
+          description="支持导入 Chrome 扩展 ZIP 包，自动隔离在当前账号分区内运行"
+          className="extension-empty"
+        />
       ) : (
-        <div className="divide-y divide-[var(--tone-glass-nested-border)] overflow-hidden rounded-xl border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)]">
+        <div className="divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
           {items?.map((item) => (
             <article className="extension-item bg-transparent px-4 py-3.5" key={item.id}>
               <div className="flex items-start justify-between gap-3">
@@ -377,9 +383,9 @@ export function BrowserExtensions({
                       {item.name}
                     </strong>
                     {item.version && (
-                      <span className="tone-tabular rounded-xs border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-1.5 py-px font-sans text-[10.5px] text-[var(--tone-ink-muted)] tabular-nums">
+                      <ToneBadge tone="neutral" variant="soft">
                         v{item.version}
-                      </span>
+                      </ToneBadge>
                     )}
                   </div>
                   {item.description && (
@@ -388,9 +394,9 @@ export function BrowserExtensions({
                     </p>
                   )}
                   {item.error && (
-                    <p role="alert" className="m-0 text-xs text-[var(--tone-danger-ink)]">
+                    <ToneAlert tone="danger" className="px-2.5 py-1.5 text-xs">
                       {item.error}
-                    </p>
+                    </ToneAlert>
                   )}
                   <Permissions item={item} />
                 </div>
@@ -406,14 +412,26 @@ export function BrowserExtensions({
               </div>
 
               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--tone-border-subtle)] pt-2">
-                <span className="max-w-[260px] truncate font-mono text-[11px] text-[var(--tone-ink-faint)]">
-                  {item.id}
-                </span>
+                <div className="inline-flex max-w-[280px] items-center gap-1">
+                  <span className="truncate font-mono text-xs text-[var(--tone-ink-faint)]">
+                    {item.id}
+                  </span>
+                  <ToneCopyButton
+                    value={item.id}
+                    variant="ghost"
+                    size="icon-sm"
+                    onCopied={() => {
+                      void writeClipboard(item.id).catch(() => {});
+                    }}
+                    className="h-5 w-5 rounded-sm text-[var(--tone-ink-faint)] hover:text-[var(--tone-ink)] [&_svg]:size-3"
+                  />
+                </div>
                 <div className="flex items-center gap-1.5">
                   {item.optionsUrl && (
-                    <button
-                      type="button"
-                      className={`${BTN_QUIET} h-7 px-2.5`}
+                    <ToneButton
+                      variant="outline"
+                      size="xs"
+                      className="h-7 px-2.5 text-xs"
                       disabled={Boolean(busy) || !item.enabled}
                       onClick={() => void act("options", item.id)}
                     >
@@ -423,19 +441,18 @@ export function BrowserExtensions({
                         aria-hidden="true"
                       />
                       <span>扩展选项</span>
-                    </button>
+                    </ToneButton>
                   )}
-                  <button
-                    type="button"
-                    className={
-                      item.managed ? `${BTN_QUIET_DANGER} h-7 px-2.5` : `${BTN_QUIET} h-7 px-2.5`
-                    }
+                  <ToneButton
+                    variant={item.managed ? "soft-danger" : "outline"}
+                    size="xs"
+                    className="h-7 px-2.5 text-xs"
                     disabled={Boolean(busy) || item.mayDisable === false}
                     onClick={() => void act("remove", item.id)}
                   >
                     <Trash2 size={12} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                     <span>{item.managed ? "移除" : "管理"}</span>
-                  </button>
+                  </ToneButton>
                 </div>
               </div>
             </article>

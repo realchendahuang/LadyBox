@@ -30,56 +30,96 @@ export {
 
 export type AppearanceMode = "system" | ThemeVariant;
 export type ReducedMotionPreference = "system" | "on" | "off";
-export type DhAccentPreset = "blue" | "emerald" | "violet" | "amber" | "rose" | "mono";
-export type DhRadiusPreset = "sharp" | "balanced" | "soft";
-export type DhDensityPreset = "micro" | "compact" | "comfortable" | "spacious";
-export type DhSurfacePreset = "liquid-glass" | "crisp" | "soft-canvas" | "hairline-shadow";
-export type DhMotionPreset = "instant" | "crisp" | "fluid";
+
+export type ToneAccentPreset =
+  | "terracotta"
+  | "cobalt"
+  | "forest"
+  | "indigo"
+  | "crimson"
+  | "obsidian";
+/** @deprecated Legacy persisted accent values normalized to Tone UI v12 Flexoki accents. */
+export type LegacyDhAccentPreset = "blue" | "emerald" | "violet" | "amber" | "rose" | "mono";
+export type DhAccentPreset = ToneAccentPreset;
+
+export type ToneRadiusPreset = "sharp" | "balanced" | "soft";
+export type DhRadiusPreset = ToneRadiusPreset;
+
+export type ToneDensity = "compact" | "default" | "spacious";
+/** @deprecated Legacy persisted density values (`micro` -> `compact`, `comfortable` -> `default`). */
+export type LegacyDhDensityPreset = "micro" | "comfortable" | "dense";
+export type DhDensityPreset = ToneDensity;
+
+export type ToneSurfaceMode = "glass" | "solid";
+/** @deprecated Legacy persisted surface values (`liquid-glass` -> `glass`, others -> `solid`). */
+export type LegacyDhSurfacePreset = "liquid-glass" | "crisp" | "soft-canvas" | "hairline-shadow";
+export type DhSurfacePreset = ToneSurfaceMode | LegacyDhSurfacePreset;
+
+export type ToneMotionPreset = "instant" | "crisp" | "fluid";
+export type DhMotionPreset = ToneMotionPreset;
 export type ToneGlassClarity = "clear" | "regular" | "frosted" | "tinted";
 
-export interface DahuangThemeKnobs {
-  dhAccent: DhAccentPreset;
-  dhRadius: DhRadiusPreset;
-  dhDensity: DhDensityPreset;
+export interface ToneThemeKnobs {
+  dhAccent: ToneAccentPreset;
+  dhRadius: ToneRadiusPreset;
+  dhDensity: ToneDensity;
   dhSurface: DhSurfacePreset;
-  dhMotion: DhMotionPreset;
+  dhMotion: ToneMotionPreset;
   glassClarity: ToneGlassClarity;
 }
 
-export const DH_ACCENT_OPTIONS: ReadonlyArray<{ value: DhAccentPreset; label: string }> = [
-  { value: "blue", label: "功能蓝" },
-  { value: "emerald", label: "翠绿" },
-  { value: "violet", label: "靛紫" },
-  { value: "amber", label: "琥珀" },
-  { value: "rose", label: "玫瑰" },
-  { value: "mono", label: "纯墨" },
+export type DahuangThemeKnobs = ToneThemeKnobs;
+
+export interface ThemeVariableKnobsInput {
+  dhAccent?: ToneAccentPreset | LegacyDhAccentPreset;
+  dhRadius?: ToneRadiusPreset;
+  dhDensity?: ToneDensity | LegacyDhDensityPreset;
+  dhSurface?: DhSurfacePreset;
+  dhMotion?: ToneMotionPreset;
+  glassClarity?: ToneGlassClarity;
+}
+
+export const TONE_ACCENT_OPTIONS: ReadonlyArray<{ value: ToneAccentPreset; label: string }> = [
+  { value: "terracotta", label: "赤陶" },
+  { value: "cobalt", label: "钴蓝" },
+  { value: "forest", label: "松绿" },
+  { value: "indigo", label: "靛蓝" },
+  { value: "crimson", label: "绯红" },
+  { value: "obsidian", label: "曜石" },
 ];
 
-export const DH_RADIUS_OPTIONS: ReadonlyArray<{ value: DhRadiusPreset; label: string }> = [
+export const DH_ACCENT_OPTIONS = TONE_ACCENT_OPTIONS;
+
+export const TONE_RADIUS_OPTIONS: ReadonlyArray<{ value: ToneRadiusPreset; label: string }> = [
   { value: "sharp", label: "锐利" },
   { value: "balanced", label: "均衡" },
   { value: "soft", label: "圆润" },
 ];
 
-export const DH_DENSITY_OPTIONS: ReadonlyArray<{ value: DhDensityPreset; label: string }> = [
-  { value: "micro", label: "极紧" },
+export const DH_RADIUS_OPTIONS = TONE_RADIUS_OPTIONS;
+
+export const TONE_DENSITY_OPTIONS: ReadonlyArray<{ value: ToneDensity; label: string }> = [
   { value: "compact", label: "紧凑" },
-  { value: "comfortable", label: "舒适" },
+  { value: "default", label: "标准" },
   { value: "spacious", label: "宽松" },
 ];
 
-export const DH_SURFACE_OPTIONS: ReadonlyArray<{ value: DhSurfacePreset; label: string }> = [
-  { value: "liquid-glass", label: "液态玻璃" },
-  { value: "crisp", label: "纯面" },
-  { value: "soft-canvas", label: "柔底" },
-  { value: "hairline-shadow", label: "微影" },
+export const DH_DENSITY_OPTIONS = TONE_DENSITY_OPTIONS;
+
+export const TONE_SURFACE_OPTIONS: ReadonlyArray<{ value: ToneSurfaceMode; label: string }> = [
+  { value: "glass", label: "浮层玻璃" },
+  { value: "solid", label: "纯色" },
 ];
 
-export const DH_MOTION_OPTIONS: ReadonlyArray<{ value: DhMotionPreset; label: string }> = [
+export const DH_SURFACE_OPTIONS = TONE_SURFACE_OPTIONS;
+
+export const TONE_MOTION_OPTIONS: ReadonlyArray<{ value: ToneMotionPreset; label: string }> = [
   { value: "instant", label: "即时" },
   { value: "crisp", label: "利落" },
   { value: "fluid", label: "流畅" },
 ];
+
+export const DH_MOTION_OPTIONS = TONE_MOTION_OPTIONS;
 
 export const TONE_GLASS_CLARITY_OPTIONS: ReadonlyArray<{
   value: ToneGlassClarity;
@@ -93,148 +133,279 @@ export const TONE_GLASS_CLARITY_OPTIONS: ReadonlyArray<{
 
 export const GLASS_CLARITY_OPTIONS = TONE_GLASS_CLARITY_OPTIONS;
 
-const DH_ACCENT_SET = new Set<string>(DH_ACCENT_OPTIONS.map((item) => item.value));
-const DH_RADIUS_SET = new Set<string>(DH_RADIUS_OPTIONS.map((item) => item.value));
-const DH_DENSITY_SET = new Set<string>(DH_DENSITY_OPTIONS.map((item) => item.value));
-const DH_SURFACE_SET = new Set<string>(DH_SURFACE_OPTIONS.map((item) => item.value));
-const DH_MOTION_SET = new Set<string>(DH_MOTION_OPTIONS.map((item) => item.value));
+const TONE_ACCENT_SET = new Set<string>(TONE_ACCENT_OPTIONS.map((item) => item.value));
+const LEGACY_ACCENT_MAP: Readonly<Record<string, ToneAccentPreset>> = {
+  blue: "cobalt",
+  emerald: "forest",
+  violet: "indigo",
+  amber: "terracotta",
+  rose: "crimson",
+  mono: "obsidian",
+};
+const TONE_RADIUS_SET = new Set<string>(TONE_RADIUS_OPTIONS.map((item) => item.value));
+const TONE_DENSITY_SET = new Set<string>(TONE_DENSITY_OPTIONS.map((item) => item.value));
+const LEGACY_DENSITY_MAP: Readonly<Record<string, ToneDensity>> = {
+  micro: "compact",
+  dense: "compact",
+  comfortable: "default",
+};
+const TONE_SURFACE_SET = new Set<string>(TONE_SURFACE_OPTIONS.map((item) => item.value));
+const LEGACY_SURFACE_MAP: Readonly<Record<string, ToneSurfaceMode>> = {
+  "liquid-glass": "glass",
+  crisp: "solid",
+  "soft-canvas": "solid",
+  "hairline-shadow": "solid",
+};
+const TONE_MOTION_SET = new Set<string>(TONE_MOTION_OPTIONS.map((item) => item.value));
 const TONE_GLASS_CLARITY_SET = new Set<string>(
   TONE_GLASS_CLARITY_OPTIONS.map((item) => item.value),
 );
 
-interface DhAccentPalette {
+function parseToneAccent(value: unknown): ToneAccentPreset | undefined {
+  if (typeof value !== "string") return undefined;
+  if (TONE_ACCENT_SET.has(value)) return value as ToneAccentPreset;
+  return LEGACY_ACCENT_MAP[value];
+}
+
+/** Normalizes canonical Tone v12 Flexoki accents and legacy persisted accent identifiers. */
+export function normalizeToneAccent(value: unknown): ToneAccentPreset {
+  return parseToneAccent(value) ?? "terracotta";
+}
+
+function parseToneDensity(value: unknown): ToneDensity | undefined {
+  if (typeof value !== "string") return undefined;
+  if (TONE_DENSITY_SET.has(value)) return value as ToneDensity;
+  return LEGACY_DENSITY_MAP[value];
+}
+
+/** Normalizes Tone v12 three-tier density (`compact` | `default` | `spacious`) and legacy density values. */
+export function normalizeToneDensity(value: unknown): ToneDensity {
+  return parseToneDensity(value) ?? "compact";
+}
+
+function parseToneSurface(value: unknown): ToneSurfaceMode | undefined {
+  if (typeof value !== "string") return undefined;
+  if (TONE_SURFACE_SET.has(value)) return value as ToneSurfaceMode;
+  return LEGACY_SURFACE_MAP[value];
+}
+
+/** Normalizes Tone v12 pure CSS overlay surface mode (`glass` | `solid`) and legacy `liquid-glass`/`crisp` values. */
+export function normalizeToneSurface(value: unknown): ToneSurfaceMode {
+  return parseToneSurface(value) ?? "glass";
+}
+
+interface ToneAccentPalette {
   accent: string;
+  solid: string;
+  solidHover: string;
+  active: string;
+  inkOnAccent: string;
   hover: string;
   ink: string;
   soft: string;
   border: string;
+  selected: string;
+  selectionBg: string;
   ring: string;
   chart4: string;
 }
 
-const DH_ACCENT_PALETTES: Readonly<Record<DhAccentPreset, Record<ThemeVariant, DhAccentPalette>>> =
-  {
-    blue: {
-      light: {
-        accent: "#0b7fff",
-        hover: "#0066dd",
-        ink: "#0066dd",
-        soft: "#eff6ff",
-        border: "#bfdbfe",
-        ring: "rgba(11, 127, 255, 0.28)",
-        chart4: "#0b7fff",
-      },
-      dark: {
-        accent: "#4099ff",
-        hover: "#60aaff",
-        ink: "#7dc0ff",
-        soft: "rgba(64, 153, 255, 0.14)",
-        border: "rgba(64, 153, 255, 0.3)",
-        ring: "rgba(64, 153, 255, 0.35)",
-        chart4: "#4099ff",
-      },
+const TONE_ACCENT_PALETTES: Readonly<
+  Record<ToneAccentPreset, Record<ThemeVariant, ToneAccentPalette>>
+> = {
+  terracotta: {
+    light: {
+      accent: "#cc3a1d",
+      solid: "#cc3a1d",
+      solidHover: "#b73116",
+      active: "#a32911",
+      inkOnAccent: "#ffffff",
+      hover: "#9c220c",
+      ink: "#b92c11",
+      soft: "#feebe7",
+      border: "#f9c6bc",
+      selected: "rgba(204, 58, 29, 0.09)",
+      selectionBg: "rgba(204, 58, 29, 0.16)",
+      ring: "rgba(204, 58, 29, 0.3)",
+      chart4: "#e54d2e",
     },
-    emerald: {
-      light: {
-        accent: "#10b981",
-        hover: "#059669",
-        ink: "#047857",
-        soft: "#ecfdf5",
-        border: "#a7f3d0",
-        ring: "rgba(16, 185, 129, 0.28)",
-        chart4: "#10b981",
-      },
-      dark: {
-        accent: "#34d399",
-        hover: "#6ee7b7",
-        ink: "#6ee7b7",
-        soft: "rgba(52, 211, 153, 0.14)",
-        border: "rgba(52, 211, 153, 0.3)",
-        ring: "rgba(52, 211, 153, 0.35)",
-        chart4: "#34d399",
-      },
+    dark: {
+      accent: "#c43519",
+      solid: "#c43519",
+      solidHover: "#d33e20",
+      active: "#a32911",
+      inkOnAccent: "#ffffff",
+      hover: "#ffad99",
+      ink: "#ff977d",
+      soft: "rgba(204, 58, 29, 0.18)",
+      border: "rgba(229, 77, 46, 0.36)",
+      selected: "rgba(229, 77, 46, 0.16)",
+      selectionBg: "rgba(229, 77, 46, 0.24)",
+      ring: "rgba(255, 151, 125, 0.38)",
+      chart4: "#e54d2e",
     },
-    violet: {
-      light: {
-        accent: "#7c3aed",
-        hover: "#6d28d9",
-        ink: "#6d28d9",
-        soft: "#f5f3ff",
-        border: "#ddd6fe",
-        ring: "rgba(124, 58, 237, 0.28)",
-        chart4: "#7c3aed",
-      },
-      dark: {
-        accent: "#a78bfa",
-        hover: "#c4b5fd",
-        ink: "#c4b5fd",
-        soft: "rgba(167, 139, 250, 0.14)",
-        border: "rgba(167, 139, 250, 0.3)",
-        ring: "rgba(167, 139, 250, 0.35)",
-        chart4: "#a78bfa",
-      },
+  },
+  cobalt: {
+    light: {
+      accent: "#006fca",
+      solid: "#006fca",
+      solidHover: "#005eb0",
+      active: "#0863b5",
+      inkOnAccent: "#ffffff",
+      hover: "#005eb0",
+      ink: "#0863b5",
+      soft: "#e6f4fe",
+      border: "#acd8fc",
+      selected: "rgba(0, 144, 255, 0.09)",
+      selectionBg: "rgba(0, 144, 255, 0.16)",
+      ring: "rgba(0, 111, 202, 0.3)",
+      chart4: "#0090ff",
     },
-    amber: {
-      light: {
-        accent: "#d97706",
-        hover: "#b45309",
-        ink: "#92400e",
-        soft: "#fffbeb",
-        border: "#fde68a",
-        ring: "rgba(217, 119, 6, 0.28)",
-        chart4: "#d97706",
-      },
-      dark: {
-        accent: "#fbbf24",
-        hover: "#fcd34d",
-        ink: "#fcd34d",
-        soft: "rgba(251, 191, 36, 0.14)",
-        border: "rgba(251, 191, 36, 0.3)",
-        ring: "rgba(251, 191, 36, 0.35)",
-        chart4: "#fbbf24",
-      },
+    dark: {
+      accent: "#0068c0",
+      solid: "#0068c0",
+      solidHover: "#0b75d1",
+      active: "#005eb0",
+      inkOnAccent: "#ffffff",
+      hover: "#93c5fd",
+      ink: "#70b8ff",
+      soft: "rgba(0, 112, 204, 0.16)",
+      border: "rgba(0, 144, 255, 0.34)",
+      selected: "rgba(0, 144, 255, 0.16)",
+      selectionBg: "rgba(0, 144, 255, 0.24)",
+      ring: "rgba(112, 184, 255, 0.38)",
+      chart4: "#0090ff",
     },
-    rose: {
-      light: {
-        accent: "#e11d48",
-        hover: "#be123c",
-        ink: "#be123c",
-        soft: "#fff1f2",
-        border: "#fecdd3",
-        ring: "rgba(225, 29, 72, 0.28)",
-        chart4: "#e11d48",
-      },
-      dark: {
-        accent: "#fb7185",
-        hover: "#fda4af",
-        ink: "#fda4af",
-        soft: "rgba(251, 113, 133, 0.14)",
-        border: "rgba(251, 113, 133, 0.3)",
-        ring: "rgba(251, 113, 133, 0.35)",
-        chart4: "#fb7185",
-      },
+  },
+  forest: {
+    light: {
+      accent: "#1a7e64",
+      solid: "#1a7e64",
+      solidHover: "#146b54",
+      active: "#105543",
+      inkOnAccent: "#ffffff",
+      hover: "#146b54",
+      ink: "#156f57",
+      soft: "#e6f7ed",
+      border: "#b1dec8",
+      selected: "rgba(41, 163, 131, 0.09)",
+      selectionBg: "rgba(41, 163, 131, 0.16)",
+      ring: "rgba(26, 126, 100, 0.3)",
+      chart4: "#29a383",
     },
-    mono: {
-      light: {
-        accent: "#09090b",
-        hover: "#27272a",
-        ink: "#09090b",
-        soft: "#f4f4f5",
-        border: "#d4d4d8",
-        ring: "rgba(9, 9, 11, 0.2)",
-        chart4: "#27272a",
-      },
-      dark: {
-        accent: "#fafafa",
-        hover: "#e4e4e7",
-        ink: "#fafafa",
-        soft: "rgba(255, 255, 255, 0.1)",
-        border: "rgba(255, 255, 255, 0.22)",
-        ring: "rgba(250, 250, 250, 0.28)",
-        chart4: "#d4d4d8",
-      },
+    dark: {
+      accent: "#17785e",
+      solid: "#17785e",
+      solidHover: "#1e856a",
+      active: "#146b54",
+      inkOnAccent: "#ffffff",
+      hover: "#4ee4b8",
+      ink: "#1fd8a4",
+      soft: "rgba(27, 127, 101, 0.16)",
+      border: "rgba(41, 163, 131, 0.34)",
+      selected: "rgba(41, 163, 131, 0.16)",
+      selectionBg: "rgba(41, 163, 131, 0.24)",
+      ring: "rgba(31, 216, 164, 0.36)",
+      chart4: "#29a383",
     },
-  };
+  },
+  indigo: {
+    light: {
+      accent: "#5b5bd6",
+      solid: "#5b5bd6",
+      solidHover: "#5151cd",
+      active: "#4747b8",
+      inkOnAccent: "#ffffff",
+      hover: "#5151cd",
+      ink: "#5753c6",
+      soft: "#f0f1fe",
+      border: "#cbd1fb",
+      selected: "rgba(91, 91, 214, 0.09)",
+      selectionBg: "rgba(91, 91, 214, 0.16)",
+      ring: "rgba(91, 91, 214, 0.3)",
+      chart4: "#5b5bd6",
+    },
+    dark: {
+      accent: "#5858d2",
+      solid: "#5858d2",
+      solidHover: "#6561db",
+      active: "#5151cd",
+      inkOnAccent: "#ffffff",
+      hover: "#c7c2ff",
+      ink: "#b1a9ff",
+      soft: "rgba(91, 91, 214, 0.16)",
+      border: "rgba(91, 91, 214, 0.34)",
+      selected: "rgba(91, 91, 214, 0.16)",
+      selectionBg: "rgba(91, 91, 214, 0.24)",
+      ring: "rgba(177, 169, 255, 0.38)",
+      chart4: "#5b5bd6",
+    },
+  },
+  crimson: {
+    light: {
+      accent: "#ce2d32",
+      solid: "#ce2d32",
+      solidHover: "#b82328",
+      active: "#a01c20",
+      inkOnAccent: "#ffffff",
+      hover: "#b82328",
+      ink: "#bf2328",
+      soft: "#feebec",
+      border: "#f9c6c6",
+      selected: "rgba(229, 72, 77, 0.09)",
+      selectionBg: "rgba(229, 72, 77, 0.16)",
+      ring: "rgba(206, 45, 50, 0.3)",
+      chart4: "#e5484d",
+    },
+    dark: {
+      accent: "#c6292e",
+      solid: "#c6292e",
+      solidHover: "#d6353a",
+      active: "#b82328",
+      inkOnAccent: "#ffffff",
+      hover: "#ffb3b0",
+      ink: "#ff9592",
+      soft: "rgba(207, 46, 51, 0.16)",
+      border: "rgba(229, 72, 77, 0.34)",
+      selected: "rgba(229, 72, 77, 0.16)",
+      selectionBg: "rgba(229, 72, 77, 0.24)",
+      ring: "rgba(255, 149, 146, 0.38)",
+      chart4: "#e5484d",
+    },
+  },
+  obsidian: {
+    light: {
+      accent: "#1a1a17",
+      solid: "#1a1a17",
+      solidHover: "#2e2e2a",
+      active: "#111110",
+      inkOnAccent: "#fdfdfc",
+      hover: "#2e2e2a",
+      ink: "#1a1a17",
+      soft: "#f3f3f2",
+      border: "#d8d8d3",
+      selected: "rgba(26, 26, 23, 0.07)",
+      selectionBg: "rgba(26, 26, 23, 0.14)",
+      ring: "rgba(26, 26, 23, 0.22)",
+      chart4: "#2e2d2a",
+    },
+    dark: {
+      accent: "#f0f0ec",
+      solid: "#f0f0ec",
+      solidHover: "#deded8",
+      active: "#ffffff",
+      inkOnAccent: "#111110",
+      hover: "#deded8",
+      ink: "#f0f0ec",
+      soft: "rgba(240, 240, 236, 0.1)",
+      border: "rgba(240, 240, 236, 0.22)",
+      selected: "rgba(240, 240, 236, 0.13)",
+      selectionBg: "rgba(240, 240, 236, 0.2)",
+      ring: "rgba(240, 240, 236, 0.28)",
+      chart4: "#cfcdc6",
+    },
+  },
+};
 
 export interface CustomThemeEntry {
   id?: string;
@@ -271,23 +442,23 @@ export interface ThemeGroupEntry {
 }
 
 export const systemUIFont =
-  '"Geist Variable", "Geist", "Tone CJK Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei UI", sans-serif';
+  '"Tone CJK Sans", "Geist Variable", "Geist", "Noto Sans SC", "Tone CJK Fallback", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif';
 export const systemCodeFont =
   '"Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", monospace';
 
 const fallbackLightCodex: ThemePresetDefinition = presets.light.codex ?? {
-  accent: "#0b7fff",
-  surface: "#ffffff",
-  ink: "#09090b",
+  accent: "#cc3a1d",
+  surface: "#fdfdfc",
+  ink: "#1a1a17",
   contrast: 45,
   colors: {},
   terminal: {},
 };
 
 const fallbackDarkCodex: ThemePresetDefinition = presets.dark.codex ?? {
-  accent: "#4099ff",
-  surface: "#09090b",
-  ink: "#fafafa",
+  accent: "#c43519",
+  surface: "#111110",
+  ink: "#f0f0ec",
   contrast: 60,
   colors: {},
   terminal: {},
@@ -391,6 +562,56 @@ const legacyClaudeDarkColors: Readonly<Record<string, string>> = {
   inactive: "#939188",
 };
 
+const legacyDahuangLightColors: Readonly<Record<string, string>> = {
+  chrome: "#fafafa",
+  chromeDark: "#f4f4f5",
+  sidebar: "#ffffff",
+  sidebarInk: "#09090b",
+  toolbar: "#ffffff",
+  toolbarInk: "#09090b",
+  strong: "#09090b",
+  muted: "#52525b",
+  line: "#e4e4e7",
+  input: "#ffffff",
+  hover: "#f4f4f5",
+  selected: "#f4f4f5",
+  selection: "#dbeafe",
+  button: "#09090b",
+  buttonInk: "#ffffff",
+  accentInk: "#09090b",
+  link: "#0066dd",
+  focus: "#0b7fff",
+  success: "#15803d",
+  warning: "#a16207",
+  danger: "#dc2626",
+  inactive: "#63636b",
+};
+
+const legacyDahuangDarkColors: Readonly<Record<string, string>> = {
+  chrome: "#111113",
+  chromeDark: "#141416",
+  sidebar: "#09090b",
+  sidebarInk: "#fafafa",
+  toolbar: "#09090b",
+  toolbarInk: "#fafafa",
+  strong: "#fafafa",
+  muted: "#a1a1aa",
+  line: "#27272a",
+  input: "#09090b",
+  hover: "#18181b",
+  selected: "#27272a",
+  selection: "#1e3a5f",
+  button: "#fafafa",
+  buttonInk: "#09090b",
+  accentInk: "#09090b",
+  link: "#7dc0ff",
+  focus: "#4099ff",
+  success: "#34d399",
+  warning: "#fbbf24",
+  danger: "#f87171",
+  inactive: "#8e8e96",
+};
+
 function matchesLegacyMap(
   colors: Partial<Record<ThemeColorKey, string>> | undefined,
   legacyMap: Readonly<Record<string, string>>,
@@ -427,6 +648,16 @@ function isLegacyDefaultTheme(
   if (
     matchesClaudeTriplet &&
     matchesLegacyMap(theme.colors, isLight ? legacyClaudeLightColors : legacyClaudeDarkColors)
+  ) {
+    return true;
+  }
+
+  // 3. Legacy Zinc / Dahuang UI default snapshots (users wanting cold Zinc can pick `zinc-studio`)
+  if (
+    accent === (isLight ? "#0b7fff" : "#4099ff") &&
+    surface === (isLight ? "#ffffff" : "#09090b") &&
+    ink === (isLight ? "#09090b" : "#fafafa") &&
+    matchesLegacyMap(theme.colors, isLight ? legacyDahuangLightColors : legacyDahuangDarkColors)
   ) {
     return true;
   }
@@ -590,10 +821,10 @@ export const defaultAppearance: AppearanceConfig = {
   fontSmoothing: true,
   soundEffects: false,
   reducedMotion: "system",
-  dhAccent: "blue",
+  dhAccent: "terracotta",
   dhRadius: "balanced",
-  dhDensity: "comfortable",
-  dhSurface: "liquid-glass",
+  dhDensity: "compact",
+  dhSurface: "glass",
   dhMotion: "crisp",
   glassClarity: "regular",
 };
@@ -773,25 +1004,16 @@ export function normalizeAppearance(
     soundEffects:
       typeof input.soundEffects === "boolean" ? input.soundEffects : defaultAppearance.soundEffects,
     reducedMotion,
-    dhAccent:
-      typeof input.dhAccent === "string" && DH_ACCENT_SET.has(input.dhAccent)
-        ? (input.dhAccent as DhAccentPreset)
-        : defaultAppearance.dhAccent,
+    dhAccent: normalizeToneAccent(input.dhAccent),
     dhRadius:
-      typeof input.dhRadius === "string" && DH_RADIUS_SET.has(input.dhRadius)
-        ? (input.dhRadius as DhRadiusPreset)
+      typeof input.dhRadius === "string" && TONE_RADIUS_SET.has(input.dhRadius)
+        ? (input.dhRadius as ToneRadiusPreset)
         : defaultAppearance.dhRadius,
-    dhDensity:
-      typeof input.dhDensity === "string" && DH_DENSITY_SET.has(input.dhDensity)
-        ? (input.dhDensity as DhDensityPreset)
-        : defaultAppearance.dhDensity,
-    dhSurface:
-      typeof input.dhSurface === "string" && DH_SURFACE_SET.has(input.dhSurface)
-        ? (input.dhSurface as DhSurfacePreset)
-        : defaultAppearance.dhSurface,
+    dhDensity: normalizeToneDensity(input.dhDensity),
+    dhSurface: normalizeToneSurface(input.dhSurface),
     dhMotion:
-      typeof input.dhMotion === "string" && DH_MOTION_SET.has(input.dhMotion)
-        ? (input.dhMotion as DhMotionPreset)
+      typeof input.dhMotion === "string" && TONE_MOTION_SET.has(input.dhMotion)
+        ? (input.dhMotion as ToneMotionPreset)
         : defaultAppearance.dhMotion,
     glassClarity:
       typeof input.glassClarity === "string" && TONE_GLASS_CLARITY_SET.has(input.glassClarity)
@@ -957,7 +1179,7 @@ export const terminalColorGroups: ThemeGroupEntry[] = [
 export function themeVariables(
   theme: ThemeConfig,
   variant: ThemeVariant,
-  knobs?: Partial<DahuangThemeKnobs>,
+  knobs?: ThemeVariableKnobsInput,
 ): Record<string, string> {
   const fallback = variant === "dark" ? defaultAppearance.darkTheme : defaultAppearance.lightTheme;
   const surface = sanitizeHex(theme.surface, fallback.surface);
@@ -996,9 +1218,9 @@ export function themeVariables(
     "--button": ink,
     "--button-ink": surface,
     "--link": accent,
-    "--success": variant === "dark" ? "#34d399" : "#15803d",
-    "--danger": variant === "dark" ? "#f87171" : "#dc2626",
-    "--warning": variant === "dark" ? "#fbbf24" : "#a16207",
+    "--success": variant === "dark" ? "#1fd8a4" : "#156f57",
+    "--danger": variant === "dark" ? "#ff9592" : "#ce2d32",
+    "--warning": variant === "dark" ? "#ffca16" : "#945400",
     "--inactive": defaultSubtle,
     "--ui-font-family": resolveUIFontFamily(theme.fonts?.ui),
     "--code-font-family": resolveCodeFontFamily(theme.fonts?.code),
@@ -1023,30 +1245,58 @@ export function themeVariables(
     variables["--hover"] || mix(surface, ink, variant === "dark" ? 0.08 : 0.055);
   const resolvedSelected =
     variables["--selected"] || mix(surface, ink, variant === "dark" ? 0.14 : 0.095);
-  const resolvedSuccess = variables["--success"] || (variant === "dark" ? "#34d399" : "#15803d");
-  const resolvedWarning = variables["--warning"] || (variant === "dark" ? "#fbbf24" : "#a16207");
-  const resolvedDanger = variables["--danger"] || (variant === "dark" ? "#f87171" : "#dc2626");
+  const resolvedSuccess = variables["--success"] || (variant === "dark" ? "#1fd8a4" : "#156f57");
+  const resolvedWarning = variables["--warning"] || (variant === "dark" ? "#ffca16" : "#945400");
+  const resolvedDanger = variables["--danger"] || (variant === "dark" ? "#ff9592" : "#ce2d32");
   const resolvedButton = variables["--button"] || ink;
   const resolvedButtonInk = variables["--button-ink"] || surface;
 
   const isDarkSurface = luminance(resolvedPaper) < 0.25;
-  const isDefaultObsidian =
+  const isToneSandLight =
+    !isDarkSurface &&
+    resolvedPaper.toLowerCase() === "#fdfdfc" &&
+    resolvedInk.toLowerCase() === "#1a1a17" &&
+    resolvedLine.toLowerCase() === "#e3e3e0";
+  const isToneSandDark =
+    isDarkSurface &&
+    resolvedPaper.toLowerCase() === "#111110" &&
+    resolvedChrome.toLowerCase() === "#151514";
+  const isZincLight =
+    !isDarkSurface &&
+    resolvedPaper.toLowerCase() === "#ffffff" &&
+    resolvedInk.toLowerCase() === "#09090b" &&
+    resolvedLine.toLowerCase() === "#e4e4e7";
+  const isZincObsidian =
     isDarkSurface &&
     resolvedPaper.toLowerCase() === "#09090b" &&
     resolvedChrome.toLowerCase() === "#111113";
   const elevatedBase =
     luminance(resolvedChrome) >= luminance(resolvedPaper) ? resolvedChrome : resolvedPaper;
-  const resolvedCard = isDarkSurface ? resolvedChrome : resolvedPaper;
-  const resolvedElevated = isDefaultObsidian
-    ? "#18181b"
-    : variant === "light" && !isDarkSurface
-      ? mix(resolvedPaper, "#ffffff", 0.78)
-      : mix(elevatedBase, "#ffffff", 0.043);
-  const resolvedMutedBg = isDefaultObsidian
-    ? "#27272a"
-    : isDarkSurface
-      ? mix(resolvedChrome, resolvedInk, 0.1)
-      : resolvedChromeDark;
+  const resolvedCard = isToneSandLight ? "#ffffff" : isDarkSurface ? resolvedChrome : resolvedPaper;
+  const resolvedElevated = isToneSandDark
+    ? "#222220"
+    : isToneSandLight
+      ? "#ffffff"
+      : isZincObsidian
+        ? "#18181b"
+        : variant === "light" && !isDarkSurface
+          ? mix(resolvedPaper, "#ffffff", 0.78)
+          : mix(elevatedBase, "#ffffff", 0.043);
+  const resolvedPopover = isToneSandDark ? "#191918" : resolvedElevated;
+  const resolvedSecondary = isToneSandDark
+    ? "#222220"
+    : isToneSandLight
+      ? "#f3f3f2"
+      : isZincObsidian
+        ? "#27272a"
+        : isDarkSurface
+          ? mix(resolvedChrome, resolvedInk, 0.1)
+          : resolvedChromeDark;
+  const resolvedMutedBg = isToneSandDark
+    ? "rgba(240, 240, 236, 0.08)"
+    : isToneSandLight
+      ? "rgba(26, 26, 23, 0.05)"
+      : resolvedSecondary;
 
   const isHighContrast = isHighContrastTheme({ preset: theme.preset, contrast });
   const isAccessiblePreset = isHighContrast || theme.preset === "color-vision";
@@ -1105,308 +1355,396 @@ export function themeVariables(
   variables["--border"] = resolvedLine;
   variables["--surface"] = resolvedPaper;
 
-  // Dynamic Dahuang UI (--dh-*) semantic bridge so both default and custom presets stay cohesive.
-  const isDefaultLight =
-    !isDarkSurface &&
-    resolvedPaper.toLowerCase() === "#ffffff" &&
-    resolvedInk.toLowerCase() === "#09090b" &&
-    resolvedLine.toLowerCase() === "#e4e4e7";
-  const resolvedDangerSolid = isAccessiblePreset ? resolvedDanger : "#dc2626";
+  // Dynamic Tone UI v12.0 (--tone-*) semantic palette so default Radix Sand and
+  // all alternate/custom presets stay cohesive without emitting legacy `--dh-*` vars.
+  const resolvedDangerSolid = isAccessiblePreset
+    ? resolvedDanger
+    : isDarkSurface
+      ? "#c6292e"
+      : "#ce2d32";
   const resolvedDangerOnSolid = isAccessiblePreset ? bestContrastInk(resolvedDanger) : "#ffffff";
+  const resolvedBorderStrong = isToneSandDark
+    ? "#3e3d39"
+    : isToneSandLight
+      ? "#d8d8d3"
+      : isZincObsidian
+        ? "rgba(255, 255, 255, 0.18)"
+        : isZincLight
+          ? "#d4d4d8"
+          : mix(resolvedLine, resolvedInk, 0.14);
+  const resolvedSpecularTop = isDarkSurface
+    ? "inset 0 1px 0 0 rgba(255, 255, 255, 0.075)"
+    : "inset 0 1px 0 0 rgba(255, 255, 255, 0.9)";
+  const resolvedFontSans = variables["--ui-font-family"] ?? systemUIFont;
+  const resolvedFontMono = variables["--code-font-family"] ?? systemCodeFont;
 
-  variables["--dh-bg"] = resolvedPaper;
-  variables["--dh-bg-surface"] = resolvedCard;
-  variables["--dh-bg-card"] = resolvedCard;
-  variables["--dh-bg-sidebar"] = variables["--sidebar"];
-  variables["--dh-bg-recessed"] = isDefaultObsidian ? "#0c0c0e" : resolvedChrome;
-  variables["--dh-bg-subtle"] = isDefaultObsidian ? "#141416" : resolvedChrome;
-  variables["--dh-bg-muted"] = resolvedMutedBg;
-  variables["--dh-bg-elevated"] = resolvedElevated;
-  variables["--dh-bg-popover"] = resolvedElevated;
-  variables["--dh-bg-input"] = resolvedInput;
-  variables["--dh-bg-hover"] = isDefaultObsidian
-    ? "rgba(255, 255, 255, 0.055)"
-    : isDefaultLight
-      ? "rgba(9, 9, 11, 0.04)"
-      : resolvedHover;
-  variables["--dh-bg-selected"] = isDefaultObsidian
-    ? "rgba(255, 255, 255, 0.09)"
-    : resolvedSelected;
-  variables["--dh-bg-active"] = isDefaultObsidian
-    ? "rgba(255, 255, 255, 0.12)"
-    : isDefaultLight
-      ? "rgba(9, 9, 11, 0.07)"
-      : resolvedSelected;
-  variables["--dh-bg-bubble"] = isDefaultObsidian ? "#18181b" : resolvedMutedBg;
+  const tonePalette: Record<string, string> = {
+    "--tone-bg": resolvedPaper,
+    "--tone-bg-surface": resolvedCard,
+    "--tone-bg-card": resolvedCard,
+    "--tone-bg-sidebar": variables["--sidebar"],
+    "--tone-bg-recessed": isToneSandDark
+      ? "#1c1c1a"
+      : isToneSandLight
+        ? "#f3f3f2"
+        : isZincObsidian
+          ? "#0c0c0e"
+          : resolvedChrome,
+    "--tone-bg-subtle": isToneSandDark
+      ? "#181817"
+      : isToneSandLight
+        ? "#f9f9f8"
+        : isZincObsidian
+          ? "#141416"
+          : resolvedChrome,
+    "--tone-bg-muted": resolvedMutedBg,
+    "--tone-bg-elevated": resolvedElevated,
+    "--tone-bg-popover": resolvedPopover,
+    "--tone-bg-input": resolvedInput,
+    "--tone-bg-hover": isToneSandDark
+      ? "rgba(240, 240, 236, 0.065)"
+      : isToneSandLight
+        ? "rgba(26, 26, 23, 0.045)"
+        : isZincObsidian
+          ? "rgba(255, 255, 255, 0.055)"
+          : isZincLight
+            ? "rgba(9, 9, 11, 0.04)"
+            : resolvedHover,
+    "--tone-bg-selected": isToneSandDark
+      ? "rgba(229, 77, 46, 0.16)"
+      : isToneSandLight
+        ? "rgba(204, 58, 29, 0.09)"
+        : isZincObsidian
+          ? "rgba(255, 255, 255, 0.09)"
+          : resolvedSelected,
+    "--tone-bg-active": isToneSandDark
+      ? "rgba(240, 240, 236, 0.11)"
+      : isToneSandLight
+        ? "rgba(26, 26, 23, 0.08)"
+        : isZincObsidian
+          ? "rgba(255, 255, 255, 0.12)"
+          : isZincLight
+            ? "rgba(9, 9, 11, 0.07)"
+            : resolvedSelected,
+    "--tone-bg-bubble": isToneSandDark
+      ? "#1b1b19"
+      : isToneSandLight
+        ? "#f3f3f2"
+        : isZincObsidian
+          ? "#18181b"
+          : resolvedSecondary,
 
-  variables["--dh-ink"] = resolvedInk;
-  variables["--dh-ink-secondary"] = isDefaultObsidian
-    ? "#d4d4d8"
-    : isDefaultLight
-      ? "#3f3f46"
-      : mix(resolvedInk, resolvedPaper, 0.22);
-  variables["--dh-ink-muted"] = resolvedMuted;
-  variables["--dh-ink-faint"] = resolvedSubtle;
+    "--tone-ink": resolvedInk,
+    "--tone-ink-secondary": isToneSandDark
+      ? "#cfcdc6"
+      : isToneSandLight
+        ? "#4e4d49"
+        : isZincObsidian
+          ? "#d4d4d8"
+          : isZincLight
+            ? "#3f3f46"
+            : mix(resolvedInk, resolvedPaper, 0.22),
+    "--tone-ink-muted": resolvedMuted,
+    "--tone-ink-faint": resolvedSubtle,
 
-  variables["--dh-primary"] = resolvedButton;
-  variables["--dh-primary-hover"] = isDefaultObsidian
-    ? "#e4e4e7"
-    : isDefaultLight
-      ? "#27272a"
-      : mix(resolvedButton, resolvedButtonInk, 0.14);
-  variables["--dh-primary-active"] = isDefaultObsidian
-    ? "#ffffff"
-    : isDefaultLight
-      ? "#000000"
-      : resolvedButton;
-  variables["--dh-ink-on-primary"] = resolvedButtonInk;
+    "--tone-primary": resolvedButton,
+    "--tone-primary-hover": isToneSandDark
+      ? "#deded8"
+      : isToneSandLight
+        ? "#2e2e2a"
+        : isZincObsidian
+          ? "#e4e4e7"
+          : isZincLight
+            ? "#27272a"
+            : mix(resolvedButton, resolvedButtonInk, 0.14),
+    "--tone-primary-active": isToneSandDark
+      ? "#ffffff"
+      : isToneSandLight
+        ? "#111110"
+        : isZincObsidian
+          ? "#ffffff"
+          : isZincLight
+            ? "#000000"
+            : resolvedButton,
+    "--tone-ink-on-primary": resolvedButtonInk,
 
-  variables["--dh-secondary"] = resolvedMutedBg;
-  variables["--dh-secondary-hover"] = isDefaultObsidian
-    ? "#3f3f46"
-    : isDefaultLight
-      ? "#e4e4e7"
-      : mix(resolvedMutedBg, resolvedInk, 0.09);
-  variables["--dh-ink-on-secondary"] = resolvedInk;
+    "--tone-secondary": resolvedSecondary,
+    "--tone-secondary-hover": isToneSandDark
+      ? "#2d2c29"
+      : isToneSandLight
+        ? "#e9e9e6"
+        : isZincObsidian
+          ? "#3f3f46"
+          : isZincLight
+            ? "#e4e4e7"
+            : mix(resolvedSecondary, resolvedInk, 0.09),
+    "--tone-ink-on-secondary": resolvedInk,
 
-  variables["--dh-accent"] = resolvedAccent;
-  variables["--dh-accent-hover"] = isDarkSurface
-    ? mix(resolvedAccent, "#ffffff", 0.16)
-    : mix(resolvedAccent, "#000000", 0.16);
-  variables["--dh-accent-ink"] = resolvedLink;
-  variables["--dh-accent-soft"] = isDarkSurface
-    ? hexToRgba(resolvedAccent, 0.14)
-    : mix(resolvedAccent, resolvedPaper, 0.91);
-  variables["--dh-accent-border"] = isDarkSurface
-    ? hexToRgba(resolvedAccent, 0.3)
-    : mix(resolvedAccent, resolvedPaper, 0.72);
-  variables["--dh-ring"] = hexToRgba(resolvedAccent, isDarkSurface ? 0.35 : 0.28);
-  variables["--dh-shadow-focus"] = `0 0 0 3px ${variables["--dh-ring"]}`;
+    "--tone-accent": resolvedAccent,
+    "--tone-accent-hover": isToneSandDark
+      ? "#ffad99"
+      : isToneSandLight
+        ? "#9c220c"
+        : isDarkSurface
+          ? mix(resolvedAccent, "#ffffff", 0.16)
+          : mix(resolvedAccent, "#000000", 0.16),
+    "--tone-accent-ink": resolvedLink,
+    "--tone-accent-soft": isToneSandDark
+      ? "rgba(204, 58, 29, 0.18)"
+      : isToneSandLight
+        ? "#feebe7"
+        : isDarkSurface
+          ? hexToRgba(resolvedAccent, 0.14)
+          : mix(resolvedAccent, resolvedPaper, 0.91),
+    "--tone-accent-border": isToneSandDark
+      ? "rgba(229, 77, 46, 0.36)"
+      : isToneSandLight
+        ? "#f9c6bc"
+        : isDarkSurface
+          ? hexToRgba(resolvedAccent, 0.3)
+          : mix(resolvedAccent, resolvedPaper, 0.72),
+    "--tone-ring": isToneSandDark
+      ? "rgba(255, 151, 125, 0.38)"
+      : isToneSandLight
+        ? "rgba(204, 58, 29, 0.3)"
+        : hexToRgba(resolvedAccent, isDarkSurface ? 0.35 : 0.28),
+    "--tone-shadow-focus": `0 0 0 2px ${resolvedPaper}, 0 0 0 4px ${resolvedAccent}, 0 0 0 6px ${hexToRgba(resolvedAccent, isDarkSurface ? 0.22 : 0.18)}`,
 
-  variables["--dh-chart-1"] = isDarkSurface ? "#fafafa" : "#09090b";
-  variables["--dh-chart-2"] = isDarkSurface ? "#a1a1aa" : "#52525b";
-  variables["--dh-chart-3"] = isDarkSurface ? "#52525b" : "#a1a1aa";
-  variables["--dh-chart-4"] = resolvedAccent;
-  variables["--dh-chart-5"] = isDarkSurface ? "#4ade80" : "#15803d";
+    "--tone-chart-1": isDarkSurface ? "#f0f0ec" : "#1a1a17",
+    "--tone-chart-2": isDarkSurface ? "#a8a69e" : "#65645f",
+    "--tone-chart-3": isDarkSurface ? "#706f6c" : "#a1a09a",
+    "--tone-chart-4": isToneSandLight || isToneSandDark ? "#e54d2e" : resolvedAccent,
+    "--tone-chart-5": "#29a383",
 
-  variables["--dh-border"] = isDefaultObsidian ? "rgba(255, 255, 255, 0.1)" : resolvedLine;
-  variables["--dh-border-subtle"] = isDefaultObsidian
-    ? "rgba(255, 255, 255, 0.065)"
-    : isDefaultLight
-      ? "#f4f4f5"
-      : mix(resolvedLine, resolvedPaper, 0.45);
-  variables["--dh-border-strong"] = isDefaultObsidian
-    ? "rgba(255, 255, 255, 0.18)"
-    : isDefaultLight
-      ? "#d4d4d8"
-      : mix(resolvedLine, resolvedInk, 0.14);
-  variables["--dh-border-hover"] = isDefaultObsidian
-    ? "rgba(255, 255, 255, 0.24)"
-    : isDefaultLight
-      ? "#a1a1aa"
-      : mix(resolvedLine, resolvedInk, 0.32);
+    "--tone-border": isZincObsidian ? "rgba(255, 255, 255, 0.1)" : resolvedLine,
+    "--tone-border-subtle": isToneSandDark
+      ? "rgba(240, 240, 236, 0.075)"
+      : isToneSandLight
+        ? "rgba(26, 26, 23, 0.06)"
+        : isZincObsidian
+          ? "rgba(255, 255, 255, 0.065)"
+          : isZincLight
+            ? "#f4f4f5"
+            : mix(resolvedLine, resolvedPaper, 0.45),
+    "--tone-border-control": resolvedBorderStrong,
+    "--tone-border-strong": resolvedBorderStrong,
+    "--tone-border-hover": isToneSandDark
+      ? "#52504b"
+      : isToneSandLight
+        ? "#c5c4be"
+        : isZincObsidian
+          ? "rgba(255, 255, 255, 0.24)"
+          : isZincLight
+            ? "#a1a1aa"
+            : mix(resolvedLine, resolvedInk, 0.32),
 
-  variables["--dh-scrim"] = isDarkSurface ? "rgba(0, 0, 0, 0.72)" : "rgba(0, 0, 0, 0.45)";
-  variables["--dh-shadow-xs"] = isDarkSurface
-    ? "0 1px 2px rgba(0, 0, 0, 0.36)"
-    : "0 1px 2px rgba(0, 0, 0, 0.04)";
-  variables["--dh-shadow-sm"] = isDarkSurface
-    ? "0 2px 6px rgba(0, 0, 0, 0.42)"
-    : "0 1px 3px rgba(0, 0, 0, 0.06), 0 1px 2px -1px rgba(0, 0, 0, 0.04)";
+    "--tone-scrim": isDarkSurface ? "rgba(0, 0, 0, 0.58)" : "rgba(17, 17, 16, 0.24)",
+    "--tone-shadow-xs": isDarkSurface
+      ? "inset 0 1px 0 0 rgba(255, 255, 255, 0.055), 0 1px 2px rgba(0, 0, 0, 0.36)"
+      : "0 0 0 1px rgba(26, 26, 23, 0.055), 0 1px 2px rgba(26, 26, 23, 0.045)",
+    "--tone-shadow-sm": isDarkSurface
+      ? "inset 0 1px 0 0 rgba(255, 255, 255, 0.065), 0 2px 8px rgba(0, 0, 0, 0.44)"
+      : "0 0 0 1px rgba(26, 26, 23, 0.065), 0 2px 8px -2px rgba(26, 26, 23, 0.07), 0 1px 2px -1px rgba(26, 26, 23, 0.04)",
 
-  // Apply v10.0 Dahuang Accent & Surface knob tokens cleanly without clobbering custom/accessible themes.
-  const dhAccent =
-    knobs?.dhAccent && DH_ACCENT_SET.has(knobs.dhAccent) ? knobs.dhAccent : undefined;
-  if (dhAccent && theme.preset === "codex" && !isAccessiblePreset) {
-    const accentPalette = DH_ACCENT_PALETTES[dhAccent][variant];
-    variables["--dh-accent"] = accentPalette.accent;
-    variables["--dh-accent-hover"] = accentPalette.hover;
-    variables["--dh-accent-ink"] = accentPalette.ink;
-    variables["--dh-accent-soft"] = accentPalette.soft;
-    variables["--dh-accent-border"] = accentPalette.border;
-    variables["--dh-ring"] = accentPalette.ring;
-    variables["--dh-shadow-focus"] = `0 0 0 3px ${accentPalette.ring}`;
-    variables["--dh-chart-4"] = accentPalette.chart4;
-    variables["--accent"] = accentPalette.accent;
-    variables["--focus"] = accentPalette.accent;
-    variables["--link"] = accentPalette.ink;
-    variables["--accent-ink"] = bestContrastInk(accentPalette.accent);
+    "--tone-success": isToneSandLight
+      ? "#1a7e64"
+      : isToneSandDark
+        ? "#17785e"
+        : isZincLight
+          ? "#16a34a"
+          : resolvedSuccess,
+    "--tone-success-ink": isToneSandDark
+      ? "#1fd8a4"
+      : isToneSandLight
+        ? "#156f57"
+        : isZincObsidian
+          ? "#6ee7b7"
+          : resolvedSuccess,
+    "--tone-warning":
+      isToneSandLight || isToneSandDark ? "#ffc53d" : isZincLight ? "#d97706" : resolvedWarning,
+    "--tone-warning-ink": isToneSandDark
+      ? "#ffca16"
+      : isToneSandLight
+        ? "#945400"
+        : isZincObsidian
+          ? "#fcd34d"
+          : resolvedWarning,
+    "--tone-danger": isToneSandLight || isToneSandDark ? resolvedDangerSolid : resolvedDanger,
+    "--tone-danger-solid": resolvedDangerSolid,
+    "--tone-danger-ink": isToneSandDark
+      ? "#ff9592"
+      : isToneSandLight
+        ? "#bf2328"
+        : isZincObsidian
+          ? "#fca5a5"
+          : isZincLight
+            ? "#b91c1c"
+            : resolvedDanger,
+    "--tone-danger-soft": isToneSandDark
+      ? "rgba(207, 46, 51, 0.16)"
+      : isToneSandLight
+        ? "#feebec"
+        : isDarkSurface
+          ? hexToRgba(resolvedDanger, 0.12)
+          : mix(resolvedDanger, resolvedPaper, 0.93),
+    "--tone-danger-border": isToneSandDark
+      ? "rgba(229, 72, 77, 0.34)"
+      : isToneSandLight
+        ? "#f9c6c6"
+        : isDarkSurface
+          ? hexToRgba(resolvedDanger, 0.24)
+          : mix(resolvedDanger, resolvedPaper, 0.78),
+    "--tone-ink-on-danger": resolvedDangerOnSolid,
+
+    "--tone-font-sans": resolvedFontSans,
+    "--tone-font-display": resolvedFontSans,
+    "--tone-font-mono": resolvedFontMono,
+    "--tone-specular-top": resolvedSpecularTop,
+  };
+
+  // Apply Tone UI v12 Flexoki accent knob cleanly without clobbering custom or accessible themes.
+  const resolvedAccentPreset = parseToneAccent(knobs?.dhAccent);
+  let activeAccentPalette: ToneAccentPalette | undefined;
+  if (resolvedAccentPreset && theme.preset === "codex" && !isAccessiblePreset) {
+    activeAccentPalette = TONE_ACCENT_PALETTES[resolvedAccentPreset][variant];
+    tonePalette["--tone-accent"] = activeAccentPalette.accent;
+    tonePalette["--tone-accent-hover"] = activeAccentPalette.hover;
+    tonePalette["--tone-accent-ink"] = activeAccentPalette.ink;
+    tonePalette["--tone-accent-soft"] = activeAccentPalette.soft;
+    tonePalette["--tone-accent-border"] = activeAccentPalette.border;
+    tonePalette["--tone-bg-selected"] = activeAccentPalette.selected;
+    tonePalette["--tone-ring"] = activeAccentPalette.ring;
+    tonePalette["--tone-shadow-focus"] =
+      `0 0 0 2px ${resolvedPaper}, 0 0 0 4px ${activeAccentPalette.accent}, 0 0 0 6px ${hexToRgba(activeAccentPalette.accent, isDarkSurface ? 0.22 : 0.18)}`;
+    tonePalette["--tone-chart-4"] = activeAccentPalette.chart4;
+    variables["--accent"] = activeAccentPalette.accent;
+    variables["--focus"] = activeAccentPalette.accent;
+    variables["--link"] = activeAccentPalette.ink;
+    variables["--accent-ink"] = activeAccentPalette.inkOnAccent;
   }
 
-  const dhSurface =
-    knobs?.dhSurface && DH_SURFACE_SET.has(knobs.dhSurface) ? knobs.dhSurface : undefined;
-  if (dhSurface === "liquid-glass" && !isAccessiblePreset) {
-    variables["--dh-scrim"] = isDarkSurface ? "rgba(0, 0, 0, 0.58)" : "rgba(9, 9, 11, 0.28)";
-    variables["--dh-shadow-xs"] = isDarkSurface
-      ? "0 1px 2px rgba(0, 0, 0, 0.36)"
-      : "0 1px 2px rgba(9, 9, 11, 0.04)";
-  } else if (dhSurface === "soft-canvas" && theme.preset === "codex" && !isAccessiblePreset) {
-    if (isDarkSurface) {
-      variables["--dh-bg"] = "#070709";
-      variables["--paper"] = "#070709";
-      variables["--surface"] = "#070709";
-      variables["--dh-bg-surface"] = "#131316";
-      variables["--dh-bg-card"] = "#131316";
-      variables["--chrome"] = "#131316";
-      variables["--dh-bg-sidebar"] = "#09090b";
-      variables["--sidebar"] = "#09090b";
-      variables["--dh-bg-recessed"] = "#0b0b0d";
-      variables["--dh-shadow-xs"] = "0 2px 6px rgba(0, 0, 0, 0.42)";
-    } else {
-      variables["--dh-bg"] = "#fafafa";
-      variables["--paper"] = "#fafafa";
-      variables["--surface"] = "#fafafa";
-      variables["--dh-bg-surface"] = "#ffffff";
-      variables["--dh-bg-card"] = "#ffffff";
-      variables["--dh-bg-sidebar"] = "#fafafa";
-      variables["--sidebar"] = "#fafafa";
-      variables["--dh-bg-recessed"] = "#f4f4f5";
-      variables["--dh-shadow-xs"] = "0 1px 2px rgba(0, 0, 0, 0.05)";
-    }
-  } else if (dhSurface === "hairline-shadow" && theme.preset === "codex" && !isAccessiblePreset) {
-    if (isDarkSurface) {
-      variables["--dh-border"] = "rgba(255, 255, 255, 0.07)";
-      variables["--dh-shadow-xs"] =
-        "inset 0 1px 0 0 rgba(255, 255, 255, 0.07), 0 0 0 1px rgba(255, 255, 255, 0.07), 0 2px 6px rgba(0, 0, 0, 0.45)";
-      variables["--dh-shadow-sm"] =
-        "inset 0 1px 0 0 rgba(255, 255, 255, 0.08), 0 0 0 1px rgba(255, 255, 255, 0.09), 0 4px 12px rgba(0, 0, 0, 0.52)";
-    } else {
-      variables["--dh-border"] = "rgba(9, 9, 11, 0.08)";
-      variables["--dh-shadow-xs"] =
-        "0 0 0 1px rgba(9, 9, 11, 0.06), 0 1px 2px rgba(9, 9, 11, 0.04)";
-      variables["--dh-shadow-sm"] =
-        "0 0 0 1px rgba(9, 9, 11, 0.08), 0 2px 6px rgba(9, 9, 11, 0.05)";
-    }
+  // Tone UI v12 pure CSS overlay surface mode (`glass` | `solid`) only affects floating overlays
+  // (controlled via `[data-tone-surface="solid"]`); layout panels always stay plain warm-neutral.
+  const resolvedSurfaceMode = parseToneSurface(knobs?.dhSurface);
+  if (resolvedSurfaceMode === "solid" && !isAccessiblePreset) {
+    tonePalette["--tone-scrim"] = isDarkSurface ? "rgba(0, 0, 0, 0.64)" : "rgba(17, 17, 16, 0.28)";
   }
 
-  variables["--dh-success"] = isDefaultLight ? "#16a34a" : resolvedSuccess;
-  variables["--dh-success-ink"] = isDefaultObsidian ? "#6ee7b7" : resolvedSuccess;
-  variables["--dh-warning"] = isDefaultLight ? "#d97706" : resolvedWarning;
-  variables["--dh-warning-ink"] = isDefaultObsidian ? "#fcd34d" : resolvedWarning;
-  variables["--dh-danger"] = resolvedDanger;
-  variables["--dh-danger-solid"] = resolvedDangerSolid;
-  variables["--dh-danger-ink"] = isDefaultObsidian
-    ? "#fca5a5"
-    : isDefaultLight
-      ? "#b91c1c"
-      : resolvedDanger;
-  variables["--dh-danger-soft"] = isDarkSurface
-    ? hexToRgba(resolvedDanger, 0.12)
-    : mix(resolvedDanger, resolvedPaper, 0.93);
-  variables["--dh-danger-border"] = isDarkSurface
-    ? hexToRgba(resolvedDanger, 0.24)
-    : mix(resolvedDanger, resolvedPaper, 0.78);
-  variables["--dh-ink-on-danger"] = resolvedDangerOnSolid;
-
-  variables["--dh-font-sans"] = variables["--ui-font-family"] ?? systemUIFont;
-  variables["--dh-font-mono"] = variables["--code-font-family"] ?? systemCodeFont;
-  variables["--dh-specular-top"] = isDarkSurface
-    ? "inset 0 1px 0 0 rgba(255, 255, 255, 0.06)"
-    : "inset 0 1px 0 0 rgba(255, 255, 255, 0.85)";
-  variables["--ds-card-inset-highlight"] = isDarkSurface ? variables["--dh-specular-top"] : "none";
+  variables["--ds-card-inset-highlight"] = isDarkSurface ? resolvedSpecularTop : "none";
 
   // Tone UI v12.0 (--tone-*) live semantic bindings.
-  // For the default Tone UI Liquid Glass preset (`codex` + `liquid-glass`), let canonical
-  // `tone-tokens.css` own surface, canvas, translucent alpha border, shadow, Display P3 accent,
-  // and status colors directly so inline styles never flatten 4-tier Liquid Glass contrast.
+  // For the untouched canonical default preset (`codex` + Radix Sand), let canonical
+  // `tone-tokens.css` own neutral surfaces, borders, and a11y media queries directly.
   const hasCustomSurfaceOrInk =
     surface.toLowerCase() !== fallback.surface.toLowerCase() ||
     ink.toLowerCase() !== fallback.ink.toLowerCase();
+  const hasCustomColorOverride = Object.entries(theme.colors ?? {}).some(([key, value]) => {
+    if (!value) return false;
+    const expected = fallback.colors[key as ThemeColorKey];
+    return !expected || expected.toLowerCase() !== value.toLowerCase();
+  });
   const hasCustomAccentOverride = accent.toLowerCase() !== fallback.accent.toLowerCase();
-  const isCanonicalToneLiquidDefault =
+  const isCanonicalToneDefault =
     theme.preset === "codex" &&
     !isAccessiblePreset &&
-    dhSurface === "liquid-glass" &&
-    !hasCustomSurfaceOrInk;
+    !hasCustomSurfaceOrInk &&
+    !hasCustomColorOverride;
   const isCanonicalDefaultAccent =
-    isCanonicalToneLiquidDefault && dhAccent === "blue" && !hasCustomAccentOverride;
+    isCanonicalToneDefault &&
+    (resolvedAccentPreset === undefined || resolvedAccentPreset === "terracotta") &&
+    !hasCustomAccentOverride;
 
-  const toneAlwaysSyncedPairs: ReadonlyArray<readonly [string, string]> = [
-    ["--tone-scrim", "--dh-scrim"],
-    ["--tone-primary", "--dh-primary"],
-    ["--tone-primary-hover", "--dh-primary-hover"],
-    ["--tone-primary-active", "--dh-primary-active"],
-    ["--tone-ink-on-primary", "--dh-ink-on-primary"],
-    ["--tone-font-sans", "--dh-font-sans"],
-    ["--tone-font-display", "--dh-font-sans"],
-    ["--tone-font-mono", "--dh-font-mono"],
+  const toneAlwaysSyncedKeys: readonly string[] = [
+    "--tone-scrim",
+    "--tone-primary",
+    "--tone-primary-hover",
+    "--tone-primary-active",
+    "--tone-ink-on-primary",
+    "--tone-font-sans",
+    "--tone-font-display",
+    "--tone-font-mono",
   ];
-  const toneAccentPairs: ReadonlyArray<readonly [string, string]> = [
-    ["--tone-accent", "--dh-accent"],
-    ["--tone-accent-hover", "--dh-accent-hover"],
-    ["--tone-accent-ink", "--dh-accent-ink"],
-    ["--tone-accent-soft", "--dh-accent-soft"],
-    ["--tone-accent-border", "--dh-accent-border"],
-    ["--tone-ring", "--dh-ring"],
-    ["--tone-shadow-focus", "--dh-shadow-focus"],
-    ["--tone-chart-4", "--dh-chart-4"],
+  const toneAccentKeys: readonly string[] = [
+    "--tone-accent",
+    "--tone-accent-hover",
+    "--tone-accent-ink",
+    "--tone-accent-soft",
+    "--tone-accent-border",
+    "--tone-bg-selected",
+    "--tone-ring",
+    "--tone-shadow-focus",
+    "--tone-chart-4",
   ];
-  const toneSurfaceAndPalettePairs: ReadonlyArray<readonly [string, string]> = [
-    ["--tone-bg", "--dh-bg"],
-    ["--tone-bg-surface", "--dh-bg-surface"],
-    ["--tone-bg-card", "--dh-bg-card"],
-    ["--tone-bg-sidebar", "--dh-bg-sidebar"],
-    ["--tone-bg-recessed", "--dh-bg-recessed"],
-    ["--tone-bg-subtle", "--dh-bg-subtle"],
-    ["--tone-bg-muted", "--dh-bg-muted"],
-    ["--tone-bg-elevated", "--dh-bg-elevated"],
-    ["--tone-bg-popover", "--dh-bg-popover"],
-    ["--tone-bg-input", "--dh-bg-input"],
-    ["--tone-bg-hover", "--dh-bg-hover"],
-    ["--tone-bg-selected", "--dh-bg-selected"],
-    ["--tone-bg-active", "--dh-bg-active"],
-    ["--tone-bg-bubble", "--dh-bg-bubble"],
-    ["--tone-ink", "--dh-ink"],
-    ["--tone-ink-secondary", "--dh-ink-secondary"],
-    ["--tone-ink-muted", "--dh-ink-muted"],
-    ["--tone-ink-faint", "--dh-ink-faint"],
-    ["--tone-secondary", "--dh-secondary"],
-    ["--tone-secondary-hover", "--dh-secondary-hover"],
-    ["--tone-ink-on-secondary", "--dh-ink-on-secondary"],
-    ["--tone-border", "--dh-border"],
-    ["--tone-border-subtle", "--dh-border-subtle"],
-    ["--tone-border-strong", "--dh-border-strong"],
-    ["--tone-border-hover", "--dh-border-hover"],
-    ["--tone-specular-top", "--dh-specular-top"],
-    ["--tone-success", "--dh-success"],
-    ["--tone-success-ink", "--dh-success-ink"],
-    ["--tone-warning", "--dh-warning"],
-    ["--tone-warning-ink", "--dh-warning-ink"],
-    ["--tone-danger", "--dh-danger"],
-    ["--tone-danger-solid", "--dh-danger-solid"],
-    ["--tone-danger-ink", "--dh-danger-ink"],
-    ["--tone-danger-soft", "--dh-danger-soft"],
-    ["--tone-danger-border", "--dh-danger-border"],
-    ["--tone-ink-on-danger", "--dh-ink-on-danger"],
-    ["--tone-chart-1", "--dh-chart-1"],
-    ["--tone-chart-2", "--dh-chart-2"],
-    ["--tone-chart-3", "--dh-chart-3"],
-    ["--tone-chart-5", "--dh-chart-5"],
-    ["--tone-shadow-xs", "--dh-shadow-xs"],
-    ["--tone-shadow-sm", "--dh-shadow-sm"],
+  const toneSurfaceAndPaletteKeys: readonly string[] = [
+    "--tone-bg",
+    "--tone-bg-surface",
+    "--tone-bg-card",
+    "--tone-bg-sidebar",
+    "--tone-bg-recessed",
+    "--tone-bg-subtle",
+    "--tone-bg-muted",
+    "--tone-bg-elevated",
+    "--tone-bg-popover",
+    "--tone-bg-input",
+    "--tone-bg-hover",
+    "--tone-bg-selected",
+    "--tone-bg-active",
+    "--tone-bg-bubble",
+    "--tone-ink",
+    "--tone-ink-secondary",
+    "--tone-ink-muted",
+    "--tone-ink-faint",
+    "--tone-secondary",
+    "--tone-secondary-hover",
+    "--tone-ink-on-secondary",
+    "--tone-border",
+    "--tone-border-subtle",
+    "--tone-border-control",
+    "--tone-border-strong",
+    "--tone-border-hover",
+    "--tone-specular-top",
+    "--tone-success",
+    "--tone-success-ink",
+    "--tone-warning",
+    "--tone-warning-ink",
+    "--tone-danger",
+    "--tone-danger-solid",
+    "--tone-danger-ink",
+    "--tone-danger-soft",
+    "--tone-danger-border",
+    "--tone-ink-on-danger",
+    "--tone-chart-1",
+    "--tone-chart-2",
+    "--tone-chart-3",
+    "--tone-chart-5",
+    "--tone-shadow-xs",
+    "--tone-shadow-sm",
   ];
 
-  for (const [toneKey, dhKey] of toneAlwaysSyncedPairs) {
-    const val = variables[dhKey];
+  for (const toneKey of toneAlwaysSyncedKeys) {
+    const val = tonePalette[toneKey];
     if (val !== undefined) variables[toneKey] = val;
   }
   if (!isCanonicalDefaultAccent) {
-    for (const [toneKey, dhKey] of toneAccentPairs) {
-      const val = variables[dhKey];
+    for (const toneKey of toneAccentKeys) {
+      const val = tonePalette[toneKey];
       if (val !== undefined) variables[toneKey] = val;
     }
-    const effectiveAccent = variables["--tone-accent"] ?? resolvedAccent;
-    variables["--tone-accent-solid"] =
-      effectiveAccent.toLowerCase() === "#0b7fff"
-        ? "#0064e3"
-        : effectiveAccent.toLowerCase() === "#4099ff"
-          ? "#0b7fff"
-          : effectiveAccent;
-    variables["--tone-ink-on-accent"] = bestContrastInk(variables["--tone-accent-solid"]);
+    if (activeAccentPalette) {
+      variables["--tone-accent-solid"] = activeAccentPalette.solid;
+      variables["--tone-accent-solid-hover"] = activeAccentPalette.solidHover;
+      variables["--tone-accent-active"] = activeAccentPalette.active;
+      variables["--tone-ink-on-accent"] = activeAccentPalette.inkOnAccent;
+      variables["--tone-selection-bg"] = activeAccentPalette.selectionBg;
+    } else {
+      const effectiveAccent = variables["--tone-accent"] ?? resolvedAccent;
+      variables["--tone-accent-solid"] = effectiveAccent;
+      variables["--tone-ink-on-accent"] = bestContrastInk(effectiveAccent);
+    }
   }
-  if (!isCanonicalToneLiquidDefault) {
-    for (const [toneKey, dhKey] of toneSurfaceAndPalettePairs) {
-      const val = variables[dhKey];
+  if (!isCanonicalToneDefault) {
+    for (const toneKey of toneSurfaceAndPaletteKeys) {
+      const val = tonePalette[toneKey];
       if (val !== undefined) variables[toneKey] = val;
     }
   }

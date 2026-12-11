@@ -19,7 +19,14 @@ import { BrowserUploads, type UploadRequestItem } from "./browser-uploads";
 import { useClaudeAccounts } from "./claude-accounts";
 import { GlobalCommandPalette } from "./components/GlobalCommandPalette";
 import { SectionErrorBoundary } from "./components/SectionErrorBoundary";
-import { TONE_ICON_STROKE, ToneGlassBar } from "./components/tone";
+import {
+  TONE_ICON_STROKE,
+  ToneBanner,
+  ToneButton,
+  ToneGlassBar,
+  ToneToaster,
+  ToneTooltipProvider,
+} from "./components/tone";
 import { ConnectingBootScreen, FatalBootScreen } from "./components/WorkbenchBootScreens";
 import { WorkbenchDialogs } from "./components/WorkbenchDialogs";
 import { WorkbenchToast } from "./components/WorkbenchToast";
@@ -36,7 +43,6 @@ import { useWorkbenchSession } from "./hooks/useWorkbenchSession";
 import { AnimatePresence, MotionRoot, reducedMotionMode } from "./motion";
 import { isHostNativeBrowserMode } from "./native-browser";
 import { needsProxySetup } from "./onboarding-state";
-import { BTN_BASE, BTN_PRIMARY, CONNECTION_BANNER } from "./panel-ui";
 import { SafetyChecklistContext } from "./safety-message";
 import { networkState } from "./safety-state";
 import {
@@ -1004,18 +1010,23 @@ export function AppContent() {
                 inert={!showWorkspace || undefined}
               >
                 {showWorkspace && connectionError && (
-                  <div className={CONNECTION_BANNER} role="alert">
+                  <ToneBanner
+                    tone="destructive"
+                    className="connection-banner border-t-0"
+                    action={
+                      <ToneButton
+                        variant="outline"
+                        size="xs"
+                        onClick={() =>
+                          nativeAvailable() ? void native("reconnect") : location.reload()
+                        }
+                      >
+                        重新连接工作台
+                      </ToneButton>
+                    }
+                  >
                     工作台连接中断
-                    <button
-                      type="button"
-                      className={BTN_BASE}
-                      onClick={() =>
-                        nativeAvailable() ? void native("reconnect") : location.reload()
-                      }
-                    >
-                      重新连接工作台
-                    </button>
-                  </div>
+                  </ToneBanner>
                 )}
                 <Suspense
                   fallback={
@@ -1132,31 +1143,42 @@ export function AppContent() {
                   }
                 >
                   {browserError && running && !connectionError && (
-                    <div className={CONNECTION_BANNER} role="status">
-                      <span>{browserError || "浏览器未连接"}</span>
-                      <button
-                        type="button"
-                        className={BTN_BASE}
-                        onClick={() => void refreshStatus()}
-                      >
-                        重试
-                      </button>
-                    </div>
+                    <ToneBanner
+                      tone="warning"
+                      role="status"
+                      className="connection-banner border-t-0"
+                      action={
+                        <ToneButton
+                          variant="outline"
+                          size="xs"
+                          onClick={() => void refreshStatus()}
+                        >
+                          重试
+                        </ToneButton>
+                      }
+                    >
+                      {browserError || "浏览器未连接"}
+                    </ToneBanner>
                   )}
 
                   {connectionError && (
-                    <div className={CONNECTION_BANNER} role="alert">
+                    <ToneBanner
+                      tone="destructive"
+                      className="connection-banner border-t-0"
+                      action={
+                        <ToneButton
+                          variant="outline"
+                          size="xs"
+                          onClick={() =>
+                            nativeAvailable() ? void native("reconnect") : location.reload()
+                          }
+                        >
+                          重新连接工作台
+                        </ToneButton>
+                      }
+                    >
                       工作台连接中断
-                      <button
-                        type="button"
-                        className={BTN_BASE}
-                        onClick={() =>
-                          nativeAvailable() ? void native("reconnect") : location.reload()
-                        }
-                      >
-                        重新连接工作台
-                      </button>
-                    </div>
+                    </ToneBanner>
                   )}
 
                   {managementPage === "box-status" ? (
@@ -1232,12 +1254,12 @@ export function AppContent() {
                       <ToneGlassBar
                         as="div"
                         edge="bottom"
-                        className="dh-chrome-glass-bar flex flex-none items-center gap-2 px-4 py-2"
+                        className="tone-chrome-glass-bar flex flex-none items-center gap-2 px-4 py-2"
                       >
-                        <button
+                        <ToneButton
                           id="browser-settings-title"
-                          type="button"
-                          className={BTN_BASE}
+                          variant="ghost"
+                          size="sm"
                           onClick={() => {
                             setManagementPage("");
                             setBrowserDrawerOpen(true);
@@ -1250,7 +1272,7 @@ export function AppContent() {
                             aria-hidden="true"
                           />
                           <span>返回工作区</span>
-                        </button>
+                        </ToneButton>
                       </ToneGlassBar>
                       <div className="relative min-h-0 flex-1">
                         <Suspense
@@ -1324,19 +1346,19 @@ export function AppContent() {
                       </div>
                     ) : (
                       <div className="flex min-h-0 flex-1 items-center justify-center p-8">
-                        <div className="tone-card dh-card tn-prose-cjk flex w-full max-w-[440px] flex-col items-center gap-3.5 rounded-[24px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-6 text-center">
-                          <h1 className="tone-display-heading dh-display-heading m-0 font-sans text-[length:var(--tone-text-xl)] leading-[1.3] font-semibold tracking-[-0.02em] text-[var(--tone-ink)]">
+                        <div className="tone-card tn-prose-cjk flex w-full max-w-[440px] flex-col items-center gap-3.5 rounded-[24px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-6 text-center">
+                          <h1 className="tone-display-heading m-0 font-sans text-[length:var(--tone-text-xl)] leading-[1.3] font-semibold tracking-[-0.02em] text-[var(--tone-ink)]">
                             工作区组件尚未就绪
                           </h1>
                           {ideStatus?.error && (
-                            <p className="tone-wrap-phrase dh-wrap-phrase m-0 text-[length:var(--tone-text-caption)] leading-[1.6] text-[var(--tone-ink-muted)]">
+                            <p className="tone-wrap-phrase m-0 text-[length:var(--tone-text-caption)] leading-[1.6] text-[var(--tone-ink-muted)]">
                               {ideStatus.error}
                             </p>
                           )}
                           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                            <button
-                              type="button"
-                              className={BTN_PRIMARY}
+                            <ToneButton
+                              variant="primary"
+                              size="sm"
                               onClick={() => openSettings("maintenance")}
                             >
                               <Wrench
@@ -1346,10 +1368,10 @@ export function AppContent() {
                                 aria-hidden="true"
                               />
                               <span>检查并更新组件</span>
-                            </button>
-                            <button
-                              type="button"
-                              className={BTN_BASE}
+                            </ToneButton>
+                            <ToneButton
+                              variant="outline"
+                              size="sm"
                               onClick={() => void ideStatusQuery.refetch()}
                             >
                               <RefreshCw
@@ -1359,7 +1381,7 @@ export function AppContent() {
                                 aria-hidden="true"
                               />
                               <span>重试连接</span>
-                            </button>
+                            </ToneButton>
                           </div>
                         </div>
                       </div>
@@ -1372,6 +1394,7 @@ export function AppContent() {
         </div>
 
         <WorkbenchToast message={toast} onDismiss={clearToast} />
+        <ToneToaster />
 
         <BrowserUploads
           requests={
@@ -1642,12 +1665,14 @@ function AppearanceMotionBridge({ children }: { children: ReactNode }) {
   return <MotionRoot reducedMotion={reducedMotionMode(appearance)}>{children}</MotionRoot>;
 }
 
-/** Root workbench shell providing appearance theming and motion config. */
+/** Root workbench shell providing appearance theming, motion config, and shared tooltip timing. */
 export function Workbench() {
   return (
     <AppearanceProvider>
       <AppearanceMotionBridge>
-        <AppContent />
+        <ToneTooltipProvider>
+          <AppContent />
+        </ToneTooltipProvider>
       </AppearanceMotionBridge>
     </AppearanceProvider>
   );

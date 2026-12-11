@@ -239,7 +239,7 @@ describe("ProviderStudioSection", () => {
     expect(screen.getByText("暂无自定义供应商")).toBeInTheDocument();
 
     // Filter preset category to 本机网关
-    fireEvent.click(screen.getByRole("button", { name: "本机网关" }));
+    fireEvent.click(screen.getByRole("radio", { name: "本机网关" }));
     expect(screen.getByRole("button", { name: /Magpie 本机路由/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /DeepSeek 官方/ })).toBeNull();
 
@@ -1277,11 +1277,11 @@ describe("ProviderStudioSection", () => {
     // Open create modal from Anthropic API preset -> defaults to network_mode "proxy"
     fireEvent.click(screen.getByRole("button", { name: /Anthropic API/ }));
     const dialog = screen.getByRole("dialog");
-    const proxyBtn = within(dialog).getByRole("button", { name: "经代理" });
-    expect(proxyBtn).toHaveAttribute("aria-pressed", "true");
+    const proxyBtn = within(dialog).getByRole("radio", { name: "经代理" });
+    expect(proxyBtn).toHaveAttribute("aria-checked", "true");
 
     // Switching official Anthropic API to direct displays anti-ban host-IP warning
-    fireEvent.click(within(dialog).getByRole("button", { name: "直连该接口" }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: "直连该接口" }));
     expect(within(dialog).getByText(/官方 Anthropic 接口建议选择「经代理」/)).toBeInTheDocument();
 
     // Pasting trailing /v1/messages displays Base URL hint

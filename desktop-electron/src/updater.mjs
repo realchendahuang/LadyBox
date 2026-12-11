@@ -41,6 +41,43 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 const TEAM_ID_RE = /^[A-Z0-9]{10}$/;
 const SEMVER_RE =
   /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+const STRICT_SEMVER_RE =
+  /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$/;
+
+export const RELEASES_BASE_URL = "https://github.com/realchendahuang/LadyBox/releases";
+
+export function buildReleaseTagUrl(version, releasesUrl = RELEASES_BASE_URL) {
+  if (typeof version === "string" && STRICT_SEMVER_RE.test(version.trim())) {
+    return `${releasesUrl}/tag/v${version.trim()}`;
+  }
+  return releasesUrl;
+}
+
+export function buildUpdateNotification(state) {
+  if (!state || (state.phase !== "ready" && state.phase !== "available")) {
+    return null;
+  }
+  const isPre = Boolean(state.prerelease);
+  const installMode = state.installMode === "manual" ? "manual" : "auto";
+  const version = typeof state.latestVersion === "string" ? state.latestVersion.trim() : "";
+  const ver = version ? `v${version}` : "新版本";
+  const preSuffix = isPre ? "（测试版）" : "";
+  const notifyKey = `${state.phase}:${version}:${isPre ? "pre" : "stable"}:${installMode}`;
+  const isManualAvailable = state.phase === "available" && installMode === "manual";
+  return {
+    notifyKey,
+    title:
+      state.phase === "ready"
+        ? `LadyBox ${ver}${preSuffix} 已准备就绪`
+        : `发现 LadyBox ${ver}${preSuffix}`,
+    body:
+      state.phase === "ready"
+        ? `LadyBox ${ver}${preSuffix} 已通过签名验证，点击返回窗口确认安装。`
+        : isManualAvailable
+          ? `点击返回 LadyBox 窗口前往 GitHub Releases 下载 ${ver}${preSuffix} 安装包覆盖升级。`
+          : `点击返回 LadyBox 窗口查看并一键升级至 ${ver}${preSuffix}。`,
+  };
+}
 
 const ACTIVE_PHASES = new Set(["checking", "downloading", "downloaded", "verifying", "installing"]);
 const MAX_APP_TREE_FILES = 50_000;
@@ -235,13 +272,24 @@ export function isVersionAtLeast(actual, minimum) {
 /**
  * Resolves the enclosing `.app` bundle path when running inside a packaged macOS app.
  */
-export function resolveAppBundlePath(execPath = process.execPath) {
+export function resolveAppBundlePath(
+  execPath = process.execPath,
+  { isPackaged = defaultElectron?.app?.isPackaged } = {},
+) {
+  if (isPackaged === false) return "";
   if (typeof execPath !== "string" || !execPath) return "";
   try {
     let dir = dirname(realpathSync(execPath));
     for (let depth = 0; depth < 6; depth += 1) {
-      if (dir.endsWith(".app") && existsSync(join(dir, "Contents", "Info.plist"))) {
-        return dir;
+      if (dir.endsWith(".app")) {
+        const plistPath = join(dir, "Contents", "Info.plist");
+        if (existsSync(plistPath)) {
+          const xml = readFileSync(plistPath, "utf8");
+          const idMatch = /<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)<\/string>/.exec(xml);
+          if (idMatch?.[1]?.trim() === BUNDLE_ID) {
+            return dir;
+          }
+        }
       }
       const parent = dirname(dir);
       if (parent === dir) break;
@@ -506,6 +554,15 @@ export async function inspectSigningInfo(
 }
 
 export function validateAppTree(appPath, signal = null) {
+  let rootStat;
+  try {
+    rootStat = lstatSync(appPath);
+  } catch {
+    throw new AppUpdateError("更新包中缺少有效的 LadyBox.app");
+  }
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    throw new AppUpdateError("更新包中缺少有效的 LadyBox.app");
+  }
   const realBase = realpathSync(appPath);
   const prefix = realBase.endsWith("/") ? realBase : `${realBase}/`;
   let count = 0;
@@ -707,7 +764,7 @@ export function readCurrentBundleVersion(bundlePath, fallback = "dev") {
 export class AppUpdateController {
   constructor({
     configPath = "",
-    bundlePath = resolveAppBundlePath(),
+    bundlePath = undefined,
     cageBinary = "",
     env = process.env,
     parentPID = process.pid,
@@ -735,7 +792,11 @@ export class AppUpdateController {
     this.extractArchive = extractArchive;
     this.verifyApp = verifyApp;
 
-    this.bundlePath = bundlePath ? this._safeRealpath(bundlePath) : "";
+    const resolvedBundlePath =
+      bundlePath !== undefined
+        ? bundlePath
+        : resolveAppBundlePath(process.execPath, { isPackaged: electron?.app?.isPackaged });
+    this.bundlePath = resolvedBundlePath ? this._safeRealpath(resolvedBundlePath) : "";
     this._explicitCageBinary = cageBinary;
 
     const resolvedConfigPath =
@@ -911,13 +972,13 @@ export class AppUpdateController {
     }
   }
 
-  _change(values) {
+  _change(values, { clearCandidate = false } = {}) {
     const next = { ...this.currentState, ...values };
     if (this._installCapability) {
       next.installMode = this._installCapability.installMode;
       next.manualReason = this._installCapability.manualReason;
     }
-    if (next.phase === "current") {
+    if (clearCandidate || next.phase === "current") {
       delete next.latestVersion;
       delete next.prerelease;
     }
@@ -999,6 +1060,8 @@ export class AppUpdateController {
             if (!existsSync(this.prepared.appPath)) {
               this._clearPrepared();
               this._startWorker({ checkOnly: true, manual });
+            } else if (manual) {
+              this._startWorker({ checkOnly: true, manual: true });
             }
           } else {
             this._startWorker({ checkOnly: true, manual });
@@ -1191,14 +1254,17 @@ export class AppUpdateController {
       return;
     }
     const operation = existingOperation ?? ++this.generation;
-    this._change({
-      phase: "checking",
-      message: "正在检查更新，优先使用主机网络",
-      receivedBytes: 0,
-      totalBytes: 0,
-      retryable: false,
-      retryAt: "",
-    });
+    this._change(
+      {
+        phase: "checking",
+        message: "正在检查更新，优先使用主机网络",
+        receivedBytes: 0,
+        totalBytes: 0,
+        retryable: false,
+        retryAt: "",
+      },
+      { clearCandidate: checkOnly && !this.prepared },
+    );
 
     const args = ["app-update", checkOnly ? "check" : "download"];
     if (manual) args.push("--manual");
@@ -1252,6 +1318,9 @@ export class AppUpdateController {
         delete visible.archivePath;
         delete visible.sha256;
         const phase = typeof visible.phase === "string" ? visible.phase : "";
+        if (phase === "available" || phase === "downloading" || phase === "downloaded") {
+          visible.prerelease = Boolean(parsed.prerelease);
+        }
         if (ACTIVE_PHASES.has(phase)) {
           pendingTerminal = null;
           if (this.generation === operation) {
@@ -1282,7 +1351,12 @@ export class AppUpdateController {
           (typeof lastRaw?.message === "string" && lastRaw.message) || "更新请求未完成，请重试";
         failed.retryable = true;
         failed.retryAt = typeof lastRaw?.retryAt === "string" ? lastRaw.retryAt : "";
-        this._change(failed);
+        const clearCandidate = checkOnly && !this.prepared;
+        if (clearCandidate) {
+          delete failed.latestVersion;
+          delete failed.prerelease;
+        }
+        this._change(failed, { clearCandidate });
         return;
       }
       if (!checkOnly && lastRaw?.phase === "downloaded") {
@@ -1290,7 +1364,38 @@ export class AppUpdateController {
         return;
       }
       if (pendingTerminal) {
-        if (checkOnly && pendingTerminal.phase === "available" && !this._installCapability) {
+        const terminal = { ...pendingTerminal };
+        if (terminal.phase === "available") {
+          terminal.prerelease = Boolean(terminal.prerelease);
+        }
+        if (checkOnly && this.prepared) {
+          if (terminal.phase === "current") {
+            this._clearPrepared();
+            this._change(terminal);
+            return;
+          }
+          if (terminal.phase === "available") {
+            const nextVersion =
+              typeof terminal.latestVersion === "string" ? terminal.latestVersion.trim() : "";
+            if (
+              nextVersion &&
+              nextVersion === this.prepared.version &&
+              existsSync(this.prepared.appPath)
+            ) {
+              this._change({
+                ...terminal,
+                phase: "ready",
+                latestVersion: this.prepared.version,
+                message: "更新已下载并验证",
+                retryable: true,
+                retryAt: "",
+              });
+              return;
+            }
+            this._clearPrepared();
+          }
+        }
+        if (checkOnly && terminal.phase === "available" && !this._installCapability) {
           this._finalizingCheck = true;
           void this._resolveInstallCapability().then((cap) => {
             this._finalizingCheck = false;
@@ -1299,16 +1404,24 @@ export class AppUpdateController {
               return;
             }
             this._change({
-              ...pendingTerminal,
+              ...terminal,
               installMode: cap.installMode,
               manualReason: cap.manualReason,
             });
           });
           return;
         }
-        this._change(pendingTerminal);
+        const clearCandidate = checkOnly && terminal.phase === "waiting" && !this.prepared;
+        if (clearCandidate) {
+          delete terminal.latestVersion;
+          delete terminal.prerelease;
+        }
+        this._change(terminal, { clearCandidate });
       }
       if (checkOnly && this.currentState.phase === "checking") {
+        if (this.prepared) {
+          this._clearPrepared();
+        }
         this._change({ phase: "current", message: "当前已是最新版本", retryable: false, retryAt: "" });
       }
     });
@@ -1402,6 +1515,7 @@ export class AppUpdateController {
         this._change({
           phase: "ready",
           latestVersion: version,
+          prerelease: Boolean(result?.prerelease),
           message: "更新已下载并验证",
           retryable: true,
           retryAt: "",

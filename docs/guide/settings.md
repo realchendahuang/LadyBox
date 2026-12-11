@@ -3,7 +3,7 @@ title: 设置参考
 description: 按真实设置菜单逐项查找功能，涵盖 Claude Code / Code Server 实时字体调节、通知与退出行为、模型供应商、代理与资源配置，了解实时保存与重启生效的区别。
 group: 设置与维护
 order: 7
-keywords: 设置 通用 外观 字体 Claude Code code-server 语言 时区 账号 模型供应商 Magpie DeepSeek GLM MiniMax Kimi OpenRouter 浏览器 代理 虚拟Git身份 资源 存储 快照 维护 诊断 关于 快捷键
+keywords: 设置 通用 外观 字体 Claude Code code-server 语言 时区 账号 模型供应商 Magpie DeepSeek GLM MiniMax Kimi OpenRouter 浏览器 代理 虚拟Git身份 资源 存储 快照 维护 诊断 关于 更新通道 正式版 测试版 快捷键
 ---
 ## 打开设置与保存方式
 
@@ -28,7 +28,7 @@ keywords: 设置 通用 外观 字体 Claude Code code-server 语言 时区 账�
 | 隔离环境 | 网络与代理 | 订阅与本地 YAML 来源、手动节点、链式代理、纯净度与延迟体检、加密 DNS（含 Cloudflare / Google / Quad9 快捷预设）、出口变化规则、拦截机房 / VPN 出口（可选，仅放行住宅 / 非机房原生 IP）及**隔离环境虚拟 Git 身份** | 节点点击「应用代理」生效；出口规则与虚拟 Git 身份热生效；DNS 变更按提示重启 |
 | 隔离环境 | 资源与存储 | 自动或手动设置内存上限与 CPU 核心数（运行中支持一步「保存并重启」）、实时负载监测、迁移环境存储目录、创建与回滚 APFS 环境快照 | 保存后下次启动生效，或点击「保存并重启」立即生效 |
 | 隔离环境 | 维护与诊断 | 查看与更新环境组件和工具链版本、缓存扫描与可恢复清理（支持恢复与永久释放空间）、**配置回退（恢复上一份环境配置）**、导出自动脱敏的诊断包 | 具体影响见[维护、资源与数据](maintenance.md) |
-| 关于 | 关于 | 查看应用版本与构建提交、桌面原生更新一键检查/下载/安装重启，以及上游源码与公开 Release 比对 | 点击「检查更新」或「立即安装更新」即时执行 |
+| 关于 | 关于 | 查看应用版本与构建提交、切换更新通道（正式版 / 测试版）、桌面原生更新一键检查/下载/安装重启，以及上游源码与公开 Release 比对 | 切换更新通道立即保存并重查；点击「检查更新」或「立即安装更新」即时执行 |
 
 <figure class="guide-shot">
   <a href="../../www/public/docs/screenshots/general-settings.jpg" target="_blank" rel="noopener" aria-label="查看原图：通用设置与快捷键"><img src="../../www/public/docs/screenshots/general-settings.jpg" alt="通用设置与快捷键" width="2560" height="1764" loading="lazy" decoding="async" /></a>
@@ -81,10 +81,11 @@ keywords: 设置 通用 外观 字体 Claude Code code-server 语言 时区 账�
 
 ## 关于与桌面应用更新
 
-在「设置 → 关于」可查看当前应用版本与构建提交：
+在「设置 → 关于」可查看当前应用版本与构建提交，并管理更新通道与检查：
 
-- **桌面端应用更新**：在 macOS 原生应用内点击「检查更新」会同步检查更新源：
+- **更新通道（正式版 / 测试版）**：支持在「设置 → 关于 → 更新通道」按需切换 **正式版**（仅接收稳定发行版，自动跳过测试版）或 **测试版**（抢先体验测试版，正式版发布时自动转正）。切换后即时持久化并触发对应通道的版本检查（测试版构建默认启用测试版通道，正式版构建默认启用正式版通道）。
+- **桌面端应用更新**：在 macOS 原生应用内点击「检查更新」（或菜单栏「LadyBox → 检查应用更新…」）会按所选通道同步检查更新源：
   - **Apple Developer ID 公证版**：发现新版本后可直接点击「更新至 vX.Y.Z」，查看下载进度并完成 SHA-256 / 签名 / 公证校验与原子安装重启（失败自动回滚）。
-  - **开源 Ad-hoc 发行版**：应用内自动发现新版本后，引导前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载最新 `.dmg`、核对 `SHA256SUMS` 后退出应用并覆盖替换 `/Applications/LadyBox.app`（个人数据与虚拟磁盘完整保留）。
+  - **开源 Ad-hoc 发行版**：按所选通道自动发现新版本，并在顶栏、菜单栏与本页提供对应版本直达下载入口，前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载最新 `.dmg`、核对 `SHA256SUMS` 后退出应用并覆盖替换 `/Applications/LadyBox.app`（个人数据与虚拟磁盘完整保留）。
   - **本地源码构建版**：同样支持应用内发现新版本，可重新执行源码构建或下载校验后的 `.dmg` 替换。
-- **源码与发行版比对**：同时支持比对 GitHub 主分支最新提交与公开 Releases 发行说明；环境停止时同样可以检查更新。
+- **源码与发行版比对**：同时支持比对 GitHub 主分支最新提交与所选通道对应的公开 Releases 发行说明；环境停止时同样可以检查更新。

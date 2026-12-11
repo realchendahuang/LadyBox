@@ -15,21 +15,20 @@ import {
 import { useEffect, useState } from "react";
 import { apiClient, unwrapApi, writeClipboard } from "./api";
 import { queryKeys } from "./api/query-client";
-import { TONE_ICON_STROKE, ToneSegmentedControl } from "./components/tone";
+import {
+  TONE_ICON_STROKE,
+  ToneAlert,
+  ToneBadge,
+  ToneButton,
+  ToneDescriptions,
+  ToneTabs,
+} from "./components/tone";
 import { DeviceChecks } from "./device-checks";
 import { SafetyOverviewSection } from "./features/safety/ArmorCenterModal";
 import type { SafetyNavigationTarget } from "./features/safety/safetyHelpers";
 import { type ArmorReport, useArmorReport } from "./features/safety/useArmorReport";
 import { Modal } from "./modal";
-import {
-  BTN_BASE,
-  BTN_PRIMARY,
-  BTN_TEXT,
-  ERROR_BANNER,
-  INLINE_INFO,
-  STATUS_BADGE,
-  useActiveQueryClient,
-} from "./panel-helpers";
+import { useActiveQueryClient } from "./panel-helpers";
 import {
   networkState,
   reportForSharing,
@@ -135,7 +134,6 @@ export function SafetyPanel({
     .sort((a, b) => Number(a.state === "passed") - Number(b.state === "passed"));
   const passed = criticalChecks.filter((c) => c.state === "passed").length;
   const total = criticalChecks.length;
-  const failedCount = criticalChecks.filter((c) => c.state === "failed").length;
 
   const runMutation = useMutation<unknown, Error, void>(
     {
@@ -319,32 +317,18 @@ export function SafetyPanel({
   };
 
   const headerTabs = hasOverview ? (
-    <ToneSegmentedControl
+    <ToneTabs
       ariaLabel="安全中心视图"
+      variant="segmented"
       size="sm"
-      surface="glass"
       value={activeTab}
       onChange={selectTab}
-      options={[
+      items={[
         { value: "overview", label: "防护总览" },
         {
           value: "checks",
-          label: (
-            <span className="inline-flex items-center gap-1.5">
-              <span>实测清单</span>
-              {total > 0 && (
-                <span
-                  className={`tone-tabular font-sans text-[11px] tabular-nums ${
-                    failedCount > 0
-                      ? "font-semibold text-[var(--tone-danger-ink)]"
-                      : "text-[var(--tone-ink-muted)]"
-                  }`}
-                >
-                  {passed}/{total}
-                </span>
-              )}
-            </span>
-          ),
+          label: "实测清单",
+          badge: total > 0 ? `${passed}/${total}` : undefined,
         },
       ]}
     />
@@ -357,68 +341,49 @@ export function SafetyPanel({
           <span className="save-note mr-auto text-sm text-muted">{status.job?.message}</span>
         )}
         {(online || network.mode === "checking") && (
-          <button
-            type="button"
-            className={BTN_BASE}
+          <ToneButton
+            variant="secondary"
+            size="sm"
+            loading={pauseMutation.isPending}
             disabled={pauseMutation.isPending || runMutation.isPending || restartMutation.isPending}
             aria-busy={pauseMutation.isPending || undefined}
             onClick={pause}
           >
-            {pauseMutation.isPending && (
-              <LoaderCircle
-                size={14}
-                strokeWidth={1.5}
-                className="spin motion-reduce:animate-none"
-                aria-hidden="true"
-              />
-            )}
             {pauseMutation.isPending
               ? "正在关闭外网…"
               : network.mode === "checking"
                 ? "取消检测并关闭外网"
                 : "暂停外网"}
-          </button>
+          </ToneButton>
         )}
         {!online &&
           network.mode !== "checking" &&
           status.vm_running &&
           status.ready &&
           safety.gate && (
-            <button
-              type="button"
-              className={BTN_BASE}
+            <ToneButton
+              variant="secondary"
+              size="sm"
+              loading={restartMutation.isPending}
               disabled={actionBusy}
               aria-busy={restartMutation.isPending || undefined}
               onClick={() => void restart()}
             >
-              {restartMutation.isPending ? (
-                <LoaderCircle
-                  size={14}
-                  strokeWidth={1.5}
-                  className="spin motion-reduce:animate-none"
-                  aria-hidden="true"
-                />
-              ) : (
+              {!restartMutation.isPending && (
                 <RotateCw size={14} strokeWidth={1.5} aria-hidden="true" />
               )}
               {restartMutation.isPending ? "正在重启环境…" : "重启环境"}
-            </button>
+            </ToneButton>
           )}
-        <button
-          type="button"
-          className={BTN_PRIMARY}
+        <ToneButton
+          variant="primary"
+          size="sm"
+          loading={busy || runMutation.isPending}
           disabled={actionBusy}
           aria-busy={busy || runMutation.isPending || undefined}
           onClick={() => void run()}
         >
-          {busy || runMutation.isPending ? (
-            <LoaderCircle
-              size={14}
-              strokeWidth={1.5}
-              className="spin motion-reduce:animate-none"
-              aria-hidden="true"
-            />
-          ) : (
+          {!(busy || runMutation.isPending) && (
             <ShieldCheck size={14} strokeWidth={1.5} aria-hidden="true" />
           )}
           {busy
@@ -432,7 +397,7 @@ export function SafetyPanel({
                   : status.vm_running
                     ? "重启并检查"
                     : "启动并检查"}
-        </button>
+        </ToneButton>
       </>
     ) : undefined;
 
@@ -501,16 +466,17 @@ export function SafetyPanel({
               {(busy
                 ? status.job?.message
                 : status.network_error || (!online && (safety.error || safety.gate?.reason))) && (
-                <p className="dh-wrap-phrase m-0 mt-0.5 text-xs leading-normal text-[var(--tone-ink-muted)]">
+                <p className="tone-wrap-phrase m-0 mt-0.5 text-xs leading-normal text-[var(--tone-ink-muted)]">
                   {busy
                     ? status.job?.message
                     : status.network_error || safety.error || safety.gate?.reason}
                 </p>
               )}
             </div>
-            <button
-              type="button"
-              className={`${BTN_BASE} h-8 shrink-0 px-3.5 text-xs`}
+            <ToneButton
+              variant="secondary"
+              size="sm"
+              className="shrink-0"
               onClick={() => onSettings("network", "network.exitProbe")}
             >
               <Settings
@@ -520,15 +486,10 @@ export function SafetyPanel({
                 aria-hidden="true"
               />
               出口规则
-            </button>
+            </ToneButton>
           </div>
           {(error || notice) && (
-            <div
-              role={error ? "alert" : "status"}
-              className={error ? `${ERROR_BANNER} mt-0` : `${INLINE_INFO} mb-0`}
-            >
-              {error || notice}
-            </div>
+            <ToneAlert tone={error ? "destructive" : "info"}>{error || notice}</ToneAlert>
           )}
           <div className="flex flex-col gap-2">
             <div className="safety-section-heading flex items-center gap-2 px-1">
@@ -540,7 +501,7 @@ export function SafetyPanel({
                   : ""}
               </span>
               {report && (
-                <button type="button" className={BTN_TEXT} disabled={copying} onClick={copy}>
+                <ToneButton variant="ghost" size="xs" disabled={copying} onClick={copy}>
                   <Copy
                     size={13}
                     strokeWidth={TONE_ICON_STROKE}
@@ -548,7 +509,7 @@ export function SafetyPanel({
                     aria-hidden="true"
                   />
                   {copying ? "正在脱敏…" : "复制报告"}
-                </button>
+                </ToneButton>
               )}
             </div>
             {report && (
@@ -562,19 +523,41 @@ export function SafetyPanel({
                       : check.state === "failed"
                         ? "text-[var(--tone-danger)]"
                         : "text-[var(--tone-accent)]";
-                  const dotColor =
+                  const badgeTone =
                     check.state === "passed"
-                      ? "bg-[var(--tone-success)]"
+                      ? "success"
                       : check.state === "failed"
-                        ? "bg-[var(--tone-danger)]"
-                        : "bg-[var(--tone-ink-faint)]";
-                  const statusInk =
-                    check.state === "passed"
-                      ? "text-[var(--tone-success-ink)]"
-                      : check.state === "failed"
-                        ? "text-[var(--tone-danger-ink)]"
-                        : "text-muted";
+                        ? "danger"
+                        : "neutral";
                   const quickAction = checkQuickAction(check);
+                  const descItems = [
+                    ...(check.evidence
+                      ? [
+                          {
+                            id: "evidence",
+                            label: "检测依据",
+                            value: (
+                              <span className="tone-wrap-phrase font-normal text-[var(--tone-ink-muted)] select-text">
+                                {check.evidence}
+                              </span>
+                            ),
+                          },
+                        ]
+                      : []),
+                    ...(check.state !== "passed" && check.remedy
+                      ? [
+                          {
+                            id: "remedy",
+                            label: "处理建议",
+                            value: (
+                              <span className="tone-wrap-phrase font-normal text-[var(--tone-ink)] select-text">
+                                {check.remedy}
+                              </span>
+                            ),
+                          },
+                        ]
+                      : []),
+                  ];
                   return (
                     <details
                       className={`safety-check group ${check.state}`}
@@ -592,11 +575,7 @@ export function SafetyPanel({
                         <strong className="text-[13px] font-medium text-[var(--tone-ink)]">
                           {check.title}
                         </strong>
-                        <span className={`${STATUS_BADGE} ${statusInk}`}>
-                          <span
-                            className={`h-1.5 w-1.5 rounded-full ${dotColor}`}
-                            aria-hidden="true"
-                          />
+                        <ToneBadge tone={badgeTone} dot>
                           {check.state === "passed"
                             ? "通过"
                             : check.state === "failed"
@@ -604,7 +583,7 @@ export function SafetyPanel({
                               : busy && check.checked_at === report.created_at
                                 ? "待检查"
                                 : "未知"}
-                        </span>
+                        </ToneBadge>
                         <ChevronDown
                           size={13}
                           strokeWidth={TONE_ICON_STROKE}
@@ -614,26 +593,19 @@ export function SafetyPanel({
                         />
                       </summary>
                       <div className="px-5 pt-0.5 pb-3 pl-[46px]">
-                        <p className="dh-wrap-phrase m-0 text-xs leading-normal text-[var(--tone-ink-muted)] select-text">
-                          {check.evidence}
-                        </p>
-                        {check.state !== "passed" && (check.remedy || quickAction) && (
-                          <div className="check-remedy mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs leading-normal">
-                            {check.remedy && (
-                              <p className="dh-wrap-phrase m-0 min-w-[180px] flex-1 text-[var(--tone-ink)] select-text">
-                                {check.remedy}
-                              </p>
-                            )}
-                            {quickAction && (
-                              <button
-                                type="button"
-                                className={`${BTN_TEXT} shrink-0`}
-                                disabled={actionBusy}
-                                onClick={quickAction.onClick}
-                              >
-                                {quickAction.label}
-                              </button>
-                            )}
+                        {descItems.length > 0 && (
+                          <ToneDescriptions bordered={false} columns={1} items={descItems} />
+                        )}
+                        {check.state !== "passed" && quickAction && (
+                          <div className="check-remedy mt-2 flex justify-end">
+                            <ToneButton
+                              variant="secondary"
+                              size="xs"
+                              disabled={actionBusy}
+                              onClick={quickAction.onClick}
+                            >
+                              {quickAction.label}
+                            </ToneButton>
                           </div>
                         )}
                       </div>
@@ -657,7 +629,7 @@ export function SafetyPanel({
                   return (
                     <div
                       key={check.id}
-                      className="dh-wrap-phrase flex items-start gap-2 text-xs leading-normal text-ink"
+                      className="tone-wrap-phrase flex items-start gap-2 text-xs leading-normal text-ink"
                     >
                       <AdvisoryIcon
                         size={14}
@@ -681,14 +653,15 @@ export function SafetyPanel({
                               </p>
                             )}
                             {advisoryAction && (
-                              <button
-                                type="button"
-                                className={`${BTN_TEXT} shrink-0`}
+                              <ToneButton
+                                variant="ghost"
+                                size="xs"
+                                className="shrink-0"
                                 disabled={actionBusy}
                                 onClick={advisoryAction.onClick}
                               >
                                 {advisoryAction.label}
-                              </button>
+                              </ToneButton>
                             )}
                           </div>
                         )}
@@ -705,10 +678,10 @@ export function SafetyPanel({
             </summary>
             <div className="safety-sources mt-2 flex flex-wrap items-center gap-2">
               {EXTERNAL_TOOLS.map((site) => (
-                <button
+                <ToneButton
                   key={site.url}
-                  type="button"
-                  className={`${BTN_BASE} h-8 px-3.5 text-xs`}
+                  variant="secondary"
+                  size="sm"
                   disabled={!online || busy}
                   onClick={() => open(site.url)}
                 >
@@ -719,7 +692,7 @@ export function SafetyPanel({
                     absoluteStrokeWidth
                     aria-hidden="true"
                   />
-                </button>
+                </ToneButton>
               ))}
             </div>
           </details>

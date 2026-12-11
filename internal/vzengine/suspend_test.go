@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -133,6 +134,100 @@ func TestSqueezeBalloonBeforeSuspendEarlyConvergence(t *testing.T) {
 		}
 		if elapsed > 400*time.Millisecond {
 			t.Fatalf("legacy fallback should stop near legacyWait (50ms), took %v", elapsed)
+		}
+	})
+}
+
+func TestSqueezeBalloonOrRestoreRestoresTargetOnCancelAndTimeout(t *testing.T) {
+	const (
+		memBytes         uint64 = 4 << 30
+		preSuspendTarget uint64 = 3 << 30
+	)
+
+	t.Run("restores_target_when_cancelled_during_polling", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		var mu sync.Mutex
+		var targets []uint64
+		var sampleCalls atomic.Int32
+
+		err := squeezeBalloonOrRestore(ctx, memBytes, preSuspendTarget, suspendPrepDeps{
+			setMemoryTarget: func(callCtx context.Context, target uint64) error {
+				if callCtx.Err() != nil {
+					t.Errorf("setMemoryTarget called with cancelled ctx for target=%d", target)
+					return callCtx.Err()
+				}
+				mu.Lock()
+				targets = append(targets, target)
+				mu.Unlock()
+				return nil
+			},
+			sampleResources: func(callCtx context.Context) (*guestd.ResourcesSampleResult, error) {
+				if sampleCalls.Add(1) == 1 {
+					cancel()
+					return nil, context.Canceled
+				}
+				return &guestd.ResourcesSampleResult{MemTotalBytes: memBytes, MemAvailableBytes: 2 << 30, BalloonBytes: 256 << 20}, nil
+			},
+			maxWait:      2 * time.Second,
+			pollInterval: 10 * time.Millisecond,
+			legacyWait:   50 * time.Millisecond,
+		}, nil)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		mu.Lock()
+		got := append([]uint64(nil), targets...)
+		mu.Unlock()
+		if len(got) != 2 || got[0] != suspendMinTargetBytes || got[1] != preSuspendTarget {
+			t.Fatalf("expected squeeze then restore [%d %d], got %v", suspendMinTargetBytes, preSuspendTarget, got)
+		}
+	})
+
+	t.Run("restores_target_when_timed_out_in_legacy_wait", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+		var mu sync.Mutex
+		var targets []uint64
+
+		err := squeezeBalloonOrRestore(ctx, memBytes, preSuspendTarget, suspendPrepDeps{
+			setMemoryTarget: func(callCtx context.Context, target uint64) error {
+				if callCtx.Err() != nil {
+					t.Errorf("setMemoryTarget called with cancelled ctx for target=%d", target)
+					return callCtx.Err()
+				}
+				mu.Lock()
+				targets = append(targets, target)
+				mu.Unlock()
+				return nil
+			},
+			legacyWait: 500 * time.Millisecond,
+		}, nil)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+		}
+		mu.Lock()
+		got := append([]uint64(nil), targets...)
+		mu.Unlock()
+		if len(got) != 2 || got[0] != suspendMinTargetBytes || got[1] != preSuspendTarget {
+			t.Fatalf("expected squeeze then restore [%d %d], got %v", suspendMinTargetBytes, preSuspendTarget, got)
+		}
+	})
+
+	t.Run("skips_restore_when_cancelled_before_squeeze", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		var calls atomic.Int32
+		err := squeezeBalloonOrRestore(ctx, memBytes, preSuspendTarget, suspendPrepDeps{
+			setMemoryTarget: func(context.Context, uint64) error {
+				calls.Add(1)
+				return nil
+			},
+		}, nil)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		if calls.Load() != 0 {
+			t.Fatalf("expected 0 setMemoryTarget calls when cancelled pre-squeeze, got %d", calls.Load())
 		}
 	})
 }

@@ -112,6 +112,7 @@ test("NativeBridgeController handles notify action, validates inputs, and dispat
 
 test("setupApplicationMenus wires Command+K in View menu and embedded WebContentsView forwards Meta+K to commandPalette", async (t) => {
   let capturedTemplate = null;
+  let capturedAboutOptions = null;
   let blurred = 0;
   const actions = [];
 
@@ -132,8 +133,15 @@ test("setupApplicationMenus wires Command+K in View menu and embedded WebContent
     onShowMainWindow: () => {},
     onQuitRequest: () => {},
     getControllerNeedsUpdate: () => false,
+    appVersion: "0.1.11-rc.1",
     electron: {
-      app: { dock: null, showAboutPanel() {} },
+      app: {
+        dock: null,
+        showAboutPanel() {},
+        setAboutPanelOptions(opts) {
+          capturedAboutOptions = opts;
+        },
+      },
       Menu: {
         buildFromTemplate(tpl) {
           if (!capturedTemplate) capturedTemplate = tpl;
@@ -145,6 +153,12 @@ test("setupApplicationMenus wires Command+K in View menu and embedded WebContent
     },
   });
 
+  assert.deepEqual(capturedAboutOptions, {
+    applicationName: "LadyBox",
+    applicationVersion: "0.1.11-rc.1",
+    version: "",
+    copyright: "Copyright © 2026 LadyBox. All rights reserved.",
+  });
   assert.ok(Array.isArray(capturedTemplate));
   const viewMenu = capturedTemplate.find((m) => m.label === "显示");
   assert.ok(viewMenu);

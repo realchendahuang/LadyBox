@@ -1,7 +1,7 @@
 import { Component, type ErrorInfo, lazy, type ReactNode, Suspense } from "react";
 import { reportDiagnostic } from "../api/diagnostics";
 import { getNativeBrowserBridge } from "../native-browser";
-import { BTN_PRIMARY } from "../panel-ui";
+import { ToneButton } from "./tone";
 
 const LazyDiagnosticSettings = lazy(() =>
   import("../diagnostic-settings").then((mod) => ({ default: mod.DiagnosticSettings })),
@@ -45,21 +45,22 @@ export class DiagnosticBoundary extends Component<
   override render(): ReactNode {
     if (!this.state.failed) return this.props.children;
     return (
-      <div className="diagnostic-fallback-viewport fixed inset-0 z-50 h-dvh min-h-dvh w-full overflow-y-auto bg-[var(--dh-bg)] px-4 py-10 text-[length:var(--dh-text-base)] text-[var(--dh-ink)]">
-        <main className="diagnostic-fallback dh-card tn-prose-cjk mx-auto grid max-w-[560px] gap-3.5 p-7 shadow-[var(--dh-specular-top),var(--dh-shadow-lg)]">
-          <h2 className="dh-display-heading m-0 font-sans text-[length:var(--dh-text-xl)] leading-[1.3] font-semibold tracking-[-0.02em] text-[var(--dh-ink)]">
+      <div className="diagnostic-fallback-viewport fixed inset-0 z-50 h-dvh min-h-dvh w-full overflow-y-auto bg-[var(--tone-bg)] px-4 py-10 text-[length:var(--tone-text-base)] text-[var(--tone-ink)]">
+        <main className="diagnostic-fallback tone-card tn-prose-cjk mx-auto grid max-w-[560px] gap-3.5 p-7 shadow-[var(--tone-shadow-lg)]">
+          <h2 className="tone-display-heading m-0 font-sans text-[length:var(--tone-text-xl)] leading-[1.3] font-semibold tracking-[-0.02em] text-[var(--tone-ink)]">
             工作台显示遇到异常
           </h2>
           <Suspense fallback={null}>
             <LazyDiagnosticSettings />
           </Suspense>
-          <button
-            type="button"
-            className={`${BTN_PRIMARY} justify-self-start`}
+          <ToneButton
+            variant="primary"
+            size="sm"
+            className="justify-self-start"
             onClick={() => location.reload()}
           >
             重新加载界面
-          </button>
+          </ToneButton>
         </main>
       </div>
     );

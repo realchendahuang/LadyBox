@@ -3,7 +3,7 @@ import { Cpu, Globe2, HardDrive, Plus, RotateCcw, Shuffle } from "lucide-react";
 import { useAnimate, useMotionValue, useSpring, useTransform } from "motion/react";
 import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { queryKeys } from "../../api/query-client";
-import { ToneFluidPill, ToneFluidToolbar, ToneLiquidLayer } from "../../components/tone";
+import { ToneGlass, ToneGlassPill } from "../../components/tone";
 import { WarmRayMark } from "../../components/WarmRayMark";
 import { AnimatePresence, MOTION_EASE, m } from "../../motion";
 import { useActiveQueryClient } from "../../panel-helpers";
@@ -446,8 +446,8 @@ function getAmbientParticles(sprite: LadyBoxSpriteId): readonly AmbientParticleS
 }
 
 /**
- * Symmetric, calm architectural Glass Box stage aligned with Dahuang UI v10.0 opaque neutral
- * content planes: equal-height flanking slot cards, clean display dome with magnetic 3D tilt,
+ * Symmetric, calm architectural Glass Box stage aligned with Tone UI v12.0 warm-neutral
+ * content planes: equal-height flanking slot cards, borderless hero stage with magnetic 3D tilt,
  * 15 looping transparent animated sprites, and restrained semantic conduits.
  */
 export function LadyBoxTerrarium({
@@ -767,14 +767,13 @@ export function LadyBoxTerrarium({
 
       {previewActive && (
         <div className="mb-4 flex justify-center">
-          <ToneFluidPill
-            as="span"
-            surface="glass"
-            size="sm"
+          <ToneGlassPill
+            variant="regular"
             icon={<WarmRayMark size={12} className="text-[var(--tone-accent)]" />}
+            className="text-xs font-medium text-[var(--tone-ink)]"
           >
             状态预览：{previewLabel || activeSpriteLabel}
-          </ToneFluidPill>
+          </ToneGlassPill>
         </div>
       )}
 
@@ -786,22 +785,18 @@ export function LadyBoxTerrarium({
             : "grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]"
         }`}
       >
-        {/* LEFT: Controlled Project Slot — Physical WebGL2 Liquid Glass Focal Card */}
+        {/* LEFT: Controlled Project Slot — Warm-Neutral Surface Card */}
         <div
           className={`order-2 flex min-w-0 items-center gap-2 ${compact ? "md:order-1" : "lg:order-1"}`}
         >
           <div
             data-drop-active={dragProjectHover ? "true" : undefined}
-            data-tone-glass-host=""
-            data-tone-glass-shadow="css"
-            data-tone-glass-preset="card"
-            className={`tone-glass-vessel tone-hover-card relative min-w-0 flex-1 overflow-visible rounded-[24px] border px-4 py-3.5 transition-[border-color,background-color,box-shadow] duration-150 ${
+            className={`tone-card tone-hover-card relative min-w-0 flex-1 overflow-visible rounded-[24px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-3.5 shadow-[var(--tone-shadow-xs)] transition-[border-color,background-color,box-shadow] duration-150 ${
               dragProjectHover
                 ? "!border-[var(--tone-accent)] shadow-[0_0_0_2px_var(--tone-ring)]"
                 : ""
             }`}
           >
-            <ToneLiquidLayer preset="card" allowNested={true} />
             <div className="relative z-10 flex flex-col gap-2.5">
               <div className="flex min-h-9 items-center justify-between gap-2">
                 <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-strong">
@@ -830,7 +825,7 @@ export function LadyBoxTerrarium({
                     type="button"
                     aria-label="添加项目"
                     title="添加项目"
-                    className="dh-press inline-flex h-6 shrink-0 cursor-[var(--control-cursor,default)] items-center gap-1 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)]/85 px-2.5 text-xs font-medium text-muted transition-colors hover:bg-[var(--tone-bg-hover)] hover:text-strong"
+                    className="tone-pressable inline-flex h-6 shrink-0 cursor-[var(--control-cursor,default)] items-center gap-1 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] px-2.5 text-xs font-medium text-muted transition-colors hover:bg-[var(--tone-bg-hover)] hover:text-strong"
                     onClick={onAddProject}
                   >
                     <Plus size={11} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
@@ -858,7 +853,7 @@ export function LadyBoxTerrarium({
                           />
                           <span className="flex-1 truncate">{name}</span>
                           {termCount > 0 && (
-                            <span className="tone-tabular shrink-0 font-sans text-2xs text-muted tabular-nums">
+                            <span className="tone-tabular shrink-0 font-sans text-xs text-muted tabular-nums">
                               {termCount}T
                             </span>
                           )}
@@ -962,13 +957,13 @@ export function LadyBoxTerrarium({
             />
 
             <div className="relative h-full w-full overflow-visible border-0 bg-transparent shadow-none">
-              {/* Dark-mode subtle radial backlight lifting the dark dress silhouette off #09090B */}
+              {/* Dark-mode subtle radial backlight lifting the dark dress silhouette off the warm-charcoal ground */}
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-3 hidden rounded-full dark:block"
                 style={{
                   background:
-                    "radial-gradient(circle at 50% 54%, color-mix(in srgb, var(--tone-accent) 18%, transparent) 0%, color-mix(in srgb, var(--tone-neutral-0) 6%, transparent) 42%, transparent 72%)",
+                    "radial-gradient(circle at 50% 54%, color-mix(in srgb, var(--tone-accent) 18%, transparent) 0%, color-mix(in srgb, var(--tone-ink) 6%, transparent) 42%, transparent 72%)",
                 }}
               />
 
@@ -1139,31 +1134,30 @@ export function LadyBoxTerrarium({
                 </AnimatePresence>
               </m.div>
 
-              {/* Floating Tone UI v12 Liquid Glass whisper / wake pill beneath the character */}
+              {/* Floating Tone UI v12 pure-CSS glass whisper / wake pill beneath the character */}
               <div className="pointer-events-none absolute inset-x-0 bottom-1 z-20 flex justify-center">
-                <ToneFluidPill
-                  as="span"
-                  surface="glass"
-                  size="xs"
-                  icon={
-                    <span
-                      className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
-                        wakeMode && effectiveAnimate ? "dh-dot-pulse" : ""
-                      }`}
-                      style={{
-                        backgroundColor: wakeMode ? "var(--tone-warning)" : activeAuraColor,
-                      }}
-                      aria-hidden="true"
-                    />
-                  }
-                  className={`max-w-[240px] font-medium transition-[border-color,color,box-shadow] duration-200 ${
+                <ToneGlass
+                  as="div"
+                  tier="floating"
+                  variant="regular"
+                  rounded="pill"
+                  className={`inline-flex h-6 max-w-[240px] items-center gap-1.5 px-2.5 text-xs font-medium whitespace-nowrap transition-[border-color,color,box-shadow] duration-200 select-none ${
                     wakeMode
                       ? "text-[var(--tone-ink-muted)] group-hover:border-[color-mix(in_srgb,var(--tone-warning)_52%,var(--tone-border-strong))] group-hover:text-[var(--tone-ink)] group-hover:shadow-[0_6px_18px_color-mix(in_srgb,var(--tone-warning)_18%,transparent)]"
                       : "text-[var(--tone-ink-muted)]"
                   }`}
                 >
+                  <span
+                    className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
+                      wakeMode && effectiveAnimate ? "animate-pulse" : ""
+                    }`}
+                    style={{
+                      backgroundColor: wakeMode ? "var(--tone-warning)" : activeAuraColor,
+                    }}
+                    aria-hidden="true"
+                  />
                   <span className="truncate">{wakeMode ? "轻点唤醒" : activeWhisper}</span>
-                </ToneFluidPill>
+                </ToneGlass>
               </div>
             </div>
           </m.button>
@@ -1232,13 +1226,7 @@ export function LadyBoxTerrarium({
             <circle cx="22" cy="20" r="2" fill={airlockStrokeColor} />
           </svg>
 
-          <div
-            data-tone-glass-host=""
-            data-tone-glass-shadow="css"
-            data-tone-glass-preset="card"
-            className="tone-glass-vessel tone-hover-card relative min-w-0 flex-1 overflow-visible rounded-[24px] border px-4 py-3.5"
-          >
-            <ToneLiquidLayer preset="card" allowNested={true} />
+          <div className="tone-card tone-hover-card relative min-w-0 flex-1 overflow-visible rounded-[24px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-3.5 shadow-[var(--tone-shadow-xs)]">
             <div className="relative z-10 flex flex-col gap-2.5">
               <div className="flex min-h-9 items-center justify-between gap-2">
                 <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-strong">
@@ -1268,7 +1256,7 @@ export function LadyBoxTerrarium({
                 {onOpenSafety && (
                   <button
                     type="button"
-                    className="dh-press inline-flex h-6 shrink-0 cursor-[var(--control-cursor,default)] items-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)]/85 px-2.5 text-xs font-medium text-muted transition-colors hover:bg-[var(--tone-bg-hover)] hover:text-strong"
+                    className="tone-pressable inline-flex h-6 shrink-0 cursor-[var(--control-cursor,default)] items-center rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] px-2.5 text-xs font-medium text-muted transition-colors hover:bg-[var(--tone-bg-hover)] hover:text-strong"
                     onClick={onOpenSafety}
                   >
                     检查
@@ -1290,11 +1278,11 @@ export function LadyBoxTerrarium({
                     <span className="truncate">{derived.exitRegionLabel}</span>
                   </span>
                   {latencyLabel ? (
-                    <span className="tone-tabular shrink-0 font-sans text-2xs text-[var(--tone-success-ink)] tabular-nums">
+                    <span className="tone-tabular shrink-0 font-sans text-xs text-[var(--tone-success-ink)] tabular-nums">
                       {latencyLabel}
                     </span>
                   ) : derived.criticalChecksTotal > 0 ? (
-                    <span className="tone-tabular shrink-0 font-sans text-2xs text-muted tabular-nums">
+                    <span className="tone-tabular shrink-0 font-sans text-xs text-muted tabular-nums">
                       {`${derived.criticalChecksPassed}/${derived.criticalChecksTotal}`}
                     </span>
                   ) : null}
@@ -1303,7 +1291,7 @@ export function LadyBoxTerrarium({
                 <span className="flex w-full min-w-0 items-center justify-between gap-2 rounded-[12px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/75 px-2.5 py-1.5 text-xs text-muted transition-colors duration-[60ms] group-hover:bg-[var(--tone-bg-surface)]">
                   <span className="truncate">{secondaryLeftLabel}</span>
                   {secondaryRightLabel && (
-                    <span className="tone-tabular shrink-0 font-sans text-2xs text-[var(--tone-ink-faint)] tabular-nums">
+                    <span className="tone-tabular shrink-0 font-sans text-xs text-[var(--tone-ink-faint)] tabular-nums">
                       {secondaryRightLabel}
                     </span>
                   )}
@@ -1314,16 +1302,23 @@ export function LadyBoxTerrarium({
         </div>
       </div>
 
-      {/* Centered floating Liquid Glass micro-bar below the aligned 3-column axis */}
+      {/* Centered floating pure-CSS glass micro-bar below the aligned 3-column axis */}
       {(showPoseControl || showHardwarePill || showBrowserPill) && (
         <div className="mt-4 flex justify-center">
-          <ToneFluidToolbar position="inline" ariaLabel="环境快捷状态栏">
+          <ToneGlass
+            role="toolbar"
+            aria-label="环境快捷状态栏"
+            tier="floating"
+            variant="elevated"
+            rounded="pill"
+            className="inline-flex flex-wrap items-center justify-center gap-1 px-1.5 py-1"
+          >
             {showPoseControl && (
               <>
                 <button
                   type="button"
                   onClick={handleCyclePose}
-                  className="dh-press tone-glass-lens tone-glass-interactive inline-flex h-6 cursor-[var(--control-cursor,default)] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted hover:text-strong"
+                  className="tone-pressable tone-focus inline-flex h-6 cursor-[var(--control-cursor,default)] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted transition-colors hover:bg-[var(--tone-bg-hover)] hover:text-strong"
                 >
                   <Shuffle
                     size={11}
@@ -1342,7 +1337,7 @@ export function LadyBoxTerrarium({
                   <button
                     type="button"
                     onClick={() => setPinnedPose(null)}
-                    className="dh-press tone-glass-lens tone-glass-interactive inline-flex h-6 cursor-[var(--control-cursor,default)] items-center gap-1 rounded-full px-2 text-xs text-muted hover:text-strong"
+                    className="tone-pressable tone-focus inline-flex h-6 cursor-[var(--control-cursor,default)] items-center gap-1 rounded-full px-2 text-xs text-muted transition-colors hover:bg-[var(--tone-bg-hover)] hover:text-strong"
                   >
                     <RotateCcw size={11} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
                     <span>实时</span>
@@ -1355,7 +1350,7 @@ export function LadyBoxTerrarium({
               <button
                 type="button"
                 onClick={onOpenResources}
-                className="dh-press tone-glass-lens tone-glass-interactive inline-flex h-6 cursor-[var(--control-cursor,default)] items-center gap-1.5 rounded-full px-2.5 text-xs text-muted hover:text-strong"
+                className="tone-pressable tone-focus inline-flex h-6 cursor-[var(--control-cursor,default)] items-center gap-1.5 rounded-full px-2.5 text-xs text-muted transition-colors hover:bg-[var(--tone-bg-hover)] hover:text-strong"
               >
                 <Cpu size={11} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
                 <span className="tone-tabular font-sans tabular-nums">
@@ -1377,13 +1372,13 @@ export function LadyBoxTerrarium({
               <button
                 type="button"
                 onClick={onOpenBrowser}
-                className="dh-press tone-glass-lens tone-glass-interactive inline-flex h-6 cursor-[var(--control-cursor,default)] items-center gap-1 rounded-full px-2.5 text-xs text-muted hover:text-strong"
+                className="tone-pressable tone-focus inline-flex h-6 cursor-[var(--control-cursor,default)] items-center gap-1 rounded-full px-2.5 text-xs text-muted transition-colors hover:bg-[var(--tone-bg-hover)] hover:text-strong"
               >
                 <Globe2 size={11} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
                 <span className="tone-tabular font-sans tabular-nums">{browserTabCount} 网页</span>
               </button>
             )}
-          </ToneFluidToolbar>
+          </ToneGlass>
         </div>
       )}
     </section>

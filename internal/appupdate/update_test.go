@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -43,6 +44,47 @@ func TestReleaseSelectionPreservesChannelsAndNumericPrereleases(t *testing.T) {
 	c, err = catalog.SelectForChannel(rs, "0.2.0-alpha.1", "darwin", "arm64", catalog.ChannelStable)
 	if err != nil || c == nil || c.Version != "0.2.0" || c.Prerelease {
 		t.Fatalf("stable opt-out %#v: %v", c, err)
+	}
+	// Leading "v" and surrounding whitespace normalize consistently with DefaultChannel.
+	c, err = catalog.SelectForChannel(rs, " v0.2.0-alpha.1 ", "darwin", "arm64", catalog.ChannelStable)
+	if err != nil || c == nil || c.Version != "0.2.0" || c.Prerelease {
+		t.Fatalf("normalized current version %#v: %v", c, err)
+	}
+}
+
+func TestStateMarshalsExplicitPrereleaseFalseForStableUpdates(t *testing.T) {
+	state := State{
+		Phase:          "available",
+		CurrentVersion: "0.1.10",
+		Channel:        string(catalog.ChannelPrerelease),
+		LatestVersion:  "0.2.0-rc.1",
+		Prerelease:     true,
+	}
+	data, err := json.Marshal(state)
+	if err != nil {
+		t.Fatalf("marshal prerelease state: %v", err)
+	}
+	if !strings.Contains(string(data), `"prerelease":true`) {
+		t.Fatalf("missing prerelease:true in %s", data)
+	}
+	// Switching back to stable or promoting to a stable release must explicitly
+	// emit "prerelease":false so merging native bridges clear prior prerelease state.
+	state.Channel = string(catalog.ChannelStable)
+	state.LatestVersion = "0.2.0"
+	state.Prerelease = false
+	data, err = json.Marshal(state)
+	if err != nil {
+		t.Fatalf("marshal stable state: %v", err)
+	}
+	if !strings.Contains(string(data), `"prerelease":false`) {
+		t.Fatalf("stale prerelease retained by merging native bridge: %s", data)
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(data, &wire); err != nil {
+		t.Fatalf("unmarshal state: %v", err)
+	}
+	if got, ok := wire["prerelease"].(bool); !ok || got {
+		t.Fatalf("expected explicit prerelease=false, got %#v (%s)", wire["prerelease"], data)
 	}
 }
 

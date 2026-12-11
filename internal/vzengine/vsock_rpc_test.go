@@ -19,11 +19,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/cgo"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -1336,5 +1338,136 @@ func TestResilientGuestResourceReaderTriggersRecoveryWithCooldown(t *testing.T) 
 	case <-recoveredCh:
 	case <-time.After(time.Second):
 		t.Fatal("expected second automatic recovery after cooldown and 3 new failures")
+	}
+}
+
+func TestVsockBridgeConcurrentDialBindAndCloseNoHandleUAF(t *testing.T) {
+	for iter := 0; iter < 50; iter++ {
+		var (
+			dummyVM       int
+			dummyQueue    int
+			dummyListener int
+			dummyDelegate int
+		)
+		var (
+			handlesReleased  atomic.Bool
+			listenerReleased atomic.Bool
+			uafObserved      atomic.Bool
+			boundMu          sync.Mutex
+			boundPorts       = make(map[uint32]struct{})
+			tornDownMu       sync.Mutex
+			tornDownPorts    = make(map[uint32]struct{})
+		)
+
+		b := NewVsockBridge(nil, nil)
+		b.vmPtr = unsafe.Pointer(&dummyVM)
+		b.queuePtr = unsafe.Pointer(&dummyQueue)
+		b.listenerPtr = unsafe.Pointer(&dummyListener)
+		b.delegatePtr = unsafe.Pointer(&dummyDelegate)
+
+		// Slow dial state verifies Close() is NOT blocked by in-flight dial waits
+		// while still synchronizing handle retain/enqueue under b.mu.RLock.
+		dialEntered := make(chan struct{}, 16)
+		b.startConnectFn = func(vmPtr, queuePtr unsafe.Pointer, port uint32) *vsockDialState {
+			if handlesReleased.Load() || vmPtr == nil || queuePtr == nil {
+				uafObserved.Store(true)
+			}
+			st := &vsockDialState{ch: make(chan vsockFDResult, 1)}
+			select {
+			case dialEntered <- struct{}{}:
+			default:
+			}
+			// Do not complete immediately on port 9001 so waitVsockDialState blocks until ctx cancel.
+			if port != 9001 {
+				st.ch <- vsockFDResult{fd: -1, err: errors.New("synthetic connect failure")}
+			}
+			return st
+		}
+		b.bindListenerPortFn = func(vmPtr, queuePtr, listenerPtr unsafe.Pointer, port uint32) error {
+			if handlesReleased.Load() || listenerReleased.Load() || vmPtr == nil || queuePtr == nil || listenerPtr == nil {
+				uafObserved.Store(true)
+			}
+			boundMu.Lock()
+			boundPorts[port] = struct{}{}
+			boundMu.Unlock()
+			return nil
+		}
+		b.teardownListenerFn = func(vmPtr, queuePtr, listenerPtr, delegatePtr unsafe.Pointer, ports []uint32, _ cgo.Handle) {
+			if handlesReleased.Load() {
+				uafObserved.Store(true)
+			}
+			tornDownMu.Lock()
+			for _, p := range ports {
+				tornDownPorts[p] = struct{}{}
+			}
+			tornDownMu.Unlock()
+			listenerReleased.Store(true)
+		}
+		b.releaseHandlesFn = func(vmPtr, queuePtr unsafe.Pointer) {
+			handlesReleased.Store(true)
+		}
+
+		slowCtx, cancelSlow := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+
+		// Launch one blocking dial first so it is waiting on st.ch when Close runs.
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = b.DialFD(slowCtx, 9001)
+		}()
+		select {
+		case <-dialEntered:
+		case <-time.After(time.Second):
+			cancelSlow()
+			t.Fatal("timed out waiting for slow dial to enqueue")
+		}
+
+		// Hammer concurrent DialFD + SetReverseTargetForPort while Close() tears down.
+		for g := 0; g < 4; g++ {
+			port := uint32(19000 + g)
+			wg.Add(2)
+			go func(p uint32) {
+				defer wg.Done()
+				for i := 0; i < 8; i++ {
+					_ = b.SetReverseTargetForPort(p+uint32(i*10), "127.0.0.1:18080")
+				}
+			}(port)
+			go func(p uint32) {
+				defer wg.Done()
+				for i := 0; i < 8; i++ {
+					_, _ = b.DialFD(context.Background(), p)
+				}
+			}(port)
+		}
+
+		closeDone := make(chan struct{})
+		go func() {
+			b.Close()
+			close(closeDone)
+		}()
+
+		// Close must finish promptly even though the slow DialFD is still blocked on st.ch.
+		select {
+		case <-closeDone:
+		case <-time.After(2 * time.Second):
+			cancelSlow()
+			t.Fatal("VsockBridge.Close() blocked on waiting DialFD")
+		}
+		cancelSlow()
+		wg.Wait()
+
+		if uafObserved.Load() {
+			t.Fatalf("iter %d: observed CGo handle use after teardown/release", iter)
+		}
+		boundMu.Lock()
+		tornDownMu.Lock()
+		for p := range boundPorts {
+			if _, ok := tornDownPorts[p]; !ok {
+				t.Fatalf("iter %d: bound port %d missing from teardown snapshot (%v)", iter, p, tornDownPorts)
+			}
+		}
+		tornDownMu.Unlock()
+		boundMu.Unlock()
 	}
 }

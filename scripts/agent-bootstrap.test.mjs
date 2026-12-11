@@ -31,7 +31,7 @@ test('select only exact Apple Silicon macOS artifacts and reject unsupported pla
     assert.throws(() => parseArgs(['plan', '--platform', unsupported]), { code: 'unsupported_platform' });
   }
   assert.throws(() => parseArgs(['download', '--destination', 'relative']), { code: 'invalid_input' });
-  assert.throws(() => parseArgs(['--version', '../../bad']), { code: 'invalid_input', message: /v0\.1\.9/ });
+  assert.throws(() => parseArgs(['--version', '../../bad']), { code: 'invalid_input', message: /v\d+\.\d+\.\d+/ });
   assert.throws(() => parseArgs(['plan', '--allow-unsigned']), { code: 'invalid_input' });
   const wrong = release();
   wrong.assets[0].browser_download_url = 'https://example.org/package';

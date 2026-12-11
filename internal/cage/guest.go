@@ -294,7 +294,7 @@ cage_install_tool gh
 cage_install_tool claude
 cage_install_tool code-server
 cage_install_tool claude-ext
-printf 'Cage tool packages are ready; applying browser components.\n'
+printf 'LadyBox tool packages are ready; applying browser components.\n'
 `
 }
 

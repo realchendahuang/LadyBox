@@ -172,7 +172,7 @@ func checkPublishedReleaseForChannel(ctx context.Context, client *http.Client, c
 		return item
 	}
 	item.Status = "unknown"
-	if tag := "v" + current; semver.IsValid(tag) && semver.Canonical(tag) == tag {
+	if tag := catalog.NormalizeVersionTag(current); semver.IsValid(tag) && semver.Canonical(tag) == tag {
 		switch semver.Compare("v"+item.Version, tag) {
 		case 1:
 			item.Status = "available"

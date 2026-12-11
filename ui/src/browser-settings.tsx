@@ -15,12 +15,19 @@ import { api } from "./api";
 import { queryKeys } from "./api/query-client";
 import { BrowserCookies } from "./browser-cookies";
 import { BrowserExtensions } from "./browser-extensions";
-import { TONE_ICON_STROKE, ToneProgressiveBlur } from "./components/tone";
+import {
+  TONE_ICON_STROKE,
+  ToneAlert,
+  ToneBadge,
+  ToneButton,
+  ToneEmptyState,
+  ToneInput,
+  ToneProgressiveBlur,
+} from "./components/tone";
 import { SettingsGroup, SettingsRow } from "./features/settings/SettingsPrimitives";
 import { InlineSelect } from "./inline-select";
 import { AnimatedPill, animatePopover, LayoutGroup } from "./motion";
-import { INPUT_BASE, isImeComposing } from "./panel-helpers";
-import { BTN_QUIET, BTN_SM_PRIMARY, ERROR_BANNER } from "./panel-ui";
+import { isImeComposing } from "./panel-helpers";
 import { type BrowserTabLayout, useWorkspaceStore, type WorkspaceTab } from "./stores";
 
 interface BrowserSettingsSectionMeta {
@@ -196,21 +203,23 @@ export function BrowserSettingsPage({
           </h1>
         </div>
 
-        <label className="browser-settings-search flex h-8 items-center gap-2 rounded-md border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] px-2.5 text-[var(--tone-ink-muted)] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] focus-within:!border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)] hover:!border-[var(--tone-border-hover)]">
-          <Search size={13.5} strokeWidth={TONE_ICON_STROKE} />
-          <input
-            className="w-full min-w-0 border-0 bg-transparent p-0 text-xs text-[var(--tone-ink)] outline-none placeholder:text-[var(--tone-ink-faint)]"
-            aria-label="搜索浏览器设置"
-            placeholder="搜索设置"
-            value={query}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && isImeComposing(event)) {
-                event.preventDefault();
-              }
-            }}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </label>
+        <ToneInput
+          size="sm"
+          leadingIcon={<Search size={13.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />}
+          clearable
+          onClear={() => setQuery("")}
+          aria-label="搜索浏览器设置"
+          placeholder="搜索设置"
+          value={query}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && isImeComposing(event)) {
+              event.preventDefault();
+            }
+          }}
+          onChange={(event) => setQuery(event.target.value)}
+          wrapperClassName="browser-settings-search"
+          className="h-8 text-xs"
+        />
 
         <LayoutGroup id="browser-settings-nav">
           <nav className="browser-settings-nav grid gap-0.5" aria-label="浏览器设置分类">
@@ -220,7 +229,7 @@ export function BrowserSettingsPage({
                 <button
                   type="button"
                   key={id}
-                  className={`relative z-0 flex h-8 cursor-[var(--control-cursor,pointer)] items-center justify-start gap-2.5 rounded-md border-0 px-2.5 text-left text-[13px] transition-colors duration-[var(--tone-dur-instant)] ${
+                  className={`tone-focus relative z-0 flex h-8 cursor-[var(--control-cursor,pointer)] items-center justify-start gap-2.5 rounded-md border-0 px-2.5 text-left text-[13px] transition-colors duration-[var(--tone-dur-instant)] ${
                     selected
                       ? "font-medium text-[var(--tone-ink)]"
                       : "bg-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
@@ -258,7 +267,7 @@ export function BrowserSettingsPage({
       </aside>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col p-2 pl-0 @max-[720px]/browser:p-2">
-        <div className="tone-card dh-card relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--tone-radius-2xl,16px)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
+        <div className="tone-card relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--tone-radius-2xl,16px)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
           <div className="browser-settings-compact-nav hidden items-center gap-2 border-b border-[var(--tone-border)] px-4 py-2.5 @max-[720px]/browser:flex">
             <InlineSelect
               aria-label="浏览器设置分类"
@@ -280,12 +289,11 @@ export function BrowserSettingsPage({
           >
             <div className="mx-auto w-full max-w-[760px] space-y-6">
               {visible.length === 0 && (
-                <div className="browser-settings-no-results flex flex-col items-center justify-center gap-2 py-12 text-center text-[var(--tone-ink-muted)]">
-                  <Search size={18} strokeWidth={TONE_ICON_STROKE} />
-                  <h2 className="m-0 text-base font-semibold tracking-[-0.015em] text-[var(--tone-ink)]">
-                    没有找到相关设置
-                  </h2>
-                </div>
+                <ToneEmptyState
+                  illustration="search"
+                  title="没有找到相关设置"
+                  className="browser-settings-no-results bg-transparent py-12"
+                />
               )}
 
               {visible.map((item) => (
@@ -315,10 +323,12 @@ export function BrowserSettingsPage({
                           onSubmit={save}
                         >
                           <div className="flex w-full items-center gap-2">
-                            <input
+                            <ToneInput
                               id="standalone-home-url"
                               type="url"
-                              className={`${INPUT_BASE} h-8 min-w-0 flex-1 px-3 font-mono text-xs`}
+                              size="sm"
+                              wrapperClassName="min-w-0 flex-1"
+                              className="h-8 font-mono text-xs"
                               aria-label="新标签页地址"
                               required
                               maxLength={8192}
@@ -331,27 +341,31 @@ export function BrowserSettingsPage({
                                 setSaved(false);
                               }}
                             />
-                            <button
+                            <ToneButton
                               type="submit"
-                              className={`${BTN_SM_PRIMARY} h-8 shrink-0 px-3`}
+                              variant="primary"
+                              size="sm"
+                              className="h-8 shrink-0 px-3"
                               disabled={saving || loading || home === savedHome}
                             >
                               {saving ? "正在保存…" : "保存地址"}
-                            </button>
+                            </ToneButton>
                           </div>
                           {saved && (
-                            <span
+                            <ToneBadge
+                              tone="success"
+                              variant="plain"
                               role="status"
-                              className="inline-flex items-center gap-1 text-xs text-[var(--tone-success-ink)]"
+                              className="gap-1 text-xs text-[var(--tone-success-ink)]"
                             >
-                              <Check size={12} strokeWidth={TONE_ICON_STROKE} />
+                              <Check size={12} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                               <span>已保存</span>
-                            </span>
+                            </ToneBadge>
                           )}
                           {error && (
-                            <div className={`${ERROR_BANNER} mt-0 w-full`} role="alert">
+                            <ToneAlert tone="danger" className="w-full text-xs">
                               {error}
-                            </div>
+                            </ToneAlert>
                           )}
                         </form>
                       </SettingsRow>
@@ -385,22 +399,22 @@ export function BrowserSettingsPage({
                       {supportsInternalPages && (
                         <SettingsRow label="高级隐私管理">
                           <div className="browser-settings-links flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              className={BTN_QUIET}
+                            <ToneButton
+                              variant="secondary"
+                              size="xs"
                               onClick={() => void onInternal("permissions")}
                             >
                               <ExternalLink size={13} strokeWidth={TONE_ICON_STROKE} />
                               网站权限
-                            </button>
-                            <button
-                              type="button"
-                              className={BTN_QUIET}
+                            </ToneButton>
+                            <ToneButton
+                              variant="secondary"
+                              size="xs"
                               onClick={() => void onInternal("clear")}
                             >
                               <ExternalLink size={13} strokeWidth={TONE_ICON_STROKE} />
                               清除普通会话浏览数据
-                            </button>
+                            </ToneButton>
                           </div>
                         </SettingsRow>
                       )}

@@ -1,5 +1,6 @@
-import { AlertCircle, FileText, LoaderCircle, Upload } from "lucide-react";
+import { FileText, LoaderCircle, Upload } from "lucide-react";
 import { type DragEvent, useEffect, useId, useRef, useState } from "react";
+import { ToneAlert } from "./components/tone";
 import { TEXTAREA_BASE } from "./panel-helpers";
 
 export interface ProxyYAMLInputProps {
@@ -157,10 +158,8 @@ export function ProxyYAMLInput({
       <button
         type="button"
         data-dragging={dragging ? "true" : undefined}
-        className={`proxy-yaml-dropzone tone-dropzone dh-dropzone flex w-full cursor-[var(--control-cursor,default)] items-center gap-2.5 px-3.5 py-3 text-left whitespace-normal focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] focus-visible:outline-none disabled:cursor-default disabled:opacity-45 ${
-          dragging
-            ? "border-solid"
-            : "hover:enabled:border-[var(--tone-border-hover,var(--dh-border-hover))]"
+        className={`proxy-yaml-dropzone tone-dropzone flex w-full cursor-[var(--control-cursor,default)] items-center gap-2.5 px-3.5 py-3 text-left whitespace-normal focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none disabled:cursor-default disabled:opacity-45 ${
+          dragging ? "border-solid" : "hover:enabled:border-[var(--tone-border-hover)]"
         }`}
         disabled={disabled}
         aria-label={selected ? "重新选择 YAML 文件" : "选择 YAML 文件"}
@@ -169,7 +168,7 @@ export function ProxyYAMLInput({
         onClick={() => input.current?.click()}
       >
         <span
-          className="proxy-yaml-icon grid h-7 w-7 flex-none place-items-center rounded-[var(--tone-radius-sm,6px)] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+          className="proxy-yaml-icon grid h-7 w-7 flex-none place-items-center rounded-[var(--tone-radius-sm)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-muted)]"
           aria-hidden="true"
         >
           {reading ? (
@@ -185,7 +184,7 @@ export function ProxyYAMLInput({
           )}
         </span>
         <span className="proxy-yaml-file min-w-0 flex-1 leading-[1.4]">
-          <strong className="block text-sm font-medium break-words text-[var(--tone-ink,var(--dh-ink))]">
+          <strong className="block text-sm font-medium break-words text-[var(--tone-ink)]">
             {dragging
               ? "松开读取配置"
               : reading
@@ -196,29 +195,24 @@ export function ProxyYAMLInput({
           </strong>
         </span>
         <span
-          className="proxy-yaml-choose flex-none rounded-[var(--tone-radius-xs,4px)] border border-[var(--tone-border,var(--dh-border))] bg-[var(--tone-bg-surface,var(--dh-bg-surface))] px-2 py-[3px] text-xs text-[var(--tone-ink,var(--dh-ink))]"
+          className="proxy-yaml-choose flex-none rounded-[var(--tone-radius-xs)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-2 py-[3px] text-xs text-[var(--tone-ink)]"
           aria-hidden="true"
         >
           {selected ? "更换文件" : "选择文件"}
         </span>
       </button>
       <p
-        className="proxy-yaml-status tone-tabular dh-tabular my-1 mb-2 font-sans text-xs leading-[1.45] text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums empty:hidden"
+        className="proxy-yaml-status tone-tabular my-1 mb-2 font-sans text-xs leading-[1.45] text-[var(--tone-ink-muted)] tabular-nums empty:hidden"
         role="status"
       >
         {reading ? "正在读取…" : selected ? `${fileSize} · ${edited ? "已编辑" : "已读取"}` : ""}
       </p>
       {error && (
-        <p
-          id={errorID}
-          className="proxy-yaml-error my-1 mb-2 flex items-start gap-[5px] text-xs leading-[1.45] text-[var(--tone-danger-ink,var(--dh-danger-ink))]"
-          role="alert"
-        >
-          <AlertCircle size={14} strokeWidth={1.5} className="mt-0.5 shrink-0" aria-hidden="true" />
+        <ToneAlert id={errorID} tone="destructive" className="proxy-yaml-error my-1 mb-2">
           {error}
-        </p>
+        </ToneAlert>
       )}
-      <label className="mb-3 flex flex-col gap-[5px] text-xs font-medium text-[var(--tone-ink,var(--dh-ink))]">
+      <label className="mb-3 flex flex-col gap-[5px] text-xs font-medium text-[var(--tone-ink)]">
         {selected ? "配置内容" : "或粘贴配置"}
         <textarea
           aria-label="节点 YAML"

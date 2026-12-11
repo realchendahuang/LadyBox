@@ -1,16 +1,10 @@
 import { useMutation } from "@tanstack/react-query";
-import { LoaderCircle, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
+import { RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { apiClient, unwrapApi } from "./api";
+import { ToneAlert, ToneBadge, ToneButton } from "./components/tone";
 import { useSettingsSearchTarget } from "./features/settings/SettingsPrimitives";
-import {
-  BTN_PRIMARY,
-  BTN_QUIET,
-  BTN_QUIET_DANGER,
-  ERROR_BANNER,
-  STATUS_BADGE,
-  useActiveQueryClient,
-} from "./panel-helpers";
+import { useActiveQueryClient } from "./panel-helpers";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "./stores";
 
 function formatCacheSize(bytes: number): string {
@@ -211,101 +205,69 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
       data-settings-search-highlighted={highlighted ? "true" : undefined}
       aria-label="环境清理"
       aria-busy={working}
-      className={`environment-cache tone-card dh-card flex h-full flex-col overflow-hidden border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] ${
-        highlighted ? "ring-2 ring-[var(--tone-accent,var(--dh-accent))]/45 ring-inset" : ""
+      className={`environment-cache tone-card flex h-full flex-col overflow-hidden rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] ${
+        highlighted ? "ring-2 ring-[var(--tone-accent)]/45 ring-inset" : ""
       }`}
     >
       <div className="flex flex-1 flex-col p-5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-9 w-9 flex-none items-center justify-center rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] text-[var(--tone-ink,var(--dh-ink))]">
+            <div className="flex h-9 w-9 flex-none items-center justify-center rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink)]">
               <Trash2 size={16} strokeWidth={1.5} aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <div className="truncate text-[14px] font-medium text-[var(--tone-ink,var(--dh-ink))]">
+              <div className="truncate text-[14px] font-medium text-[var(--tone-ink)]">
                 环境缓存
               </div>
-              <div className="mt-0.5 text-xs leading-[1.4] text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+              <div className="mt-0.5 text-xs leading-[1.4] text-[var(--tone-ink-muted)]">
                 仅清理可重建缓存，项目文件与账号凭据始终保留
               </div>
             </div>
           </div>
 
-          <span
-            className={`flex-none ${STATUS_BADGE} tone-tabular dh-tabular rounded-full px-2 py-0.5 font-sans tabular-nums ${
-              inventory
-                ? "bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[var(--tone-ink,var(--dh-ink))]"
-                : status.ready
-                  ? "bg-[var(--tone-success-soft,var(--dh-success-soft))] text-[var(--tone-success-ink,var(--dh-success-ink))]"
-                  : "bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
-            }`}
+          <ToneBadge
+            tone={inventory ? "neutral" : status.ready ? "success" : "neutral"}
+            dot={!inventory}
           >
-            {!inventory && (
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  status.ready
-                    ? "bg-[var(--tone-success,var(--dh-success))]"
-                    : "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]"
-                }`}
-                aria-hidden="true"
-              />
-            )}
             {inventory ? formatCacheSize(totalBytes) : status.ready ? "可扫描" : "需启动环境"}
-          </span>
+          </ToneBadge>
         </div>
 
         <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-4">
           <div className="flex items-center gap-2">
-            <button
+            <ToneButton
               type="button"
-              className={`${BTN_QUIET} h-8 px-3`}
+              size="sm"
+              variant="secondary"
+              loading={scanning}
               disabled={disabled}
               onClick={() => inspectMutation.mutate()}
             >
-              {scanning && (
-                <LoaderCircle
-                  size={12}
-                  strokeWidth={1.5}
-                  className="spin motion-reduce:animate-none"
-                  aria-hidden="true"
-                />
-              )}
               {scanning ? "扫描中…" : inventory ? "重新扫描" : "扫描"}
-            </button>
+            </ToneButton>
             {inventory && (
-              <button
+              <ToneButton
                 type="button"
-                className={`${
-                  selected.length
-                    ? `${BTN_PRIMARY} h-8 min-h-control-md px-3.5 py-1 text-xs`
-                    : `${BTN_QUIET} h-8 px-3`
-                } tone-tabular dh-tabular tabular-nums`}
+                size="sm"
+                variant={selected.length ? "primary" : "secondary"}
+                loading={cleaning}
+                className="tone-tabular tabular-nums"
                 disabled={disabled || !selected.length}
                 onClick={() => mutate("clean")}
               >
-                {cleaning && (
-                  <LoaderCircle
-                    size={12}
-                    strokeWidth={1.5}
-                    className="spin motion-reduce:animate-none"
-                    aria-hidden="true"
-                  />
-                )}
                 {cleaning
                   ? "清理中…"
                   : `清理所选${selected.length ? `（${selected.length}）` : ""}`}
-              </button>
+              </ToneButton>
             )}
           </div>
         </div>
       </div>
 
       {inventory && (
-        <div className="divide-y divide-[var(--tone-border-subtle,var(--dh-border-subtle))] border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))]">
+        <div className="divide-y divide-[var(--tone-border-subtle)] border-t border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)]">
           {!visibleItems.length && (
-            <div className="px-5 py-3.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
-              无可清理缓存
-            </div>
+            <div className="px-5 py-3.5 text-xs text-[var(--tone-ink-muted)]">无可清理缓存</div>
           )}
 
           {visibleItems.map((item) => {
@@ -315,17 +277,17 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
             return (
               <label
                 key={item.id}
-                className={`check-line cache-item flex items-start justify-between gap-4 px-5 py-3 transition-colors duration-[var(--tone-dur-instant,75ms)] ${
+                className={`check-line cache-item flex items-start justify-between gap-4 px-5 py-3 transition-colors duration-[var(--tone-dur-instant)] ${
                   blocked
-                    ? "cursor-default bg-[var(--tone-bg-muted,var(--dh-bg-muted))]/40"
-                    : "cursor-[var(--control-cursor,default)] hover:bg-[var(--tone-bg-hover,var(--dh-bg-hover))]"
+                    ? "cursor-default bg-[var(--tone-bg-muted)]/40"
+                    : "cursor-[var(--control-cursor,default)] hover:bg-[var(--tone-bg-hover)]"
                 }`}
               >
                 <div className="flex min-w-0 flex-1 items-start gap-2.5">
                   <input
                     type="checkbox"
                     aria-label={item.title}
-                    className="mt-0.5 h-3.5 w-3.5 flex-none accent-[var(--tone-accent,var(--dh-accent))]"
+                    className="tone-focus mt-0.5 h-3.5 w-3.5 flex-none accent-[var(--tone-accent)]"
                     checked={selected.includes(item.id)}
                     disabled={disabled || blocked}
                     onChange={(event) =>
@@ -338,35 +300,31 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                   />
                   <div className="min-w-0">
                     <div className="flex min-w-0 items-center gap-1.5">
-                      <span className="truncate text-[13px] font-medium text-[var(--tone-ink,var(--dh-ink))]">
+                      <span className="truncate text-[13px] font-medium text-[var(--tone-ink)]">
                         {item.title}
                       </span>
                       {item.state === "blocked" && (
-                        <span className="inline-flex flex-none items-center gap-1 rounded-full bg-[var(--tone-warning-soft,var(--dh-warning-soft))] px-2 py-px text-[11px] font-medium text-[var(--tone-warning-ink,var(--dh-warning-ink))]">
-                          <span
-                            className="h-1.5 w-1.5 rounded-full bg-[var(--tone-warning,var(--dh-warning))]"
-                            aria-hidden="true"
-                          />
+                        <ToneBadge tone="warning" dot className="flex-none">
                           暂不可清理
-                        </span>
+                        </ToneBadge>
                       )}
                     </div>
                     <div
-                      className="truncate font-mono text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+                      className="truncate font-mono text-xs text-[var(--tone-ink-muted)]"
                       title={item.location}
                     >
                       {item.location}
                     </div>
                     {showBlockedReason && (
-                      <p className="tone-wrap-phrase dh-wrap-phrase m-0 mt-1 text-xs leading-[1.5] text-[var(--tone-warning-ink,var(--dh-warning-ink))]">
+                      <p className="tone-wrap-phrase m-0 mt-1 text-xs leading-[1.5] text-[var(--tone-warning-ink)]">
                         {reasonText}
                       </p>
                     )}
                   </div>
                 </div>
-                <div className="tone-tabular dh-tabular text-right font-sans text-xs font-medium whitespace-nowrap text-[var(--tone-ink,var(--dh-ink))] tabular-nums">
+                <div className="tone-tabular text-right font-sans text-xs font-medium whitespace-nowrap text-[var(--tone-ink)] tabular-nums">
                   {formatCacheSize(item.bytes)}
-                  <span className="block text-xs font-normal text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+                  <span className="block text-xs font-normal text-[var(--tone-ink-muted)]">
                     {item.files} 项
                   </span>
                 </div>
@@ -379,16 +337,16 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
               className="flex items-center justify-between gap-3 px-5 py-3 text-xs"
               aria-label="受保护资料"
             >
-              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--tone-ink,var(--dh-ink))]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--tone-ink)]">
                 <ShieldCheck
                   size={13}
                   strokeWidth={1.5}
-                  className="text-[var(--tone-success,var(--dh-success))]"
+                  className="text-[var(--tone-success)]"
                   aria-hidden="true"
                 />
                 自动保留
               </span>
-              <span className="tone-tabular dh-tabular text-right text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
+              <span className="tone-tabular text-right text-[var(--tone-ink-muted)] tabular-nums">
                 {inventory.protected.map((item) => `${item.title} ${item.present}`).join(" · ")}
               </span>
             </section>
@@ -403,8 +361,8 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                 className="flex flex-wrap items-center justify-between gap-2.5 px-5 py-3 text-xs"
               >
                 <div className="min-w-0">
-                  <div className="font-medium text-[var(--tone-ink,var(--dh-ink))]">恢复批次</div>
-                  <div className="tone-tabular dh-tabular mt-0.5 text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
+                  <div className="font-medium text-[var(--tone-ink)]">恢复批次</div>
+                  <div className="tone-tabular mt-0.5 text-[var(--tone-ink-muted)] tabular-nums">
                     {new Date(batch.created_at * 1000).toLocaleString("zh-CN")} · {batch.count} 项
                     {typeof batch.bytes === "number" && batch.bytes > 0
                       ? ` · ${formatCacheSize(batch.bytes)}`
@@ -412,42 +370,29 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                   </div>
                 </div>
                 <div className="flex flex-none items-center gap-1.5">
-                  <button
+                  <ToneButton
                     type="button"
-                    className={`${BTN_QUIET} h-7 px-2.5`}
+                    size="xs"
+                    variant="secondary"
+                    loading={restoringThis}
                     disabled={disabled}
                     onClick={() => void mutate("restore", batch.id)}
                   >
-                    {restoringThis ? (
-                      <LoaderCircle
-                        size={12}
-                        strokeWidth={1.5}
-                        className="spin motion-reduce:animate-none"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
-                    )}
+                    <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
                     {restoringThis ? "恢复中…" : "恢复"}
-                  </button>
-                  <button
+                  </ToneButton>
+                  <ToneButton
                     type="button"
-                    className={`${BTN_QUIET_DANGER} h-7 px-2.5`}
+                    size="xs"
+                    variant="soft-danger"
+                    loading={purgingThis}
+                    className="text-danger"
                     disabled={disabled}
                     onClick={() => void mutate("purge", batch.id, batch.bytes)}
                   >
-                    {purgingThis ? (
-                      <LoaderCircle
-                        size={12}
-                        strokeWidth={1.5}
-                        className="spin motion-reduce:animate-none"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <Trash2 size={12} strokeWidth={1.5} aria-hidden="true" />
-                    )}
+                    <Trash2 size={12} strokeWidth={1.5} aria-hidden="true" />
                     {purgingThis ? "清理中…" : "永久清理释放空间"}
-                  </button>
+                  </ToneButton>
                 </div>
               </div>
             );
@@ -458,7 +403,7 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
       {result && (
         <div
           role="status"
-          className="cache-result tone-tabular dh-tabular space-y-1 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] px-5 py-3 text-xs text-[var(--tone-ink,var(--dh-ink))] tabular-nums"
+          className="cache-result tone-tabular space-y-1 border-t border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-5 py-3 text-xs text-[var(--tone-ink)] tabular-nums"
         >
           <div className="font-medium">
             {result.status === "partial"
@@ -472,7 +417,7 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                   : "恢复完成"}
           </div>
           {(result.outcomes || []).map((item) => (
-            <div key={item.id} className="text-muted">
+            <div key={item.id} className="text-[var(--tone-ink-muted)]">
               {result.titles[item.id] || item.id}：{item.reason}
             </div>
           ))}
@@ -480,9 +425,9 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
       )}
 
       {error && (
-        <p role="alert" className={`${ERROR_BANNER} m-4 mt-0`}>
-          {error}
-        </p>
+        <div className="m-4 mt-0">
+          <ToneAlert tone="destructive">{error}</ToneAlert>
+        </div>
       )}
     </section>
   );

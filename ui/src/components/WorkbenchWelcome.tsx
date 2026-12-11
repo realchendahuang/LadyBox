@@ -6,7 +6,7 @@ import { deriveBoxState } from "../features/box-status/boxStateMachine";
 import { LadyBoxTerrarium } from "../features/box-status/LadyBoxTerrarium";
 import { useBoxResources } from "../features/box-status/useBoxResources";
 import { AnimatedView, MOTION_EASE, m, reducedMotionMode, useReducedMotionActive } from "../motion";
-import { BTN_PRIMARY, BTN_TEXT } from "../panel-ui";
+import { BTN_TEXT } from "../panel-ui";
 import { ProjectRecovery } from "../project-recovery";
 import { SafetyMessage } from "../safety-message";
 import type { NetworkStateResult } from "../safety-state";
@@ -19,7 +19,7 @@ import {
   type WorkspaceTab,
 } from "../stores";
 import type { WorkbenchStatus } from "../types/workbench";
-import { TONE_ICON_STROKE } from "./tone";
+import { TONE_ICON_STROKE, ToneButton, ToneProgress } from "./tone";
 
 export interface WorkbenchWelcomeProps {
   status: WorkbenchStatus;
@@ -238,7 +238,7 @@ export function WorkbenchWelcome({
       animate={{ opacity: 1 }}
       transition={{ duration: 0.18, ease: MOTION_EASE }}
     >
-      {/* Crisp 40px radial-faded Tone UI optical grid backing the physical WebGL2 glass cards */}
+      {/* Crisp 40px radial-faded Tone UI optical grid backing the standby stage */}
       <div
         aria-hidden="true"
         className="tone-optical-grid pointer-events-none fixed inset-0 opacity-80 dark:opacity-70"
@@ -250,7 +250,7 @@ export function WorkbenchWelcome({
       >
         {showVisibleHeader ? (
           <header className="welcome-header flex max-w-[60ch] flex-col items-center text-center">
-            <h1 className="tone-display-heading dh-display-heading m-0 font-sans text-[clamp(24px,2.7vw,30px)] leading-[1.3] font-semibold tracking-[-0.025em] text-balance [overflow-wrap:anywhere] text-[var(--tone-ink)]">
+            <h1 className="tone-display-heading m-0 font-sans text-[clamp(24px,2.7vw,30px)] leading-[1.3] font-semibold tracking-[-0.025em] text-balance [overflow-wrap:anywhere] text-[var(--tone-ink)]">
               {pageTitle}
             </h1>
           </header>
@@ -287,13 +287,13 @@ export function WorkbenchWelcome({
         />
 
         {storageRecovery ? (
-          <div className="welcome-recovery-card tone-card dh-card flex w-full flex-wrap items-center justify-between gap-3 px-5 py-4">
-            <p className="tone-wrap-phrase dh-wrap-phrase m-0 min-w-[200px] flex-1 text-[length:var(--tone-text-caption)] leading-[1.65] text-[var(--tone-ink-muted)]">
+          <div className="welcome-recovery-card tone-card flex w-full flex-wrap items-center justify-between gap-3 px-5 py-4">
+            <p className="tone-wrap-phrase m-0 min-w-[200px] flex-1 text-[length:var(--tone-text-caption)] leading-[1.65] text-[var(--tone-ink-muted)]">
               <SafetyMessage message={status.storage_recovery?.error} />
             </p>
-            <button type="button" className={BTN_PRIMARY} onClick={() => openSettings("project")}>
+            <ToneButton variant="primary" size="sm" onClick={() => openSettings("project")}>
               恢复环境存储
-            </button>
+            </ToneButton>
           </div>
         ) : setupProgress ? (
           <div className="welcome-setup-card w-full">
@@ -339,7 +339,7 @@ export function WorkbenchWelcome({
                 transition={{ duration: 0.18, ease: MOTION_EASE }}
                 role="status"
                 aria-live="polite"
-                className="welcome-lifecycle-card tone-card dh-card flex w-full max-w-[540px] flex-col gap-3 px-5 py-4 text-left"
+                className="welcome-lifecycle-card tone-card flex w-full max-w-[540px] flex-col gap-3 px-5 py-4 text-left"
               >
                 <ol className="m-0 grid list-none grid-cols-3 gap-2.5 p-0">
                   {steps.map((stepLabel, idx) => {
@@ -384,18 +384,12 @@ export function WorkbenchWelcome({
                       {liveMessage}
                     </span>
                   </div>
-                  <span className="shrink-0 text-[11px] font-medium whitespace-nowrap text-[var(--tone-ink-muted)]">
+                  <span className="shrink-0 text-xs font-medium whitespace-nowrap text-[var(--tone-ink-muted)]">
                     {badgeText}
                   </span>
                 </div>
 
-                <div
-                  role="progressbar"
-                  aria-label={liveMessage}
-                  className="setup-meter setup-meter-active h-1.5 overflow-hidden rounded-full bg-[var(--tone-bg-muted)]"
-                >
-                  <span className="block h-full rounded-[inherit] bg-[var(--tone-primary)] motion-reduce:transition-none" />
-                </div>
+                <ToneProgress indeterminate ariaLabel={liveMessage} tone="primary" size="sm" />
 
                 {status.job?.log && (
                   <div className="flex items-center justify-end pt-0.5">
@@ -413,9 +407,10 @@ export function WorkbenchWelcome({
           })()
         ) : running ? (
           <div className="flex flex-wrap items-center justify-center gap-2.5">
-            <button
-              type="button"
-              className={`${BTN_PRIMARY} min-h-[38px] px-5 text-sm`}
+            <ToneButton
+              variant="primary"
+              size="md"
+              className="min-h-[38px] px-5 text-sm"
               disabled={startButtonDisabled}
               onClick={() => void onStartEnvironment({})}
             >
@@ -426,13 +421,13 @@ export function WorkbenchWelcome({
                 aria-hidden="true"
               />
               <span>恢复连接</span>
-            </button>
+            </ToneButton>
           </div>
         ) : null}
 
         {status.project_error && (
           <div
-            className="start-error tone-wrap-phrase dh-wrap-phrase w-full rounded-[var(--tone-radius-md)] border border-l-[3px] border-[var(--tone-danger-border)] border-l-[var(--tone-danger)] bg-[var(--tone-danger-soft)] px-3.5 py-2.5 text-left text-[length:var(--tone-text-caption)] leading-[1.6] [overflow-wrap:anywhere] text-[var(--tone-ink)]"
+            className="start-error tone-wrap-phrase w-full rounded-[var(--tone-radius-md)] border border-l-[3px] border-[var(--tone-danger-border)] border-l-[var(--tone-danger)] bg-[var(--tone-danger-soft)] px-3.5 py-2.5 text-left text-[length:var(--tone-text-caption)] leading-[1.6] [overflow-wrap:anywhere] text-[var(--tone-ink)]"
             role="alert"
           >
             <strong className="font-medium text-[var(--tone-danger-ink)]">
@@ -469,7 +464,7 @@ export function WorkbenchWelcome({
 
         {!storageRecovery && !setupProgress && status.job?.error && (
           <div
-            className="start-error tone-wrap-phrase dh-wrap-phrase w-full rounded-[var(--tone-radius-md)] border border-l-[3px] border-[var(--tone-danger-border)] border-l-[var(--tone-danger)] bg-[var(--tone-danger-soft)] px-3.5 py-2.5 text-left text-[length:var(--tone-text-caption)] leading-[1.6] [overflow-wrap:anywhere] text-[var(--tone-ink)]"
+            className="start-error tone-wrap-phrase w-full rounded-[var(--tone-radius-md)] border border-l-[3px] border-[var(--tone-danger-border)] border-l-[var(--tone-danger)] bg-[var(--tone-danger-soft)] px-3.5 py-2.5 text-left text-[length:var(--tone-text-caption)] leading-[1.6] [overflow-wrap:anywhere] text-[var(--tone-ink)]"
             role="alert"
           >
             <strong className="font-medium text-[var(--tone-danger-ink)]">
@@ -479,7 +474,11 @@ export function WorkbenchWelcome({
               <SafetyMessage message={status.job.error} />
             </p>
             {status.can_restore && (
-              <button type="button" className={BTN_TEXT} onClick={() => openSettings("project")}>
+              <button
+                type="button"
+                className={BTN_TEXT}
+                onClick={() => openSettings("maintenance", "maintenance.restore")}
+              >
                 查看恢复选项
               </button>
             )}

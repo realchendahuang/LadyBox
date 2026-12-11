@@ -23,7 +23,7 @@ LadyBox 在本地精简 Debian 13 隔离环境中运行 `code-server`、持久 `
 在项目设置弹窗中可重命名项目、增删绑定目录或「从 LadyBox 移除此项目」。对于通过原生 VirtioFS 热插拔或父目录复用挂载的项目，移除时会在隔离环境内**即时卸载并立刻释放宿主机热插拔槽位与授权**，无需重启环境且不断网（仅静态启动挂载在移除后标记为待释放，于下次重启环境时彻底解除）；宿主机原文件与历史会话均完整保留。同一份 LadyBox 配置下的所有项目共用一个 Debian 13 隔离环境、工具链与文件系统。
 
 <figure class="guide-shot">
-  <a href="../../www/public/docs/screenshots/first-start.jpg" target="_blank" rel="noopener"><img src="../../www/public/docs/screenshots/first-start.jpg" alt="首次启动的隔离工作台（未启动环境、未配置代理）" width="2560" height="1764" loading="lazy" decoding="async" /></a>
+  <a href="../../www/public/docs/screenshots/first-start.jpg" target="_blank" rel="noopener" aria-label="查看原图：首次启动的隔离工作台（未启动环境、未配置代理）"><img src="../../www/public/docs/screenshots/first-start.jpg" alt="首次启动的隔离工作台（未启动环境、未配置代理）" width="2560" height="1764" loading="lazy" decoding="async" /></a>
   <figcaption>首次启动的隔离工作台（未启动环境、未配置代理）。截图版本：0.1.8（本机构建） · macOS 原生应用 · 2026-12-10。<a href="../../www/public/docs/screenshots/first-start.jpg" target="_blank" rel="noopener">查看原图（2560 × 1764） ↗</a></figcaption>
 </figure>
 

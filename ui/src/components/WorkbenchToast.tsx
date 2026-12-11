@@ -9,7 +9,7 @@ export interface WorkbenchToastProps {
 }
 
 /**
- * Global floating Tier 4 Liquid Glass notification pill anchored in the bottom-right corner.
+ * Global floating pure-CSS glass notification pill anchored in the bottom-right corner.
  */
 export function WorkbenchToast({ message, onDismiss }: WorkbenchToastProps) {
   const glint = useToneGlassGlint(Boolean(message), { mode: "both" });
@@ -35,7 +35,7 @@ export function WorkbenchToast({ message, onDismiss }: WorkbenchToastProps) {
             onPointerUp={glint.onPointerUp}
             onPointerCancel={glint.onPointerCancel}
             onPointerLeave={glint.onPointerLeave}
-            className="workbench-toast tone-glass-floating tone-floating-bar dh-floating-bar tone-glass-interactive dh-glass-interactive pointer-events-auto inline-flex items-center gap-2 border px-3.5 py-2 text-[length:var(--tone-text-sm)] text-[var(--tone-ink)] has-[.safety-checklist-link]:flex-wrap"
+            className="workbench-toast tone-glass-floating tone-floating-bar tone-glass-interactive pointer-events-auto inline-flex items-center gap-2 border px-3.5 py-2 text-[length:var(--tone-text-sm)] text-[var(--tone-ink)] has-[.safety-checklist-link]:flex-wrap"
           >
             <span className="min-w-0 leading-[1.4]">
               <SafetyMessage message={message} />
@@ -44,9 +44,9 @@ export function WorkbenchToast({ message, onDismiss }: WorkbenchToastProps) {
               type="button"
               onClick={onDismiss}
               aria-label="关闭提示"
-              className="tone-touch-target dh-touch-target -mr-1 inline-flex h-4 w-4 shrink-0 cursor-[var(--control-cursor,default)] items-center justify-center rounded-full border-0 bg-transparent text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-glass-nested-bg)] hover:text-[var(--tone-ink)]"
+              className="tone-touch-target tone-focus -mr-1 inline-flex h-5 w-5 shrink-0 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border-0 bg-transparent text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-glass-nested-bg)] hover:text-[var(--tone-ink)]"
             >
-              <X size={11} strokeWidth={TONE_ICON_STROKE} absoluteStrokeWidth aria-hidden="true" />
+              <X size={12} strokeWidth={TONE_ICON_STROKE} absoluteStrokeWidth aria-hidden="true" />
             </button>
           </m.div>
         )}

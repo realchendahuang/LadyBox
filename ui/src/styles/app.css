@@ -31,36 +31,22 @@
  * overrides dynamic across Light / Dark and custom themes.
  */
 @theme inline {
-  /* Typography (100% Zero-Serif Sans + CJK-Protected Monospace) */
+  /* Typography (Zero-Serif Bilingual Sans + CJK-Protected Monospace) */
   --font-display: var(--ui-font-family);
-  --font-serif: var(--ui-font-family);
   --font-sans: var(--ui-font-family);
   --font-mono: var(--code-font-family);
-  --font-dh-sans: var(--dh-font-sans);
-  --font-dh-mono: var(--dh-font-mono);
   --font-tone-sans: var(--tone-font-sans);
   --font-tone-display: var(--tone-font-display);
   --font-tone-mono: var(--tone-font-mono);
   --font-tone-kbd: var(--tone-font-kbd);
 
-  --text-2xs: var(--text-2xs);
+  /* Scale (Hard 12px Physical Floor) */
   --text-xs: var(--text-xs);
   --text-sm: var(--text-sm);
   --text-base: var(--text-base);
   --text-md: var(--text-md);
   --text-lg: var(--text-lg);
 
-  --text-dh-2xs: var(--dh-text-2xs);
-  --text-dh-xs: var(--dh-text-xs);
-  --text-dh-sm: var(--dh-text-sm);
-  --text-dh-caption: var(--dh-text-caption);
-  --text-dh-base: var(--dh-text-base);
-  --text-dh-lg: var(--dh-text-lg);
-  --text-dh-xl: var(--dh-text-xl);
-  --text-dh-2xl: var(--dh-text-2xl);
-  --text-dh-3xl: var(--dh-text-3xl);
-
-  --text-tone-2xs: var(--tone-text-2xs);
   --text-tone-xs: var(--tone-text-xs);
   --text-tone-sm: var(--tone-text-sm);
   --text-tone-caption: var(--tone-text-caption);
@@ -70,6 +56,9 @@
   --text-tone-xl-plus: var(--tone-text-xl-plus);
   --text-tone-2xl: var(--tone-text-2xl);
   --text-tone-3xl: var(--tone-text-3xl);
+  --text-tone-display-sm: var(--tone-text-display-sm);
+  --text-tone-display-md: var(--tone-text-display-md);
+  --text-tone-display-lg: var(--tone-text-display-lg);
 
   /* Host Semantic Colors */
   --color-paper: var(--paper);
@@ -108,73 +97,11 @@
   --color-ds-brand-soft: var(--ds-brand-soft);
   --color-scrim: var(--scrim);
 
-  /* Dahuang UI v10.0 --dh-* Direct Semantic Bridge */
-  --color-dh-bg: var(--dh-bg);
-  --color-dh-surface: var(--dh-bg-surface);
-  --color-dh-card: var(--dh-bg-card);
-  --color-dh-sidebar: var(--dh-bg-sidebar);
-  --color-dh-recessed: var(--dh-bg-recessed);
-  --color-dh-subtle: var(--dh-bg-subtle);
-  --color-dh-muted: var(--dh-bg-muted);
-  --color-dh-elevated: var(--dh-bg-elevated);
-  --color-dh-popover: var(--dh-bg-popover);
-  --color-dh-input: var(--dh-bg-input);
-  --color-dh-hover: var(--dh-bg-hover);
-  --color-dh-selected: var(--dh-bg-selected);
-  --color-dh-active: var(--dh-bg-active);
-  --color-dh-bubble: var(--dh-bg-bubble);
-  --color-dh-ink: var(--dh-ink);
-  --color-dh-ink-secondary: var(--dh-ink-secondary);
-  --color-dh-ink-muted: var(--dh-ink-muted);
-  --color-dh-ink-faint: var(--dh-ink-faint);
-  --color-dh-primary: var(--dh-primary);
-  --color-dh-primary-hover: var(--dh-primary-hover);
-  --color-dh-primary-fg: var(--dh-ink-on-primary);
-  --color-dh-secondary: var(--dh-secondary);
-  --color-dh-secondary-hover: var(--dh-secondary-hover);
-  --color-dh-secondary-fg: var(--dh-ink-on-secondary);
-  --color-dh-accent: var(--dh-accent);
-  --color-dh-accent-hover: var(--dh-accent-hover);
-  --color-dh-accent-ink: var(--dh-accent-ink);
-  --color-dh-accent-soft: var(--dh-accent-soft);
-  --color-dh-accent-border: var(--dh-accent-border);
-  --color-dh-border: var(--dh-border);
-  --color-dh-border-subtle: var(--dh-border-subtle);
-  --color-dh-border-strong: var(--dh-border-strong);
-  --color-dh-border-hover: var(--dh-border-hover);
-  --color-dh-ring: var(--dh-ring);
-  --color-dh-success: var(--dh-success);
-  --color-dh-success-ink: var(--dh-success-ink);
-  --color-dh-success-soft: var(--dh-success-soft);
-  --color-dh-success-border: var(--dh-success-border);
-  --color-dh-warning: var(--dh-warning);
-  --color-dh-warning-ink: var(--dh-warning-ink);
-  --color-dh-warning-soft: var(--dh-warning-soft);
-  --color-dh-warning-border: var(--dh-warning-border);
-  --color-dh-danger: var(--dh-danger);
-  --color-dh-danger-solid: var(--dh-danger-solid);
-  --color-dh-danger-ink: var(--dh-danger-ink);
-  --color-dh-danger-soft: var(--dh-danger-soft);
-  --color-dh-danger-border: var(--dh-danger-border);
-  --color-dh-danger-fg: var(--dh-ink-on-danger);
-  --color-dh-info: var(--dh-info);
-  --color-dh-info-ink: var(--dh-info-ink);
-  --color-dh-info-soft: var(--dh-info-soft);
-  --color-dh-info-border: var(--dh-info-border);
-  --color-dh-ai: var(--dh-ai);
-  --color-dh-ai-ink: var(--dh-ai-ink);
-  --color-dh-ai-soft: var(--dh-ai-soft);
-  --color-dh-ai-border: var(--dh-ai-border);
-  --color-dh-chart-1: var(--dh-chart-1);
-  --color-dh-chart-2: var(--dh-chart-2);
-  --color-dh-chart-3: var(--dh-chart-3);
-  --color-dh-chart-4: var(--dh-chart-4);
-  --color-dh-chart-5: var(--dh-chart-5);
-  --color-dh-glass-bg: var(--dh-glass-bg);
-  --color-dh-glass-border: var(--dh-glass-border);
-
-  /* Tone UI v12.0 --tone-* Direct Semantic Bridge */
+  /* Tone UI v12.0 --tone-* Direct Semantic Bridge (Synced with tailwind-v4.css) */
   --color-tone-bg: var(--tone-bg);
+  --color-tone-canvas: var(--tone-canvas-base);
+  --color-tone-canvas-base: var(--tone-canvas-base);
+  --color-tone-stage: var(--tone-bg-stage);
   --color-tone-surface: var(--tone-bg-surface);
   --color-tone-card: var(--tone-bg-card);
   --color-tone-sidebar: var(--tone-bg-sidebar);
@@ -187,10 +114,20 @@
   --color-tone-hover: var(--tone-bg-hover);
   --color-tone-selected: var(--tone-bg-selected);
   --color-tone-active: var(--tone-bg-active);
+  --color-tone-bg-disabled: var(--tone-bg-disabled);
+  --color-tone-switch-track: var(--tone-switch-track);
+  --color-tone-control-track: var(--tone-control-track);
+  --color-tone-control-thumb: var(--tone-control-thumb);
+  --color-tone-control-accent: var(--tone-control-accent);
+  --color-tone-rail: var(--tone-rail);
+  --color-tone-rivet: var(--tone-rivet);
+  --color-tone-optical-grid-line: var(--tone-optical-grid-line);
+  --color-tone-grid-line: var(--tone-grid-line);
   --color-tone-ink: var(--tone-ink);
   --color-tone-ink-secondary: var(--tone-ink-secondary);
   --color-tone-ink-muted: var(--tone-ink-muted);
   --color-tone-ink-faint: var(--tone-ink-faint);
+  --color-tone-ink-disabled: var(--tone-ink-disabled);
   --color-tone-primary: var(--tone-primary);
   --color-tone-primary-hover: var(--tone-primary-hover);
   --color-tone-primary-fg: var(--tone-ink-on-primary);
@@ -198,31 +135,53 @@
   --color-tone-secondary-hover: var(--tone-secondary-hover);
   --color-tone-secondary-fg: var(--tone-ink-on-secondary);
   --color-tone-accent: var(--tone-accent);
+  --color-tone-accent-solid: var(--tone-accent-solid);
   --color-tone-accent-hover: var(--tone-accent-hover);
   --color-tone-accent-ink: var(--tone-accent-ink);
   --color-tone-accent-soft: var(--tone-accent-soft);
   --color-tone-accent-border: var(--tone-accent-border);
+  --color-tone-accent-fg: var(--tone-ink-on-accent);
   --color-tone-border: var(--tone-border);
   --color-tone-border-subtle: var(--tone-border-subtle);
+  --color-tone-border-control: var(--tone-border-control);
   --color-tone-border-strong: var(--tone-border-strong);
   --color-tone-border-hover: var(--tone-border-hover);
   --color-tone-ring: var(--tone-ring);
   --color-tone-success: var(--tone-success);
   --color-tone-success-ink: var(--tone-success-ink);
+  --color-tone-success-soft: var(--tone-success-soft);
+  --color-tone-success-border: var(--tone-success-border);
   --color-tone-warning: var(--tone-warning);
   --color-tone-warning-ink: var(--tone-warning-ink);
+  --color-tone-warning-soft: var(--tone-warning-soft);
+  --color-tone-warning-border: var(--tone-warning-border);
   --color-tone-danger: var(--tone-danger);
   --color-tone-danger-solid: var(--tone-danger-solid);
   --color-tone-danger-ink: var(--tone-danger-ink);
+  --color-tone-danger-soft: var(--tone-danger-soft);
+  --color-tone-danger-border: var(--tone-danger-border);
   --color-tone-danger-fg: var(--tone-ink-on-danger);
+  --color-tone-info: var(--tone-info);
+  --color-tone-info-ink: var(--tone-info-ink);
+  --color-tone-info-soft: var(--tone-info-soft);
+  --color-tone-info-border: var(--tone-info-border);
+  --color-tone-ai: var(--tone-ai);
+  --color-tone-ai-ink: var(--tone-ai-ink);
+  --color-tone-ai-soft: var(--tone-ai-soft);
+  --color-tone-ai-border: var(--tone-ai-border);
+  --color-tone-chart-1: var(--tone-chart-1);
+  --color-tone-chart-2: var(--tone-chart-2);
+  --color-tone-chart-3: var(--tone-chart-3);
+  --color-tone-chart-4: var(--tone-chart-4);
+  --color-tone-chart-5: var(--tone-chart-5);
+  --color-tone-chart-6: var(--tone-chart-6);
+  --color-tone-chart-7: var(--tone-chart-7);
+  --color-tone-chart-8: var(--tone-chart-8);
   --color-tone-glass-bg: var(--tone-glass-bg);
   --color-tone-glass-bg-clear: var(--tone-glass-bg-clear);
   --color-tone-glass-bg-elevated: var(--tone-glass-bg-elevated);
   --color-tone-glass-border: var(--tone-glass-border);
   --color-tone-glass-specular: var(--tone-glass-specular);
-  --color-tone-glass-prism-top: var(--tone-glass-prism-top);
-  --color-tone-glass-prism-mid: var(--tone-glass-prism-mid);
-  --color-tone-glass-prism-bottom: var(--tone-glass-prism-bottom);
   --color-tone-glass-caustic: var(--tone-glass-caustic);
   --color-tone-glass-substrate: var(--tone-glass-substrate-bg);
   --color-tone-glass-substrate-bg: var(--tone-glass-substrate-bg);
@@ -240,17 +199,9 @@
   --color-tone-glass-nested-bg: var(--tone-glass-nested-bg);
   --color-tone-glass-nested-recessed-bg: var(--tone-glass-nested-recessed-bg);
   --color-tone-glass-nested-border: var(--tone-glass-nested-border);
-  --color-tone-canvas: var(--tone-canvas-base);
-  --color-tone-canvas-base: var(--tone-canvas-base);
-  --color-tone-stage: var(--tone-bg-stage);
-  --color-tone-switch-track: var(--tone-switch-track);
-  --color-tone-control-accent: var(--tone-control-accent);
-  --color-tone-rail: var(--tone-rail);
-  --color-tone-rivet: var(--tone-rivet);
-  --color-tone-optical-grid-line: var(--tone-optical-grid-line);
-  --color-tone-grid-line: var(--tone-grid-line);
 
-  /* Spacing & Workbench Geometry */
+  /* Spacing, Containers, Z-Index & Workbench Geometry */
+  --container-tone-editorial: var(--tone-container-editorial);
   --spacing-0-5: var(--space-0-5);
   --spacing-1: var(--space-1);
   --spacing-1-5: var(--space-1-5);
@@ -260,6 +211,32 @@
   --spacing-4: var(--space-4);
   --spacing-5: var(--space-5);
   --spacing-6: var(--space-6);
+  --spacing-tone-0-5: var(--tone-space-0-5);
+  --spacing-tone-1: var(--tone-space-1);
+  --spacing-tone-1-5: var(--tone-space-1-5);
+  --spacing-tone-2: var(--tone-space-2);
+  --spacing-tone-3: var(--tone-space-3);
+  --spacing-tone-4: var(--tone-space-4);
+  --spacing-tone-5: var(--tone-space-5);
+  --spacing-tone-6: var(--tone-space-6);
+  --spacing-tone-8: var(--tone-space-8);
+  --spacing-tone-10: var(--tone-space-10);
+  --spacing-tone-12: var(--tone-space-12);
+  --spacing-tone-16: var(--tone-space-16);
+  --spacing-tone-gap-inline: var(--tone-gap-inline);
+  --spacing-tone-gap-field: var(--tone-gap-field);
+  --spacing-tone-gap-section: var(--tone-gap-section);
+  --spacing-tone-page-px: var(--tone-page-px);
+  --spacing-tone-section-py: var(--tone-section-py);
+  --spacing-tone-section-py-lg: var(--tone-section-py-lg);
+  --z-tone-base: var(--tone-z-base);
+  --z-tone-sticky: var(--tone-z-sticky);
+  --z-tone-header: var(--tone-z-header);
+  --z-tone-dock: var(--tone-z-dock);
+  --z-tone-modal: var(--tone-z-modal);
+  --z-tone-popover: var(--tone-z-popover);
+  --z-tone-toast: var(--tone-z-toast);
+  --z-tone-tooltip: var(--tone-z-tooltip);
   --spacing-control-xs: var(--control-xs);
   --spacing-control-sm: var(--control-sm);
   --spacing-control-md: var(--control-md);
@@ -278,13 +255,6 @@
   --radius-xl: var(--radius-xl);
   --radius-2xl: var(--radius-2xl);
   --radius-pill: var(--radius-pill);
-  --radius-dh-xs: var(--dh-radius-xs);
-  --radius-dh-sm: var(--dh-radius-sm);
-  --radius-dh-md: var(--dh-radius-md);
-  --radius-dh-lg: var(--dh-radius-lg);
-  --radius-dh-xl: var(--dh-radius-xl);
-  --radius-dh-2xl: var(--dh-radius-2xl);
-  --radius-dh-pill: var(--dh-radius-pill);
   --radius-tone-xs: var(--tone-radius-xs);
   --radius-tone-sm: var(--tone-radius-sm);
   --radius-tone-md: var(--tone-radius-md);
@@ -295,28 +265,27 @@
   --radius-tone-pill: var(--tone-radius-pill);
   --radius-tone-concentric: var(--tone-radius-concentric);
 
-  /* Shadows & Optical Blurs */
+  /* Shadows, Optical Blurs & Motion Curves */
   --shadow-xs: var(--shadow-xs);
   --shadow-sm: var(--shadow-sm);
   --shadow-popover: var(--shadow-popover);
   --shadow-modal: var(--shadow-modal);
-  --shadow-dh-xs: var(--dh-shadow-xs);
-  --shadow-dh-sm: var(--dh-shadow-sm);
-  --shadow-dh-md: var(--dh-shadow-md);
-  --shadow-dh-lg: var(--dh-shadow-lg);
-  --shadow-dh-focus: var(--dh-shadow-focus);
-  --shadow-dh-glass: var(--dh-glass-shadow);
-  --shadow-dh-glass-sm: var(--dh-glass-shadow-sm);
+  --shadow-tone-border: var(--tone-shadow-border);
   --shadow-tone-xs: var(--tone-shadow-xs);
   --shadow-tone-sm: var(--tone-shadow-sm);
   --shadow-tone-md: var(--tone-shadow-md);
   --shadow-tone-lg: var(--tone-shadow-lg);
   --shadow-tone-soft: var(--tone-shadow-soft);
+  --shadow-tone-card: var(--tone-shadow-card);
+  --shadow-tone-popover: var(--tone-shadow-popover);
   --shadow-tone-focus: var(--tone-shadow-focus);
+  --shadow-tone-input-focus: var(--tone-shadow-input-focus);
   --shadow-tone-bevel-primary: var(--tone-bevel-primary);
   --shadow-tone-bevel-pressed: var(--tone-bevel-pressed);
   --shadow-tone-glass: var(--tone-glass-shadow);
   --shadow-tone-glass-sm: var(--tone-glass-shadow-sm);
+  --shadow-tone-glass-card: var(--tone-glass-card-shadow);
+  --shadow-tone-glass-dialog: var(--tone-glass-dialog-shadow);
   --shadow-tone-glass-substrate: var(--tone-glass-substrate-shadow);
   --shadow-tone-glass-vessel: var(--tone-glass-vessel-shadow);
   --shadow-tone-glass-lens: var(--tone-glass-lens-shadow);
@@ -328,17 +297,21 @@
   --blur-tone-glass-vessel: var(--tone-glass-vessel-blur);
   --blur-tone-glass-lens: var(--tone-glass-lens-blur);
   --blur-tone-glass-floating: var(--tone-glass-floating-blur);
+  --ease-tone-out: var(--tone-ease-out);
+  --ease-tone-spring-snappy: var(--tone-ease-spring-snappy);
+  --ease-tone-dialog-spring: var(--tone-ease-dialog-spring);
 }
 
 @layer base {
   :root {
     font-family: var(--tone-font-sans);
     color: var(--tone-ink);
-    background-color: var(--tone-canvas-base);
+    background-color: var(--tone-bg);
     min-height: 100dvh;
     font-synthesis: none;
     font-optical-sizing: auto;
-    font-feature-settings: "ss03", "ss05";
+    font-kerning: normal;
+    font-feature-settings: "ss03" 1;
     text-autospace: normal;
     text-spacing-trim: trim-start;
     font-size: var(--ui-font-size, 13px);
@@ -368,8 +341,7 @@
   body {
     margin: 0;
     min-height: 100dvh;
-    background-color: var(--tone-canvas-base);
-    background-image: var(--tone-canvas-mesh);
+    background-color: var(--tone-bg);
     color: var(--tone-ink);
   }
 
@@ -494,10 +466,10 @@
 }
 
 /*
- * Window translucency / macOS Vibrancy + Tone UI Spatial Ambient Light-Field Blend.
- * Preserves native macOS NSVisualEffectView translucency while layering Tone UI's radial
- * ambient light-field (`--tone-canvas-mesh`) behind every 4-tier Liquid Glass surface so
- * refraction, Fresnel catchlights, and chromatic prism rims glow consistently over any wallpaper.
+ * Window translucency / macOS Vibrancy + Tone UI v12 Pure CSS Overlay Glass.
+ * Preserves native macOS NSVisualEffectView vibrancy on the shell while keeping
+ * layout panels opaque warm-neutral `--tone-bg-surface` and reserving CSS glass
+ * strictly for floating overlays (`data-tone-surface="glass" | "solid"`).
  */
 :root[data-translucent="true"]:not([data-high-contrast="true"]):not([data-tone-surface="solid"]),
 :root[data-translucent="true"]:not([data-high-contrast="true"]):not([data-tone-surface="solid"])
@@ -526,7 +498,7 @@
   background: transparent;
 }
 
-/* Crisp selected sidebar lens over 4-tier Liquid Glass substrate */
+/* Crisp selected sidebar item over macOS vibrancy shell */
 :root[data-translucent="true"]:not([data-high-contrast="true"]):not([data-tone-surface="solid"])
   .ide-sidebar-selected,
 :root[data-translucent="true"]:not([data-high-contrast="true"]):not([data-tone-surface="solid"])
@@ -585,7 +557,7 @@
 }
 
 :root[data-macos-titlebar="inline"] .workbench-topbar {
-  padding-left: var(--dh-traffic-lights-w, 78px);
+  padding-left: var(--tone-traffic-lights-w, 78px);
 }
 
 :root[data-macos-titlebar="inline"] .settings-page .settings-sidebar {
@@ -670,7 +642,7 @@
   right: 0;
   bottom: 0;
   height: 2px;
-  background: linear-gradient(90deg, transparent, var(--dh-accent), transparent);
+  background: linear-gradient(90deg, transparent, var(--tone-accent), transparent);
   background-size: 200% 100%;
   animation: progress 1.4s linear infinite;
 }
@@ -800,33 +772,6 @@
   }
 }
 
-@keyframes dh-dot-pulse {
-  0%,
-  100% {
-    opacity: 0.45;
-    transform: scale(0.92);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.06);
-  }
-}
-
-@keyframes dh-ray-orbit {
-  0% {
-    transform: rotate(0deg) scale(1);
-    opacity: 0.85;
-  }
-  50% {
-    transform: rotate(90deg) scale(1.04);
-    opacity: 1;
-  }
-  100% {
-    transform: rotate(180deg) scale(1);
-    opacity: 0.85;
-  }
-}
-
 @keyframes equipment-float {
   0%,
   100% {
@@ -871,28 +816,6 @@
   animation: equipment-shimmer 2.6s ease-in-out infinite;
 }
 
-/* Disclosure Accordion & Calm Indicator Utilities */
-.dh-accordion-panel {
-  display: grid;
-  transition: grid-template-rows var(--dh-dur-surface) var(--dh-ease-out);
-}
-
-.dh-accordion-panel[data-open="true"] {
-  grid-template-rows: 1fr;
-}
-
-.dh-accordion-panel[data-open="false"] {
-  grid-template-rows: 0fr;
-}
-
-.dh-dot-pulse {
-  animation: dh-dot-pulse 2.2s var(--dh-ease-in-out) infinite;
-}
-
-.dh-ray-orbit {
-  animation: dh-ray-orbit 3200ms var(--dh-ease-in-out) infinite;
-}
-
 .spin {
   animation: spin 0.85s linear infinite;
 }
@@ -931,9 +854,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root:not([data-reduced-motion="false"]) .dh-accordion-panel {
-    transition-duration: 1ms;
-  }
   :root:not([data-reduced-motion="false"])
     :is(
       .spin,
@@ -942,8 +862,6 @@
       .ladybox-aura-breathe,
       .ladybox-radar-ring,
       .ladybox-sticker-float,
-      .dh-dot-pulse,
-      .dh-ray-orbit,
       .equipment-float,
       .equipment-orbit-ring,
       .equipment-shimmer,
@@ -954,8 +872,8 @@
   :root:not([data-reduced-motion="false"]) .setup-meter-active {
     background: repeating-linear-gradient(
       110deg,
-      var(--dh-bg-muted) 0 6px,
-      var(--dh-border) 6px 12px
+      var(--tone-bg-muted) 0 6px,
+      var(--tone-border) 6px 12px
     );
   }
   :root:not([data-reduced-motion="false"]) .setup-meter-active span {
@@ -966,8 +884,8 @@
 :root[data-reduced-motion="true"] .setup-meter-active {
   background: repeating-linear-gradient(
     110deg,
-    var(--dh-bg-muted) 0 6px,
-    var(--dh-border) 6px 12px
+    var(--tone-bg-muted) 0 6px,
+    var(--tone-border) 6px 12px
   );
 }
 

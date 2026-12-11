@@ -2,7 +2,8 @@ import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiClient, unwrapApi } from "./api";
 import type { components } from "./api/schema";
-import { BTN_BASE, ERROR_BANNER, STATUS_BADGE, useActiveQueryClient } from "./panel-helpers";
+import { ToneAlert, ToneBadge, ToneButton } from "./components/tone";
+import { useActiveQueryClient } from "./panel-helpers";
 import { SafetyMessage } from "./safety-message";
 
 const CHECK_LABELS: Record<string, string> = {
@@ -57,7 +58,7 @@ export function DeviceChecks({ disabled = false, compact = false }: DeviceChecks
 
   return (
     <section
-      className={`device-checks dh-card tn-prose-cjk rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-3.5 text-sm${compact ? " device-checks--compact" : " my-2.5"}`}
+      className={`device-checks tone-card tn-prose-cjk rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-3.5 text-sm${compact ? " device-checks--compact" : " my-2.5"}`}
       aria-label="设备配置与渲染检测"
     >
       <div className="device-check-header flex flex-wrap items-center justify-between gap-2">
@@ -65,27 +66,29 @@ export function DeviceChecks({ disabled = false, compact = false }: DeviceChecks
           <h4 className="m-0 text-[13.5px] font-medium text-[var(--tone-ink)]">设备与渲染检测</h4>
         </div>
         <div className="device-check-actions flex flex-wrap gap-1.5">
-          <button
+          <ToneButton
             type="button"
-            className={`${BTN_BASE} h-8 px-3.5 text-xs`}
+            size="sm"
+            variant="secondary"
+            loading={busy}
             disabled={busy || disabled}
             onClick={() => checkMutation.mutate("browser")}
           >
             {busy ? "正在检测…" : "检测浏览器"}
-          </button>
+          </ToneButton>
         </div>
       </div>
       {error && (
-        <p className={`device-check-error ${ERROR_BANNER} mt-2 mb-0`} role="alert">
+        <ToneAlert tone="destructive" className="device-check-error mt-2">
           <SafetyMessage message={error} />
-        </p>
+        </ToneAlert>
       )}
       {report && (
         <div
           className="device-check-report mt-2 border-t border-[var(--tone-border)] pt-2"
           aria-live="polite"
         >
-          <div className="device-check-meta tone-tabular flex flex-wrap justify-between gap-1.5 font-sans text-xs text-muted tabular-nums">
+          <div className="device-check-meta tone-tabular flex flex-wrap justify-between gap-1.5 font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
             <span>隔离浏览器 · {new Date(report.checked_at).toLocaleTimeString("zh-CN")}</span>
             {report.renderer_class && (
               <span>{RENDERER_LABELS[report.renderer_class] || "未观测"}</span>
@@ -93,16 +96,20 @@ export function DeviceChecks({ disabled = false, compact = false }: DeviceChecks
           </div>
           {report.browser && (
             <details className="device-check-raw my-1.5 text-xs">
-              <summary className="cursor-[var(--control-cursor,default)] text-muted">
+              <summary className="tone-focus cursor-[var(--control-cursor,default)] text-[var(--tone-ink-muted)]">
                 观测参数
               </summary>
               <dl className="mt-1.5 mb-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-[3px]">
-                <dt className="text-muted">浏览器标识（User Agent）</dt>
-                <dd className="m-0 break-words">{report.browser.user_agent || "未观测"}</dd>
-                <dt className="text-muted">图形渲染器</dt>
-                <dd className="m-0 break-words">{report.browser.webgl_renderer || "未观测"}</dd>
-                <dt className="text-muted">屏幕 / 视口</dt>
-                <dd className="tone-tabular m-0 font-sans break-words tabular-nums">
+                <dt className="text-[var(--tone-ink-muted)]">浏览器标识（User Agent）</dt>
+                <dd className="m-0 break-words text-[var(--tone-ink)]">
+                  {report.browser.user_agent || "未观测"}
+                </dd>
+                <dt className="text-[var(--tone-ink-muted)]">图形渲染器</dt>
+                <dd className="m-0 break-words text-[var(--tone-ink)]">
+                  {report.browser.webgl_renderer || "未观测"}
+                </dd>
+                <dt className="text-[var(--tone-ink-muted)]">屏幕 / 视口</dt>
+                <dd className="tone-tabular m-0 font-sans break-words text-[var(--tone-ink)] tabular-nums">
                   {report.browser.screen_width}×{report.browser.screen_height} (@
                   {report.browser.device_pixel_ratio || 1}x) · {report.browser.inner_width}×
                   {report.browser.inner_height}
@@ -113,36 +120,27 @@ export function DeviceChecks({ disabled = false, compact = false }: DeviceChecks
           <ul className="device-check-results mt-2 mb-0 grid list-none gap-1.5 p-0">
             {(report.checks ?? []).map((check) => {
               const status = check.status || "unknown";
-              const statusColor =
+              const badgeTone =
                 status === "failed"
-                  ? "text-[var(--tone-danger-ink)] font-semibold"
+                  ? "danger"
                   : status === "warning"
-                    ? "text-[var(--tone-warning-ink)] font-semibold"
+                    ? "warning"
                     : status === "passed"
-                      ? "text-[var(--tone-success-ink)] font-medium"
-                      : "text-muted";
-              const dotColor =
-                status === "failed"
-                  ? "bg-[var(--tone-danger)]"
-                  : status === "warning"
-                    ? "bg-[var(--tone-warning)]"
-                    : status === "passed"
-                      ? "bg-[var(--tone-success)]"
-                      : "bg-[var(--tone-ink-faint)]";
+                      ? "success"
+                      : "neutral";
               return (
                 <li
                   key={check.id}
                   data-state={status}
-                  className="rounded-md border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-2"
+                  className="rounded-[var(--tone-radius-md)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-3 py-2"
                 >
                   <div className="device-check-title flex items-center justify-between gap-2">
-                    <strong className="font-medium text-strong">{check.title}</strong>
-                    <span className={`${STATUS_BADGE} ${statusColor}`}>
-                      <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} aria-hidden="true" />
+                    <strong className="font-medium text-[var(--tone-ink)]">{check.title}</strong>
+                    <ToneBadge tone={badgeTone} variant="plain" dot>
                       {CHECK_LABELS[status] || "未观测"}
-                    </span>
+                    </ToneBadge>
                   </div>
-                  <p className="dh-wrap-phrase mt-[3px] mb-0 text-xs break-words text-muted">
+                  <p className="tone-wrap-phrase mt-[3px] mb-0 text-xs break-words text-[var(--tone-ink-muted)]">
                     {check.evidence}
                   </p>
                 </li>

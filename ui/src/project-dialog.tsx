@@ -19,19 +19,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { apiClient, native, nativeAvailable, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
 import type { components } from "./api/schema";
+import { ToneAlert, ToneButton, ToneInput } from "./components/tone";
 import { Modal } from "./modal";
 import { AnimatedDisclosure, AnimatedView } from "./motion";
-import {
-  BTN_BASE,
-  BTN_DANGER,
-  BTN_ICON,
-  BTN_PRIMARY,
-  BTN_QUIET,
-  BTN_SM_BASE,
-  ERROR_BANNER,
-  INPUT_MD,
-  isImeComposing,
-} from "./panel-helpers";
+import { BTN_ICON, isImeComposing } from "./panel-helpers";
 import { ProjectRecovery } from "./project-recovery";
 import { SafetyMessage } from "./safety-message";
 import { useOverlayStore } from "./stores";
@@ -383,9 +374,9 @@ export function ProjectDialog({
     }
   };
   const ghostActionClasses =
-    "dh-press inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-[var(--tone-radius-lg)] border-0 bg-transparent text-[length:var(--tone-text-caption)] font-medium text-[var(--tone-ink-muted)] leading-[1.25] whitespace-nowrap transition-colors duration-[var(--tone-dur-micro)] cursor-[var(--control-cursor,pointer)] hover:enabled:text-[var(--tone-ink)] hover:enabled:bg-[var(--tone-bg-hover)] disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus)]";
+    "tone-focus tone-pressable inline-flex h-9 cursor-[var(--control-cursor,pointer)] items-center justify-center gap-1.5 rounded-[var(--tone-radius-lg)] border-0 bg-transparent px-3.5 text-[length:var(--tone-text-caption)] leading-[1.25] font-medium whitespace-nowrap text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-micro)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:cursor-default disabled:opacity-45";
   const primaryActionClasses =
-    "primary dh-press inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-[var(--tone-radius-lg)] border border-transparent bg-[var(--tone-primary)] text-[var(--tone-ink-on-primary)] text-[length:var(--tone-text-caption)] font-medium leading-[1.25] whitespace-nowrap shadow-[var(--tone-shadow-xs)] transition-[background-color,opacity,transform] duration-[var(--tone-dur-micro)] cursor-[var(--control-cursor,pointer)] hover:enabled:bg-[var(--tone-primary-hover)] disabled:opacity-35 disabled:cursor-default focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus)]";
+    "primary tone-focus tone-pressable inline-flex h-9 cursor-[var(--control-cursor,pointer)] items-center justify-center gap-1.5 rounded-[var(--tone-radius-lg)] border border-transparent bg-[var(--tone-primary)] px-4 text-[length:var(--tone-text-caption)] leading-[1.25] font-medium whitespace-nowrap text-[var(--tone-ink-on-primary)] shadow-[var(--tone-shadow-xs)] transition-[background-color,opacity,transform] duration-[var(--tone-dur-micro)] hover:enabled:bg-[var(--tone-primary-hover)] disabled:cursor-default disabled:opacity-35";
 
   return (
     <Modal
@@ -453,17 +444,17 @@ export function ProjectDialog({
               >
                 取消移除
               </button>
-              <button
+              <ToneButton
                 type="button"
-                className={`${BTN_DANGER} h-9 rounded-[var(--tone-radius-lg)]`}
+                size="md"
+                variant="destructive"
+                loading={submitting}
+                className="danger rounded-[var(--tone-radius-lg)]"
                 disabled={busy}
                 onClick={remove}
               >
-                {submitting && (
-                  <LoaderCircle className="spin" size={14} strokeWidth={1.5} aria-hidden="true" />
-                )}
                 确认移除项目
-              </button>
+              </ToneButton>
             </>
           ) : (
             <>
@@ -526,14 +517,16 @@ export function ProjectDialog({
               <span>{busy ? "环境启动中" : !status.vm_running ? "环境未启动" : "环境未就绪"}</span>
             </div>
             {!busy && !status.vm_running && onStartEnvironment && (
-              <button
+              <ToneButton
                 type="button"
-                className={`${BTN_PRIMARY} h-7 min-h-control-sm shrink-0 rounded-[var(--tone-radius-md)] px-3 text-xs`}
+                size="xs"
+                variant="primary"
+                className="shrink-0"
                 onClick={() => void onStartEnvironment()}
               >
                 <Power size={13} strokeWidth={1.5} aria-hidden="true" />
                 <span>立即启动环境</span>
-              </button>
+              </ToneButton>
             )}
           </div>
         )}
@@ -546,7 +539,7 @@ export function ProjectDialog({
           {!adding ? (
             initialAction === "remove" && removeTarget ? (
               <>
-                <div className="flex items-center gap-2.5 rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-card)] px-3 py-2.5">
+                <div className="flex items-center gap-2.5 rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-3 py-2.5">
                   <FolderOpen
                     size={18}
                     strokeWidth={1.5}
@@ -683,15 +676,17 @@ export function ProjectDialog({
                     </p>
                   </section>
                 </AnimatedDisclosure>
-                <button
+                <ToneButton
                   type="button"
-                  className={`${BTN_QUIET} project-picker-add self-start`}
+                  size="sm"
+                  variant="secondary"
+                  className="project-picker-add self-start"
                   onClick={add}
                   disabled={busy || Boolean(removeTarget) || !status.ready}
                 >
                   <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
                   添加本机项目…
-                </button>
+                </ToneButton>
               </>
             )
           ) : (
@@ -701,7 +696,7 @@ export function ProjectDialog({
                 <label className="sr-only" htmlFor="project-name">
                   项目名称
                 </label>
-                <div className="group flex h-11 items-center rounded-[var(--tone-radius-lg)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] focus-within:border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)] hover:border-[var(--tone-border-hover)]">
+                <div className="group flex h-11 items-center rounded-[var(--tone-radius-lg)] border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] focus-within:border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)] hover:border-[var(--tone-border-hover)]">
                   <span
                     className="flex h-full w-11 flex-none items-center justify-center border-r border-[var(--tone-border)] text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-micro)] group-focus-within:text-[var(--tone-ink)]"
                     aria-hidden="true"
@@ -711,7 +706,7 @@ export function ProjectDialog({
                   <input
                     ref={nameInputRef}
                     id="project-name"
-                    className="h-full min-w-0 flex-1 border-0 bg-transparent px-3.5 text-[length:var(--tone-text-base)] text-[var(--tone-ink)] placeholder:text-[var(--tone-ink-faint)] focus:outline-none disabled:opacity-55"
+                    className="h-full min-w-0 flex-1 border-0 bg-transparent px-3.5 text-[length:var(--tone-text-base)] text-[var(--tone-ink)] placeholder:text-[var(--tone-ink-faint)] focus-visible:outline-none disabled:opacity-55"
                     value={name}
                     maxLength={100}
                     onKeyDown={guardImeEnter}
@@ -731,7 +726,7 @@ export function ProjectDialog({
                   {isNative && (
                     <button
                       type="button"
-                      className="-mr-2 inline-flex h-6 cursor-[var(--control-cursor,pointer)] items-center gap-1 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2 text-xs font-medium text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-micro)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-45"
+                      className="tone-focus -mr-2 inline-flex h-6 cursor-[var(--control-cursor,pointer)] items-center gap-1 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2 text-xs font-medium text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-micro)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-45"
                       disabled={busy}
                       onClick={() => setManualPathOpen((openState) => !openState)}
                     >
@@ -740,7 +735,7 @@ export function ProjectDialog({
                   )}
                 </div>
 
-                <div className="overflow-hidden rounded-[var(--tone-radius-xl)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] transition-colors duration-[var(--tone-dur-micro)]">
+                <div className="overflow-hidden rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] transition-colors duration-[var(--tone-dur-micro)]">
                   {folders.length > 0 && (
                     <ul
                       className="project-folder-list m-0 flex list-none flex-col gap-1 p-1.5"
@@ -749,7 +744,7 @@ export function ProjectDialog({
                       {folders.map((folder, index) => (
                         <li
                           key={folder}
-                          className="flex items-center gap-2.5 rounded-[var(--tone-radius-md)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-fill)] px-3 py-2"
+                          className="flex items-center gap-2.5 rounded-[var(--tone-radius-md)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-surface)] px-3 py-2"
                         >
                           <Folder
                             size={15}
@@ -797,7 +792,7 @@ export function ProjectDialog({
                       type="button"
                       disabled={busy || browsing}
                       onClick={choose}
-                      className="flex min-h-[132px] w-full cursor-[var(--control-cursor,pointer)] flex-col items-center justify-center gap-2 border-0 bg-transparent px-4 py-6 text-center transition-colors duration-[var(--tone-dur-micro)] focus-visible:shadow-[inset_0_0_0_2px_var(--tone-ring)] focus-visible:outline-none hover:enabled:bg-[var(--tone-bg-hover)] disabled:opacity-50"
+                      className="tone-focus flex min-h-[132px] w-full cursor-[var(--control-cursor,pointer)] flex-col items-center justify-center gap-2 border-0 bg-transparent px-4 py-6 text-center transition-colors duration-[var(--tone-dur-micro)] hover:enabled:bg-[var(--tone-bg-hover)] disabled:opacity-50"
                     >
                       <span className="inline-flex items-center gap-2 text-[length:var(--tone-text-base)] text-[var(--tone-ink-muted)]">
                         {browsing ? (
@@ -865,10 +860,11 @@ export function ProjectDialog({
                         添加文件夹
                       </label>
                       <div className="folder-input flex items-center gap-1.5">
-                        <input
+                        <ToneInput
                           ref={pathInputRef}
                           id="project-path"
-                          className="h-9 min-w-0 flex-1 rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-input)] px-3 text-[length:var(--tone-text-caption)] text-[var(--tone-ink)] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] placeholder:text-[var(--tone-ink-faint)] focus:border-[var(--tone-accent)] focus:shadow-[var(--tone-shadow-focus)] focus:outline-none hover:enabled:border-[var(--tone-border-hover)] disabled:opacity-55"
+                          size="sm"
+                          wrapperClassName="min-w-0 flex-1"
                           value={path}
                           onKeyDown={guardImeEnter}
                           onChange={(event) => {
@@ -887,24 +883,28 @@ export function ProjectDialog({
                           autoComplete="off"
                         />
                         {path.trim() && (
-                          <button
+                          <ToneButton
                             type="button"
-                            className={`${BTN_BASE} h-9 min-h-9 flex-none rounded-[var(--tone-radius-md)]`}
+                            size="sm"
+                            variant="secondary"
+                            className="flex-none"
                             disabled={busy}
                             onClick={() => appendFolder(path)}
                           >
                             添加
-                          </button>
+                          </ToneButton>
                         )}
                         {isNative && (
-                          <button
+                          <ToneButton
                             type="button"
-                            className={`${BTN_BASE} h-9 min-h-9 flex-none rounded-[var(--tone-radius-md)]`}
+                            size="sm"
+                            variant="secondary"
+                            className="flex-none"
                             onClick={choose}
                             disabled={busy || browsing}
                           >
                             {browsing ? "正在读取…" : "选择文件夹…"}
-                          </button>
+                          </ToneButton>
                         )}
                       </div>
                     </div>
@@ -949,16 +949,17 @@ export function ProjectDialog({
                           )}
                           Git 身份与密钥检查
                         </span>
-                        <button
+                        <ToneButton
                           type="button"
-                          className={BTN_QUIET}
+                          size="xs"
+                          variant="secondary"
                           disabled={scanningGit}
                           onClick={() => {
                             for (const f of draftFolders) void runGitScan(f);
                           }}
                         >
                           {scanningGit ? "扫描中…" : scanned.length > 0 ? "重新扫描" : "立即扫描"}
-                        </button>
+                        </ToneButton>
                       </div>
                       {allLeaks.length === 0 ? (
                         scanned.length > 0 && (
@@ -985,27 +986,30 @@ export function ProjectDialog({
                               隔离环境虚拟 Git 身份
                             </span>
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <input
+                              <ToneInput
                                 type="text"
+                                size="sm"
                                 aria-label="虚拟 Git 姓名"
-                                className={`${INPUT_MD} h-7 w-[120px] flex-none basis-[120px] text-xs`}
+                                wrapperClassName="w-[120px] flex-none basis-[120px]"
                                 value={virtualGitName}
                                 onKeyDown={guardImeEnter}
                                 onChange={(e) => setVirtualGitName(e.target.value)}
                                 placeholder="提交者姓名"
                               />
-                              <input
+                              <ToneInput
                                 type="email"
+                                size="sm"
                                 aria-label="虚拟 Git 邮箱"
-                                className={`${INPUT_MD} h-7 w-auto min-w-[210px] flex-1 text-xs`}
+                                wrapperClassName="w-auto min-w-[210px] flex-1"
                                 value={virtualGitEmail}
                                 onKeyDown={guardImeEnter}
                                 onChange={(e) => setVirtualGitEmail(e.target.value)}
                                 placeholder="developer@users.noreply.github.com"
                               />
-                              <button
+                              <ToneButton
                                 type="button"
-                                className={BTN_SM_BASE}
+                                size="xs"
+                                variant="secondary"
                                 disabled={
                                   !status.ready ||
                                   applyingGitOverride ||
@@ -1015,7 +1019,7 @@ export function ProjectDialog({
                                 onClick={() => void applyGitOverride()}
                               >
                                 {applyingGitOverride ? "写入中…" : "写入虚拟 Git 身份"}
-                              </button>
+                              </ToneButton>
                             </div>
                             {gitOverrideDone && (
                               <p className="m-0 text-xs text-[var(--tone-success-ink)]">
@@ -1033,7 +1037,7 @@ export function ProjectDialog({
         </AnimatedView>
 
         {error && (
-          <div className={ERROR_BANNER} role="alert">
+          <ToneAlert tone="destructive">
             <SafetyMessage message={error} />
             {recovery && (
               <ProjectRecovery
@@ -1043,7 +1047,7 @@ export function ProjectDialog({
                 onSettings={onSettings ? (section) => onSettings(section) : undefined}
               />
             )}
-          </div>
+          </ToneAlert>
         )}
       </form>
     </Modal>

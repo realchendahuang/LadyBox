@@ -1,11 +1,12 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowDownToLine, LoaderCircle, Stethoscope } from "lucide-react";
+import { ArrowDownToLine, Stethoscope } from "lucide-react";
 import { useState } from "react";
 import { apiClient, native, nativeAvailable, unwrapApi } from "./api";
 import { httpErrorMessage } from "./api/errors";
 import { queryKeys } from "./api/query-client";
+import { ToneAlert, ToneBadge, ToneButton } from "./components/tone";
 import { useSettingsSearchTarget } from "./features/settings/SettingsPrimitives";
-import { BTN_QUIET, ERROR_BANNER, useActiveQueryClient } from "./panel-helpers";
+import { useActiveQueryClient } from "./panel-helpers";
 import { runtimeURL } from "./stores";
 
 export { DiagnosticBoundary, type DiagnosticBoundaryProps } from "./components/DiagnosticBoundary";
@@ -95,67 +96,56 @@ export function DiagnosticSettings() {
       data-settings-search-id="maintenance.diagnostics"
       data-settings-search-highlighted={highlighted ? "true" : undefined}
       aria-label="日志与诊断"
-      className={`diagnostics-group tone-card dh-card flex h-full flex-col overflow-hidden border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] ${
-        highlighted ? "ring-2 ring-[var(--tone-accent,var(--dh-accent))]/45 ring-inset" : ""
+      className={`diagnostics-group tone-card flex h-full flex-col overflow-hidden rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] ${
+        highlighted ? "ring-2 ring-[var(--tone-accent)]/45 ring-inset" : ""
       }`}
     >
       <div className="flex flex-1 flex-col p-5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-9 w-9 flex-none items-center justify-center rounded-[12px] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink,var(--dh-ink))]">
+            <div className="flex h-9 w-9 flex-none items-center justify-center rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink)]">
               <Stethoscope size={16} strokeWidth={1.5} aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <div className="truncate text-[14px] font-medium text-[var(--tone-ink,var(--dh-ink))]">
+              <div className="truncate text-[14px] font-medium text-[var(--tone-ink)]">
                 本机诊断日志
               </div>
-              <div className="mt-0.5 text-xs leading-[1.4] text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+              <div className="mt-0.5 text-xs leading-[1.4] text-[var(--tone-ink-muted)]">
                 自动脱敏，不含 API Key 与代理密码
               </div>
             </div>
           </div>
 
-          {sizeBadge && (
-            <span className="tone-tabular dh-tabular flex-none rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] px-2 py-0.5 font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
-              {sizeBadge}
-            </span>
-          )}
+          {sizeBadge && <ToneBadge tone="neutral">{sizeBadge}</ToneBadge>}
         </div>
 
         <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-4">
-          <button
+          <ToneButton
             type="button"
-            className={`${BTN_QUIET} h-8 px-3`}
+            size="sm"
+            variant="secondary"
+            loading={busy}
             disabled={busy}
             onClick={() => exportMutation.mutate()}
           >
-            {busy ? (
-              <LoaderCircle
-                size={13}
-                strokeWidth={1.5}
-                className="animate-spin motion-reduce:animate-none"
-                aria-hidden="true"
-              />
-            ) : (
-              <ArrowDownToLine size={13} strokeWidth={1.5} aria-hidden="true" />
-            )}
+            <ArrowDownToLine size={13} strokeWidth={1.5} aria-hidden="true" />
             {busy ? "导出中" : "导出诊断包"}
-          </button>
+          </ToneButton>
         </div>
       </div>
 
       {notice && (
         <p
           role="status"
-          className="m-0 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] px-5 py-3 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+          className="m-0 border-t border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-5 py-3 text-xs text-[var(--tone-ink-muted)]"
         >
           {notice}
         </p>
       )}
       {error && (
-        <p role="alert" className={`${ERROR_BANNER} m-4 mt-0`}>
-          {error}
-        </p>
+        <div className="m-4 mt-0">
+          <ToneAlert tone="destructive">{error}</ToneAlert>
+        </div>
       )}
     </section>
   );

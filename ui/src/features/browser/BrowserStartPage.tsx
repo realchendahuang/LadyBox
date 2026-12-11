@@ -9,10 +9,9 @@ import {
   WifiOff,
 } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { TONE_ICON_STROKE } from "../../components/tone";
+import { TONE_ICON_STROKE, ToneButton } from "../../components/tone";
 import { WarmRayMark } from "../../components/WarmRayMark";
 import { isImeComposing } from "../../panel-helpers";
-import { BTN_SM_BASE, BTN_SM_PRIMARY } from "../../panel-ui";
 
 export interface BrowserStartPageProps {
   incognito?: boolean;
@@ -79,7 +78,7 @@ export function BrowserStartPage({
   };
 
   return (
-    <div className="browser-start-page absolute inset-0 z-10 flex flex-col items-center justify-center overflow-y-auto bg-[var(--tone-bg)] px-6 py-8">
+    <div className="browser-start-page tone-scrollbar absolute inset-0 z-10 flex flex-col items-center justify-center overflow-y-auto bg-[var(--tone-bg)] px-6 py-8">
       <div className="flex w-full max-w-[520px] flex-col items-center gap-6">
         {/* Identity header */}
         <div className="flex flex-col items-center gap-2 text-center">
@@ -134,13 +133,15 @@ export function BrowserStartPage({
             aria-label="搜索或输入网址"
             placeholder={isOffline ? "输入本地服务地址，如 localhost:3000" : "输入网址或搜索内容…"}
             spellCheck={false}
-            className="min-w-0 flex-1 border-0 bg-transparent text-sm text-[var(--tone-ink)] outline-none placeholder:text-[var(--tone-ink-faint)]"
+            className="min-w-0 flex-1 border-0 bg-transparent text-sm text-[var(--tone-ink)] placeholder:text-[var(--tone-ink-faint)] focus-visible:outline-none"
           />
-          <button
+          <ToneButton
             type="submit"
+            variant="primary"
+            size="icon-sm"
             disabled={!query.trim()}
             aria-label="前往"
-            className="dh-press inline-flex h-8 w-8 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border-0 bg-[var(--tone-primary)] text-[var(--tone-ink-on-primary)] shadow-[var(--tone-shadow-xs)] transition-[background-color,opacity] hover:enabled:bg-[var(--tone-primary-hover)] disabled:opacity-30"
+            className="h-8 w-8 rounded-full"
           >
             <ArrowRight
               size={14}
@@ -148,7 +149,7 @@ export function BrowserStartPage({
               absoluteStrokeWidth
               aria-hidden="true"
             />
-          </button>
+          </ToneButton>
         </form>
 
         {/* Quick access tiles */}
@@ -162,9 +163,9 @@ export function BrowserStartPage({
                 disabled={blockedByOffline}
                 onClick={() => onNavigate(site.url)}
                 title={blockedByOffline ? "配置并开启代理后可访问" : site.url}
-                className="dh-press tone-hover-card group flex cursor-[var(--control-cursor,pointer)] flex-col items-start gap-2 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-3 text-left disabled:cursor-default disabled:opacity-45"
+                className="tone-pressable tone-focus tone-hover-card group flex cursor-[var(--control-cursor,pointer)] flex-col items-start gap-2 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-3 text-left disabled:cursor-default disabled:opacity-45"
               >
-                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] text-[var(--tone-ink-muted)] group-hover:text-[var(--tone-ink)]">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-muted)] group-hover:text-[var(--tone-ink)]">
                   {site.icon === "warmray" ? (
                     <WarmRayMark size={14} className="text-[var(--tone-accent)]" />
                   ) : site.icon === "code" ? (
@@ -179,9 +180,7 @@ export function BrowserStartPage({
                   <div className="truncate text-xs font-medium text-[var(--tone-ink)]">
                     {site.label}
                   </div>
-                  <div className="truncate text-[11px] text-[var(--tone-ink-faint)]">
-                    {site.host}
-                  </div>
+                  <div className="truncate text-xs text-[var(--tone-ink-faint)]">{site.host}</div>
                 </div>
               </button>
             );
@@ -192,19 +191,19 @@ export function BrowserStartPage({
         {isOffline ? (
           <div className="flex items-center gap-2">
             {setupProxy && onConfigureProxy ? (
-              <button type="button" className={BTN_SM_PRIMARY} onClick={onConfigureProxy}>
+              <ToneButton variant="primary" size="sm" onClick={onConfigureProxy}>
                 <WifiOff size={12.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>配置代理以访问外网</span>
-              </button>
+              </ToneButton>
             ) : onOpenSafety ? (
-              <button type="button" className={BTN_SM_BASE} onClick={onOpenSafety}>
+              <ToneButton variant="secondary" size="sm" onClick={onOpenSafety}>
                 <ShieldCheck size={12.5} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>查看网络检查</span>
-              </button>
+              </ToneButton>
             ) : null}
           </div>
         ) : (
-          <div className="inline-flex items-center gap-1.5 text-[11px] text-[var(--tone-ink-faint)]">
+          <div className="inline-flex items-center gap-1.5 text-xs text-[var(--tone-ink-faint)]">
             <ShieldCheck
               size={12}
               strokeWidth={TONE_ICON_STROKE}

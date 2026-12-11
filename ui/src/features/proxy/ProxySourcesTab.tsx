@@ -1,26 +1,16 @@
-import {
-  Download,
-  FileText,
-  Globe2,
-  LoaderCircle,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
+import { Download, FileText, Globe2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { type Dispatch, type FormEvent, type SetStateAction, useEffect, useRef } from "react";
-import { InlineSelect } from "../../inline-select";
 import {
-  BTN_BASE,
-  BTN_ICON,
-  BTN_PRIMARY,
-  INPUT_BASE,
-  isImeComposing,
-  TEXTAREA_BASE,
-} from "../../panel-helpers";
+  ToneAlert,
+  ToneButton,
+  ToneEmptyState,
+  ToneInput,
+  ToneSegmentedControl,
+} from "../../components/tone";
+import { InlineSelect } from "../../inline-select";
+import { isImeComposing, TEXTAREA_BASE } from "../../panel-helpers";
 import { ProxyYAMLInput } from "../../proxy-yaml-input";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "../../stores";
-import { SettingsSegmented } from "../settings/SettingsPrimitives";
 import {
   createEmptySourceForm,
   EMPTY_FORM,
@@ -107,10 +97,10 @@ export function ProxySourcesTab({
   return (
     <>
       <div className="proxy-toolbar my-2 flex flex-wrap items-center gap-1.5">
-        <span className="tone-tabular dh-tabular mr-auto font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
+        <span className="tone-tabular mr-auto font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
           {proxy.sources.length} 个来源 · {nodeCount} 个节点
         </span>
-        <label className="check-line proxy-host-refresh inline-flex items-center gap-[5px] text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+        <label className="check-line proxy-host-refresh inline-flex items-center gap-[5px] text-xs text-[var(--tone-ink-muted)]">
           <input
             type="checkbox"
             checked={hostRefresh}
@@ -118,32 +108,32 @@ export function ProxySourcesTab({
           />
           手动更新走主机网络
         </label>
-        <button
-          type="button"
-          className={BTN_BASE}
+        <ToneButton
+          variant="secondary"
+          size="sm"
           disabled={busy}
           onClick={() => {
             onFormChange(createEmptySourceForm(proxy.active));
             onModeChange("url");
           }}
         >
-          <Plus size={13} strokeWidth={1.5} />
+          <Plus size={13} strokeWidth={1.5} aria-hidden="true" />
           添加来源
-        </button>
+        </ToneButton>
       </div>
 
       {proxy.sources.map((src) => {
         const usage = usageLabel(src.usage);
         return (
           <div
-            className="proxy-source flex items-center gap-2.5 border-b border-[var(--tone-border-subtle,var(--dh-border-subtle))] py-2.5"
+            className="proxy-source flex items-center gap-2.5 border-b border-[var(--tone-border-subtle)] py-2.5"
             key={src.id}
           >
             <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-              <strong className="block text-sm font-medium text-[var(--tone-ink,var(--dh-ink))]">
+              <strong className="block text-sm font-medium text-[var(--tone-ink)]">
                 {src.name}
               </strong>
-              <small className="tone-tabular dh-tabular mt-0.5 block font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
+              <small className="tone-tabular mt-0.5 block font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
                 {src.remote ? src.host : "本地导入"} · {src.nodes.length} 节点 ·{" "}
                 {src.interval_hours && src.remote ? `每 ${src.interval_hours}h` : "手动"}
                 {" · "}
@@ -151,13 +141,13 @@ export function ProxySourcesTab({
                 {usage && ` · ${usage}`}
               </small>
               {src.error && (
-                <span className="proxy-source-error mt-1 block text-xs text-[var(--tone-danger-ink,var(--dh-danger-ink))]">
+                <ToneAlert tone="destructive" className="proxy-source-error mt-1.5 py-1.5 text-xs">
                   {src.error}
-                </span>
+                </ToneAlert>
               )}
               {src.skipped && src.skipped.length > 0 && (
                 <details className="proxy-source-skipped mt-1 text-xs leading-[1.5]">
-                  <summary className="tone-tabular dh-tabular cursor-[var(--control-cursor,default)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
+                  <summary className="tone-tabular cursor-[var(--control-cursor,default)] text-[var(--tone-ink-muted)] tabular-nums">
                     跳过 {src.skipped.length} 个 · 查看原因
                   </summary>
                   <ul className="mt-1 mb-0 pl-[18px]">
@@ -174,9 +164,9 @@ export function ProxySourcesTab({
             </div>
             <div className="proxy-source-actions flex gap-0.5">
               {src.remote && (
-                <button
-                  type="button"
-                  className={BTN_ICON}
+                <ToneButton
+                  variant="ghost"
+                  size="icon-sm"
                   disabled={busy}
                   aria-label={`更新 ${src.name}`}
                   onClick={() =>
@@ -187,11 +177,11 @@ export function ProxySourcesTab({
                   }
                 >
                   <RefreshCw size={13} strokeWidth={1.5} />
-                </button>
+                </ToneButton>
               )}
-              <button
-                type="button"
-                className={BTN_ICON}
+              <ToneButton
+                variant="ghost"
+                size="icon-sm"
                 disabled={busy}
                 aria-label={`编辑 ${src.name}`}
                 onClick={() => {
@@ -206,10 +196,11 @@ export function ProxySourcesTab({
                 }}
               >
                 <Pencil size={13} strokeWidth={1.5} />
-              </button>
-              <button
-                type="button"
-                className={`${BTN_ICON} hover:enabled:bg-[var(--tone-danger-soft,var(--dh-danger-soft))] hover:enabled:text-[var(--tone-danger,var(--dh-danger))]`}
+              </ToneButton>
+              <ToneButton
+                variant="ghost"
+                size="icon-sm"
+                className="hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger)]"
                 disabled={busy}
                 aria-label={`删除 ${src.name}`}
                 onClick={async () => {
@@ -228,55 +219,58 @@ export function ProxySourcesTab({
                 }}
               >
                 <Trash2 size={13} strokeWidth={1.5} />
-              </button>
+              </ToneButton>
             </div>
           </div>
         );
       })}
 
       {proxy.sources.length === 0 && !form && (
-        <div className="proxy-empty flex flex-col items-center justify-center gap-3 rounded-[var(--tone-radius-xl,12px)] border border-dashed border-[var(--tone-border,var(--dh-border))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] px-5 py-7 text-center">
-          <Download size={20} strokeWidth={1.5} className="text-muted" aria-hidden="true" />
-          <strong className="block text-sm font-medium text-strong">尚未添加代理来源</strong>
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <button
-              type="button"
-              className={BTN_PRIMARY}
-              disabled={busy}
-              onClick={() => {
-                onFormChange(createEmptySourceForm(proxy.active));
-                onModeChange("url");
-              }}
-            >
-              <Globe2 size={14} strokeWidth={1.5} aria-hidden="true" />
-              导入订阅链接
-            </button>
-            <button
-              type="button"
-              className={BTN_BASE}
-              disabled={busy}
-              onClick={() => {
-                onFormChange(createEmptySourceForm(proxy.active));
-                onModeChange("file");
-              }}
-            >
-              <FileText size={14} strokeWidth={1.5} aria-hidden="true" />
-              导入配置文件
-            </button>
-            <button
-              type="button"
-              className={BTN_BASE}
-              disabled={busy}
-              onClick={() => {
-                onFormChange(createEmptySourceForm(proxy.active));
-                onModeChange("manual");
-              }}
-            >
-              <Plus size={14} strokeWidth={1.5} aria-hidden="true" />
-              手动添加节点
-            </button>
-          </div>
-        </div>
+        <ToneEmptyState
+          className="proxy-empty border border-dashed border-[var(--tone-border)]"
+          icon={<Download size={18} strokeWidth={1.5} aria-hidden="true" />}
+          title="尚未添加代理来源"
+          action={
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <ToneButton
+                variant="primary"
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  onFormChange(createEmptySourceForm(proxy.active));
+                  onModeChange("url");
+                }}
+              >
+                <Globe2 size={14} strokeWidth={1.5} aria-hidden="true" />
+                导入订阅链接
+              </ToneButton>
+              <ToneButton
+                variant="secondary"
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  onFormChange(createEmptySourceForm(proxy.active));
+                  onModeChange("file");
+                }}
+              >
+                <FileText size={14} strokeWidth={1.5} aria-hidden="true" />
+                导入配置文件
+              </ToneButton>
+              <ToneButton
+                variant="secondary"
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  onFormChange(createEmptySourceForm(proxy.active));
+                  onModeChange("manual");
+                }}
+              >
+                <Plus size={14} strokeWidth={1.5} aria-hidden="true" />
+                手动添加节点
+              </ToneButton>
+            </div>
+          }
+        />
       )}
 
       {form && (
@@ -288,12 +282,12 @@ export function ProxySourcesTab({
             }
           }}
           onSubmit={handleFormSubmit}
-          className="proxy-import tone-card dh-card mt-3 rounded-[var(--tone-radius-xl,12px)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-4 [&_.inline-select-trigger]:h-8 [&_.inline-select-trigger]:rounded-[var(--tone-radius-md,8px)] [&_.inline-select-trigger]:border [&_.inline-select-trigger]:border-[var(--tone-glass-nested-border)] [&_.inline-select-trigger]:bg-[var(--tone-glass-nested-bg)] [&_.inline-select-trigger]:px-2.5 [&_.inline-select-trigger]:py-1 [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger]:font-normal [&_.inline-select-trigger]:text-[var(--tone-ink,var(--dh-ink))]"
+          className="proxy-import tone-card mt-3 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-4 [&_.inline-select-trigger]:h-8 [&_.inline-select-trigger]:rounded-[var(--tone-radius-md)] [&_.inline-select-trigger]:border [&_.inline-select-trigger]:border-[var(--tone-border)] [&_.inline-select-trigger]:bg-[var(--tone-bg-input)] [&_.inline-select-trigger]:px-2.5 [&_.inline-select-trigger]:py-1 [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger]:font-normal [&_.inline-select-trigger]:text-[var(--tone-ink)]"
         >
           <h4 className="mx-0 mt-0 mb-2 text-md">{form.id ? "编辑来源" : "添加节点来源"}</h4>
           {!form.id && (
             <div className="mb-3">
-              <SettingsSegmented
+              <ToneSegmentedControl
                 ariaLabel="导入方式"
                 value={mode}
                 options={SOURCE_MODES.map(([value, label]) => ({ value, label }))}
@@ -305,30 +299,32 @@ export function ProxySourcesTab({
             </div>
           )}
 
-          <label className={IMPORT_LABEL_CLASS}>
+          <label htmlFor="proxy-source-name" className={IMPORT_LABEL_CLASS}>
             来源名称
-            <input
+            <ToneInput
+              id="proxy-source-name"
               ref={nameInputRef}
+              size="sm"
               value={form.name}
               maxLength={100}
               onChange={(e) => onFormChange({ ...form, name: e.target.value })}
               placeholder="例如：日常代理"
-              className={`${INPUT_BASE} h-[30px] w-full px-2 py-1 text-sm font-normal`}
             />
           </label>
 
           {mode === "url" && (!form.id || form.remote) && (
             <>
               <div className="field-row grid grid-cols-2 gap-3 max-[560px]:grid-cols-1">
-                <label className={IMPORT_LABEL_CLASS}>
+                <label htmlFor="proxy-source-url" className={IMPORT_LABEL_CLASS}>
                   {form.id ? "新订阅链接（留空保留）" : "订阅链接"}
-                  <input
+                  <ToneInput
+                    id="proxy-source-url"
+                    size="sm"
                     value={form.url}
                     type="url"
                     autoComplete="off"
                     onChange={(e) => onFormChange({ ...form, url: e.target.value })}
                     placeholder="https://…"
-                    className={`${INPUT_BASE} h-[30px] w-full px-2 py-1 text-sm font-normal`}
                   />
                 </label>
                 <div className={IMPORT_LABEL_CLASS}>
@@ -393,13 +389,14 @@ export function ProxySourcesTab({
           {mode === "manual" && !form.id && (
             <>
               <div className="field-row grid grid-cols-2 gap-3 max-[560px]:grid-cols-1">
-                <label className={IMPORT_LABEL_CLASS}>
+                <label htmlFor="proxy-manual-name" className={IMPORT_LABEL_CLASS}>
                   节点名称
-                  <input
+                  <ToneInput
+                    id="proxy-manual-name"
+                    size="sm"
                     value={manual.name}
                     onChange={(e) => onManualChange({ ...manual, name: e.target.value })}
                     placeholder="例如：日本节点"
-                    className={`${INPUT_BASE} h-[30px] w-full px-2 py-1 text-sm font-normal`}
                   />
                 </label>
                 <div className={IMPORT_LABEL_CLASS}>
@@ -429,24 +426,27 @@ export function ProxySourcesTab({
               </div>
 
               <div className="field-row grid grid-cols-2 gap-3 max-[560px]:grid-cols-1">
-                <label className={IMPORT_LABEL_CLASS}>
+                <label htmlFor="proxy-manual-server" className={IMPORT_LABEL_CLASS}>
                   服务器
-                  <input
+                  <ToneInput
+                    id="proxy-manual-server"
+                    size="sm"
                     value={manual.server}
                     onChange={(e) => onManualChange({ ...manual, server: e.target.value })}
                     placeholder="代理服务器域名或 IP"
-                    className={`${INPUT_BASE} h-[30px] w-full px-2 py-1 text-sm font-normal`}
                   />
                 </label>
-                <label className={IMPORT_LABEL_CLASS}>
+                <label htmlFor="proxy-manual-port" className={IMPORT_LABEL_CLASS}>
                   端口
-                  <input
+                  <ToneInput
+                    id="proxy-manual-port"
+                    size="sm"
                     type="number"
                     min="1"
                     max="65535"
                     value={manual.port}
                     onChange={(e) => onManualChange({ ...manual, port: e.target.value })}
-                    className={`${INPUT_BASE} tone-tabular h-[30px] w-full px-2 py-1 text-sm font-normal tabular-nums`}
+                    className="tone-tabular tabular-nums"
                   />
                 </label>
               </div>
@@ -475,24 +475,26 @@ export function ProxySourcesTab({
               )}
 
               <div className="field-row grid grid-cols-2 gap-3 max-[560px]:grid-cols-1">
-                <label className={IMPORT_LABEL_CLASS}>
+                <label htmlFor="proxy-manual-username" className={IMPORT_LABEL_CLASS}>
                   {manualSSH ? "用户名（必填）" : "用户名"}
-                  <input
+                  <ToneInput
+                    id="proxy-manual-username"
+                    size="sm"
                     value={manual.username}
                     autoComplete="off"
                     onChange={(e) => onManualChange({ ...manual, username: e.target.value })}
-                    className={`${INPUT_BASE} h-[30px] w-full px-2 py-1 text-sm font-normal`}
                   />
                 </label>
                 {(!manualSSH || manual.sshAuth === "password") && (
-                  <label className={IMPORT_LABEL_CLASS}>
+                  <label htmlFor="proxy-manual-password" className={IMPORT_LABEL_CLASS}>
                     {manualSSH ? "密码（必填）" : "密码"}
-                    <input
+                    <ToneInput
+                      id="proxy-manual-password"
+                      size="sm"
                       type="password"
                       value={manual.password}
                       autoComplete="new-password"
                       onChange={(e) => onManualChange({ ...manual, password: e.target.value })}
-                      className={`${INPUT_BASE} h-[30px] w-full px-2 py-1 text-sm font-normal`}
                     />
                   </label>
                 )}
@@ -518,12 +520,14 @@ export function ProxySourcesTab({
                             })
                           }
                           placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-                          className={`${TEXTAREA_BASE} w-full resize-y px-2.5 py-2 font-mono text-[11.5px] leading-[1.5]`}
+                          className={`${TEXTAREA_BASE} w-full resize-y px-2.5 py-2 font-mono text-xs leading-[1.5]`}
                         />
                       </label>
-                      <label className={IMPORT_LABEL_CLASS}>
+                      <label htmlFor="proxy-manual-passphrase" className={IMPORT_LABEL_CLASS}>
                         私钥口令（可选）
-                        <input
+                        <ToneInput
+                          id="proxy-manual-passphrase"
+                          size="sm"
                           type="password"
                           value={manual.passphrase}
                           autoComplete="new-password"
@@ -533,7 +537,6 @@ export function ProxySourcesTab({
                               passphrase: e.target.value,
                             })
                           }
-                          className={`${INPUT_BASE} h-[30px] w-full px-2 py-1 text-sm font-normal`}
                         />
                       </label>
                     </>
@@ -548,7 +551,7 @@ export function ProxySourcesTab({
                       autoCapitalize="none"
                       onChange={(e) => onManualChange({ ...manual, hostKey: e.target.value })}
                       placeholder="ssh-ed25519 AAAA…"
-                      className={`${TEXTAREA_BASE} w-full resize-y px-2.5 py-2 font-mono text-[11.5px] leading-[1.5]`}
+                      className={`${TEXTAREA_BASE} w-full resize-y px-2.5 py-2 font-mono text-xs leading-[1.5]`}
                     />
                   </label>
                 </>
@@ -557,9 +560,9 @@ export function ProxySourcesTab({
           )}
 
           <div className="proxy-form-actions mt-2.5 flex justify-end gap-1.5">
-            <button
-              type="button"
-              className={BTN_BASE}
+            <ToneButton
+              variant="secondary"
+              size="sm"
               disabled={busy}
               onClick={() => {
                 onFormChange(null);
@@ -567,18 +570,16 @@ export function ProxySourcesTab({
               }}
             >
               取消
-            </button>
-            <button type="submit" className={BTN_PRIMARY} disabled={submitDisabled}>
-              {busy && (
-                <LoaderCircle
-                  size={13}
-                  strokeWidth={1.5}
-                  className="spin motion-reduce:animate-none"
-                  aria-hidden="true"
-                />
-              )}
+            </ToneButton>
+            <ToneButton
+              type="submit"
+              variant="primary"
+              size="sm"
+              loading={busy}
+              disabled={submitDisabled}
+            >
               {busy ? (form.id ? "保存中…" : "导入验证中…") : form.id ? "保存来源" : "导入并验证"}
-            </button>
+            </ToneButton>
           </div>
         </form>
       )}

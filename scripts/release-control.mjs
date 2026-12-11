@@ -162,7 +162,7 @@ export async function prepareRelease({ api, root, ...context }) {
   if (compareVersions(version, current) <= 0) throw new Error('Release version must advance.');
   if (context.requestedVersion) {
     for (const tag of reserved) {
-      if (!tag.startsWith('v')) continue;
+      if (typeof tag !== 'string' || !tag.startsWith('v')) continue;
       let previous;
       try { previous = parseVersion(tag.slice(1)); } catch { continue; }
       if (previous && compareVersions(version, tag.slice(1)) <= 0) throw new Error('Requested release version must exceed all reserved versions.');

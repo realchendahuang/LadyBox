@@ -318,6 +318,10 @@ enum CageUpdateFiles {
         try validation?.checkCancellation()
     }
     static func validateTree(_ app: URL, validation: CageUpdateValidation? = nil) throws {
+        var rootStat = stat()
+        guard lstat(app.path, &rootStat) == 0, (rootStat.st_mode & S_IFMT) == S_IFDIR else {
+            throw CageUpdateError("更新包中缺少有效的 LadyBox.app")
+        }
         guard let basePtr = realpath(app.path, nil) else {
             throw CageUpdateError("无法检查更新包内容")
         }
@@ -530,9 +534,9 @@ final class CageAppUpdater {
         }
     }
 
-    func handle(_ operation: String) -> [String: Any] {
+    func handle(_ operation: String, manual: Bool = false) -> [String: Any] {
         let busy = isBusy
-        if ["check", "install"].contains(operation), let value = state["retryAt"] as? String,
+        if ["check", "install"].contains(operation), !manual, let value = state["retryAt"] as? String,
            let date = ISO8601DateFormatter().date(from: value), date > Date() { return state }
         switch operation {
         case "status": break
@@ -541,10 +545,12 @@ final class CageAppUpdater {
                 if let existing = prepared {
                     if !FileManager.default.fileExists(atPath: existing.app.path) {
                         clearPrepared()
-                        startDownload(checkOnly: true)
+                        startDownload(checkOnly: true, manual: manual)
+                    } else if manual {
+                        startDownload(checkOnly: true, manual: true)
                     }
                 } else {
-                    startDownload(checkOnly: true)
+                    startDownload(checkOnly: true, manual: manual)
                 }
             }
         case "install":
@@ -554,10 +560,10 @@ final class CageAppUpdater {
                         beginInstallation()
                     } else {
                         clearPrepared()
-                        startDownload(checkOnly: true)
+                        startDownload(checkOnly: true, manual: true)
                     }
                 } else {
-                    startDownload(checkOnly: false)
+                    startDownload(checkOnly: false, manual: true)
                 }
             }
         case "cancel":
@@ -620,14 +626,17 @@ final class CageAppUpdater {
             change(["phase": "current", "message": "LadyBox 已更新至 \(state["currentVersion"] as? String ?? "")"])
         } catch { failure("更新已安装，但启动确认未能保存") }
     }
-    private func change(_ values: [String: Any]) {
-        if values["phase"] as? String == "current" { state.removeValue(forKey: "latestVersion") }
+    private func change(_ values: [String: Any], clearCandidate: Bool = false) {
+        if clearCandidate || values["phase"] as? String == "current" {
+            state.removeValue(forKey: "latestVersion")
+            state.removeValue(forKey: "prerelease")
+        }
         for (key, value) in values { state[key] = value }
         onChange(state)
     }
     private func failure(_ message: String, retryAt: String = "") { change(["phase": "failed", "message": message, "retryable": true, "retryAt": retryAt]) }
     private var cage: URL { bundleURL.appendingPathComponent("Contents/Resources/cage") }
-    private func startDownload(checkOnly: Bool) {
+    private func startDownload(checkOnly: Bool, manual: Bool = false) {
         if !checkOnly {
             // Verify Developer ID signature of the running bundle BEFORE downloading
             // a multi-hundred-MB DMG so unsigned/ad-hoc/tampered bundles fail fast.
@@ -639,8 +648,11 @@ final class CageAppUpdater {
             }
         }
         generation += 1; let operation = generation
-        change(["phase": "checking", "message": "正在检查更新，优先使用主机网络", "receivedBytes": 0, "totalBytes": 0, "retryable": false, "retryAt": ""])
-        let process = Process(); process.executableURL = cage; process.arguments = ["app-update", checkOnly ? "check" : "download"]
+        change(["phase": "checking", "message": "正在检查更新，优先使用主机网络", "receivedBytes": 0, "totalBytes": 0, "retryable": false, "retryAt": ""], clearCandidate: checkOnly && prepared == nil)
+        let process = Process(); process.executableURL = cage
+        var arguments = ["app-update", checkOnly ? "check" : "download"]
+        if manual { arguments.append("--manual") }
+        process.arguments = arguments
         let pipe = Pipe(); process.standardOutput = pipe; process.standardError = FileHandle.nullDevice
         worker = process
         do { try process.run() } catch { worker = nil; failure("无法启动更新检查，请确认应用组件完整"); return }
@@ -657,6 +669,9 @@ final class CageAppUpdater {
                     last = value
                     var visible = value; visible.removeValue(forKey: "archivePath"); visible.removeValue(forKey: "sha256")
                     let phase = visible["phase"] as? String ?? ""
+                    if phase == "available" || phase == "downloading" || phase == "downloaded" {
+                        visible["prerelease"] = (visible["prerelease"] as? Bool) ?? false
+                    }
                     if Self.activePhases.contains(phase) {
                         pendingTerminal = nil
                         DispatchQueue.main.async { if self.generation == operation { self.change(visible) } }
@@ -677,14 +692,51 @@ final class CageAppUpdater {
                     failed["message"] = result?["message"] as? String ?? "更新请求未完成，请重试"
                     failed["retryable"] = true
                     failed["retryAt"] = result?["retryAt"] as? String ?? ""
-                    self.change(failed)
+                    let shouldClear = checkOnly && self.prepared == nil
+                    if shouldClear {
+                        failed.removeValue(forKey: "latestVersion")
+                        failed.removeValue(forKey: "prerelease")
+                    }
+                    self.change(failed, clearCandidate: shouldClear)
                 } else if !checkOnly, let result, result["phase"] as? String == "downloaded" {
                     self.verifyDownload(result, operation: operation)
                 } else {
-                    if let terminal {
-                        self.change(terminal)
+                    if var terminal {
+                        let phase = terminal["phase"] as? String ?? ""
+                        if phase == "available" {
+                            terminal["prerelease"] = (terminal["prerelease"] as? Bool) ?? false
+                        }
+                        if checkOnly, let existing = self.prepared {
+                            if phase == "current" {
+                                self.clearPrepared()
+                                self.change(terminal)
+                            } else if phase == "available" {
+                                let nextVersion = (terminal["latestVersion"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !nextVersion.isEmpty && nextVersion == existing.version && FileManager.default.fileExists(atPath: existing.app.path) {
+                                    terminal["phase"] = "ready"
+                                    terminal["latestVersion"] = existing.version
+                                    terminal["message"] = "更新已下载并验证"
+                                    terminal["retryable"] = true
+                                    terminal["retryAt"] = ""
+                                    self.change(terminal)
+                                } else {
+                                    self.clearPrepared()
+                                    self.change(terminal)
+                                }
+                            } else {
+                                self.change(terminal)
+                            }
+                        } else {
+                            let shouldClear = checkOnly && phase == "waiting" && self.prepared == nil
+                            if shouldClear {
+                                terminal.removeValue(forKey: "latestVersion")
+                                terminal.removeValue(forKey: "prerelease")
+                            }
+                            self.change(terminal, clearCandidate: shouldClear)
+                        }
                     }
                     if checkOnly, self.state["phase"] as? String == "checking" {
+                        if self.prepared != nil { self.clearPrepared() }
                         self.change(["phase": "current", "message": "当前已是最新版本"])
                     }
                 }

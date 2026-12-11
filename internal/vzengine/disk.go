@@ -502,6 +502,7 @@ func probeMultipartTotalBytes(ctx context.Context, cand ImageCandidate, idleTime
 		probeTimeout = 5 * time.Second
 	}
 	client := newImageDownloadHTTPClient(probeTimeout)
+	defer client.CloseIdleConnections()
 	var total int64
 	for _, partURL := range cand.Parts {
 		if strings.HasPrefix(partURL, "/") || strings.HasPrefix(partURL, "file://") {
@@ -742,6 +743,7 @@ func downloadURLToFileWithIdle(
 ) error {
 	partPath := destPath + ".part"
 	client := newImageDownloadHTTPClient(idleTimeout)
+	defer client.CloseIdleConnections()
 
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := ctx.Err(); err != nil {

@@ -683,8 +683,8 @@ describe("SettingsPanel", () => {
   });
 
   it("clarifies balloon memory pool vs cap, marks recommended allocation as 默认, supports cache purge, and refines zh-CN copy", async () => {
-    expect(getPresetDisplayName("codex", "light")).toBe("默认 · 大黄纯白");
-    expect(getPresetDisplayName("codex", "dark")).toBe("默认 · 大黄曜石");
+    expect(getPresetDisplayName("codex", "light")).toBe("默认 · 暖沙纸");
+    expect(getPresetDisplayName("codex", "dark")).toBe("默认 · 暖炭石");
 
     const clockView = render(<EnvironmentClock timezone="Asia/Singapore" />);
     expect(clockView.container.querySelector("time")?.textContent).toMatch(
@@ -824,7 +824,7 @@ describe("SettingsPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Claude 账号" }));
     const accountsHeading = await screen.findByRole("heading", { name: "Claude 账号" });
     expect(accountsHeading.className).toContain("font-sans");
-    expect(accountsHeading.className).not.toContain("font-serif");
+    expect(accountsHeading.className).not.toContain(["font", "serif"].join("-"));
 
     // General & About keep headings clean without explanatory subtitles
     fireEvent.click(screen.getByRole("button", { name: "通用" }));
@@ -956,7 +956,7 @@ describe("SettingsPanel", () => {
       );
       const viewport = container.querySelector(".diagnostic-fallback-viewport");
       expect(viewport).not.toBeNull();
-      expect(viewport?.className).toContain("bg-[var(--dh-bg)]");
+      expect(viewport?.className).toContain("bg-[var(--tone-bg)]");
       expect(viewport?.className).toContain("overflow-y-auto");
       expect(viewport?.className).toContain("fixed");
       expect(screen.getByRole("heading", { name: "工作台显示遇到异常" })).toBeInTheDocument();

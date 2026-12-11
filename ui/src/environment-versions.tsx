@@ -18,18 +18,13 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { apiClient, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
+import { ToneAlert, ToneBadge, ToneButton } from "./components/tone";
 import {
   formatShortRequired,
   formatShortVersion,
   useSettingsSearchTarget,
 } from "./features/settings/SettingsPrimitives";
-import {
-  BTN_PRIMARY,
-  BTN_QUIET,
-  ERROR_BANNER,
-  STATUS_BADGE,
-  useActiveQueryClient,
-} from "./panel-helpers";
+import { useActiveQueryClient } from "./panel-helpers";
 import { SafetyMessage } from "./safety-message";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "./stores";
 
@@ -162,56 +157,45 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
       className="environment-versions settings-group space-y-3"
     >
       <div className="flex min-h-[22px] items-center justify-between gap-3 px-1">
-        <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+        <h3 className="m-0 text-[length:var(--tone-text-caption)] leading-[1.35] font-medium text-[var(--tone-ink-muted)]">
           运行时与工具链
         </h3>
         {data?.controller?.version && (
-          <span className="tone-tabular dh-tabular font-sans text-xs text-[var(--tone-ink-faint,var(--dh-ink-faint))] tabular-nums">
+          <span className="tone-tabular font-sans text-xs text-[var(--tone-ink-faint)] tabular-nums">
             控制服务 v{data.controller.version}
           </span>
         )}
       </div>
 
       <div
-        className={`tone-card dh-card overflow-hidden border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] ${
-          highlighted ? "ring-2 ring-[var(--tone-accent,var(--dh-accent))]/45 ring-inset" : ""
+        className={`tone-card overflow-hidden rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] ${
+          highlighted ? "ring-2 ring-[var(--tone-accent)]/45 ring-inset" : ""
         }`}
       >
         {/* Integrated Header Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tone-border,var(--dh-border))] px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tone-border)] px-5 py-4">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-9 w-9 flex-none items-center justify-center rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] text-[var(--tone-ink,var(--dh-ink))]">
+            <div className="flex h-9 w-9 flex-none items-center justify-center rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink)]">
               <Package size={16} strokeWidth={1.5} aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[14px] font-medium text-[var(--tone-ink,var(--dh-ink))]">
-                  隔离环境组件
-                </span>
-                <span
-                  className={`${STATUS_BADGE} rounded-full px-2 py-0.5 ${
+                <span className="text-[14px] font-medium text-[var(--tone-ink)]">隔离环境组件</span>
+                <ToneBadge
+                  tone={
                     componentStatus === "current"
-                      ? "bg-[var(--tone-success-soft,var(--dh-success-soft))] text-[var(--tone-success-ink,var(--dh-success-ink))]"
+                      ? "success"
                       : componentStatus === "update_required"
-                        ? "bg-[var(--tone-warning-soft,var(--dh-warning-soft))] text-[var(--tone-warning-ink,var(--dh-warning-ink))]"
-                        : "bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
-                  }`}
+                        ? "warning"
+                        : "neutral"
+                  }
+                  dot
                 >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      componentStatus === "current"
-                        ? "bg-[var(--tone-success,var(--dh-success))]"
-                        : componentStatus === "update_required"
-                          ? "bg-[var(--tone-warning,var(--dh-warning))]"
-                          : "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]"
-                    }`}
-                    aria-hidden="true"
-                  />
                   {statusLabel}
-                </span>
+                </ToneBadge>
               </div>
               {visibleTools.length > 0 && (
-                <div className="tone-tabular dh-tabular mt-0.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
+                <div className="tone-tabular mt-0.5 text-xs text-[var(--tone-ink-muted)] tabular-nums">
                   {`${visibleTools.length} 项`}
                 </div>
               )}
@@ -219,9 +203,10 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
           </div>
 
           <div className="flex flex-none flex-wrap items-center gap-2">
-            <button
+            <ToneButton
               type="button"
-              className={`${BTN_QUIET} h-8 px-3`}
+              size="sm"
+              variant="secondary"
               disabled={loading || busy}
               onClick={() => {
                 setActionError("");
@@ -235,21 +220,23 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
                 aria-hidden="true"
               />
               {loading ? "读取中" : "刷新"}
-            </button>
+            </ToneButton>
             {data?.components?.update_required && (
-              <button
+              <ToneButton
                 type="button"
-                className={`${BTN_PRIMARY} h-8 min-h-control-md px-3.5 py-1 text-xs`}
+                size="sm"
+                variant="primary"
                 disabled={busy || !status.vm_running}
                 onClick={() => update(false)}
               >
                 <ArrowUpCircle size={13} strokeWidth={1.5} aria-hidden="true" />
                 更新组件
-              </button>
+              </ToneButton>
             )}
-            <button
+            <ToneButton
               type="button"
-              className={`${BTN_QUIET} h-8 px-3`}
+              size="sm"
+              variant="secondary"
               disabled={busy || !toolsUpdateAllowed}
               title={
                 !toolsUpdateAllowed
@@ -260,7 +247,7 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
             >
               <ArrowUpCircle size={12} strokeWidth={1.5} aria-hidden="true" />
               更新工具
-            </button>
+            </ToneButton>
           </div>
         </div>
 
@@ -275,18 +262,18 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
               return (
                 <div
                   key={key}
-                  className="tone-hover-card dh-hover-card flex items-center gap-3 rounded-[var(--tone-radius-lg,10px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3.5 py-3"
+                  className="tone-hover-card flex items-center gap-3 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-3.5 py-3"
                 >
-                  <div className="flex h-8 w-8 flex-none items-center justify-center rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-fill)] text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+                  <div className="flex h-8 w-8 flex-none items-center justify-center rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)]">
                     <Icon size={14} strokeWidth={1.5} aria-hidden="true" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[13px] font-medium text-[var(--tone-ink,var(--dh-ink))]">
+                      <span className="truncate text-[13px] font-medium text-[var(--tone-ink)]">
                         {name}
                       </span>
                       <span
-                        className="tone-tabular dh-tabular flex-none rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] px-1.5 py-0.5 font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums"
+                        className="tone-tabular flex-none rounded-full bg-[var(--tone-bg-muted)] px-1.5 py-0.5 font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums"
                         title={entry?.required ? `受管目标：${entry.required}` : undefined}
                       >
                         {requiredText}
@@ -296,18 +283,18 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
                       {currentText ? (
                         <>
                           <span
-                            className="h-1.5 w-1.5 flex-none rounded-full bg-[var(--tone-success,var(--dh-success))]"
+                            className="h-1.5 w-1.5 flex-none rounded-full bg-[var(--tone-success)]"
                             aria-hidden="true"
                           />
                           <span
-                            className="tone-tabular dh-tabular truncate font-sans text-xs text-[var(--tone-ink,var(--dh-ink))] tabular-nums"
+                            className="tone-tabular truncate font-sans text-xs text-[var(--tone-ink)] tabular-nums"
                             title={rawCurrent}
                           >
                             {currentText}
                           </span>
                         </>
                       ) : (
-                        <span className="truncate text-xs text-[var(--tone-ink-faint,var(--dh-ink-faint))]">
+                        <span className="truncate text-xs text-[var(--tone-ink-faint)]">
                           {key === "proxy"
                             ? setupProxy === false
                               ? "未运行"
@@ -326,19 +313,16 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
             })}
           </div>
         ) : (
-          <div
-            className="px-5 py-6 text-center text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
-            role="status"
-          >
+          <div className="px-5 py-6 text-center text-xs text-[var(--tone-ink-muted)]" role="status">
             {loading ? "正在获取组件清单…" : "暂无可展示的工具信息"}
           </div>
         )}
       </div>
 
       {(error || data?.error) && (
-        <p role="alert" className={ERROR_BANNER}>
+        <ToneAlert tone="destructive">
           <SafetyMessage message={error || data?.error} />
-        </p>
+        </ToneAlert>
       )}
     </section>
   );

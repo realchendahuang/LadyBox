@@ -1,14 +1,16 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowDownToLine, ExternalLink, LoaderCircle, RefreshCw } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { apiClient, native, nativeAvailable, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
 import {
   type AppUpdateChannel,
   formatUpdateVersion,
+  normalizeReleaseTag,
   openReleaseDownload,
   type UseAppUpdatesResult,
 } from "./app-updates";
+import { ToneAlert, ToneBadge, ToneButton, ToneCopyButton, ToneProgress } from "./components/tone";
 import {
   SettingsGroup,
   SettingsPageHeader,
@@ -16,7 +18,7 @@ import {
   SettingsSegmented,
 } from "./features/settings/SettingsPrimitives";
 import logo from "./logo.png";
-import { BTN_PRIMARY, BTN_QUIET, ERROR_BANNER, useActiveQueryClient } from "./panel-helpers";
+import { useActiveQueryClient } from "./panel-helpers";
 
 const REPOSITORY_URL = "https://github.com/realchendahuang/LadyBox";
 
@@ -99,7 +101,7 @@ interface RepositoryLinkProps {
 }
 
 function RepositoryLink({ kind, tag, onError, children }: RepositoryLinkProps) {
-  const normalizedTag = kind === "releases" && tag ? formatUpdateVersion(tag) : "";
+  const normalizedTag = kind === "releases" ? normalizeReleaseTag(tag) : "";
   const url = `${REPOSITORY_URL}/${
     kind === "source"
       ? "commits/main"
@@ -112,7 +114,7 @@ function RepositoryLink({ kind, tag, onError, children }: RepositoryLinkProps) {
       href={url}
       target="_blank"
       rel="noopener noreferrer"
-      className="inline-flex items-center gap-1 text-xs whitespace-nowrap text-[var(--tone-accent-ink,var(--dh-accent-ink))] hover:underline"
+      className="tone-focus inline-flex items-center gap-1 rounded-[var(--tone-radius-xs)] text-xs whitespace-nowrap text-[var(--tone-accent-ink)] hover:underline"
       onClick={async (event) => {
         if (!nativeAvailable()) return;
         event.preventDefault();
@@ -148,6 +150,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
   const [actionError, setActionError] = useState("");
   const [clock, setClock] = useState<number>(Date.now);
   const [localInstallPreflight, setLocalInstallPreflight] = useState(false);
+  const checkEpochRef = useRef(0);
 
   const buildQuery = useQuery<AboutBuildInfo>(
     {
@@ -158,14 +161,17 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
     activeQueryClient,
   );
 
-  const checkMutation = useMutation<AboutCheckResult, Error, void>(
+  const checkMutation = useMutation<AboutCheckResult, Error, void, { epoch: number }>(
     {
       mutationFn: () => unwrapApi(apiClient.POST("/api/client/about"), "/client/about", "POST"),
       onMutate: () => {
+        const epoch = ++checkEpochRef.current;
         setActionError("");
         setResult(null);
+        return { epoch };
       },
-      onSuccess: (next) => {
+      onSuccess: (next, _vars, context) => {
+        if (context && context.epoch !== checkEpochRef.current) return;
         if (next.build) {
           activeQueryClient.setQueryData(queryKeys.client.about(), {
             ...next.build,
@@ -175,14 +181,20 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
         setResult(next);
         setClock(Date.now());
       },
-      onError: (failure) => {
+      onError: (failure, _vars, context) => {
+        if (context && context.epoch !== checkEpochRef.current) return;
         setActionError(getErrorMessage(failure));
       },
     },
     activeQueryClient,
   );
 
-  const channelMutation = useMutation<AboutBuildInfo, Error, AppUpdateChannel>(
+  const channelMutation = useMutation<
+    AboutBuildInfo,
+    Error,
+    AppUpdateChannel,
+    { hadResult: boolean }
+  >(
     {
       mutationFn: (updateChannel) =>
         unwrapApi(
@@ -190,15 +202,19 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
           "/client/about",
           "PUT",
         ),
-      onMutate: () => {
+      onMutate: async () => {
+        const hadResult = Boolean(result || checkMutation.isPending);
+        checkEpochRef.current += 1;
         setActionError("");
+        await activeQueryClient.cancelQueries({ queryKey: queryKeys.client.about() });
+        return { hadResult };
       },
-      onSuccess: (next) => {
+      onSuccess: (next, _vars, context) => {
         activeQueryClient.setQueryData(queryKeys.client.about(), next);
         if (appUpdates?.available) {
           void appUpdates.run("check", { manual: true });
         }
-        if (result) {
+        if (context?.hadResult || result) {
           checkMutation.mutate();
         }
       },
@@ -248,7 +264,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
   }, [coolingDown, retryAt]);
 
   const check = () => {
-    if (busy) return;
+    if (busy || switchingChannel) return;
     setLocalInstallPreflight(false);
     checkMutation.mutate();
     if (appUpdates?.available) {
@@ -258,7 +274,11 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
 
   const triggerInstall = () => {
     if (!appUpdates) return;
-    if (appUpdates.state.phase === "available" && appUpdates.state.installMode === "manual") {
+    if (appUpdates.state.installMode === "manual") {
+      if (appUpdates.state.phase === "failed") {
+        check();
+        return;
+      }
       setActionError("");
       void openReleaseDownload(appUpdates.state.latestVersion).catch((failure) => {
         setActionError(getErrorMessage(failure));
@@ -298,8 +318,15 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
     (nativeUpdateState.phase === "available" || nativeUpdateState.phase === "ready"),
   );
   const nativeManualDownload = Boolean(
-    nativeUpdateState?.phase === "available" && nativeUpdateState.installMode === "manual",
+    nativeUpdateState?.installMode === "manual" &&
+    (nativeUpdateState.phase === "available" || nativeUpdateState.phase === "ready"),
   );
+  const nativeEffectiveChannel: AppUpdateChannel =
+    nativeUpdateState?.channel === "stable"
+      ? "stable"
+      : nativeUpdateState?.channel === "prerelease"
+        ? "prerelease"
+        : activeChannel;
   const nativeFormattedLatest = formatUpdateVersion(nativeUpdateState?.latestVersion);
   const nativePrereleaseTag = nativeUpdateState?.prerelease ? "测试版" : "";
   const nativeDownloadPct =
@@ -329,28 +356,36 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
       <SettingsGroup ariaLabel="版本信息" searchId="about.updates">
         <div className="flex items-center justify-between gap-5 px-5 py-5">
           <div className="flex min-w-0 items-center gap-4">
-            <div className="flex h-12 w-12 flex-none items-center justify-center rounded-[var(--tone-radius-lg,10px)] border border-[var(--tone-border,var(--dh-border))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] p-1 shadow-[var(--tone-shadow-xs,var(--dh-shadow-xs))]">
+            <div className="flex h-12 w-12 flex-none items-center justify-center rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] p-1 shadow-[var(--tone-shadow-xs)]">
               <img src={logo} alt="" className="h-10 w-10 rounded-md object-contain" />
             </div>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <strong className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--tone-ink,var(--dh-ink))]">
+              <div className="flex flex-wrap items-center gap-2">
+                <strong className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--tone-ink)]">
                   LadyBox
                 </strong>
-                <span className="tone-tabular dh-tabular rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))] px-2 py-0.5 font-sans text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
+                <ToneBadge tone="neutral">
                   {loading ? "读取中" : build?.version ? formatUpdateVersion(build.version) : "—"}
-                </span>
+                </ToneBadge>
                 {build?.commit && (
-                  <code
-                    className="tone-tabular dh-tabular rounded-[var(--tone-radius-xs,4px)] border border-[var(--tone-border,var(--dh-border))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] px-1.5 py-0.5 font-mono text-2xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums select-text"
-                    title={build.commit}
-                  >
-                    {build.commit.slice(0, 12)}
-                  </code>
+                  <span className="inline-flex items-center gap-1">
+                    <code
+                      className="tone-tabular rounded-[var(--tone-radius-xs)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-1.5 py-0.5 font-mono text-xs text-[var(--tone-ink-muted)] tabular-nums select-text"
+                      title={build.commit}
+                    >
+                      {build.commit.slice(0, 12)}
+                    </code>
+                    <ToneCopyButton
+                      value={build.commit}
+                      size="xs"
+                      variant="ghost"
+                      className="h-6 w-6 px-0"
+                    />
+                  </span>
                 )}
               </div>
               {result?.checkedAt && (
-                <div className="tone-tabular dh-tabular mt-1 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
+                <div className="tone-tabular mt-1 text-xs text-[var(--tone-ink-muted)] tabular-nums">
                   {new Date(result.checkedAt).toLocaleTimeString()}
                 </div>
               )}
@@ -359,10 +394,11 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
 
           <div className="flex shrink-0 items-center gap-2">
             {nativeUpdateReady && appUpdates && (
-              <button
+              <ToneButton
                 type="button"
-                className={`${BTN_PRIMARY} h-8 px-3 text-xs`}
-                disabled={nativeUpdateActive}
+                size="sm"
+                variant="primary"
+                disabled={nativeUpdateActive || switchingChannel}
                 onClick={triggerInstall}
               >
                 {nativeManualDownload ? (
@@ -376,11 +412,12 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
                     {nativeFormattedLatest ? `更新至 ${nativeFormattedLatest}` : "立即安装更新"}
                   </>
                 )}
-              </button>
+              </ToneButton>
             )}
-            <button
+            <ToneButton
               type="button"
-              className={`${BTN_QUIET} h-8 px-3`}
+              size="sm"
+              variant="secondary"
               onClick={check}
               disabled={busy || nativeUpdateActive || switchingChannel}
             >
@@ -394,7 +431,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
                 <RefreshCw size={13} strokeWidth={1.5} />
               )}
               {busy || nativeCheckingOnly ? "检查中" : coolingDown ? "重试检查" : "检查更新"}
-            </button>
+            </ToneButton>
           </div>
         </div>
 
@@ -411,7 +448,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
             ariaLabel="更新通道"
             value={activeChannel}
             options={UPDATE_CHANNEL_OPTIONS}
-            disabled={loading || switchingChannel || nativeUpdateActive}
+            disabled={loading || switchingChannel || busy || nativeUpdateActive}
             onChange={(next) => {
               if (next !== activeChannel) {
                 channelMutation.mutate(next);
@@ -437,7 +474,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
                         : nativeUpdateState.phase === "installing"
                           ? "正在安装更新，即将自动重启…"
                           : nativeUpdateState.phase === "current"
-                            ? activeChannel === "prerelease"
+                            ? nativeEffectiveChannel === "prerelease"
                               ? "当前已是测试版通道最新版本"
                               : "当前已是最新桌面版本"
                             : nativeManualDownload
@@ -455,52 +492,52 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
               {nativeUpdateState.phase === "downloading" ? (
                 <div className="flex items-center gap-2">
                   {nativeDownloadPct !== null && (
-                    <div className="h-1.5 w-32 overflow-hidden rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))]">
-                      <div
-                        className="h-full rounded-full bg-[var(--tone-accent,var(--dh-accent))] transition-[width] duration-150"
-                        style={{ width: `${nativeDownloadPct}%` }}
-                      />
-                    </div>
+                    <ToneProgress
+                      value={nativeDownloadPct}
+                      tone="accent"
+                      size="sm"
+                      ariaLabel="更新下载进度"
+                      className="w-32"
+                    />
                   )}
                   {nativeUpdateCancelable && (
-                    <button
+                    <ToneButton
                       type="button"
-                      className={`${BTN_QUIET} h-7 px-2.5 text-xs`}
+                      size="xs"
+                      variant="secondary"
                       onClick={() => void appUpdates?.run("cancel")}
                     >
                       取消
-                    </button>
+                    </ToneButton>
                   )}
                 </div>
               ) : nativeUpdateState.phase === "verifying" && nativeUpdateCancelable ? (
-                <button
+                <ToneButton
                   type="button"
-                  className={`${BTN_QUIET} h-7 px-2.5 text-xs`}
+                  size="xs"
+                  variant="secondary"
                   onClick={() => void appUpdates?.run("cancel")}
                 >
                   取消
-                </button>
+                </ToneButton>
               ) : nativeUpdateState.phase === "failed" && appUpdates ? (
-                nativeUpdateState.latestVersion ? (
-                  <button
-                    type="button"
-                    className={`${BTN_QUIET} h-7 px-2.5 text-xs`}
-                    onClick={triggerInstall}
-                  >
+                nativeUpdateState.latestVersion && nativeUpdateState.installMode !== "manual" ? (
+                  <ToneButton type="button" size="xs" variant="secondary" onClick={triggerInstall}>
                     重试安装
-                  </button>
+                  </ToneButton>
                 ) : (
-                  <button
+                  <ToneButton
                     type="button"
-                    className={`${BTN_QUIET} h-7 px-2.5 text-xs`}
-                    disabled={busy}
+                    size="xs"
+                    variant="secondary"
+                    disabled={busy || switchingChannel}
                     onClick={check}
                   >
                     重试检查
-                  </button>
+                  </ToneButton>
                 )
               ) : (
-                <span className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+                <span className="text-xs text-[var(--tone-ink-muted)]">
                   {nativeUpdateState.phase === "current"
                     ? "最新"
                     : nativeUpdateActive
@@ -520,13 +557,13 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
             role={sharedCheckError ? "alert" : "status"}
             className={`space-y-1 px-5 py-3 text-xs leading-[1.55] ${
               sharedCheckError
-                ? "bg-[var(--tone-danger-soft,var(--dh-danger-soft))] text-[var(--tone-danger-ink,var(--dh-danger-ink))]"
-                : "bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+                ? "bg-[var(--tone-danger-soft)] text-[var(--tone-danger-ink)]"
+                : "bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-muted)]"
             }`}
           >
             {sharedCheckError && <p className="m-0">{sharedCheckError}</p>}
             {cooldownHint && (
-              <p className="tone-tabular dh-tabular m-0 text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums">
+              <p className="tone-tabular m-0 text-[var(--tone-ink-muted)] tabular-nums">
                 {cooldownHint}
               </p>
             )}
@@ -579,11 +616,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
         )}
       </SettingsGroup>
 
-      {error && (
-        <p className={ERROR_BANNER} role="alert">
-          {error}
-        </p>
-      )}
+      {error && <ToneAlert tone="destructive">{error}</ToneAlert>}
     </section>
   );
 }

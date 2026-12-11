@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ToneConfirmDialog, ToneDialog } from "./components/tone";
 import { setFocusModality } from "./focus-modality";
 import { Modal } from "./modal";
 
@@ -27,12 +28,15 @@ describe("Modal", () => {
       "z-50",
       "macos-titlebar-no-drag",
       "overscroll-contain",
-      "dh-modal-scrim",
+      "tone-modal-scrim",
     );
     expect(scrim.className).not.toContain("backdrop-blur");
     expect(scrim).toHaveAttribute("data-macos-no-drag", "true");
-    expect(dialog).toHaveClass("dh-chrome-glass-elevated");
-    expect(dialog.querySelector(".modal-footer")).toHaveClass("dh-chrome-glass-footer");
+    expect(dialog).toHaveClass("tone-glass-floating", "tone-chrome-glass-elevated");
+    expect(dialog.querySelector(".modal-footer")).toHaveClass(
+      "border-t",
+      "bg-[var(--tone-bg-subtle)]",
+    );
     // Text input still auto-focuses even in pointer modality
     expect(document.activeElement).toBe(screen.getByLabelText("第一个输入框"));
     expect(screen.getByText("正文内容")).toBeInTheDocument();
@@ -121,7 +125,7 @@ describe("Modal", () => {
       </Modal>,
     );
     const dialog = screen.getByRole("dialog", { name: "锚点弹窗" });
-    expect(dialog).toHaveClass("dh-chrome-glass");
+    expect(dialog).toHaveClass("tone-glass-floating", "tone-chrome-glass");
     expect(dialog.parentElement).toHaveClass("anchored-modal-scrim");
     anchor.remove();
   });
@@ -136,5 +140,82 @@ describe("Modal", () => {
     expect(dialog).toHaveClass("wide", "xl");
     expect(dialog.className).toContain("w-[min(1020px,100%)]");
     expect(screen.getByText("全链路防护模式")).toBeInTheDocument();
+  });
+
+  it("arbitrates mixed stacks with ToneConfirmDialog (alertdialog) and ToneDialog without closing both layers", () => {
+    const onModalClose = vi.fn();
+    const onConfirmClose = vi.fn();
+    const { rerender, unmount } = render(
+      <>
+        <Modal title="底层编辑弹窗" onClose={onModalClose}>
+          <span>底层内容</span>
+        </Modal>
+        <ToneConfirmDialog
+          open
+          destructive
+          title="危险确认"
+          message="确认删除？"
+          onClose={onConfirmClose}
+          onConfirm={vi.fn()}
+        />
+      </>,
+    );
+
+    // Topmost ToneConfirmDialog (role="alertdialog") receives cage-close-modal and Escape; underlying Modal stays open
+    act(() => {
+      document.dispatchEvent(new Event("cage-close-modal"));
+    });
+    expect(onConfirmClose).toHaveBeenCalledTimes(1);
+    expect(onModalClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onConfirmClose).toHaveBeenCalledTimes(2);
+    expect(onModalClose).not.toHaveBeenCalled();
+
+    // Closing ToneConfirmDialog restores topmost status to Modal
+    rerender(
+      <>
+        <Modal title="底层编辑弹窗" onClose={onModalClose}>
+          <span>底层内容</span>
+        </Modal>
+        <ToneConfirmDialog
+          open={false}
+          destructive
+          title="危险确认"
+          message="确认删除？"
+          onClose={onConfirmClose}
+          onConfirm={vi.fn()}
+        />
+      </>,
+    );
+    act(() => {
+      document.dispatchEvent(new Event("cage-close-modal"));
+    });
+    expect(onModalClose).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // Reverse mixed stack: Modal opened on top of ToneDialog -> Escape / cage-close-modal closes ONLY Modal
+    const onToneDialogClose = vi.fn();
+    const onTopModalClose = vi.fn();
+    render(
+      <>
+        <ToneDialog open title="底层 ToneDialog" onClose={onToneDialogClose}>
+          <span>ToneDialog 正文</span>
+        </ToneDialog>
+        <Modal title="顶层 Modal" onClose={onTopModalClose}>
+          <span>顶层内容</span>
+        </Modal>
+      </>,
+    );
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onTopModalClose).toHaveBeenCalledTimes(1);
+    expect(onToneDialogClose).not.toHaveBeenCalled();
+
+    act(() => {
+      document.dispatchEvent(new Event("cage-close-modal"));
+    });
+    expect(onTopModalClose).toHaveBeenCalledTimes(2);
+    expect(onToneDialogClose).not.toHaveBeenCalled();
   });
 });

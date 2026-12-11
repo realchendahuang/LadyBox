@@ -16,7 +16,7 @@ import {
   writeClipboard,
 } from "./client";
 import { resetDiagnosticsStateForTest } from "./diagnostics";
-import { operationName } from "./errors";
+import { nativeFailureMessage, operationName } from "./errors";
 
 const jsonResponse = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(data), {
@@ -431,7 +431,11 @@ describe("api & native client", () => {
     expect(sentPayloads[1]?.message).not.toContain("never-leak-this");
   });
 
-  it("maps restart endpoint to localized Chinese action name", () => {
+  it("maps restart, about channel update, and native appReference to localized Chinese action names", () => {
     expect(operationName("/restart", "POST")).toBe("重启环境");
+    expect(operationName("/client/about", "GET")).toBe("读取软件版本");
+    expect(operationName("/client/about", "POST")).toBe("检测应用更新");
+    expect(operationName("/client/about", "PUT")).toBe("保存更新通道");
+    expect(nativeFailureMessage("appReference", "unknown error")).toContain("打开项目发布页面失败");
   });
 });

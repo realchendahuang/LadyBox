@@ -31,7 +31,7 @@ export const SWITCH_BASE =
   "appearance-none relative flex-none w-[40px] h-[22px] p-0 m-0 border border-transparent rounded-full bg-[var(--tone-switch-track)] cursor-[var(--control-cursor,pointer)] transition-[background-color,border-color] duration-[var(--tone-dur-control)] ease-[var(--tone-ease-out)] motion-reduce:transition-none after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:w-[16px] after:h-[16px] after:rounded-full after:bg-white after:shadow-[0_1px_3px_rgba(0,0,0,0.2)] after:origin-left after:transition-[transform] after:duration-[var(--tone-dur-spring)] after:ease-[var(--tone-ease-spring-snappy)] motion-reduce:after:transition-none active:not-disabled:after:scale-x-[1.2] checked:bg-[var(--tone-control-accent,#3291ff)] checked:after:origin-right checked:after:translate-x-[18px] focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus)] disabled:opacity-45 disabled:cursor-default";
 
 export const CARD_SURFACE =
-  "tone-card dh-card border border-[var(--tone-border)] rounded-[20px] bg-[var(--tone-bg-surface)] text-[var(--tone-ink)]";
+  "tone-card border border-[var(--tone-border)] rounded-[20px] bg-[var(--tone-bg-surface)] text-[var(--tone-ink)]";
 
 export const FOOTNOTE_TEXT =
   "footnote text-xs leading-[1.55] text-[var(--tone-ink-muted)] mt-1.5 mb-3 mx-0";

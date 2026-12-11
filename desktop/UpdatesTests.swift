@@ -168,6 +168,16 @@ enum UpdatesTests {
         try FileManager.default.createSymbolicLink(atPath: internalLink.appendingPathComponent("alias.txt").path, withDestinationPath: "target.txt")
         try CageUpdateFiles.validateTree(internalLink)
 
+        // Missing root and symlinked .app root must be rejected before realpath traversal.
+        try rejects("missing app root rejected by validateTree") {
+            try CageUpdateFiles.validateTree(root.appendingPathComponent("missing.app"))
+        }
+        let symlinkRoot = root.appendingPathComponent("symlink-root.app")
+        try FileManager.default.createSymbolicLink(at: symlinkRoot, withDestinationURL: internalLink)
+        try rejects("symlinked app root rejected by validateTree") {
+            try CageUpdateFiles.validateTree(symlinkRoot)
+        }
+
         // Symlinked config dir canonicalization for planned backup/resultPath
         let realCfgDir = root.appendingPathComponent("real-cfg-dir")
         let verifiedSub = realCfgDir.appendingPathComponent("updates/verified-1")
@@ -672,6 +682,72 @@ enum UpdatesTests {
             let updNewer = CageAppUpdater(bundleURL: verApp, onChange: { _ in }, quit: {}, reconnect: {})
             try expect(updNewer.currentState["phase"] as? String == "failed", "newer failed version preserved on startup")
             try? FileManager.default.removeItem(at: lastResURL)
+        }
+
+        // Manual check while prepared exists: same version retains ready; newer/current clears prepared and resets prerelease.
+        do {
+            let prepBundle = root.appendingPathComponent("prep-manual-check.app")
+            let prepResources = prepBundle.appendingPathComponent("Contents/Resources")
+            try CageUpdateFiles.privateDirectory(prepResources)
+            let modeFile = root.appendingPathComponent("prep-check-mode")
+            let probeScript = """
+            #!/bin/sh
+            mode="$(cat '\(modeFile.path)')"
+            if [ "$mode" = "same" ]; then
+              printf '%s\\n' '{"phase":"available","channel":"prerelease","latestVersion":"0.2.0-rc.1","prerelease":true,"message":"发现测试版"}'
+            elif [ "$mode" = "newer" ]; then
+              printf '%s\\n' '{"phase":"available","channel":"prerelease","latestVersion":"0.2.0","message":"发现正式版"}'
+            else
+              printf '%s\\n' '{"phase":"current","channel":"stable","message":"已是最新"}'
+            fi
+            exit 0
+            """
+            let prepCage = prepResources.appendingPathComponent("cage")
+            try Data(probeScript.utf8).write(to: prepCage)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: prepCage.path)
+
+            var lastState: [String: Any] = [:]
+            let prepUpdater = CageAppUpdater(bundleURL: prepBundle, onChange: { lastState = $0 }, quit: {}, reconnect: {})
+            let staged1 = root.appendingPathComponent("profile/updates/verified-manual-1", isDirectory: true)
+            let cand1 = staged1.appendingPathComponent("LadyBox.app", isDirectory: true)
+            try CageUpdateFiles.privateDirectory(cand1)
+            prepUpdater.setPreparedForTesting(directory: staged1, app: cand1, version: "0.2.0-rc.1", team: "TESTTEAM01", phase: "ready", message: "就绪")
+
+            // 1. Same version keeps prepared and stays ready
+            try Data("same".utf8).write(to: modeFile)
+            _ = prepUpdater.handle("check", manual: true)
+            let dlSame = Date().addingTimeInterval(5)
+            while (lastState["phase"] as? String != "ready" || prepUpdater.hasActiveWorkerForTesting) && Date() < dlSame {
+                _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
+            try expect(prepUpdater.hasPreparedUpdate, "same-version manual check retains prepared")
+            try expect(lastState["prerelease"] as? Bool == true, "same-version check retains prerelease flag")
+
+            // 2. Newer stable version (omitting prerelease) clears prepared and resets prerelease to false
+            try Data("newer".utf8).write(to: modeFile)
+            _ = prepUpdater.handle("check", manual: true)
+            let dlNewer = Date().addingTimeInterval(5)
+            while (lastState["phase"] as? String != "available" || prepUpdater.hasActiveWorkerForTesting) && Date() < dlNewer {
+                _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
+            try expect(!prepUpdater.hasPreparedUpdate, "newer-version manual check clears prepared")
+            try expect(lastState["latestVersion"] as? String == "0.2.0", "newer version surfaced")
+            try expect(lastState["prerelease"] as? Bool == false, "omitted prerelease normalized to false")
+
+            // 3. Re-seed prepared and switch to current -> clears prepared
+            let staged2 = root.appendingPathComponent("profile/updates/verified-manual-2", isDirectory: true)
+            let cand2 = staged2.appendingPathComponent("LadyBox.app", isDirectory: true)
+            try CageUpdateFiles.privateDirectory(cand2)
+            prepUpdater.setPreparedForTesting(directory: staged2, app: cand2, version: "0.2.1-rc.1", team: "TESTTEAM01", phase: "ready", message: "就绪")
+            try Data("current".utf8).write(to: modeFile)
+            _ = prepUpdater.handle("check", manual: true)
+            let dlCur = Date().addingTimeInterval(5)
+            while (lastState["phase"] as? String != "current" || prepUpdater.hasActiveWorkerForTesting) && Date() < dlCur {
+                _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
+            try expect(!prepUpdater.hasPreparedUpdate, "current manual check clears prepared")
+            try expect(lastState["latestVersion"] == nil && lastState["prerelease"] == nil, "current state clears candidate fields")
+            print("PASS: manual check with prepared update retains matching version and clears stale prepared/prerelease")
         }
 
         if CommandLine.arguments.count == 2 {

@@ -71,7 +71,9 @@ jobs:
       - name: UI lint, typecheck, and tests
         run: |
           npm --prefix ui ci --no-audit --no-fund
+          npm run --prefix ui fmt:check
           npm run --prefix ui lint
+          npm run --prefix ui lint:oxc
           npm run --prefix ui typecheck
           npm test --prefix ui
           npm run --prefix ui test:scripts

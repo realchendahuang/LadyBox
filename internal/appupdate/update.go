@@ -104,7 +104,7 @@ type State struct {
 	CurrentVersion string `json:"currentVersion"`
 	Channel        string `json:"channel,omitempty"`
 	LatestVersion  string `json:"latestVersion,omitempty"`
-	Prerelease     bool   `json:"prerelease,omitempty"`
+	Prerelease     bool   `json:"prerelease"`
 	ReceivedBytes  int64  `json:"receivedBytes,omitempty"`
 	TotalBytes     int64  `json:"totalBytes,omitempty"`
 	Message        string `json:"message,omitempty"`
@@ -272,6 +272,8 @@ type transientError struct{ error }
 
 func (e *transientError) Unwrap() error { return e.error }
 
+var errRangeNotSatisfiable = errors.New("更新源返回 HTTP 416，请稍后重试")
+
 func request(ctx context.Context, client *http.Client, raw string) (*http.Response, error) {
 	return requestFrom(ctx, client, raw, 0)
 }
@@ -322,6 +324,8 @@ func requestFrom(ctx context.Context, client *http.Client, raw string, offset in
 			return nil, errors.New(notFoundMessage)
 		case 403, 429:
 			return nil, updateSourceError(resp, time.Now())
+		case http.StatusRequestedRangeNotSatisfiable:
+			return nil, errRangeNotSatisfiable
 		default:
 			err := fmt.Errorf("更新源返回 HTTP %d，请稍后重试", resp.StatusCode)
 			if resp.StatusCode >= 500 {
@@ -458,6 +462,9 @@ func download(ctx context.Context, client *http.Client, a asset, digest, path st
 	var last error
 	for attempt := 0; offset < a.Size; attempt++ {
 		if attempt >= downloadAttempts {
+			if offset == 0 {
+				discard = true
+			}
 			return last
 		}
 		if attempt > 0 {
@@ -514,6 +521,19 @@ func download(ctx context.Context, client *http.Client, a asset, digest, path st
 		if offset > a.Size {
 			discard = true
 			return errors.New("发行包下载中断或实际大小不匹配")
+		}
+		if errors.Is(err, errRangeNotSatisfiable) {
+			if offset > 0 {
+				if rerr := restart(); rerr != nil {
+					discard = true
+					return errors.New("无法保存更新文件")
+				}
+				progress(0)
+				last = err
+				continue
+			}
+			discard = true
+			return err
 		}
 		var transient *transientError
 		if err != nil && !stalled && !errors.As(err, &transient) {

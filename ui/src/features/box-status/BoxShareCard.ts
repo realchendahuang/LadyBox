@@ -43,17 +43,17 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-/** Canonical Tone UI v12.0 Obsidian Dark fallbacks when DOM stylesheets are unavailable (e.g. jsdom). */
+/** Canonical Tone UI v12.0 Dark fallbacks when DOM stylesheets are unavailable (e.g. jsdom). */
 const TONE_DARK_FALLBACKS: Record<string, string> = {
-  "--tone-bg": "#09090b",
-  "--tone-bg-card": "#111113",
-  "--tone-bg-elevated": "#18181b",
-  "--tone-ink": "#fafafa",
-  "--tone-ink-muted": "#a1a1aa",
-  "--tone-ink-faint": "#8e8e96",
+  "--tone-bg": "#111110",
+  "--tone-bg-card": "#191918",
+  "--tone-bg-elevated": "#222221",
+  "--tone-ink": "#eeeeec",
+  "--tone-ink-muted": "#b5b3ad",
+  "--tone-ink-faint": "#7c7b74",
   "--tone-border": "rgba(255, 255, 255, 0.1)",
   "--tone-border-strong": "rgba(255, 255, 255, 0.18)",
-  "--tone-accent": "#4099ff",
+  "--tone-accent": "#c43519",
   "--tone-success": "#34d399",
   "--tone-warning": "#fbbf24",
   "--tone-danger": "#f87171",
@@ -65,26 +65,6 @@ const TONE_DARK_FALLBACKS: Record<string, string> = {
     '"Geist Variable", "Geist", "Tone CJK Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei UI", sans-serif',
   "--tone-font-mono":
     '"Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", monospace',
-  "--dh-bg": "#09090b",
-  "--dh-bg-card": "#111113",
-  "--dh-bg-elevated": "#18181b",
-  "--dh-ink": "#fafafa",
-  "--dh-ink-muted": "#a1a1aa",
-  "--dh-ink-faint": "#8e8e96",
-  "--dh-border": "rgba(255, 255, 255, 0.1)",
-  "--dh-border-strong": "rgba(255, 255, 255, 0.18)",
-  "--dh-accent": "#4099ff",
-  "--dh-success": "#34d399",
-  "--dh-warning": "#fbbf24",
-  "--dh-danger": "#f87171",
-  "--dh-info": "#60a5fa",
-  "--dh-ai": "#a78bfa",
-  "--dh-glass-specular": "rgba(255, 255, 255, 0.3)",
-  "--dh-glass-specular-mid": "rgba(255, 255, 255, 0.08)",
-  "--dh-font-sans":
-    '"Geist Variable", "Geist", "Tone CJK Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei UI", sans-serif',
-  "--dh-font-mono":
-    '"Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", monospace',
 };
 
 function createDarkTokenReader(): { read: (tokenOrExpr: string) => string; dispose: () => void } {
@@ -94,12 +74,9 @@ function createDarkTokenReader(): { read: (tokenOrExpr: string) => string; dispo
     probe = document.createElement("div");
     probe.setAttribute("data-theme", "dark");
     probe.setAttribute("aria-hidden", "true");
-    const rootAccent =
-      document.documentElement.getAttribute("data-tone-accent") ||
-      document.documentElement.getAttribute("data-dh-accent");
+    const rootAccent = document.documentElement.getAttribute("data-tone-accent");
     if (rootAccent) {
       probe.setAttribute("data-tone-accent", rootAccent);
-      probe.setAttribute("data-dh-accent", rootAccent);
     }
     probe.style.position = "fixed";
     probe.style.visibility = "hidden";
@@ -115,11 +92,7 @@ function createDarkTokenReader(): { read: (tokenOrExpr: string) => string; dispo
     if (!varName) return trimmed;
     const live = computed?.getPropertyValue(varName).trim();
     if (live) return live;
-    if (varName.startsWith("--tone-")) {
-      const legacy = computed?.getPropertyValue(varName.replace(/^--tone-/, "--dh-")).trim();
-      if (legacy) return legacy;
-    }
-    return TONE_DARK_FALLBACKS[varName] ?? match?.[2]?.trim() ?? "#fafafa";
+    return TONE_DARK_FALLBACKS[varName] ?? match?.[2]?.trim() ?? "#eeeeec";
   };
 
   return {
@@ -158,7 +131,7 @@ function colorWithAlpha(color: string, alpha: number): string {
 
 /**
  * Renders a privacy-redacted, social-ready PNG status card (1200x630 OG aspect ratio)
- * in Dahuang UI v10.0's Obsidian Dark register by resolving live `--dh-*` CSS custom properties.
+ * in Tone UI v12.0's dark register by resolving live `--tone-*` CSS custom properties.
  * Intentionally omits absolute host paths, raw exit IP addresses, and account emails.
  */
 export async function renderBoxShareCardBlob(input: BoxShareCardInput): Promise<Blob> {

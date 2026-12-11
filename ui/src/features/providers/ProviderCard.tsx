@@ -1,5 +1,5 @@
-import { Check, LoaderCircle, Pencil, Trash2, Unplug } from "lucide-react";
-import { BTN_ICON, BTN_QUIET } from "../../panel-helpers";
+import { Check, Pencil, Trash2, Unplug } from "lucide-react";
+import { ToneBadge, ToneButton, ToneCopyButton } from "../../components/tone";
 import {
   countModelOverrides,
   formatLatencyMs,
@@ -60,8 +60,8 @@ export function ProviderCard({
     <article
       data-provider-id={provider.id}
       data-active={active ? "true" : undefined}
-      className={`tone-card dh-card tone-hover-card dh-hover-card flex min-w-0 flex-col gap-3 rounded-[var(--tone-radius-xl,12px)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4 transition-[border-color] duration-[var(--tone-dur-micro,110ms)] ${
-        active ? "!border-[var(--tone-border-strong,var(--dh-border-strong))]" : ""
+      className={`tone-card tone-hover-card flex min-w-0 flex-col gap-3 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4 transition-[border-color] duration-[var(--tone-dur-micro)] ${
+        active ? "!border-[var(--tone-border-strong)]" : ""
       }`}
     >
       {/* Row 1: Identity + active pill + network route badge */}
@@ -78,39 +78,39 @@ export function ProviderCard({
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-1.5">
               <h4
-                className="m-0 truncate text-[13.5px] leading-[1.35] font-medium text-[var(--tone-ink,var(--dh-ink))]"
+                className="m-0 truncate text-[13.5px] leading-[1.35] font-medium text-[var(--tone-ink)]"
                 title={provider.name}
               >
                 {provider.name}
               </h4>
               {active && (
-                <span className="inline-flex h-[20px] shrink-0 items-center gap-1.5 rounded-full bg-[var(--tone-success-soft,var(--dh-success-soft))] px-2 text-[11px] leading-none font-medium text-[var(--tone-success-ink,var(--dh-success-ink))]">
-                  <span
-                    className="h-1.5 w-1.5 rounded-full bg-[var(--tone-success,var(--dh-success))]"
-                    aria-hidden="true"
-                  />
+                <ToneBadge tone="success" dot className="shrink-0">
                   使用中
-                </span>
+                </ToneBadge>
               )}
             </div>
-            <div
-              className="mt-0.5 truncate font-mono text-xs leading-[1.35] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
-              title={provider.base_url}
-            >
-              {parsedUrl.hostLabel || provider.base_url}
+            <div className="mt-0.5 flex min-w-0 items-center gap-1">
+              <span
+                className="truncate font-mono text-xs leading-[1.35] text-[var(--tone-ink-muted)]"
+                title={provider.base_url}
+              >
+                {parsedUrl.hostLabel || provider.base_url}
+              </span>
+              {provider.base_url && (
+                <ToneCopyButton
+                  value={provider.base_url}
+                  variant="ghost"
+                  size="icon-sm"
+                  className="h-5 w-5 shrink-0 opacity-65 hover:opacity-100"
+                />
+              )}
             </div>
           </div>
         </div>
 
-        <span
-          className={`inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[11px] leading-none font-medium ${
-            networkBadge.isLocal
-              ? "bg-[var(--tone-info-soft,var(--dh-info-soft))] text-[var(--tone-info-ink,var(--dh-info-ink))]"
-              : "bg-[var(--tone-bg-muted,var(--dh-bg-muted))] text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
-          }`}
-        >
+        <ToneBadge tone={networkBadge.isLocal ? "info" : "neutral"} className="shrink-0">
           {networkBadge.label}
-        </span>
+        </ToneBadge>
       </div>
 
       {/* Row 2: Model mapping pills + Key status & probe result */}
@@ -119,30 +119,29 @@ export function ProviderCard({
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {provider.default_model && (
               <span
-                className="inline-flex max-w-full items-center truncate rounded-[var(--tone-radius-xs,4px)] border border-[var(--tone-border-subtle,var(--dh-border-subtle))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] px-1.5 py-0.5 font-mono text-[11px] text-[var(--tone-ink,var(--dh-ink))]"
+                className="inline-flex max-w-full items-center truncate rounded-[var(--tone-radius-xs)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-1.5 py-0.5 font-mono text-xs text-[var(--tone-ink)]"
                 title={`默认模型：${provider.default_model}`}
               >
                 {provider.default_model}
               </span>
             )}
             {overrideCount > 0 && (
-              <span
-                className="tone-tabular dh-tabular inline-flex shrink-0 items-center rounded-[var(--tone-radius-xs,4px)] bg-[var(--tone-bg-muted,var(--dh-bg-muted))] px-1.5 py-0.5 font-sans text-[11px] text-[var(--tone-ink-muted,var(--dh-ink-muted))] tabular-nums"
+              <ToneBadge
+                tone="neutral"
+                className="shrink-0"
                 title="已配置 Opus / Sonnet / Haiku / 轻量快速模型映射"
               >
                 +{overrideCount} 档映射
-              </span>
+              </ToneBadge>
             )}
           </div>
         )}
 
         <div className="flex min-w-0 items-center justify-between gap-2 text-xs">
-          <span className="inline-flex min-w-0 items-center gap-1.5 text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-[var(--tone-ink-muted)]">
             <span
               className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                provider.has_api_key
-                  ? "bg-[var(--tone-success,var(--dh-success))]"
-                  : "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]/60"
+                provider.has_api_key ? "bg-[var(--tone-success)]" : "bg-[var(--tone-ink-faint)]/60"
               }`}
               aria-hidden="true"
             />
@@ -158,12 +157,10 @@ export function ProviderCard({
           </span>
 
           {testResult && (
-            <span
-              className={`tone-tabular dh-tabular inline-flex max-w-[54%] shrink-0 items-center gap-1 truncate rounded-full px-2 py-0.5 font-sans text-[11px] font-medium tabular-nums ${
-                testResult.ok
-                  ? "bg-[var(--tone-success-soft,var(--dh-success-soft))] text-[var(--tone-success-ink,var(--dh-success-ink))]"
-                  : "bg-[var(--tone-danger-soft,var(--dh-danger-soft))] text-[var(--tone-danger-ink,var(--dh-danger-ink))]"
-              }`}
+            <ToneBadge
+              tone={testResult.ok ? "success" : "danger"}
+              dot={!testResult.ok}
+              className="max-w-[54%] shrink-0 overflow-hidden"
               title={testResult.message || (testResult.ok ? "接口探测连通" : "连接测试失败")}
             >
               {testResult.ok ? (
@@ -172,77 +169,67 @@ export function ProviderCard({
                   <span className="truncate">{latencyText || "已连通"}</span>
                 </>
               ) : (
-                <>
-                  <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--tone-danger,var(--dh-danger))]"
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">
-                    {testResult.message ? `失败 · ${testResult.message}` : "连接失败"}
-                  </span>
-                </>
+                <span className="truncate">
+                  {testResult.message ? `失败 · ${testResult.message}` : "连接失败"}
+                </span>
               )}
-            </span>
+            </ToneBadge>
           )}
         </div>
       </div>
 
       {/* Row 3: Action bar */}
-      <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] pt-2.5">
+      <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--tone-border-subtle)] pt-2.5">
         {!active ? (
-          <button
-            type="button"
-            className={`${BTN_QUIET} text-[var(--tone-ink,var(--dh-ink))]`}
+          <ToneButton
+            variant="secondary"
+            size="xs"
+            loading={activating}
             disabled={busy || activating}
             onClick={() => onActivate(provider)}
             aria-label={`启用 ${provider.name}`}
           >
-            {activating && (
-              <LoaderCircle size={12} strokeWidth={1.5} className="spin" aria-hidden="true" />
-            )}
             <span>{activating ? "切换中…" : "启用"}</span>
-          </button>
+          </ToneButton>
         ) : (
           <span aria-hidden="true" />
         )}
 
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            className={BTN_QUIET}
+          <ToneButton
+            variant="ghost"
+            size="xs"
+            loading={testing}
             disabled={testing || busy}
             onClick={() => onTest(provider)}
             aria-label={`测试连接 ${provider.name}`}
           >
-            {testing ? (
-              <LoaderCircle size={12} strokeWidth={1.5} className="spin" aria-hidden="true" />
-            ) : (
-              <Unplug size={12} strokeWidth={1.5} aria-hidden="true" />
-            )}
+            {!testing && <Unplug size={12} strokeWidth={1.5} aria-hidden="true" />}
             <span>{testing ? "测试中…" : "测试连接"}</span>
-          </button>
+          </ToneButton>
 
-          <button
-            type="button"
-            className={BTN_ICON}
+          <ToneButton
+            variant="ghost"
+            size="icon-sm"
             disabled={busy}
             onClick={() => onEdit(provider)}
             aria-label={`编辑 ${provider.name}`}
             title="编辑供应商"
           >
             <Pencil size={13} strokeWidth={1.5} aria-hidden="true" />
-          </button>
+          </ToneButton>
 
-          <button
-            type="button"
-            className={`${BTN_ICON} hover:enabled:bg-[var(--tone-danger-soft,var(--dh-danger-soft))] hover:enabled:text-[var(--tone-danger,var(--dh-danger))]`}
+          <ToneButton
+            variant="ghost"
+            size="icon-sm"
+            className="hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger)]"
             disabled={busy}
             onClick={() => onDelete(provider)}
             aria-label={`删除 ${provider.name}`}
             title="删除供应商"
           >
             <Trash2 size={13} strokeWidth={1.5} aria-hidden="true" />
-          </button>
+          </ToneButton>
         </div>
       </div>
     </article>

@@ -1,16 +1,10 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Check, LoaderCircle, Trash2, UserCheck } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { Check, Trash2, UserCheck } from "lucide-react";
+import { type FormEvent, useEffect, useId, useState } from "react";
 import { apiClient, unwrapApi } from "../../api";
 import { queryKeys } from "../../api/query-client";
-import {
-  BTN_BASE,
-  BTN_PRIMARY,
-  ERROR_BANNER,
-  INPUT_BASE,
-  isImeComposing,
-  useActiveQueryClient,
-} from "../../panel-helpers";
+import { ToneAlert, ToneBadge, ToneButton, ToneInput } from "../../components/tone";
+import { isImeComposing, useActiveQueryClient } from "../../panel-helpers";
 import { SettingsGroup, SettingsRow } from "./SettingsPrimitives";
 
 export interface VirtualGitIdentityGroupProps {
@@ -32,6 +26,7 @@ export function VirtualGitIdentityGroup({
   onNotify,
 }: VirtualGitIdentityGroupProps) {
   const queryClient = useActiveQueryClient();
+  const fieldIdPrefix = useId();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [initialized, setInitialized] = useState(false);
@@ -150,18 +145,20 @@ export function VirtualGitIdentityGroup({
           }
           responsiveStack
         >
-          <span className="inline-flex items-center gap-1.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
-            <UserCheck size={13} strokeWidth={1.5} aria-hidden="true" />
+          <ToneBadge tone={configured ? "success" : "neutral"} dot>
+            <UserCheck size={12} strokeWidth={1.5} aria-hidden="true" />
             {configured ? "已配置" : "未配置"}
-          </span>
+          </ToneBadge>
         </SettingsRow>
 
-        <div className="space-y-3 bg-[var(--tone-glass-nested-bg)] px-4 py-3.5">
+        <div className="space-y-3 bg-[var(--tone-bg-subtle)] px-4 py-3.5">
           <div className="grid grid-cols-1 gap-3 @[600px]:grid-cols-2">
-            <label className="grid gap-1 text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]">
-              <span>虚拟姓名</span>
-              <input
+            <div className="grid gap-1 text-xs font-medium text-[var(--tone-ink-secondary)]">
+              <label htmlFor={`${fieldIdPrefix}-name`}>虚拟姓名</label>
+              <ToneInput
+                id={`${fieldIdPrefix}-name`}
                 type="text"
+                size="sm"
                 aria-label="虚拟 Git 姓名"
                 value={name}
                 placeholder="例如 Developer"
@@ -172,13 +169,14 @@ export function VirtualGitIdentityGroup({
                   setSavedNotice("");
                   setError("");
                 }}
-                className={`${INPUT_BASE} h-8 px-3 text-xs`}
               />
-            </label>
-            <label className="grid gap-1 text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]">
-              <span>虚拟邮箱</span>
-              <input
+            </div>
+            <div className="grid gap-1 text-xs font-medium text-[var(--tone-ink-secondary)]">
+              <label htmlFor={`${fieldIdPrefix}-email`}>虚拟邮箱</label>
+              <ToneInput
+                id={`${fieldIdPrefix}-email`}
                 type="email"
+                size="sm"
                 aria-label="虚拟 Git 邮箱"
                 value={email}
                 placeholder="例如 developer@users.noreply.github.com"
@@ -190,22 +188,24 @@ export function VirtualGitIdentityGroup({
                   setSavedNotice("");
                   setError("");
                 }}
-                className={`${INPUT_BASE} h-8 px-3 font-mono text-xs`}
+                className="font-mono"
               />
-            </label>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+            <span className="text-xs text-[var(--tone-ink-muted)]">
               {!ready
                 ? "请先启动隔离环境后再写入或清除虚拟 Git 身份"
                 : savedNotice || "写入后立即对隔离环境内新建的 Git 提交生效"}
             </span>
             <div className="flex items-center gap-2">
               {configured && (
-                <button
+                <ToneButton
                   type="button"
-                  className={`${BTN_BASE} h-7 min-h-control-sm px-3 text-xs`}
+                  size="sm"
+                  variant="secondary"
+                  loading={clearMutation.isPending}
                   disabled={!canClear}
                   onClick={() => {
                     setError("");
@@ -213,34 +213,24 @@ export function VirtualGitIdentityGroup({
                     clearMutation.mutate();
                   }}
                 >
-                  {clearMutation.isPending ? (
-                    <LoaderCircle size={12} strokeWidth={1.5} className="spin" aria-hidden="true" />
-                  ) : (
-                    <Trash2 size={12} strokeWidth={1.5} aria-hidden="true" />
-                  )}
+                  <Trash2 size={12} strokeWidth={1.5} aria-hidden="true" />
                   {clearMutation.isPending ? "清除中…" : "清除虚拟身份"}
-                </button>
+                </ToneButton>
               )}
-              <button
+              <ToneButton
                 type="submit"
-                className={`${BTN_PRIMARY} h-7 min-h-control-sm px-3 text-xs`}
+                size="sm"
+                variant="primary"
+                loading={saveMutation.isPending}
                 disabled={!canSubmit}
               >
-                {saveMutation.isPending ? (
-                  <LoaderCircle size={12} strokeWidth={1.5} className="spin" aria-hidden="true" />
-                ) : (
-                  <Check size={12} strokeWidth={1.5} aria-hidden="true" />
-                )}
+                <Check size={12} strokeWidth={1.5} aria-hidden="true" />
                 {saveMutation.isPending ? "写入中…" : "写入隔离环境"}
-              </button>
+              </ToneButton>
             </div>
           </div>
 
-          {error && (
-            <p role="alert" className={`${ERROR_BANNER} m-0`}>
-              {error}
-            </p>
-          )}
+          {error && <ToneAlert tone="destructive">{error}</ToneAlert>}
         </div>
       </SettingsGroup>
     </form>

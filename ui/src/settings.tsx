@@ -20,7 +20,14 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import type { UseAppUpdatesResult } from "./app-updates";
 import type { ClaudeAccountsTabLike, UseClaudeAccountsResult } from "./claude-accounts";
-import { ToneFluidToolbar, ToneKbd, ToneSwitch } from "./components/tone";
+import {
+  ToneButton,
+  ToneFluidToolbar,
+  ToneKbd,
+  ToneShortcutSheet,
+  ToneSkeleton,
+  ToneSwitch,
+} from "./components/tone";
 import type { EnvironmentStorageStatus } from "./environment-storage";
 import { type ExitLocationObservation, type ExitPolicy, ExitPolicyFields } from "./exit-policy";
 import type { UseClaudeProvidersResult } from "./features/providers/useClaudeProviders";
@@ -344,14 +351,50 @@ export function getVisibleWorkbenchShortcuts() {
   return WORKBENCH_SHORTCUT_GROUPS;
 }
 
+const WORKBENCH_SHORTCUT_SHEET_ITEMS: ReadonlyArray<{
+  id: string;
+  keys: string;
+  label: string;
+  group: string;
+}> = [
+  { id: "wb-settings", keys: "mod+,", label: "打开 / 关闭设置", group: "通用" },
+  { id: "wb-search", keys: "mod+k", label: "搜索设置", group: "通用" },
+  { id: "wb-sidebar", keys: "mod+b", label: "显示 / 隐藏侧栏", group: "通用" },
+  { id: "wb-open", keys: "mod+o", label: "打开项目", group: "通用" },
+  { id: "wb-zoom", keys: "mod+0", label: "缩放（放大 / 缩小 / 重置）", group: "通用" },
+  { id: "wb-close-win", keys: "shift+mod+w", label: "关闭窗口（保留环境）", group: "通用" },
+  { id: "wb-reload-ui", keys: "alt+mod+r", label: "重载应用界面", group: "通用" },
+  { id: "wb-new-chat", keys: "mod+n", label: "新建对话", group: "工作区与内置终端" },
+  {
+    id: "wb-toggle-ide",
+    keys: "mod+shift+e",
+    label: "切换完整 IDE / 纯净对话",
+    group: "工作区与内置终端",
+  },
+  { id: "wb-terminal", keys: "mod+j", label: "显示 / 隐藏内置终端", group: "工作区与内置终端" },
+  { id: "wb-new-term", keys: "mod+shift+enter", label: "新建内置终端", group: "工作区与内置终端" },
+  { id: "wb-browser-tab", keys: "mod+t", label: "新建网页", group: "隔离浏览器抽屉" },
+  { id: "wb-browser-incog", keys: "mod+shift+n", label: "新建无痕网页", group: "隔离浏览器抽屉" },
+  { id: "wb-browser-url", keys: "mod+l", label: "聚焦地址栏", group: "隔离浏览器抽屉" },
+  { id: "wb-browser-find", keys: "mod+f", label: "页内查找", group: "隔离浏览器抽屉" },
+  { id: "wb-browser-reload", keys: "mod+r", label: "刷新当前网页", group: "隔离浏览器抽屉" },
+  { id: "wb-browser-close", keys: "mod+w", label: "关闭当前网页", group: "隔离浏览器抽屉" },
+  {
+    id: "wb-browser-devtools",
+    keys: "alt+mod+i",
+    label: "网页开发者工具",
+    group: "隔离浏览器抽屉",
+  },
+];
+
 function SettingsSectionFallback() {
   return (
     <div role="status" className="space-y-5 py-2" aria-busy="true" aria-label="正在加载设置模块">
-      <div className="dh-skeleton h-7 w-40 rounded-md" />
-      <div className="dh-card space-y-3.5 p-5">
-        <div className="dh-skeleton h-4 w-1/3 rounded-sm" />
-        <div className="dh-skeleton h-9 w-full rounded-md" />
-        <div className="dh-skeleton h-9 w-5/6 rounded-md" />
+      <ToneSkeleton className="h-7 w-40" rounded="md" />
+      <div className="tone-card space-y-3.5 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-5">
+        <ToneSkeleton className="h-4 w-1/3" rounded="sm" />
+        <ToneSkeleton className="h-9 w-full" rounded="md" />
+        <ToneSkeleton className="h-9 w-5/6" rounded="md" />
       </div>
     </div>
   );
@@ -428,7 +471,7 @@ function ProxySearchTargetBlock({ children }: { children: React.ReactNode }) {
       ref={ref}
       data-settings-search-id="network.proxy"
       data-settings-search-highlighted={highlighted ? "true" : undefined}
-      className={highlighted ? "rounded-xl ring-1 ring-[var(--dh-accent)]/35" : undefined}
+      className={highlighted ? "rounded-xl ring-1 ring-[var(--tone-accent)]/35" : undefined}
     >
       {children}
     </div>
@@ -849,7 +892,7 @@ export function SettingsPanel({
       panelRef.current?.focus({ preventScroll: true });
     }
     const dismiss = (event: Event) => {
-      if (document.querySelector('[role="dialog"]')) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       if (
         event.type === "cage-close-modal" ||
         (event instanceof KeyboardEvent && event.key === "Escape")
@@ -889,6 +932,7 @@ export function SettingsPanel({
     ];
   }, [activeIdleSuspendMinutes]);
   const showFooter = changed || proxyDirty || resourceDirty || Boolean(status.job?.running);
+  const [shortcutSheetOpen, setShortcutSheetOpen] = useState(false);
 
   const renderNavItem = (id: SettingsSectionId, label: string, Icon: LucideIcon) => {
     const selected = section === id;
@@ -896,10 +940,10 @@ export function SettingsPanel({
       <button
         type="button"
         key={id}
-        className={`relative z-0 flex h-9 w-full cursor-[var(--control-cursor,pointer)] items-center justify-start gap-2.5 rounded-[var(--tone-radius-md,8px)] border-0 px-3 text-[13.5px] transition-colors duration-[var(--tone-dur-instant,75ms)] [&_svg]:flex-none ${
+        className={`tone-focus relative z-0 flex h-9 w-full cursor-[var(--control-cursor,pointer)] items-center justify-start gap-2.5 rounded-[var(--tone-radius-md)] border-0 px-3 text-[13.5px] transition-colors duration-[var(--tone-dur-instant)] [&_svg]:flex-none ${
           selected
-            ? "selected font-medium text-[var(--tone-ink,var(--dh-ink))] [&_svg]:text-[var(--tone-ink,var(--dh-ink))]"
-            : "bg-transparent text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:not-disabled:bg-[var(--tone-bg-hover,var(--dh-bg-hover))] hover:not-disabled:text-[var(--tone-ink,var(--dh-ink))] [&_svg]:text-[var(--tone-ink-faint,var(--dh-ink-faint))] hover:not-disabled:[&_svg]:text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+            ? "selected font-medium text-[var(--tone-ink)] [&_svg]:text-[var(--tone-ink)]"
+            : "bg-transparent text-[var(--tone-ink-muted)] hover:not-disabled:bg-[var(--tone-bg-hover)] hover:not-disabled:text-[var(--tone-ink)] [&_svg]:text-[var(--tone-ink-faint)] hover:not-disabled:[&_svg]:text-[var(--tone-ink-muted)]"
         }`}
         aria-current={selected ? "page" : undefined}
         onClick={() => {
@@ -924,7 +968,7 @@ export function SettingsPanel({
       <m.section
         ref={panelRef}
         tabIndex={-1}
-        className="settings-page fixed inset-0 z-[var(--tone-z-sticky,20)] flex min-h-dvh bg-[var(--tone-bg)] text-base text-[var(--tone-ink,var(--dh-ink))] outline-none focus:outline-none focus-visible:outline-none"
+        className="settings-page fixed inset-0 z-[var(--tone-z-sticky)] flex min-h-dvh bg-[var(--tone-bg)] text-base text-[var(--tone-ink)] focus:outline-none focus-visible:outline-none"
         aria-label="设置"
         initial={{ opacity: 0, scale: 0.992 }}
         animate={{ opacity: 1, scale: 1 }}
@@ -937,7 +981,7 @@ export function SettingsPanel({
               id="settings-back"
               type="button"
               aria-label="返回工作台"
-              className="back-to-workspace dh-press flex h-8 w-full cursor-[var(--control-cursor,pointer)] items-center justify-between rounded-[var(--tone-radius-md,8px)] border-0 bg-transparent px-3 text-xs font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))] transition-colors duration-[var(--tone-dur-instant,75ms)] hover:bg-[var(--tone-bg-hover,var(--dh-bg-hover))] hover:text-[var(--tone-ink,var(--dh-ink))] focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] focus-visible:outline-none"
+              className="back-to-workspace tone-focus tone-pressable flex h-8 w-full cursor-[var(--control-cursor,pointer)] items-center justify-between rounded-[var(--tone-radius-md)] border-0 bg-transparent px-3 text-xs font-medium text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
               onClick={() => void close()}
             >
               <span className="inline-flex items-center gap-2">
@@ -948,7 +992,7 @@ export function SettingsPanel({
             </button>
 
             <div className="mt-3 mb-2.5 px-3">
-              <h1 className="m-0 text-[21px] leading-[1.28] font-semibold tracking-[-0.025em] text-[var(--tone-ink,var(--dh-ink))]">
+              <h1 className="m-0 text-[21px] leading-[1.28] font-semibold tracking-[-0.025em] text-[var(--tone-ink)]">
                 设置
               </h1>
             </div>
@@ -967,7 +1011,7 @@ export function SettingsPanel({
                   <section key={group.id} aria-labelledby={`settings-nav-group-${group.id}`}>
                     <div
                       id={`settings-nav-group-${group.id}`}
-                      className="px-3 pb-1.5 text-xs font-medium tracking-[0.02em] text-[var(--tone-ink-faint,var(--dh-ink-faint))]"
+                      className="px-3 pb-1.5 text-xs font-medium tracking-[0.02em] text-[var(--tone-ink-faint)]"
                     >
                       {group.label}
                     </div>
@@ -978,7 +1022,7 @@ export function SettingsPanel({
                 ))}
               </div>
 
-              <div className="mt-auto border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] pt-4">
+              <div className="mt-auto border-t border-[var(--tone-border-subtle)] pt-4">
                 {renderNavItem("about", "关于", Info)}
               </div>
             </nav>
@@ -1162,20 +1206,28 @@ export function SettingsPanel({
 
                     <SettingsCollapsible title="快捷键" searchId="general.shortcuts">
                       <div className="space-y-4">
+                        <div className="flex justify-end">
+                          <ToneButton
+                            type="button"
+                            size="xs"
+                            variant="secondary"
+                            onClick={() => setShortcutSheetOpen(true)}
+                          >
+                            打开速查表
+                          </ToneButton>
+                        </div>
                         {getVisibleWorkbenchShortcuts().map((group) => (
                           <div key={group.scope} className="space-y-2">
-                            <div className="text-2xs font-medium tracking-[0.02em] text-[var(--tone-ink-faint,var(--dh-ink-faint))]">
+                            <div className="text-xs font-medium tracking-[0.02em] text-[var(--tone-ink-faint)]">
                               {group.title}
                             </div>
                             <div className="grid grid-cols-2 gap-2 text-xs max-[560px]:grid-cols-1">
                               {group.items.map(({ label, keyText }) => (
                                 <div
                                   key={`${group.scope}-${label}`}
-                                  className="flex items-center justify-between gap-2 rounded-[10px] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-3 py-2 text-[var(--tone-ink,var(--dh-ink))]"
+                                  className="flex items-center justify-between gap-2 rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-3 py-2 text-[var(--tone-ink)]"
                                 >
-                                  <span className="text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
-                                    {label}
-                                  </span>
+                                  <span className="text-[var(--tone-ink-muted)]">{label}</span>
                                   <ToneKbd>{keyText}</ToneKbd>
                                 </div>
                               ))}
@@ -1205,8 +1257,8 @@ export function SettingsPanel({
                       >
                         <div className="flex items-center gap-2.5">
                           {draft.auto_timezone && (
-                            <span className="inline-flex items-center gap-2 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
-                              <span className="tone-tabular dh-tabular font-mono tabular-nums">
+                            <span className="inline-flex items-center gap-2 text-xs text-[var(--tone-ink-muted)]">
+                              <span className="tone-tabular font-mono tabular-nums">
                                 {probe ? probe.timezone : "未检测"}
                               </span>
                               <button
@@ -1522,9 +1574,9 @@ export function SettingsPanel({
                                   <button
                                     key={preset.label}
                                     type="button"
-                                    className={`${BTN_QUIET} h-6 px-2 text-2xs ${
+                                    className={`${BTN_QUIET} h-6 px-2 text-xs ${
                                       active
-                                        ? "border-[var(--tone-accent,var(--dh-accent))] text-[var(--tone-ink,var(--dh-ink))]"
+                                        ? "border-[var(--tone-accent)] text-[var(--tone-ink)]"
                                         : ""
                                     }`}
                                     disabled={busy}
@@ -1614,7 +1666,7 @@ export function SettingsPanel({
 
                       <section className="settings-group" aria-label="维护与排障工具">
                         <div className="mb-3 flex min-h-[22px] items-center justify-between gap-3 px-1">
-                          <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+                          <h3 className="m-0 text-[length:var(--tone-text-caption)] leading-[1.35] font-medium text-[var(--tone-ink-muted)]">
                             清理与诊断
                           </h3>
                         </div>
@@ -1704,9 +1756,9 @@ export function SettingsPanel({
             <ToneFluidToolbar
               open={showFooter}
               ariaLabel="未保存修改操作栏"
-              className="settings-footer absolute bottom-3 left-1/2 z-[var(--tone-z-dock,40)] max-w-[calc(100%-32px)] -translate-x-1/2"
+              className="settings-footer absolute bottom-3 left-1/2 z-[var(--tone-z-dock)] max-w-[calc(100%-32px)] -translate-x-1/2"
             >
-              <span className="truncate px-1.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+              <span className="truncate px-1.5 text-xs text-[var(--tone-ink-muted)]">
                 {status.job?.running
                   ? status.job.message
                   : changed
@@ -1770,6 +1822,11 @@ export function SettingsPanel({
             </ToneFluidToolbar>
           </div>
         </div>
+        <ToneShortcutSheet
+          open={shortcutSheetOpen}
+          onClose={() => setShortcutSheetOpen(false)}
+          extraShortcuts={WORKBENCH_SHORTCUT_SHEET_ITEMS}
+        />
       </m.section>
     </SettingsSearchTargetProvider>
   );

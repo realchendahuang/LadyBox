@@ -2,11 +2,18 @@ import { LoaderCircle } from "lucide-react";
 import type { MutableRefObject } from "react";
 import { Modal } from "../modal";
 import { AnimatePresence } from "../motion";
-import { BTN_BASE, BTN_DANGER, BTN_PRIMARY, ERROR_BANNER, JOB_LOG } from "../panel-ui";
+import { JOB_LOG } from "../panel-ui";
 import { SafetyMessage } from "../safety-message";
 import { useOverlayStore, useWorkbenchStore } from "../stores";
 import type { WorkbenchRemoteHandle, WorkbenchStatus } from "../types/workbench";
-import { TONE_ICON_STROKE } from "./tone";
+import {
+  TONE_ICON_STROKE,
+  ToneAlert,
+  ToneButton,
+  ToneConfirmDialog,
+  ToneProgress,
+  ToneTextarea,
+} from "./tone";
 
 export interface WorkbenchDialogsProps {
   status?: WorkbenchStatus;
@@ -17,7 +24,7 @@ export interface WorkbenchDialogsProps {
 
 /**
  * Shared confirmation, quitting, text-transfer, and job-detail dialogs
- * driven by `useOverlayStore` with Liquid Glass floating chrome and opaque inner controls.
+ * driven by `useOverlayStore` using Tone UI v12 pure-CSS overlay glass and atomic primitives.
  */
 export function WorkbenchDialogs({
   status,
@@ -35,10 +42,31 @@ export function WorkbenchDialogs({
   const closeTransfer = useOverlayStore((state) => state.closeTransfer);
   const setDetails = useOverlayStore((state) => state.setDetails);
 
+  const useStandardConfirm = Boolean(
+    dialog && !dialog.anchor && !dialog.secondary && !dialog.error,
+  );
+
   return (
     <>
+      {dialog && useStandardConfirm && (
+        <ToneConfirmDialog
+          open
+          title={dialog.title}
+          message={dialog.body}
+          confirmLabel={dialog.pending ? dialog.pendingLabel || dialog.confirm : dialog.confirm}
+          cancelLabel={dialog.cancel || "取消"}
+          destructive={Boolean(dialog.danger)}
+          role={dialog.danger ? "alertdialog" : "dialog"}
+          loading={Boolean(dialog.pending)}
+          onClose={() => {
+            if (!dialog.pending) void finishDialog(false);
+          }}
+          onConfirm={() => void finishDialog(true)}
+        />
+      )}
+
       <AnimatePresence>
-        {dialog && (
+        {dialog && !useStandardConfirm && (
           <Modal
             key="confirm-dialog"
             title={dialog.title}
@@ -46,46 +74,42 @@ export function WorkbenchDialogs({
             onClose={dialog.pending ? undefined : () => void finishDialog(false)}
             footer={
               <>
-                <button
-                  type="button"
-                  className={BTN_BASE}
+                <ToneButton
+                  variant="outline"
+                  size="sm"
                   disabled={dialog.pending}
                   onClick={() => void finishDialog(false)}
                 >
                   {dialog.cancel || "取消"}
-                </button>
+                </ToneButton>
                 {dialog.secondary && (
-                  <button
-                    type="button"
-                    className={BTN_BASE}
+                  <ToneButton
+                    variant="secondary"
+                    size="sm"
                     disabled={dialog.pending}
                     onClick={() => void finishDialog("secondary")}
                   >
                     {dialog.secondary}
-                  </button>
+                  </ToneButton>
                 )}
-                <button
-                  type="button"
-                  className={dialog.danger ? BTN_DANGER : BTN_PRIMARY}
-                  disabled={dialog.pending}
+                <ToneButton
+                  variant={dialog.danger ? "destructive" : "primary"}
+                  size="sm"
+                  loading={dialog.pending}
                   onClick={() => void finishDialog(true)}
                 >
                   {dialog.pending ? dialog.pendingLabel : dialog.confirm}
-                </button>
+                </ToneButton>
               </>
             }
           >
-            <div className="modal-body overflow-auto">
+            <div className="modal-body space-y-3 overflow-auto">
               {dialog.body && (
-                <p className="tone-wrap-phrase dh-wrap-phrase m-0 text-[length:var(--tone-text-base)] leading-[1.6] text-[var(--tone-ink)]">
+                <p className="tone-wrap-phrase m-0 text-[length:var(--tone-text-base)] leading-[1.6] text-[var(--tone-ink)]">
                   {dialog.body}
                 </p>
               )}
-              {dialog.error && (
-                <div className={ERROR_BANNER} role="alert">
-                  {dialog.error}
-                </div>
-              )}
+              {dialog.error && <ToneAlert tone="danger">{dialog.error}</ToneAlert>}
             </div>
           </Modal>
         )}
@@ -99,27 +123,23 @@ export function WorkbenchDialogs({
             onClose={onCancelAutomaticExit}
             footer={
               <>
-                <button type="button" className={BTN_BASE} onClick={onCancelAutomaticExit}>
+                <ToneButton variant="outline" size="sm" onClick={onCancelAutomaticExit}>
                   {quitting.error ? "留在 LadyBox" : "取消自动退出"}
-                </button>
+                </ToneButton>
                 {quitting.error && (
-                  <button
-                    type="button"
-                    className={BTN_PRIMARY}
-                    onClick={() => void onStopAndQuit()}
-                  >
+                  <ToneButton variant="primary" size="sm" onClick={() => void onStopAndQuit()}>
                     重试停止并退出
-                  </button>
+                  </ToneButton>
                 )}
               </>
             }
           >
             <div className="modal-body overflow-auto" role={quitting.error ? "alert" : "status"}>
-              {(quitting.error || connectionError) && (
-                <p className="tone-wrap-phrase dh-wrap-phrase m-0 text-[length:var(--tone-text-base)] leading-[1.6] text-[var(--tone-ink)]">
-                  {quitting.error || "正在重连工作台…"}
-                </p>
-              )}
+              {quitting.error ? (
+                <ToneAlert tone="danger">{quitting.error}</ToneAlert>
+              ) : connectionError ? (
+                <ToneAlert tone="warning">正在重连工作台…</ToneAlert>
+              ) : null}
               {!quitting.error && (
                 <div className="flex flex-col gap-3">
                   <p className="m-0 flex items-center gap-2 text-[length:var(--tone-text-base)] leading-[1.6] text-[var(--tone-ink)]">
@@ -132,13 +152,7 @@ export function WorkbenchDialogs({
                     />
                     <span>{status?.job?.running ? status.job.message : "正在停止环境…"}</span>
                   </p>
-                  <div
-                    role="progressbar"
-                    aria-label="正在停止环境"
-                    className="setup-meter setup-meter-active h-1.5 overflow-hidden rounded-full bg-[var(--tone-bg-muted)]"
-                  >
-                    <span className="block h-full rounded-[inherit] bg-[var(--tone-primary)] motion-reduce:transition-none" />
-                  </div>
+                  <ToneProgress indeterminate ariaLabel="正在停止环境" tone="primary" size="sm" />
                 </div>
               )}
             </div>
@@ -154,31 +168,31 @@ export function WorkbenchDialogs({
             onClose={closeTransfer}
             footer={
               <>
-                <button type="button" className={BTN_BASE} onClick={closeTransfer}>
+                <ToneButton variant="outline" size="sm" onClick={closeTransfer}>
                   关闭
-                </button>
-                <button
-                  type="button"
-                  className={BTN_PRIMARY}
+                </ToneButton>
+                <ToneButton
+                  variant="primary"
+                  size="sm"
                   onClick={() => {
                     remoteRef.current?.pasteText(transfer.text);
                     closeTransfer();
                   }}
                 >
                   粘贴到 LadyBox
-                </button>
+                </ToneButton>
               </>
             }
           >
-            <div className="modal-body overflow-auto">
+            <div className="modal-body space-y-2.5 overflow-auto">
               {transfer.message && (
-                <p className="tone-wrap-phrase dh-wrap-phrase m-0 text-[length:var(--tone-text-base)] leading-[1.6] text-[var(--tone-ink)]">
+                <p className="tone-wrap-phrase m-0 text-[length:var(--tone-text-base)] leading-[1.6] text-[var(--tone-ink)]">
                   {transfer.message}
                 </p>
               )}
-              <textarea
+              <ToneTextarea
                 aria-label="待传递文本"
-                className="transfer-text mt-2.5 block min-h-[140px] w-full resize-y rounded-[var(--tone-radius-md)] border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] px-3 py-2 text-[length:var(--tone-text-caption)] leading-[1.55] text-[var(--tone-ink)] transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] hover:border-[var(--tone-border-hover)] focus-visible:border-[var(--tone-accent)] focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none"
+                className="transfer-text min-h-[140px]"
                 value={transfer.text}
                 onChange={(event) => updateTransferText(event.target.value)}
               />
@@ -190,14 +204,14 @@ export function WorkbenchDialogs({
       <AnimatePresence>
         {details && status && (
           <Modal key="details-dialog" title="操作详情" wide onClose={() => setDetails(false)}>
-            <div className="modal-body overflow-auto">
-              <p className="tone-wrap-phrase dh-wrap-phrase m-0 text-[length:var(--tone-text-base)] leading-[1.6] text-[var(--tone-ink)]">
+            <div className="modal-body space-y-3 overflow-auto">
+              <p className="tone-wrap-phrase m-0 text-[length:var(--tone-text-base)] leading-[1.6] text-[var(--tone-ink)]">
                 <SafetyMessage message={status.job?.message} />
               </p>
               {status.job?.error && (
-                <div className={ERROR_BANNER} role="alert">
+                <ToneAlert tone="danger">
                   <SafetyMessage message={status.job.error} />
-                </div>
+                </ToneAlert>
               )}
               <pre className={JOB_LOG}>{status.job?.log || "暂无日志"}</pre>
             </div>

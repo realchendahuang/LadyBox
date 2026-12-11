@@ -21,10 +21,9 @@ import {
   themeVariables,
   validateFontName,
 } from "../../appearance-state";
-import { ToneSlider } from "../../components/tone";
+import { ToneButton, ToneColorPicker, ToneSlider } from "../../components/tone";
 import { InlineSelect } from "../../inline-select";
 import { AnimatedDisclosure } from "../../motion";
-import { BTN_BASE, BTN_ICON, INPUT_BASE, isImeComposing } from "../../panel-helpers";
 
 const ACCENT_DERIVED_KEYS: readonly ThemeColorKey[] = ["focus", "link", "selection", "accentInk"];
 const SURFACE_INK_DERIVED_KEYS: readonly ThemeColorKey[] = [
@@ -137,64 +136,37 @@ interface ColorFieldProps {
 }
 
 function ColorField({ label, value, onChange, onReset }: ColorFieldProps) {
-  const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
-  const invalid = !/^#[0-9a-fA-F]{6}$/.test(text);
-  const commit = () => {
-    if (!invalid && text !== value) onChange(text.toLowerCase());
-  };
   return (
     <div className="theme-color-field flex flex-wrap items-center justify-between gap-1.5 py-1">
-      <span className="min-w-12 flex-1 text-xs text-muted">
+      <span className="min-w-12 flex-1 text-xs text-[var(--tone-ink-muted)]">
         {label.replace(/^(浅色|深色)主题(终端)?/, "")}
       </span>
       <div className="theme-color-value flex items-center gap-1">
-        <input
-          type="color"
-          aria-label={`${label}取色`}
-          className="color-swatch-input h-[22px] w-[22px] min-w-[22px] cursor-[var(--control-cursor,default)] rounded-xs border border-line bg-transparent p-px"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-        />
-        <input
-          type="text"
+        <ToneColorPicker
           aria-label={label}
-          aria-invalid={invalid}
-          className={`${INPUT_BASE} tone-tabular h-control-sm min-h-control-sm w-[84px] px-1.5 py-0.5 font-mono text-xs tabular-nums`}
-          value={text}
-          maxLength={7}
-          spellCheck={false}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing || isImeComposing(e)) return;
-            if (e.key === "Enter") {
-              e.preventDefault();
-              commit();
-            }
-            if (e.key === "Escape") {
-              e.stopPropagation();
-              setText(value);
+          value={value}
+          format="hex"
+          showAlpha={false}
+          className="h-7 w-auto min-w-[118px] px-2 text-xs"
+          onChange={(color) => {
+            if (/^#[0-9a-fA-F]{6}$/.test(color)) {
+              onChange(color.toLowerCase());
             }
           }}
         />
         {onReset && (
-          <button
+          <ToneButton
             type="button"
-            className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] p-[3px]`}
+            size="icon-sm"
+            variant="ghost"
             aria-label={`${label}恢复自动`}
             title="恢复自动颜色"
             onClick={onReset}
           >
             <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
-          </button>
+          </ToneButton>
         )}
       </div>
-      {invalid && (
-        <small className="theme-color-error basis-full text-xs text-danger">
-          请输入 # 加六位十六进制颜色
-        </small>
-      )}
     </div>
   );
 }
@@ -229,31 +201,35 @@ function ThemePresetStrip({ variant, value, active, selected, onSelect }: ThemeP
   const presetLabel = getPresetDisplayName(value.preset, variant);
   return (
     <div
-      className={`theme-preset-row flex flex-wrap items-center justify-between gap-2 rounded-[var(--tone-radius-md,8px)] border px-2 py-[5px] transition-[border-color,background-color,box-shadow] duration-[var(--tone-dur-micro,110ms)] ${
+      className={`theme-preset-row flex flex-wrap items-center justify-between gap-2 rounded-[var(--tone-radius-md)] border px-2 py-[5px] transition-[border-color,background-color,box-shadow] duration-[var(--tone-dur-micro)] ${
         selected
-          ? "selected border-[var(--tone-border,var(--dh-border))] bg-[var(--tone-bg-surface,var(--dh-bg-surface))] shadow-[var(--tone-shadow-xs,var(--dh-shadow-xs))]"
+          ? "selected border-[var(--tone-border)] bg-[var(--tone-bg-surface)] shadow-[var(--tone-shadow-xs)]"
           : "border-transparent"
       }`}
     >
       <button
         type="button"
         aria-pressed={selected}
-        className={`theme-variant-tab inline-flex min-h-control-xs min-w-0 flex-1 cursor-[var(--control-cursor,default)] items-center justify-start gap-1.5 rounded-full border-0 bg-transparent px-2.5 py-1 text-sm transition-colors duration-[var(--tone-dur-instant,75ms)] ${
-          selected ? "font-medium text-strong" : "text-muted hover:text-strong"
+        className={`theme-variant-tab tone-focus inline-flex min-h-control-xs min-w-0 flex-1 cursor-[var(--control-cursor,default)] items-center justify-start gap-1.5 rounded-full border-0 bg-transparent px-2.5 py-1 text-sm transition-colors duration-[var(--tone-dur-instant)] ${
+          selected
+            ? "font-medium text-[var(--tone-ink)]"
+            : "text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
         }`}
         onClick={onSelect}
       >
         <Icon size={13} strokeWidth={1.5} aria-hidden="true" />
         <span className="shrink-0">{label}</span>
         {active && (
-          <small className="theme-active-badge shrink-0 rounded-full bg-[var(--tone-accent-soft,var(--dh-accent-soft))] px-2 py-0.5 text-xs font-medium text-[var(--tone-accent-ink,var(--dh-accent-ink))]">
+          <small className="theme-active-badge shrink-0 rounded-full bg-[var(--tone-accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--tone-accent-ink)]">
             生效
           </small>
         )}
-        <span className="ml-1 truncate text-xs font-normal text-muted">{presetLabel}</span>
+        <span className="ml-1 truncate text-xs font-normal text-[var(--tone-ink-muted)]">
+          {presetLabel}
+        </span>
       </button>
       <section
-        className="theme-status-preview inline-flex shrink-0 flex-wrap items-center gap-3 rounded-[var(--tone-radius-sm,6px)] border border-line px-2.5 py-[5px]"
+        className="theme-status-preview inline-flex shrink-0 flex-wrap items-center gap-3 rounded-[var(--tone-radius-sm)] border border-[var(--tone-border)] px-2.5 py-[5px]"
         aria-label={`${label}状态配色预览`}
         style={{ background: value.surface }}
       >
@@ -371,7 +347,7 @@ export function ThemeCard({
 
   return (
     <section
-      className={`tone-card dh-card appearance-theme-card rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] overflow-hidden${
+      className={`tone-card appearance-theme-card overflow-hidden rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]${
         activeVariant === variant ? " current" : ""
       }`}
       aria-label="配色方案编辑器"
@@ -426,19 +402,21 @@ export function ThemeCard({
             <strong>正在调整：{label}</strong>
           </div>
           {hasModifications && (
-            <button
+            <ToneButton
               type="button"
-              className={`${BTN_BASE} h-7 shrink-0 px-2.5 text-xs`}
+              size="xs"
+              variant="secondary"
+              className="shrink-0"
               onClick={revertModifications}
             >
               <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
               还原修改
-            </button>
+            </ToneButton>
           )}
         </div>
       </div>
 
-      <div className="theme-base-colors grid grid-cols-1 gap-3 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] px-3 py-2.5 md:grid-cols-3">
+      <div className="theme-base-colors grid grid-cols-1 gap-3 border-t border-[var(--tone-border-subtle)] px-3 py-2.5 md:grid-cols-3">
         {(
           [
             ["accent", "强调色"],
@@ -469,7 +447,7 @@ export function ThemeCard({
       <button
         type="button"
         data-no-press="true"
-        className="theme-customize flex min-h-control-md w-full cursor-[var(--control-cursor,default)] items-center justify-between rounded-none border-0 border-t border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-3 py-[7px] text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))] transition-colors duration-[var(--tone-dur-micro,110ms)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink,var(--dh-ink))]"
+        className="theme-customize tone-focus flex min-h-control-md w-full cursor-[var(--control-cursor,default)] items-center justify-between rounded-none border-0 border-t border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-3 py-[7px] text-xs text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-micro)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
         onClick={() => setAdvanced(!advanced)}
         aria-expanded={advanced}
       >
@@ -478,23 +456,23 @@ export function ThemeCard({
           size={13}
           strokeWidth={1.5}
           aria-hidden="true"
-          className={`transition-transform duration-[var(--tone-dur-control,160ms)] ${advanced ? "rotated rotate-180" : ""}`}
+          className={`transition-transform duration-[var(--tone-dur-control)] ${advanced ? "rotated rotate-180" : ""}`}
         />
       </button>
       <AnimatedDisclosure open={advanced}>
-        <div className="theme-options border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] p-3">
+        <div className="theme-options border-t border-[var(--tone-border-subtle)] p-3">
           {colorGroups.map((group) => (
             <details
-              className="group theme-color-group border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] first:border-t-0"
+              className="group theme-color-group border-t border-[var(--tone-border-subtle)] first:border-t-0"
               key={group.label}
             >
-              <summary className="flex cursor-[var(--control-cursor,default)] list-none items-center justify-between gap-2 py-[7px] text-sm font-medium hover:text-link [&::-webkit-details-marker]:hidden">
+              <summary className="tone-focus flex cursor-[var(--control-cursor,default)] list-none items-center justify-between gap-2 py-[7px] text-sm font-medium hover:text-[var(--tone-accent-ink)] [&::-webkit-details-marker]:hidden">
                 <span>{group.label}</span>
                 <ChevronRight
                   size={13}
                   strokeWidth={1.5}
                   aria-hidden="true"
-                  className="shrink-0 text-muted transition-transform duration-[var(--tone-dur-control,160ms)] group-open:rotate-90"
+                  className="shrink-0 text-[var(--tone-ink-muted)] transition-transform duration-[var(--tone-dur-control)] group-open:rotate-90"
                 />
               </summary>
               {group.entries.map(([key, name]) => {
@@ -512,9 +490,11 @@ export function ThemeCard({
               })}
             </details>
           ))}
-          <button
+          <ToneButton
             type="button"
-            className={`${BTN_BASE} theme-reset-colors mt-2 mb-3 w-full text-xs`}
+            size="sm"
+            variant="secondary"
+            className="theme-reset-colors mt-2 mb-3 w-full"
             disabled={!Object.keys(value.colors || {}).length}
             onClick={() => {
               manualKeysRef.current[variant].clear();
@@ -523,12 +503,12 @@ export function ThemeCard({
           >
             <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
             恢复全部自动颜色
-          </button>
+          </ToneButton>
           <div className="theme-advanced-grid mb-2.5 grid grid-cols-1 gap-2.5 md:grid-cols-3">
-            <div className="flex flex-col gap-1 text-xs font-medium text-strong">
+            <div className="flex flex-col gap-1 text-xs font-medium text-[var(--tone-ink)]">
               <span className="flex items-center justify-between">
                 <span>对比度</span>
-                <output className="tone-tabular dh-tabular font-sans font-normal text-muted tabular-nums">
+                <output className="tone-tabular font-sans font-normal text-[var(--tone-ink-muted)] tabular-nums">
                   {value.contrast}
                 </output>
               </span>

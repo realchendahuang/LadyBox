@@ -192,3 +192,70 @@ func TestSourceIgnoringRangeRestartsFromTheBeginning(t *testing.T) {
 		t.Fatal("restarted archive differs")
 	}
 }
+
+func TestRangeNotSatisfiableDiscardsPartialAndRetriesFromZero(t *testing.T) {
+	t.Run("recovers_from_stale_partial_range_416", func(t *testing.T) {
+		a, content, digest, path := resumeFixture(t)
+		partial := path + "." + digest[:16] + ".part"
+		if err := os.WriteFile(partial, []byte(content[:100]), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var requests []string
+		client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			hdr := r.Header.Get("Range")
+			requests = append(requests, hdr)
+			if hdr != "" {
+				return &http.Response{
+					StatusCode: http.StatusRequestedRangeNotSatisfiable,
+					Body:       io.NopCloser(strings.NewReader("")),
+					Request:    r,
+				}, nil
+			}
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				ContentLength: int64(len(content)),
+				Body:          io.NopCloser(strings.NewReader(content)),
+				Request:       r,
+			}, nil
+		})}
+		if err := download(context.Background(), client, a, digest, path, func(int64) {}, func() {}); err != nil {
+			t.Fatalf("expected recovery after 416, got %v", err)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != content {
+			t.Fatalf("archive mismatch: err=%v len=%d", err, len(got))
+		}
+		if strings.Join(requests, ",") != "bytes=100-," {
+			t.Fatalf("unexpected requests: %q", requests)
+		}
+		if _, err := os.Stat(partial); !os.IsNotExist(err) {
+			t.Fatalf("stale partial file left behind: %v", err)
+		}
+	})
+
+	t.Run("discards_partial_when_416_persists_without_range", func(t *testing.T) {
+		a, content, digest, path := resumeFixture(t)
+		partial := path + "." + digest[:16] + ".part"
+		if err := os.WriteFile(partial, []byte(content[:100]), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var requests []string
+		client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			requests = append(requests, r.Header.Get("Range"))
+			return &http.Response{
+				StatusCode: http.StatusRequestedRangeNotSatisfiable,
+				Body:       io.NopCloser(strings.NewReader("")),
+				Request:    r,
+			}, nil
+		})}
+		err := download(context.Background(), client, a, digest, path, func(int64) {}, func() {})
+		if err == nil || !strings.Contains(err.Error(), "HTTP 416") {
+			t.Fatalf("expected HTTP 416 error, got %v", err)
+		}
+		if strings.Join(requests, ",") != "bytes=100-," {
+			t.Fatalf("unexpected requests: %q", requests)
+		}
+		if _, err := os.Stat(partial); !os.IsNotExist(err) {
+			t.Fatalf("partial file not discarded on persistent 416: %v", err)
+		}
+	})
+}

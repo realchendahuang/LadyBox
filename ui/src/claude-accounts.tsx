@@ -1,6 +1,7 @@
 import { Globe2, LoaderCircle, Plug, Plus, Power } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import crabIcon from "./claude-account-crab.svg";
+import { ToneAlert, ToneBadge, ToneButton } from "./components/tone";
 import { DetectedProfile, ProfileCard } from "./features/accounts/ProfileCards";
 import { QuotaClock } from "./features/accounts/QuotaDisplay";
 import {
@@ -10,7 +11,6 @@ import {
 } from "./features/accounts/types";
 import { useSettingsSearchTarget } from "./features/settings/SettingsPrimitives";
 import { InlineSelect } from "./inline-select";
-import { BTN_BASE, BTN_PRIMARY, BTN_QUIET, ERROR_BANNER } from "./panel-helpers";
 import { useWorkbenchStore } from "./stores";
 import { useWindowVisibility } from "./window-visibility";
 
@@ -182,7 +182,7 @@ export function ClaudeAccountsPanel({
       {activeProviderName ? (
         <div
           role="note"
-          className="tone-card dh-card mb-3 flex flex-none flex-wrap items-center justify-between gap-2.5 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-3 text-xs text-[var(--tone-ink)]"
+          className="tone-card mb-3 flex flex-none flex-wrap items-center justify-between gap-2.5 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-3 text-xs text-[var(--tone-ink)]"
         >
           <span className="inline-flex min-w-0 flex-1 items-center gap-2 leading-[1.5]">
             <Plug
@@ -191,33 +191,25 @@ export function ClaudeAccountsPanel({
               className="shrink-0 text-[var(--tone-success)]"
               aria-hidden="true"
             />
-            <span className="tone-wrap-phrase dh-wrap-phrase">使用「{activeProviderName}」</span>
+            <span className="tone-wrap-phrase">使用「{activeProviderName}」</span>
           </span>
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             {setupProxy && onConfigureProxy && (
-              <button
-                type="button"
-                className={`${BTN_QUIET} h-7 shrink-0 px-2.5 text-xs`}
-                onClick={onConfigureProxy}
-              >
+              <ToneButton variant="secondary" size="xs" onClick={onConfigureProxy}>
                 去配置代理
-              </button>
+              </ToneButton>
             )}
             {onOpenProviders && (
-              <button
-                type="button"
-                className={`${BTN_QUIET} h-7 shrink-0 px-2.5 text-xs`}
-                onClick={onOpenProviders}
-              >
+              <ToneButton variant="secondary" size="xs" onClick={onOpenProviders}>
                 管理模型供应商
-              </button>
+              </ToneButton>
             )}
           </div>
         </div>
       ) : setupProxy ? (
         <div
           role="status"
-          className="claude-proxy-hint tone-card dh-card mb-3 flex flex-none flex-wrap items-center justify-between gap-3 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-3 text-xs text-[var(--tone-ink)]"
+          className="claude-proxy-hint tone-card mb-3 flex flex-none flex-wrap items-center justify-between gap-3 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-3 text-xs text-[var(--tone-ink)]"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <Globe2
@@ -231,22 +223,14 @@ export function ClaudeAccountsPanel({
           {(onConfigureProxy || onOpenProviders) && (
             <div className="flex shrink-0 flex-wrap items-center gap-1.5">
               {onConfigureProxy && (
-                <button
-                  type="button"
-                  className={`${BTN_QUIET} h-7 shrink-0 px-2.5 text-xs`}
-                  onClick={onConfigureProxy}
-                >
+                <ToneButton variant="secondary" size="xs" onClick={onConfigureProxy}>
                   去配置代理
-                </button>
+                </ToneButton>
               )}
               {onOpenProviders && (
-                <button
-                  type="button"
-                  className={`${BTN_QUIET} h-7 shrink-0 px-2.5 text-xs`}
-                  onClick={onOpenProviders}
-                >
+                <ToneButton variant="secondary" size="xs" onClick={onOpenProviders}>
                   前往模型供应商
-                </button>
+                </ToneButton>
               )}
             </div>
           )}
@@ -257,10 +241,8 @@ export function ClaudeAccountsPanel({
           ref={schedulingSearch.ref}
           data-settings-search-id="accounts.scheduling"
           data-settings-search-highlighted={schedulingSearch.highlighted ? "true" : undefined}
-          className={`claude-scheduling tone-card dh-card rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-1 open:max-h-[42vh] open:overflow-y-auto open:pb-3.5 ${
-            schedulingSearch.highlighted
-              ? "ring-2 ring-[var(--tone-accent,var(--dh-accent))]/45 ring-inset"
-              : ""
+          className={`claude-scheduling tone-card rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-1 open:max-h-[42vh] open:overflow-y-auto open:pb-3.5 ${
+            schedulingSearch.highlighted ? "ring-2 ring-[var(--tone-accent)]/45 ring-inset" : ""
           }`}
         >
           <summary className="cursor-[var(--control-cursor,default)] py-2 text-sm font-medium text-[var(--tone-ink)] select-none">
@@ -296,12 +278,13 @@ export function ClaudeAccountsPanel({
             >
               {accounts.map((profile, index) => (
                 <div key={profile.id} className="flex min-h-6 min-w-0 items-center gap-1.5 text-sm">
-                  <span className="tone-tabular dh-tabular min-w-0 flex-1 font-sans break-words tabular-nums">
+                  <span className="tone-tabular min-w-0 flex-1 font-sans break-words tabular-nums">
                     {index + 1}. {profile.label || profile.email}
                   </span>
-                  <button
-                    type="button"
-                    className={`${BTN_BASE} min-h-[22px] px-2 py-px text-xs`}
+                  <ToneButton
+                    variant="secondary"
+                    size="xs"
+                    className="min-h-[22px] px-2 py-px text-xs"
                     disabled={busy || index === 0}
                     aria-label={`提高 ${profile.label || profile.email} 的优先级`}
                     onClick={() => {
@@ -318,10 +301,11 @@ export function ClaudeAccountsPanel({
                     }}
                   >
                     上移
-                  </button>
-                  <button
-                    type="button"
-                    className={`${BTN_BASE} min-h-[22px] px-2 py-px text-xs`}
+                  </ToneButton>
+                  <ToneButton
+                    variant="secondary"
+                    size="xs"
+                    className="min-h-[22px] px-2 py-px text-xs"
                     disabled={busy || index === accounts.length - 1}
                     aria-label={`降低 ${profile.label || profile.email} 的优先级`}
                     onClick={() => {
@@ -338,7 +322,7 @@ export function ClaudeAccountsPanel({
                     }}
                   >
                     下移
-                  </button>
+                  </ToneButton>
                 </div>
               ))}
             </section>
@@ -346,47 +330,33 @@ export function ClaudeAccountsPanel({
         </details>
       </div>
       {(actionError || error) && (
-        <p className={`account-error ${ERROR_BANNER} mt-[5px] mb-0 flex-none`} role="alert">
+        <ToneAlert tone="destructive" className="account-error mt-[5px] flex-none">
           {actionError || error}
-        </p>
+        </ToneAlert>
       )}
       {exitAlerts.length > 0 && (
         <div className="mt-1.5 flex flex-none flex-col gap-1.5">
           {exitAlerts.map((alert) => (
-            <div
+            <ToneAlert
               key={`${alert.code}-${alert.account_id || alert.ip || alert.message}`}
+              tone={alert.severity === "high" ? "destructive" : "warning"}
               role="alert"
-              className={`rounded-[var(--tone-radius-lg)] px-3 py-2 text-xs leading-[1.5] ${
-                alert.severity === "high"
-                  ? "bg-[var(--tone-danger-soft)] text-[var(--tone-danger-ink)]"
-                  : "bg-[var(--tone-warning-soft)] text-[var(--tone-ink)]"
-              }`}
+              title={alert.message}
+              className="py-2 text-xs"
             >
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                    alert.severity === "high"
-                      ? "bg-[var(--tone-danger)]"
-                      : "bg-[var(--tone-warning)]"
-                  }`}
-                  aria-hidden="true"
-                />
-                <strong>{alert.message}</strong>
-              </span>
-              {alert.detail && (
-                <div className="mt-0.5 pl-3 text-[var(--tone-ink-muted)]">{alert.detail}</div>
-              )}
-            </div>
+              {alert.detail}
+            </ToneAlert>
           ))}
         </div>
       )}
       {sharedExitWarning && (
-        <p
-          className="claude-exit-warning mt-1.5 mb-0 flex-none rounded-[var(--tone-radius-lg)] border border-[var(--tone-warning-border)] bg-[var(--tone-warning-soft)] px-3 py-2 text-xs leading-[1.5] text-[var(--tone-ink)]"
+        <ToneAlert
+          tone="warning"
           role="alert"
+          className="claude-exit-warning mt-1.5 flex-none text-xs"
         >
           {sharedExitWarning}
-        </p>
+        </ToneAlert>
       )}
       {actionNotice && (
         <p
@@ -405,9 +375,9 @@ export function ClaudeAccountsPanel({
         </p>
       )}
       {detectionError && (
-        <p className={`account-error ${ERROR_BANNER} mt-[5px] mb-0 flex-none`} role="alert">
+        <ToneAlert tone="destructive" className="account-error mt-[5px] flex-none">
           {detectionError}
-        </p>
+        </ToneAlert>
       )}
       {usageUnavailable && !environment && !setupProxy && (
         <p
@@ -420,10 +390,7 @@ export function ClaudeAccountsPanel({
       <div className="claude-list-heading my-3 mb-2 flex flex-none flex-wrap items-center justify-between gap-2">
         <div className="claude-list-title flex min-w-0 flex-wrap items-center gap-2">
           <h4 className="m-0 flex items-center gap-1.5 text-sm font-medium text-[var(--tone-ink)]">
-            账号列表{" "}
-            <span className="tone-tabular dh-tabular rounded-full bg-[var(--tone-bg-muted)] px-2 py-px font-sans text-xs leading-normal font-medium text-[var(--tone-ink-muted)] tabular-nums">
-              {visibleProfiles?.length ?? "—"}
-            </span>
+            账号列表 <ToneBadge tone="neutral">{visibleProfiles?.length ?? "—"}</ToneBadge>
           </h4>
           {requestingUsage || checking ? (
             <small className="text-xs text-[var(--tone-ink-muted)]" role="status">
@@ -432,16 +399,17 @@ export function ClaudeAccountsPanel({
           ) : (
             accounts &&
             accounts.length > 0 && (
-              <small className="tone-tabular dh-tabular font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
+              <small className="tone-tabular font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
                 {accounts.filter((a) => a.enabled).length} 个启用
               </small>
             )
           )}
         </div>
         <div className="claude-add-profile flex min-w-0 items-center gap-1.5">
-          <button
-            type="button"
-            className={`${BTN_PRIMARY} flex-none px-2 @[391px]:px-3.5`}
+          <ToneButton
+            variant="primary"
+            size="sm"
+            className="flex-none px-2 @[391px]:px-3.5"
             disabled={busy || environmentBusy || Boolean(environment)}
             title={
               environment === "loading"
@@ -467,7 +435,7 @@ export function ClaudeAccountsPanel({
               <Plus size={14} strokeWidth={1.5} />
             )}
             {environment === "loading" ? "正在加载账号状态…" : "登录新账号"}
-          </button>
+          </ToneButton>
         </div>
       </div>
       <section
@@ -500,24 +468,20 @@ export function ClaudeAccountsPanel({
             (!setupProxy && !activeProviderName && onOpenProviders) ? (
               <div className="flex flex-wrap items-center gap-2">
                 {!running && onStartEnvironment && (
-                  <button
-                    type="button"
-                    className={`${BTN_PRIMARY} h-8 min-h-control-sm px-3.5 text-xs`}
+                  <ToneButton
+                    variant="primary"
+                    size="sm"
                     disabled={busy || environmentBusy}
                     onClick={() => void onStartEnvironment()}
                   >
                     <Power size={13} strokeWidth={1.5} aria-hidden="true" />
                     立即启动环境
-                  </button>
+                  </ToneButton>
                 )}
                 {!setupProxy && !activeProviderName && onOpenProviders && (
-                  <button
-                    type="button"
-                    className={`${BTN_QUIET} h-8 px-3 text-xs`}
-                    onClick={onOpenProviders}
-                  >
+                  <ToneButton variant="secondary" size="sm" onClick={onOpenProviders}>
                     前往模型供应商
-                  </button>
+                  </ToneButton>
                 )}
               </div>
             ) : null}

@@ -18,18 +18,15 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   useEffect,
   useId,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import type { ClaudeAccountProfile, ClaudeExitNode } from "../../claude-accounts";
-import { ToneGlassBar, ToneGlassSurface, TonePortal } from "../../components/tone";
+import { ToneBadge, ToneButton, TonePopover } from "../../components/tone";
 import { WarmRayMark } from "../../components/WarmRayMark";
 import { isKeyboardModality } from "../../focus-modality";
-import { BTN_ICON, GLASS_ELEVATED } from "../../panel-ui";
 import type { IdeLayoutMode } from "../../stores/ide";
-import { useNativeOverlayMask } from "../../stores/native-overlay";
 import { projectName } from "../../workspace-state";
 import { collectProviderModelCandidates } from "../providers/providerHelpers";
 import { ProviderIcon, ProviderIconBadge } from "../providers/providerIcons";
@@ -101,6 +98,9 @@ export interface IdeHeaderProps {
   onOpenSettings: () => void;
 }
 
+const MENU_ITEM_BASE =
+  "tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-instant)] hover:enabled:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] disabled:cursor-default disabled:opacity-45";
+
 export function IdeHeader({
   activeProject,
   activeProjectName,
@@ -141,12 +141,7 @@ export function IdeHeader({
   onOpenSettings,
 }: IdeHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [menuPosition, setMenuPosition] = useState<{ top: number; right: number } | null>(null);
   const [accountDropdownOpen, setAccountDropdownOpen] = useState(false);
-  const [accountDropdownPos, setAccountDropdownPos] = useState<{
-    top: number;
-    left: number;
-  } | null>(null);
 
   const menuId = useId();
   const accountMenuId = useId();
@@ -154,53 +149,6 @@ export function IdeHeader({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const accountTriggerRef = useRef<HTMLButtonElement | null>(null);
   const accountDropdownRef = useRef<HTMLDivElement | null>(null);
-
-  useNativeOverlayMask(menuOpen || accountDropdownOpen);
-
-  useLayoutEffect(() => {
-    if (!menuOpen) {
-      setMenuPosition(null);
-      return undefined;
-    }
-    const updatePosition = () => {
-      const rect = menuTriggerRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      setMenuPosition({
-        top: Math.round(rect.bottom + 4),
-        right: Math.max(8, Math.round(window.innerWidth - rect.right)),
-      });
-    };
-    updatePosition();
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
-    return () => {
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
-    };
-  }, [menuOpen]);
-
-  useLayoutEffect(() => {
-    if (!accountDropdownOpen) {
-      setAccountDropdownPos(null);
-      return undefined;
-    }
-    const updatePosition = () => {
-      const rect = accountTriggerRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const maxLeft = Math.max(8, window.innerWidth - 268);
-      setAccountDropdownPos({
-        top: Math.round(rect.bottom + 4),
-        left: Math.max(8, Math.min(Math.round(rect.left), maxLeft)),
-      });
-    };
-    updatePosition();
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
-    return () => {
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
-    };
-  }, [accountDropdownOpen]);
 
   useEffect(() => {
     if (!menuOpen && !accountDropdownOpen) return undefined;
@@ -234,7 +182,15 @@ export function IdeHeader({
     event: ReactKeyboardEvent<HTMLDivElement>,
     container: HTMLElement | null,
     close: () => void,
+    trigger: HTMLElement | null,
   ) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      trigger?.focus();
+      return;
+    }
     const items = getEnabledMenuItems(container);
     if (!items.length) return;
     const currentIndex = items.indexOf(document.activeElement as HTMLElement);
@@ -280,7 +236,6 @@ export function IdeHeader({
     activeMode !== "provider" &&
     Boolean(onSwitchAccount) &&
     (accounts.length > 0 || officialSignedIn);
-  const showUnifiedDropdown = accountDropdownOpen && (showProviderPill || showAccountPill);
   const activeAccountLabel = activeAccount
     ? activeAccount.label || activeAccount.email || "默认账号"
     : "默认账号";
@@ -290,7 +245,7 @@ export function IdeHeader({
       ? "text-[var(--tone-danger-ink)]"
       : activeQuota.severity === "warning"
         ? "text-[var(--tone-warning-ink)]"
-        : "text-muted";
+        : "text-[var(--tone-ink-muted)]";
   const activeAccountDotClass =
     activeQuota.severity === "danger"
       ? "bg-[var(--tone-danger)]"
@@ -298,166 +253,175 @@ export function IdeHeader({
         ? "bg-[var(--tone-warning)]"
         : "bg-[var(--tone-success)]";
 
-  return (
-    <ToneGlassBar
-      as="header"
-      edge="bottom"
-      className="ide-header relative z-20 flex h-workbench-header min-h-workbench-header flex-none items-center justify-between gap-2 px-3 select-none"
+  const pillTriggerClass =
+    "tone-pressable tone-focus inline-flex h-6 max-w-full min-w-0 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-full border border-transparent bg-transparent px-2 text-xs text-[var(--tone-ink-secondary)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)] aria-expanded:bg-[var(--tone-bg-active)] aria-expanded:text-[var(--tone-ink)] disabled:opacity-50";
+
+  const providerTriggerButton = (
+    <button
+      ref={accountTriggerRef}
+      type="button"
+      disabled={sourceBusy}
+      onClick={
+        !hasProviderDropdownActions
+          ? () => {
+              (onManageProviders ?? onOpenSettings)();
+            }
+          : undefined
+      }
+      aria-haspopup={hasProviderDropdownActions ? "menu" : undefined}
+      aria-expanded={hasProviderDropdownActions ? accountDropdownOpen : undefined}
+      aria-controls={hasProviderDropdownActions && accountDropdownOpen ? accountMenuId : undefined}
+      className={pillTriggerClass}
+      title={`${activeProviderName}${activeProviderModel ? ` · ${activeProviderModel}` : ""}（点击切换模型或供应商）`}
+      aria-label={`当前模型供应商 ${activeProviderName}${activeProviderModel ? ` ${activeProviderModel}` : ""}`}
     >
+      {sourceBusy ? (
+        <LoaderCircle
+          size={12}
+          strokeWidth={1.5}
+          className="spin shrink-0 text-[var(--tone-ink-muted)]"
+          aria-hidden="true"
+        />
+      ) : (
+        <span
+          className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--tone-success)]"
+          aria-hidden="true"
+        />
+      )}
+      <ProviderIcon
+        iconKey={activeProviderIconKey}
+        presetId={activeProviderPresetId}
+        name={activeProviderName}
+        baseUrl={activeProviderBaseUrl}
+        size={12}
+      />
+      <span className="max-w-[160px] truncate font-medium">{activeProviderName}</span>
+      {activeProviderModel && (
+        <>
+          <span
+            className="shrink-0 text-[var(--tone-ink-faint)] max-[900px]:hidden"
+            aria-hidden="true"
+          >
+            ·
+          </span>
+          <span className="max-w-[180px] truncate font-mono text-xs text-[var(--tone-ink-muted)] max-[900px]:hidden">
+            {activeProviderModel}
+          </span>
+        </>
+      )}
+      {hasProviderDropdownActions && (
+        <ChevronDown
+          size={11}
+          strokeWidth={1.5}
+          className="shrink-0 text-[var(--tone-ink-muted)]"
+          aria-hidden="true"
+        />
+      )}
+    </button>
+  );
+
+  const accountTriggerButton = (
+    <button
+      ref={accountTriggerRef}
+      type="button"
+      disabled={sourceBusy}
+      aria-haspopup="menu"
+      aria-expanded={accountDropdownOpen}
+      aria-controls={accountDropdownOpen ? accountMenuId : undefined}
+      aria-label={`当前 Claude 账号 ${activeAccountLabel}${
+        activeQuota.fiveHourRemain !== null ? ` · 5h ${activeQuota.fiveHourRemain}%` : ""
+      }`}
+      title={
+        activeQuota.fiveHourRemain !== null && activeQuota.fiveHourUsed !== null
+          ? `${activeAccountLabel} · 5h 剩余 ${activeQuota.fiveHourRemain}%（已用 ${activeQuota.fiveHourUsed}%）`
+          : activeAccountLabel
+      }
+      className={pillTriggerClass}
+    >
+      {sourceBusy ? (
+        <LoaderCircle
+          size={12}
+          strokeWidth={1.5}
+          className="spin shrink-0 text-[var(--tone-ink-muted)]"
+        />
+      ) : (
+        <span
+          className={`h-1.5 w-1.5 shrink-0 rounded-full ${activeAccountDotClass}`}
+          aria-hidden="true"
+        />
+      )}
+      <span className="max-w-[132px] truncate font-medium">{activeAccountLabel}</span>
+      {activeQuota.fiveHourRemain !== null && (
+        <>
+          <span className="shrink-0 text-[var(--tone-ink-faint)]" aria-hidden="true">
+            ·
+          </span>
+          <span
+            className={`tone-tabular shrink-0 font-sans font-medium tabular-nums ${activeQuotaToneClass}`}
+          >
+            5h {activeQuota.fiveHourRemain}%
+          </span>
+        </>
+      )}
+      <ChevronDown
+        size={11}
+        strokeWidth={1.5}
+        className="shrink-0 text-[var(--tone-ink-muted)]"
+        aria-hidden="true"
+      />
+    </button>
+  );
+
+  return (
+    <header className="ide-header relative z-20 flex h-workbench-header min-h-workbench-header flex-none items-center justify-between gap-2 border-b border-[var(--tone-border-subtle)] bg-[var(--tone-bg-surface)] px-3 select-none">
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <nav className="flex min-w-0 items-center gap-1.5 text-sm" aria-label="当前工作区位置">
-          <span className="max-w-[180px] truncate font-medium text-muted" title={projLabel}>
+          <span
+            className="max-w-[180px] truncate font-medium text-[var(--tone-ink-muted)]"
+            title={projLabel}
+          >
             {projLabel}
           </span>
-          <span className="text-subtle">/</span>
-          <span className="max-w-[320px] truncate font-medium text-strong" title={convLabel}>
+          <span className="text-[var(--tone-ink-faint)]">/</span>
+          <span
+            className="max-w-[320px] truncate font-medium text-[var(--tone-ink)]"
+            title={convLabel}
+          >
             {convLabel}
           </span>
         </nav>
 
         {(showProviderPill || showAccountPill) && (
           <div className="relative max-w-[min(420px,42vw)] flex-none">
-            {showProviderPill ? (
-              <button
-                ref={accountTriggerRef}
-                type="button"
-                disabled={sourceBusy}
-                onClick={() => {
-                  if (!hasProviderDropdownActions) {
-                    (onManageProviders ?? onOpenSettings)();
-                    return;
-                  }
-                  setMenuOpen(false);
-                  setAccountDropdownOpen((open) => !open);
-                }}
-                aria-haspopup={hasProviderDropdownActions ? "menu" : undefined}
-                aria-expanded={hasProviderDropdownActions ? accountDropdownOpen : undefined}
-                aria-controls={
-                  hasProviderDropdownActions && accountDropdownOpen ? accountMenuId : undefined
-                }
-                className="dh-press tone-glass-lens tone-glass-interactive inline-flex h-6 max-w-full min-w-0 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-full px-2 text-xs text-strong disabled:opacity-50"
-                title={`${activeProviderName}${activeProviderModel ? ` · ${activeProviderModel}` : ""}（点击切换模型或供应商）`}
-                aria-label={`当前模型供应商 ${activeProviderName}${activeProviderModel ? ` ${activeProviderModel}` : ""}`}
-              >
-                {sourceBusy ? (
-                  <LoaderCircle
-                    size={12}
-                    strokeWidth={1.5}
-                    className="spin shrink-0 text-muted"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--tone-success)]"
-                    aria-hidden="true"
-                  />
-                )}
-                <ProviderIcon
-                  iconKey={activeProviderIconKey}
-                  presetId={activeProviderPresetId}
-                  name={activeProviderName}
-                  baseUrl={activeProviderBaseUrl}
-                  size={12}
-                />
-                <span className="max-w-[160px] truncate font-medium">{activeProviderName}</span>
-                {activeProviderModel && (
-                  <>
-                    <span className="shrink-0 text-subtle max-[900px]:hidden" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="max-w-[180px] truncate font-mono text-[11px] text-muted max-[900px]:hidden">
-                      {activeProviderModel}
-                    </span>
-                  </>
-                )}
-                {hasProviderDropdownActions && (
-                  <ChevronDown
-                    size={11}
-                    strokeWidth={1.5}
-                    className="shrink-0 text-muted"
-                    aria-hidden="true"
-                  />
-                )}
-              </button>
+            {showProviderPill && !hasProviderDropdownActions ? (
+              providerTriggerButton
             ) : (
-              <button
-                ref={accountTriggerRef}
-                type="button"
-                disabled={sourceBusy}
-                onClick={() => {
-                  setMenuOpen(false);
-                  setAccountDropdownOpen((open) => !open);
+              <TonePopover
+                open={accountDropdownOpen}
+                onOpenChange={(next) => {
+                  if (next) setMenuOpen(false);
+                  setAccountDropdownOpen(next);
                 }}
-                aria-haspopup="menu"
-                aria-expanded={accountDropdownOpen}
-                aria-controls={accountDropdownOpen ? accountMenuId : undefined}
-                aria-label={`当前 Claude 账号 ${activeAccountLabel}${
-                  activeQuota.fiveHourRemain !== null ? ` · 5h ${activeQuota.fiveHourRemain}%` : ""
-                }`}
-                title={
-                  activeQuota.fiveHourRemain !== null && activeQuota.fiveHourUsed !== null
-                    ? `${activeAccountLabel} · 5h 剩余 ${activeQuota.fiveHourRemain}%（已用 ${activeQuota.fiveHourUsed}%）`
-                    : activeAccountLabel
-                }
-                className="dh-press tone-glass-lens tone-glass-interactive inline-flex h-6 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-full px-2 text-xs text-strong disabled:opacity-50"
+                side="bottom"
+                align="start"
+                sideOffset={4}
+                locale="zh"
+                className="w-72 min-w-[288px] p-1"
+                trigger={showProviderPill ? providerTriggerButton : accountTriggerButton}
               >
-                {sourceBusy ? (
-                  <LoaderCircle size={12} strokeWidth={1.5} className="spin shrink-0 text-muted" />
-                ) : (
-                  <span
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${activeAccountDotClass}`}
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="max-w-[132px] truncate font-medium">{activeAccountLabel}</span>
-                {activeQuota.fiveHourRemain !== null && (
-                  <>
-                    <span className="shrink-0 text-subtle" aria-hidden="true">
-                      ·
-                    </span>
-                    <span
-                      className={`tone-tabular shrink-0 font-sans font-medium tabular-nums ${activeQuotaToneClass}`}
-                    >
-                      5h {activeQuota.fiveHourRemain}%
-                    </span>
-                  </>
-                )}
-                <ChevronDown
-                  size={11}
-                  strokeWidth={1.5}
-                  className="shrink-0 text-muted"
-                  aria-hidden="true"
-                />
-              </button>
-            )}
-
-            {showUnifiedDropdown && (
-              <TonePortal>
                 <div
-                  className="fixed inset-0 z-[49] bg-transparent"
-                  aria-hidden="true"
-                  onPointerDown={(event) => {
-                    event.stopPropagation();
-                    setAccountDropdownOpen(false);
-                  }}
-                />
-                <ToneGlassSurface
                   ref={accountDropdownRef}
                   id={accountMenuId}
                   tabIndex={-1}
-                  variant="elevated"
-                  rounded="lg"
-                  style={
-                    accountDropdownPos
-                      ? { top: accountDropdownPos.top, left: accountDropdownPos.left }
-                      : undefined
-                  }
-                  className={`${GLASS_ELEVATED} fixed z-50 max-h-[min(420px,68vh)] w-72 space-y-0.5 overflow-y-auto border-[var(--tone-border-strong)] p-1 focus:outline-none`}
+                  className="tone-scrollbar tone-focus max-h-[min(420px,68vh)] space-y-0.5 overflow-y-auto"
                   role="menu"
                   aria-label={showProviderPill ? "快速切换模型与供应商" : "快速切换 Claude 账号"}
                   onKeyDown={(event) =>
-                    handleContainerKeyDown(event, accountDropdownRef.current, () =>
-                      setAccountDropdownOpen(false),
+                    handleContainerKeyDown(
+                      event,
+                      accountDropdownRef.current,
+                      () => setAccountDropdownOpen(false),
+                      accountTriggerRef.current,
                     )
                   }
                 >
@@ -466,9 +430,11 @@ export function IdeHeader({
                     activeProviderId &&
                     candidateModels.length > 0 && (
                       <>
-                        <div className="flex items-center justify-between gap-2 px-2.5 pt-1 pb-0.5 text-[11px] font-medium text-subtle">
+                        <div className="flex items-center justify-between gap-2 px-2.5 pt-1 pb-0.5 text-xs font-medium text-[var(--tone-ink-faint)]">
                           <span>快速切换模型</span>
-                          <span className="text-[10px] font-normal text-muted">无需重启</span>
+                          <ToneBadge tone="neutral" variant="soft" className="px-1.5 py-0">
+                            无需重启
+                          </ToneBadge>
                         </div>
                         {candidateModels.slice(0, 12).map((modelId) => {
                           const selected = activeProviderModel === modelId;
@@ -479,10 +445,10 @@ export function IdeHeader({
                               role="menuitem"
                               tabIndex={-1}
                               disabled={modelSwitching}
-                              className={`flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-sm border-0 px-2.5 py-1.5 text-left text-xs focus-visible:outline-none disabled:opacity-50 ${
+                              className={`tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-sm)] border-0 px-2.5 py-1.5 text-left text-xs disabled:opacity-50 ${
                                 selected
-                                  ? "bg-[var(--tone-bg-selected)] font-medium text-strong"
-                                  : "bg-transparent text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
+                                  ? "bg-[var(--tone-bg-selected)] font-medium text-[var(--tone-ink)]"
+                                  : "bg-transparent text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
                               }`}
                               onClick={() => {
                                 setAccountDropdownOpen(false);
@@ -494,12 +460,12 @@ export function IdeHeader({
                             >
                               <span className="flex min-w-0 flex-1 items-center gap-1.5">
                                 <Sparkles
-                                  size={11.5}
+                                  size={12}
                                   strokeWidth={1.5}
-                                  className="shrink-0 text-muted"
+                                  className="shrink-0 text-[var(--tone-ink-muted)]"
                                   aria-hidden="true"
                                 />
-                                <span className="truncate font-mono text-[11.5px]">{modelId}</span>
+                                <span className="truncate font-mono text-xs">{modelId}</span>
                               </span>
                               {selected && (
                                 <Check
@@ -521,7 +487,7 @@ export function IdeHeader({
                     (accounts.length > 0 || officialSignedIn || showAccountPill) && (
                       <>
                         {(providers.length > 0 || showProviderPill) && (
-                          <div className="px-2.5 pt-1 pb-0.5 text-[11px] font-medium text-subtle">
+                          <div className="px-2.5 pt-1 pb-0.5 text-xs font-medium text-[var(--tone-ink-faint)]">
                             Claude 官方订阅
                           </div>
                         )}
@@ -530,10 +496,10 @@ export function IdeHeader({
                             type="button"
                             role="menuitem"
                             tabIndex={-1}
-                            className={`flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-sm border-0 px-2.5 py-1.5 text-left text-xs focus-visible:outline-none ${
+                            className={`tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-sm)] border-0 px-2.5 py-1.5 text-left text-xs ${
                               activeMode !== "provider" && activeAccountId === "default"
-                                ? "bg-[var(--tone-bg-selected)] font-medium text-strong"
-                                : "bg-transparent text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
+                                ? "bg-[var(--tone-bg-selected)] font-medium text-[var(--tone-ink)]"
+                                : "bg-transparent text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
                             }`}
                             onClick={() => {
                               setAccountDropdownOpen(false);
@@ -545,7 +511,9 @@ export function IdeHeader({
                               <span className="truncate">默认账号</span>
                             </span>
                             {activeMode !== "provider" && activeAccountId === "default" && (
-                              <span className="shrink-0 font-medium text-strong">当前</span>
+                              <span className="shrink-0 font-medium text-[var(--tone-ink)]">
+                                当前
+                              </span>
                             )}
                           </button>
                         )}
@@ -562,7 +530,7 @@ export function IdeHeader({
                               ? "text-[var(--tone-danger-ink)]"
                               : quota.severity === "warning"
                                 ? "text-[var(--tone-warning-ink)]"
-                                : "text-muted";
+                                : "text-[var(--tone-ink-muted)]";
 
                           return (
                             <button
@@ -570,10 +538,10 @@ export function IdeHeader({
                               type="button"
                               role="menuitem"
                               tabIndex={-1}
-                              className={`flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-sm border-0 px-2.5 py-1.5 text-left text-xs focus-visible:outline-none ${
+                              className={`tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-sm)] border-0 px-2.5 py-1.5 text-left text-xs ${
                                 selected
-                                  ? "bg-[var(--tone-bg-selected)] font-medium text-strong"
-                                  : "bg-transparent text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
+                                  ? "bg-[var(--tone-bg-selected)] font-medium text-[var(--tone-ink)]"
+                                  : "bg-transparent text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
                               }`}
                               onClick={() => {
                                 setAccountDropdownOpen(false);
@@ -585,23 +553,25 @@ export function IdeHeader({
                                   {acc.label || acc.email || "默认账号"}
                                 </span>
                                 {exitLabel && (
-                                  <span className="truncate text-[11px] text-muted">
+                                  <span className="truncate text-xs text-[var(--tone-ink-muted)]">
                                     {exitLabel}
                                   </span>
                                 )}
                               </span>
                               <span className="tone-tabular flex shrink-0 items-center gap-1.5 font-sans tabular-nums">
                                 {quota.fiveHourRemain !== null && (
-                                  <span className={`text-[11px] ${quotaTone}`}>
+                                  <span className={`text-xs ${quotaTone}`}>
                                     5h {quota.fiveHourRemain}%
                                   </span>
                                 )}
                                 {quota.sevenDayRemain !== null && (
-                                  <span className="text-[11px] text-muted">
+                                  <span className="text-xs text-[var(--tone-ink-muted)]">
                                     7d {quota.sevenDayRemain}%
                                   </span>
                                 )}
-                                {selected && <span className="font-medium text-strong">当前</span>}
+                                {selected && (
+                                  <span className="font-medium text-[var(--tone-ink)]">当前</span>
+                                )}
                               </span>
                             </button>
                           );
@@ -612,7 +582,7 @@ export function IdeHeader({
                   {onActivateProvider && providers.length > 0 && (
                     <>
                       <div className="my-1 border-t border-[var(--tone-border-subtle)]" />
-                      <div className="px-2.5 pt-1 pb-0.5 text-[11px] font-medium text-subtle">
+                      <div className="px-2.5 pt-1 pb-0.5 text-xs font-medium text-[var(--tone-ink-faint)]">
                         自定义供应商
                       </div>
                       {providers.map((provider) => {
@@ -625,10 +595,10 @@ export function IdeHeader({
                             role="menuitem"
                             tabIndex={-1}
                             disabled={providerSwitching}
-                            className={`flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-sm border-0 px-2.5 py-1.5 text-left text-xs focus-visible:outline-none disabled:opacity-50 ${
+                            className={`tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-sm)] border-0 px-2.5 py-1.5 text-left text-xs disabled:opacity-50 ${
                               selected
-                                ? "bg-[var(--tone-bg-selected)] font-medium text-strong"
-                                : "bg-transparent text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
+                                ? "bg-[var(--tone-bg-selected)] font-medium text-[var(--tone-ink)]"
+                                : "bg-transparent text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
                             }`}
                             onClick={() => {
                               setAccountDropdownOpen(false);
@@ -648,7 +618,7 @@ export function IdeHeader({
                             <span className="flex min-w-0 flex-1 flex-col">
                               <span className="truncate">{provider.name}</span>
                               {provider.default_model && (
-                                <span className="truncate font-mono text-[11px] text-muted">
+                                <span className="truncate font-mono text-xs text-[var(--tone-ink-muted)]">
                                   {provider.default_model}
                                 </span>
                               )}
@@ -672,7 +642,7 @@ export function IdeHeader({
                       role="menuitem"
                       tabIndex={-1}
                       disabled={!activeProject}
-                      className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none hover:enabled:bg-[var(--tone-bg-hover)] disabled:cursor-default disabled:opacity-45"
+                      className={MENU_ITEM_BASE}
                       onClick={() => {
                         setAccountDropdownOpen(false);
                         onOpenHandoff();
@@ -688,7 +658,7 @@ export function IdeHeader({
                       type="button"
                       role="menuitem"
                       tabIndex={-1}
-                      className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-muted hover:bg-[var(--tone-bg-hover)] hover:text-strong focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
+                      className={`${MENU_ITEM_BASE} text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]`}
                       onClick={() => {
                         setAccountDropdownOpen(false);
                         onManageProviders();
@@ -704,7 +674,7 @@ export function IdeHeader({
                       type="button"
                       role="menuitem"
                       tabIndex={-1}
-                      className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-muted hover:bg-[var(--tone-bg-hover)] hover:text-strong focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
+                      className={`${MENU_ITEM_BASE} text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]`}
                       onClick={() => {
                         setAccountDropdownOpen(false);
                         onManageAccounts();
@@ -714,38 +684,36 @@ export function IdeHeader({
                       <span>管理 Claude 账号…</span>
                     </button>
                   )}
-                </ToneGlassSurface>
-              </TonePortal>
+                </div>
+              </TonePopover>
             )}
           </div>
         )}
       </div>
 
-      <div className="flex flex-none items-center gap-1.5">
+      <div className="flex flex-none items-center gap-1">
         {onToggleDiffDrawer && diffSummary && diffSummary.dirty_count > 0 && (
-          <button
-            type="button"
+          <ToneButton
+            variant="ghost"
+            size="xs"
             onClick={onToggleDiffDrawer}
             aria-pressed={diffDrawerOpen}
             aria-label={`查看 Git 改动：${diffSummary.dirty_count} 文件 +${diffSummary.insertions} -${diffSummary.deletions}`}
             title="查看 Git 改动"
-            className={`dh-press tone-tabular inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-sm px-2.5 font-sans text-xs font-medium whitespace-nowrap tabular-nums ${
-              diffDrawerOpen
-                ? "tone-glass-pill-active text-strong"
-                : "tone-glass-lens tone-glass-interactive text-ink"
-            }`}
+            className="tone-tabular h-7 px-2 text-xs whitespace-nowrap tabular-nums aria-pressed:bg-[var(--tone-bg-active)] aria-pressed:font-medium aria-pressed:text-[var(--tone-ink)]"
           >
             <GitBranch size={13} strokeWidth={1.5} aria-hidden="true" />
             <span>{diffSummary.dirty_count} 文件</span>
             <span className="text-[var(--tone-success-ink)]">+{diffSummary.insertions}</span>
             <span className="text-[var(--tone-danger-ink)]">-{diffSummary.deletions}</span>
-          </button>
+          </ToneButton>
         )}
 
         {onAttachImage && (
-          <button
-            type="button"
-            className="dh-press tone-glass-lens tone-glass-interactive inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center justify-center gap-1.5 rounded-sm px-2.5 text-xs font-medium whitespace-nowrap text-ink hover:enabled:text-strong disabled:opacity-45"
+          <ToneButton
+            variant="ghost"
+            size="xs"
+            className="h-7 px-2 text-xs whitespace-nowrap"
             disabled={!activeProject || attaching}
             onClick={onAttachImage}
             aria-label="贴图"
@@ -757,29 +725,27 @@ export function IdeHeader({
               <ImagePlus size={13} strokeWidth={1.5} aria-hidden="true" />
             )}
             <span>贴图</span>
-          </button>
+          </ToneButton>
         )}
 
         {onToggleTerminal && (
-          <button
-            type="button"
-            className="dh-press tone-glass-lens tone-glass-interactive inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center justify-center gap-1.5 rounded-sm px-2.5 text-xs font-medium whitespace-nowrap text-ink hover:enabled:text-strong disabled:opacity-45"
+          <ToneButton
+            variant="ghost"
+            size="xs"
+            className="h-7 px-2 text-xs whitespace-nowrap"
             disabled={!activeProject}
             onClick={onToggleTerminal}
             title="终端 ⌘J"
           >
             <SquareTerminal size={13} strokeWidth={1.5} aria-hidden="true" />
             <span>终端</span>
-          </button>
+          </ToneButton>
         )}
 
-        <button
-          type="button"
-          className={`dh-press inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center justify-center gap-1.5 rounded-sm px-2.5 text-xs font-medium whitespace-nowrap transition-[background-color,border-color,color,box-shadow] duration-[var(--tone-dur-instant)] disabled:opacity-45 ${
-            layoutMode === "ide"
-              ? "border border-transparent bg-[var(--tone-primary)] text-[var(--tone-ink-on-primary)] shadow-[var(--tone-shadow-xs)] hover:enabled:bg-[var(--tone-primary-hover)]"
-              : "tone-glass-lens tone-glass-interactive text-ink hover:enabled:text-strong"
-          }`}
+        <ToneButton
+          variant="ghost"
+          size="xs"
+          className="h-7 px-2 text-xs whitespace-nowrap aria-pressed:bg-[var(--tone-bg-active)] aria-pressed:font-medium aria-pressed:text-[var(--tone-ink)]"
           disabled={modePending || !activeProject}
           onClick={onToggleLayoutMode}
           aria-pressed={layoutMode === "ide"}
@@ -796,153 +762,146 @@ export function IdeHeader({
               <span>纯净对话</span>
             </>
           )}
-        </button>
+        </ToneButton>
 
         <div className="relative">
-          <button
-            ref={menuTriggerRef}
-            type="button"
-            className={`${BTN_ICON} h-7 min-h-7 w-7 text-muted`}
-            onClick={() => {
-              setAccountDropdownOpen(false);
-              setMenuOpen((open) => !open);
+          <TonePopover
+            open={menuOpen}
+            onOpenChange={(next) => {
+              if (next) setAccountDropdownOpen(false);
+              setMenuOpen(next);
             }}
-            aria-label="工作区菜单"
-            title="工作区菜单"
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            aria-controls={menuOpen ? menuId : undefined}
+            side="bottom"
+            align="end"
+            sideOffset={4}
+            locale="zh"
+            className="w-52 min-w-[208px] p-1"
+            trigger={
+              <ToneButton
+                ref={menuTriggerRef}
+                variant="ghost"
+                size="icon-sm"
+                className="h-7 w-7 enabled:text-[var(--tone-ink-muted)] enabled:hover:text-[var(--tone-ink)] aria-expanded:bg-[var(--tone-bg-active)] aria-expanded:text-[var(--tone-ink)]"
+                aria-label="工作区菜单"
+                title="工作区菜单"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                aria-controls={menuOpen ? menuId : undefined}
+              >
+                <MoreHorizontal size={15} strokeWidth={1.5} aria-hidden="true" />
+              </ToneButton>
+            }
           >
-            <MoreHorizontal size={15} strokeWidth={1.5} aria-hidden="true" />
-          </button>
-
-          {menuOpen &&
-            (() => {
-              const menuOverlay = (
-                <>
-                  <div
-                    className="fixed inset-0 z-[49] bg-transparent"
-                    aria-hidden="true"
-                    onPointerDown={(event) => {
-                      event.stopPropagation();
-                      setMenuOpen(false);
-                    }}
-                  />
-                  <ToneGlassSurface
-                    ref={menuRef}
-                    id={menuId}
-                    tabIndex={-1}
-                    variant="elevated"
-                    rounded="lg"
-                    style={
-                      menuPosition
-                        ? { top: menuPosition.top, right: menuPosition.right }
-                        : undefined
-                    }
-                    className={`${GLASS_ELEVATED} fixed z-50 w-52 border-[var(--tone-border-strong)] p-1 focus:outline-none`}
-                    role="menu"
-                    aria-label="工作区菜单"
-                    onKeyDown={(event) =>
-                      handleContainerKeyDown(event, menuRef.current, () => setMenuOpen(false))
-                    }
-                  >
-                    {onToggleDiffDrawer && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        tabIndex={-1}
-                        disabled={!activeProject}
-                        className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink transition-colors duration-[60ms] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none hover:enabled:bg-[var(--tone-bg-hover)] disabled:cursor-default disabled:opacity-45"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          onToggleDiffDrawer();
-                        }}
-                      >
-                        <GitBranch size={13} strokeWidth={1.5} aria-hidden="true" />
-                        <span>查看 Git 改动</span>
-                      </button>
-                    )}
-                    {onOpenHandoff && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        tabIndex={-1}
-                        disabled={!activeProject}
-                        className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink transition-colors duration-[60ms] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none hover:enabled:bg-[var(--tone-bg-hover)] disabled:cursor-default disabled:opacity-45"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          onOpenHandoff();
-                        }}
-                      >
-                        <ArrowRightLeft size={13} strokeWidth={1.5} aria-hidden="true" />
-                        <span>上下文接力…</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      role="menuitem"
-                      tabIndex={-1}
-                      disabled={!activeProject}
-                      className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink transition-colors duration-[60ms] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none hover:enabled:bg-[var(--tone-bg-hover)] disabled:cursor-default disabled:opacity-45"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        onReloadViewport();
-                      }}
-                    >
-                      <RefreshCw size={13} strokeWidth={1.5} aria-hidden="true" />
-                      <span>重新连接当前视图</span>
-                    </button>
-                    {onManageProviders && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        tabIndex={-1}
-                        className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          onManageProviders();
-                        }}
-                      >
-                        <Plug size={13} strokeWidth={1.5} aria-hidden="true" />
-                        <span>管理模型供应商</span>
-                      </button>
-                    )}
-                    {onNewTerminal && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        tabIndex={-1}
-                        disabled={!activeProject}
-                        className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink transition-colors duration-[60ms] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none hover:enabled:bg-[var(--tone-bg-hover)] disabled:cursor-default disabled:opacity-45"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          onNewTerminal();
-                        }}
-                      >
-                        <SquareTerminal size={13} strokeWidth={1.5} aria-hidden="true" />
-                        <span>新建内置终端</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      role="menuitem"
-                      tabIndex={-1}
-                      className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        onOpenSettings();
-                      }}
-                    >
-                      <Settings size={13} strokeWidth={1.5} aria-hidden="true" />
-                      <span>打开设置</span>
-                    </button>
-                  </ToneGlassSurface>
-                </>
-              );
-              return <TonePortal>{menuOverlay}</TonePortal>;
-            })()}
+            <div
+              ref={menuRef}
+              id={menuId}
+              tabIndex={-1}
+              className="tone-focus space-y-0.5"
+              role="menu"
+              aria-label="工作区菜单"
+              onKeyDown={(event) =>
+                handleContainerKeyDown(
+                  event,
+                  menuRef.current,
+                  () => setMenuOpen(false),
+                  menuTriggerRef.current,
+                )
+              }
+            >
+              {onToggleDiffDrawer && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  disabled={!activeProject}
+                  className={MENU_ITEM_BASE}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onToggleDiffDrawer();
+                  }}
+                >
+                  <GitBranch size={13} strokeWidth={1.5} aria-hidden="true" />
+                  <span>查看 Git 改动</span>
+                </button>
+              )}
+              {onOpenHandoff && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  disabled={!activeProject}
+                  className={MENU_ITEM_BASE}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenHandoff();
+                  }}
+                >
+                  <ArrowRightLeft size={13} strokeWidth={1.5} aria-hidden="true" />
+                  <span>上下文接力…</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                disabled={!activeProject}
+                className={MENU_ITEM_BASE}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onReloadViewport();
+                }}
+              >
+                <RefreshCw size={13} strokeWidth={1.5} aria-hidden="true" />
+                <span>重新连接当前视图</span>
+              </button>
+              {onManageProviders && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  className={MENU_ITEM_BASE}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onManageProviders();
+                  }}
+                >
+                  <Plug size={13} strokeWidth={1.5} aria-hidden="true" />
+                  <span>管理模型供应商</span>
+                </button>
+              )}
+              {onNewTerminal && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  disabled={!activeProject}
+                  className={MENU_ITEM_BASE}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onNewTerminal();
+                  }}
+                >
+                  <SquareTerminal size={13} strokeWidth={1.5} aria-hidden="true" />
+                  <span>新建内置终端</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className={MENU_ITEM_BASE}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenSettings();
+                }}
+              >
+                <Settings size={13} strokeWidth={1.5} aria-hidden="true" />
+                <span>打开设置</span>
+              </button>
+            </div>
+          </TonePopover>
         </div>
       </div>
-    </ToneGlassBar>
+    </header>
   );
 }

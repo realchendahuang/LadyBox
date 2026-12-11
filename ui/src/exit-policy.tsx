@@ -1,16 +1,9 @@
-import { Globe2, LoaderCircle } from "lucide-react";
-import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ToneSwitch } from "./components/tone";
+import { Globe2 } from "lucide-react";
+import { type KeyboardEvent as ReactKeyboardEvent, useId } from "react";
+import { ToneButton, ToneInput, ToneSwitch } from "./components/tone";
 import { SettingsRow } from "./features/settings/SettingsPrimitives";
 import { InlineSelect } from "./inline-select";
-import {
-  BTN_BASE,
-  BTN_QUIET,
-  INPUT_BASE,
-  isImeComposing,
-  SECTION_HEADING,
-  SECTION_TITLE,
-} from "./panel-helpers";
+import { isImeComposing, SECTION_HEADING, SECTION_TITLE } from "./panel-helpers";
 import { canonicalExitPolicy, type ExitPolicy } from "./safety-state";
 
 function guardImeEnter(event: ReactKeyboardEvent<HTMLInputElement>): void {
@@ -61,6 +54,7 @@ export function ExitPolicyFields({
   probing = false,
   embedded = false,
 }: ExitPolicyFieldsProps) {
+  const fieldIdPrefix = useId();
   const policy = { ...canonicalExitPolicy(), ...value };
   const update = <K extends keyof ReturnType<typeof canonicalExitPolicy>>(
     key: K,
@@ -101,7 +95,7 @@ export function ExitPolicyFields({
               <span className="inline-flex flex-wrap items-center gap-1.5">
                 {locationSummary && <span>{locationSummary}</span>}
                 {shown.ip && (
-                  <code className="tone-tabular dh-tabular rounded-[var(--tone-radius-xs)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-1 py-px font-mono text-2xs text-[var(--tone-ink)] tabular-nums select-text">
+                  <code className="tone-tabular rounded-[var(--tone-radius-xs)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-1.5 py-px font-mono text-xs text-[var(--tone-ink)] tabular-nums select-text">
                     {shown.ip}
                   </code>
                 )}
@@ -112,21 +106,21 @@ export function ExitPolicyFields({
           }
         >
           <div className="flex flex-wrap items-center gap-1.5">
-            <button type="button" className={BTN_QUIET} disabled={busy} onClick={onProbe}>
-              {probing ? (
-                <LoaderCircle
-                  size={12}
-                  strokeWidth={1.5}
-                  className="animate-spin motion-reduce:animate-none"
-                />
-              ) : (
-                <Globe2 size={12} strokeWidth={1.5} />
-              )}
-              检测
-            </button>
-            <button
+            <ToneButton
               type="button"
-              className={BTN_QUIET}
+              size="xs"
+              variant="secondary"
+              loading={probing}
+              disabled={busy}
+              onClick={onProbe}
+            >
+              <Globe2 size={12} strokeWidth={1.5} aria-hidden="true" />
+              检测
+            </ToneButton>
+            <ToneButton
+              type="button"
+              size="xs"
+              variant="secondary"
               disabled={
                 busy || !observation || (policy.mode === "dynamic" && policy.scope === "any")
               }
@@ -140,7 +134,7 @@ export function ExitPolicyFields({
               onClick={bind}
             >
               填入
-            </button>
+            </ToneButton>
           </div>
         </SettingsRow>
 
@@ -159,10 +153,12 @@ export function ExitPolicyFields({
 
         {policy.mode === "static" ? (
           <SettingsRow label="IPv4 地址" htmlFor="exit-static-ip" responsiveStack>
-            <input
+            <ToneInput
               id="exit-static-ip"
+              size="sm"
               aria-label="绑定的 IPv4 地址"
-              className={`${INPUT_BASE} tone-tabular dh-tabular h-8 w-full px-3 font-mono text-sm tabular-nums @[640px]:w-[228px]`}
+              wrapperClassName="w-full @[640px]:w-[228px]"
+              className="tone-tabular font-mono tabular-nums"
               value={policy.ip}
               placeholder="首次使用自动绑定"
               spellCheck={false}
@@ -212,10 +208,11 @@ export function ExitPolicyFields({
 
             {policy.scope !== "any" && (policy.scope === "city" || policy.scope === "region") && (
               <SettingsRow label="州 / 省" htmlFor="exit-region" responsiveStack>
-                <input
+                <ToneInput
                   id="exit-region"
+                  size="sm"
                   aria-label="所属州 / 省"
-                  className={`${INPUT_BASE} h-8 w-full px-3 text-sm @[640px]:w-[196px]`}
+                  wrapperClassName="w-full @[640px]:w-[196px]"
                   value={policy.region}
                   onKeyDown={guardImeEnter}
                   onChange={(e) => update("region", e.target.value)}
@@ -226,10 +223,11 @@ export function ExitPolicyFields({
 
             {policy.scope === "city" && (
               <SettingsRow label="城市" htmlFor="exit-city" responsiveStack>
-                <input
+                <ToneInput
                   id="exit-city"
+                  size="sm"
                   aria-label="允许的城市"
-                  className={`${INPUT_BASE} h-8 w-full px-3 text-sm @[640px]:w-[196px]`}
+                  wrapperClassName="w-full @[640px]:w-[196px]"
                   value={policy.city}
                   onKeyDown={guardImeEnter}
                   onChange={(e) => update("city", e.target.value)}
@@ -249,32 +247,36 @@ export function ExitPolicyFields({
         <h3 className={`${SECTION_HEADING} text-md font-medium`}>IP 变化规则</h3>
       </div>
       <div className="probe-line mt-1.5 mb-2.5 flex flex-wrap items-center gap-2">
-        <button type="button" className={BTN_BASE} disabled={busy} onClick={onProbe}>
-          {probing ? (
-            <LoaderCircle size={13} strokeWidth={1.5} className="spin motion-reduce:animate-none" />
-          ) : (
-            <Globe2 size={13} strokeWidth={1.5} />
-          )}
-          检测当前出口
-        </button>
-        <button
+        <ToneButton
           type="button"
-          className={BTN_BASE}
+          size="sm"
+          variant="secondary"
+          loading={probing}
+          disabled={busy}
+          onClick={onProbe}
+        >
+          <Globe2 size={13} strokeWidth={1.5} aria-hidden="true" />
+          检测当前出口
+        </ToneButton>
+        <ToneButton
+          type="button"
+          size="sm"
+          variant="secondary"
           disabled={busy || !observation || (policy.mode === "dynamic" && policy.scope === "any")}
           onClick={bind}
         >
           用检测结果填写
-        </button>
+        </ToneButton>
       </div>
       {shown && (
-        <div className="exit-observation my-2 flex flex-wrap items-center gap-x-2.5 gap-y-2 rounded-[var(--tone-radius-lg)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-2.5 py-2 text-sm">
-          <strong className="font-medium text-strong">
+        <div className="exit-observation my-2 flex flex-wrap items-center gap-x-2.5 gap-y-2 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-2.5 py-2 text-sm">
+          <strong className="font-medium text-[var(--tone-ink)]">
             {[shown.country, shown.region, shown.city].filter(Boolean).join(" · ")}
           </strong>
-          <code className="tone-tabular dh-tabular rounded-[var(--tone-radius-xs)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-fill)] px-[5px] py-px font-mono text-xs tabular-nums select-text">
+          <code className="tone-tabular rounded-[var(--tone-radius-xs)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-[5px] py-px font-mono text-xs tabular-nums select-text">
             {shown.ip}
           </code>
-          <small className="tone-tabular dh-tabular ml-auto font-sans text-xs text-muted tabular-nums">
+          <small className="tone-tabular ml-auto font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
             {shown.country_code || shown.timezone} ·{" "}
             {shown.checked_at
               ? new Date(shown.checked_at).toLocaleTimeString("zh-CN", {
@@ -288,7 +290,7 @@ export function ExitPolicyFields({
       )}
       <div className="toggle-row mb-2.5 flex items-center gap-4 border-b border-[var(--tone-border-subtle)] pt-1 pb-2.5">
         <span className="flex-1">
-          <strong className="block text-base font-medium text-strong">静态 IP</strong>
+          <strong className="block text-base font-medium text-[var(--tone-ink)]">静态 IP</strong>
         </span>
         <ToneSwitch
           ariaLabel="静态 IP"
@@ -298,21 +300,23 @@ export function ExitPolicyFields({
         />
       </div>
       {policy.mode === "static" ? (
-        <label className="mb-3 flex flex-col gap-[5px] text-sm font-medium text-strong">
-          绑定的 IPv4 地址
-          <input
-            className={`${INPUT_BASE} dh-tabular font-mono`}
+        <div className="mb-3 flex flex-col gap-[5px] text-sm font-medium text-[var(--tone-ink)]">
+          <label htmlFor={`${fieldIdPrefix}-ip`}>绑定的 IPv4 地址</label>
+          <ToneInput
+            id={`${fieldIdPrefix}-ip`}
+            size="sm"
+            className="tone-tabular font-mono tabular-nums"
             value={policy.ip}
             placeholder="首次使用此节点时自动检测并绑定"
             spellCheck={false}
             onKeyDown={guardImeEnter}
             onChange={(e) => update("ip", e.target.value)}
           />
-        </label>
+        </div>
       ) : (
         <>
           <div className="field-row grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <div className="mb-3 flex flex-col gap-[5px] text-sm font-medium text-strong">
+            <div className="mb-3 flex flex-col gap-[5px] text-sm font-medium text-[var(--tone-ink)]">
               <span>动态 IP 的允许范围</span>
               <InlineSelect
                 aria-label="动态 IP 的允许范围"
@@ -326,7 +330,7 @@ export function ExitPolicyFields({
               </InlineSelect>
             </div>
             {policy.scope !== "any" && (
-              <div className="mb-3 flex flex-col gap-[5px] text-sm font-medium text-strong">
+              <div className="mb-3 flex flex-col gap-[5px] text-sm font-medium text-[var(--tone-ink)]">
                 <span>允许的国家 / 地区代码</span>
                 <InlineSelect
                   editable
@@ -347,27 +351,29 @@ export function ExitPolicyFields({
           </div>
           {policy.scope !== "any" && (policy.scope === "city" || policy.scope === "region") && (
             <div className="field-row grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <label className="mb-3 flex flex-col gap-[5px] text-sm font-medium text-strong">
-                所属州 / 省
-                <input
-                  className={INPUT_BASE}
+              <div className="mb-3 flex flex-col gap-[5px] text-sm font-medium text-[var(--tone-ink)]">
+                <label htmlFor={`${fieldIdPrefix}-region`}>所属州 / 省</label>
+                <ToneInput
+                  id={`${fieldIdPrefix}-region`}
+                  size="sm"
                   value={policy.region}
                   onKeyDown={guardImeEnter}
                   onChange={(e) => update("region", e.target.value)}
                   placeholder="例如 California"
                 />
-              </label>
+              </div>
               {policy.scope === "city" && (
-                <label className="mb-3 flex flex-col gap-[5px] text-sm font-medium text-strong">
-                  允许的城市
-                  <input
-                    className={INPUT_BASE}
+                <div className="mb-3 flex flex-col gap-[5px] text-sm font-medium text-[var(--tone-ink)]">
+                  <label htmlFor={`${fieldIdPrefix}-city`}>允许的城市</label>
+                  <ToneInput
+                    id={`${fieldIdPrefix}-city`}
+                    size="sm"
                     value={policy.city}
                     onKeyDown={guardImeEnter}
                     onChange={(e) => update("city", e.target.value)}
                     placeholder="例如 Los Angeles"
                   />
-                </label>
+                </div>
               )}
             </div>
           )}

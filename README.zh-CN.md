@@ -128,21 +128,21 @@ flowchart LR
 
 LadyBox 专精支持 **Apple Silicon Mac（macOS 14+，`arm64`）**，通过 Apple `Virtualization.framework` 运行内置 Debian 13 ARM64 隔离环境。不支持 Intel Mac、Windows 或 Linux 桌面宿主。
 
-1. 从[项目主页下载区](https://ladybox.chendahuang.com/#download)或 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 `LadyBox-<版本>-macos-arm64.dmg` 与 `SHA256SUMS`，并先核对 SHA-256 校验值（`shasum -a 256 -c SHA256SUMS`）。
+1. 从[项目主页下载区](https://ladybox.chendahuang.com/#download)或 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 `LadyBox-<版本>-macos-arm64.dmg` 与 `SHA256SUMS`，并先核对 SHA-256 校验值（`shasum -a 256 --ignore-missing -c SHA256SUMS`）。
 2. 打开 `.dmg`，将 **LadyBox** 拖入 **Applications（应用程序）** 后从「应用程序」启动。
 3. **首次打开（开源 Ad-hoc 签名包）**：当前开源直发版本采用 Ad-hoc 本地自签名、未经 Apple 公证。在核验 `SHA256SUMS` 一致的前提下，首次打开若被 macOS Gatekeeper 拦截，可前往「系统设置 → 隐私与安全性」点击「仍要打开」，或在终端运行 `xattr -dr com.apple.quarantine /Applications/LadyBox.app` 完成首次放行（切勿全局关闭 Gatekeeper）。
 4. 安装包随附 Electron 桌面壳（内置宿主机原生隔离 Chromium）、Go 工作台后端与 Mihomo 代理核心，无需预先安装 Go、Node.js、Docker 或 Clash。首次创建环境时优先自动拉取已发布的 SHA-512 预烘焙镜像，否则无缝回退经 SHA-512 校验的官方 Debian 13 ARM64 云镜像并自动准备组件（[镜像构建说明](deploy/image/README.md)）。
 
-> **升级说明**：LadyBox 支持应用内自动发现更新（定期静默检查，也可通过菜单栏「LadyBox → 检查更新…」或「设置 → 关于」手动触发）：
+> **升级说明**：LadyBox 支持应用内自动发现更新（定期静默检查，也可通过菜单栏「LadyBox → 检查应用更新…」或「设置 → 关于」手动触发），并支持在「设置 → 关于 → 更新通道」切换 **正式版**（仅接收稳定发行版）或 **测试版**（抢先体验测试版，正式版发布时自动转正）：
 > - **Apple Developer ID 公证版**：应用内可一键完成断点续传下载、独立 SHA-256 / Apple 签名与公证（`spctl`）校验，并交由 `CageUpdateInstaller` 执行带自动回滚保护的原子替换与重启；
-> - **开源 Ad-hoc 发行版**：应用内可自动发现新版本，并引导前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载新 `.dmg`、核对 `SHA256SUMS` 后退出旧应用并覆盖安装到 **Applications**；
+> - **开源 Ad-hoc 发行版**：按所选更新通道自动发现新版本，并在顶栏、菜单栏与「关于」页提供对应版本直达下载入口，前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载新 `.dmg`、核对 `SHA256SUMS` 后退出旧应用并覆盖安装到 **Applications**；
 > - **本地源码构建版**：同样支持应用内发现新版本，升级时可重新执行源码构建（`bash scripts/build-app.sh --install`）或下载校验后的 `.dmg` 替换。
 >
 > 全部个人配置（`~/.ladybox/`）、项目与虚拟磁盘在升级期间均完整保留，详见[维护、资源与数据](docs/guide/maintenance.md)。
 
 ### 从源码构建（Apple Silicon macOS）
 
-需要 Go `1.27+`（见 [go.mod](go.mod)）、Node.js `24+`、Xcode Command Line Tools（`swiftc`）与 `uv`：
+需要 Go `1.27+`（见 [go.mod](go.mod)）、Node.js `24+` 与 Xcode Command Line Tools（`swiftc`）：
 
 ```bash
 git clone https://github.com/realchendahuang/LadyBox.git
@@ -180,9 +180,9 @@ bash scripts/build-app.sh --install # 编译、验签并安装至 ~/Applications
 | 了解模型供应商、虚拟 Git 身份与每一项设置 | [设置参考](https://ladybox.chendahuang.com/docs/settings/) |
 | 了解存储迁移、算力配置、APFS 快照与升级卸载 | [维护、资源与数据](https://ladybox.chendahuang.com/docs/maintenance/) |
 | 处理下载、启动、联网和登录问题 | [故障排查](https://ladybox.chendahuang.com/docs/troubleshooting/) |
-| 报告可复现问题或参与开源贡献 | [GitHub Issues](https://github.com/realchendahuang/LadyBox/issues) · [贡献指南](.github/CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) |
+| 报告可复现问题或参与开源贡献 | [GitHub Issues](https://github.com/realchendahuang/LadyBox/issues) · [贡献指南](.github/CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [安全报告](SECURITY.md) |
 
-欢迎通过 Issue 或 Fork + Pull Request 一起改进 LadyBox。
+欢迎通过 Issue 或 Fork + Pull Request 一起改进 LadyBox；涉及隔离绕过或凭据泄露等安全漏洞，请遵循 [SECURITY.md](SECURITY.md) 私下报告，切勿公开提交 Issue。
 
 ---
 

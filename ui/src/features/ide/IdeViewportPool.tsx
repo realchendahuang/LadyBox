@@ -8,8 +8,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { ToneButton, ToneSkeleton } from "../../components/tone";
 import { reducedMotionMode, useReducedMotionActive } from "../../motion";
-import { BTN_PRIMARY } from "../../panel-ui";
 import { getActiveTheme, useAppearanceStore, useWorkbenchStore } from "../../stores";
 import type { IdeLayoutMode, IdeViewportEntry } from "../../stores/ide";
 import { projectName } from "../../workspace-state";
@@ -364,12 +364,12 @@ export const IdeViewportPool = forwardRef<IdeViewportPoolHandle, IdeViewportPool
                 }`}
               />
             </span>
-            <p className="m-0 text-sm font-medium text-strong">尚未连接工作项目</p>
+            <p className="m-0 text-sm font-medium text-[var(--tone-ink)]">尚未连接工作项目</p>
             {onAddProject && (
-              <button type="button" className={BTN_PRIMARY} onClick={onAddProject}>
+              <ToneButton variant="primary" size="sm" onClick={onAddProject}>
                 <FolderOpen size={14} strokeWidth={1.5} aria-hidden="true" />
                 <span>添加第一个项目</span>
-              </button>
+              </ToneButton>
             )}
           </div>
         )}
@@ -380,8 +380,8 @@ export const IdeViewportPool = forwardRef<IdeViewportPoolHandle, IdeViewportPool
             role="status"
             aria-live="polite"
           >
-            <div className="dh-card tone-card flex w-full max-w-md flex-col items-center gap-3.5 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-6">
-              <div className="relative inline-flex h-24 w-24 items-center justify-center overflow-hidden rounded-2xl border border-[color-mix(in_srgb,var(--tone-warning)_28%,var(--tone-glass-nested-border))] bg-[var(--tone-glass-nested-bg)]">
+            <div className="tone-card flex w-full max-w-md flex-col items-center gap-3.5 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-6">
+              <div className="relative inline-flex h-24 w-24 items-center justify-center overflow-hidden rounded-2xl border border-[color-mix(in_srgb,var(--tone-warning)_28%,var(--tone-border))] bg-[var(--tone-bg-subtle)]">
                 <img
                   src={selectSpriteImage(sourceSwitching ? "thinking" : "booting", {
                     animated: animateCompanion,
@@ -392,14 +392,14 @@ export const IdeViewportPool = forwardRef<IdeViewportPoolHandle, IdeViewportPool
                   className="h-20 w-20 object-contain select-none"
                 />
               </div>
-              <p className="m-0 max-w-sm text-sm font-medium text-strong">
+              <p className="m-0 max-w-sm text-sm font-medium text-[var(--tone-ink)]">
                 {sourceSwitching
                   ? switchingLabel || "正在切换模型来源…"
                   : `正在启动 ${activeProject ? projectName(activeProject) : "Claude"} 工作区…`}
               </p>
               <div className="w-full space-y-2 pt-1" aria-hidden="true">
-                <div className="dh-skeleton mx-auto h-2.5 w-3/4 rounded-full" />
-                <div className="dh-skeleton mx-auto h-2.5 w-1/2 rounded-full" />
+                <ToneSkeleton rounded="full" className="mx-auto h-2.5 w-3/4" />
+                <ToneSkeleton rounded="full" className="mx-auto h-2.5 w-1/2" />
               </div>
             </div>
           </div>
@@ -419,12 +419,12 @@ export const IdeViewportPool = forwardRef<IdeViewportPoolHandle, IdeViewportPool
                 className="h-16 w-16 object-contain select-none"
               />
             </span>
-            <p className="m-0 text-sm font-medium text-strong">无法打开 Claude 工作区</p>
-            <p className="m-0 max-w-md text-xs text-muted">{ticketError}</p>
-            <button type="button" className={BTN_PRIMARY} onClick={onRetry}>
+            <p className="m-0 text-sm font-medium text-[var(--tone-ink)]">无法打开 Claude 工作区</p>
+            <p className="m-0 max-w-md text-xs text-[var(--tone-ink-muted)]">{ticketError}</p>
+            <ToneButton variant="primary" size="sm" onClick={onRetry}>
               <RefreshCw size={13} strokeWidth={1.5} aria-hidden="true" />
               <span>重试连接</span>
-            </button>
+            </ToneButton>
           </div>
         )}
       </div>

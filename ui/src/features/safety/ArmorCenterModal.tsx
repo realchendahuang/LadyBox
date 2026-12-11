@@ -8,7 +8,6 @@ import {
   FolderLock,
   Globe2,
   Layers,
-  LoaderCircle,
   type LucideIcon,
   Monitor,
   Play,
@@ -22,7 +21,7 @@ import {
 } from "lucide-react";
 import { useAnimate, useMotionValue, useSpring, useTransform } from "motion/react";
 import { Fragment, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react";
-import { TONE_ICON_STROKE } from "../../components/tone";
+import { TONE_ICON_STROKE, ToneBadge, ToneButton, ToneDescriptions } from "../../components/tone";
 import { Modal } from "../../modal";
 import {
   AnimatePresence,
@@ -31,7 +30,6 @@ import {
   reducedMotionMode,
   useReducedMotionActive,
 } from "../../motion";
-import { BTN_SM_BASE, BTN_SM_PRIMARY, BTN_TEXT } from "../../panel-ui";
 import { useAppearanceStore, useOverlayStore, useWorkbenchStore } from "../../stores";
 import { selectSpriteImage } from "../box-status/boxAssets";
 import { LADY_BOX_PROPS } from "../box-status/boxPropsAssets";
@@ -657,23 +655,16 @@ export function SafetyOverviewSection({
       alert.apply_action || target ? (
         <>
           {alert.apply_action && (
-            <button
-              type="button"
-              className={`${BTN_SM_PRIMARY} h-8 px-3.5`}
+            <ToneButton
+              variant="primary"
+              size="sm"
+              loading={isBusy}
               disabled={applyMutation.isPending || batchOptimizing}
               onClick={() => {
                 if (alert.apply_action) void runApply(alert.apply_action);
               }}
             >
-              {isBusy ? (
-                <LoaderCircle
-                  size={12}
-                  strokeWidth={TONE_ICON_STROKE}
-                  absoluteStrokeWidth
-                  className="spin"
-                  aria-hidden="true"
-                />
-              ) : isDisableAction ? (
+              {!isBusy && isDisableAction ? (
                 <ShieldOff
                   size={12}
                   strokeWidth={TONE_ICON_STROKE}
@@ -682,14 +673,10 @@ export function SafetyOverviewSection({
                 />
               ) : null}
               {stripScoreJargon(alert.apply_label) || "立即处理"}
-            </button>
+            </ToneButton>
           )}
           {target && (
-            <button
-              type="button"
-              className={`${BTN_SM_BASE} h-8 px-3.5`}
-              onClick={() => onNavigateTarget(target)}
-            >
+            <ToneButton variant="secondary" size="sm" onClick={() => onNavigateTarget(target)}>
               {target.label}
               {target.kind !== "checks" && (
                 <ArrowUpRight
@@ -699,7 +686,7 @@ export function SafetyOverviewSection({
                   aria-hidden="true"
                 />
               )}
-            </button>
+            </ToneButton>
           )}
         </>
       ) : null;
@@ -734,56 +721,43 @@ export function SafetyOverviewSection({
     const actions = (
       <>
         {mod.apply_action && (
-          <button
-            type="button"
-            className={`${BTN_SM_PRIMARY} h-8 px-3.5`}
+          <ToneButton
+            variant="primary"
+            size="sm"
+            loading={isBusy}
             disabled={applyMutation.isPending || batchOptimizing}
             onClick={() => {
               if (mod.apply_action) void runApply(mod.apply_action);
             }}
           >
-            {isBusy ? (
-              <LoaderCircle
-                size={12}
-                strokeWidth={TONE_ICON_STROKE}
-                absoluteStrokeWidth
-                className="spin"
-                aria-hidden="true"
-              />
-            ) : isDisableAction ? (
-              <ShieldOff
-                size={12}
-                strokeWidth={TONE_ICON_STROKE}
-                absoluteStrokeWidth
-                aria-hidden="true"
-              />
-            ) : (
-              <Zap
-                size={12}
-                strokeWidth={TONE_ICON_STROKE}
-                absoluteStrokeWidth
-                aria-hidden="true"
-              />
-            )}
+            {!isBusy &&
+              (isDisableAction ? (
+                <ShieldOff
+                  size={12}
+                  strokeWidth={TONE_ICON_STROKE}
+                  absoluteStrokeWidth
+                  aria-hidden="true"
+                />
+              ) : (
+                <Zap
+                  size={12}
+                  strokeWidth={TONE_ICON_STROKE}
+                  absoluteStrokeWidth
+                  aria-hidden="true"
+                />
+              ))}
             {stripScoreJargon(mod.apply_label) || "立即应用"}
-          </button>
+          </ToneButton>
         )}
         {pendingVerify && running === false && onStartEnvironment && (
-          <button
-            type="button"
-            className={`${BTN_SM_PRIMARY} h-8 px-3.5`}
+          <ToneButton
+            variant="primary"
+            size="sm"
+            loading={startingEnv}
             disabled={startingEnv}
             onClick={() => void runStartAndVerify()}
           >
-            {startingEnv ? (
-              <LoaderCircle
-                size={12}
-                strokeWidth={TONE_ICON_STROKE}
-                absoluteStrokeWidth
-                className="spin"
-                aria-hidden="true"
-              />
-            ) : (
+            {!startingEnv && (
               <Play
                 size={11}
                 strokeWidth={TONE_ICON_STROKE}
@@ -792,24 +766,17 @@ export function SafetyOverviewSection({
               />
             )}
             启动环境
-          </button>
+          </ToneButton>
         )}
         {pendingVerify && running === true && (
-          <button
-            type="button"
-            className={`${BTN_SM_PRIMARY} h-8 px-3.5`}
+          <ToneButton
+            variant="primary"
+            size="sm"
+            loading={isScanning}
             disabled={isScanning}
             onClick={() => void handleRealCheck()}
           >
-            {isScanning ? (
-              <LoaderCircle
-                size={12}
-                strokeWidth={TONE_ICON_STROKE}
-                absoluteStrokeWidth
-                className="spin"
-                aria-hidden="true"
-              />
-            ) : (
+            {!isScanning && (
               <Radar
                 size={12}
                 strokeWidth={TONE_ICON_STROKE}
@@ -818,15 +785,11 @@ export function SafetyOverviewSection({
               />
             )}
             立即实测
-          </button>
+          </ToneButton>
         )}
         {target &&
           !(pendingVerify && ((running === false && onStartEnvironment) || running === true)) && (
-            <button
-              type="button"
-              className={`${BTN_SM_BASE} h-8 px-3.5`}
-              onClick={() => onNavigateTarget(target)}
-            >
+            <ToneButton variant="secondary" size="sm" onClick={() => onNavigateTarget(target)}>
               {target.label}
               {target.kind !== "checks" && (
                 <ArrowUpRight
@@ -836,7 +799,7 @@ export function SafetyOverviewSection({
                   aria-hidden="true"
                 />
               )}
-            </button>
+            </ToneButton>
           )}
       </>
     );
@@ -904,43 +867,39 @@ export function SafetyOverviewSection({
 
         {expanded && (
           <div className="flex flex-col gap-2.5 border-t border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)]/55 px-5 pt-2.5 pb-3.5">
-            <p className="m-0 text-xs leading-relaxed text-[var(--tone-ink-secondary)]">
-              {detailText}
-            </p>
+            <ToneDescriptions
+              bordered={false}
+              columns={1}
+              items={[{ id: "evidence", label: "当前核验", value: detailText }]}
+            />
             <div className="flex flex-wrap items-center justify-end gap-1.5">
               {canDisableResolutionLock && (
-                <button
-                  type="button"
-                  className={`${BTN_SM_BASE} h-7 px-2.5 text-[11.5px]`}
+                <ToneButton
+                  variant="secondary"
+                  size="xs"
+                  loading={
+                    applyingAction === "lock_standard_resolution:off" && applyMutation.isPending
+                  }
                   disabled={applyMutation.isPending || batchOptimizing}
                   onClick={() => void runApply("lock_standard_resolution", false)}
                 >
-                  {applyingAction === "lock_standard_resolution:off" && applyMutation.isPending && (
-                    <LoaderCircle
-                      size={11}
-                      strokeWidth={TONE_ICON_STROKE}
-                      absoluteStrokeWidth
-                      className="spin"
-                      aria-hidden="true"
-                    />
-                  )}
                   关闭 1920×1080 锁定
-                </button>
+                </ToneButton>
               )}
               {canDisableHostingBlock && (
-                <button
-                  type="button"
-                  className={`${BTN_SM_BASE} h-7 px-2.5 text-[11.5px]`}
+                <ToneButton
+                  variant="secondary"
+                  size="xs"
                   disabled={applyMutation.isPending || batchOptimizing}
                   onClick={() => void runApply("disable_hosting_shield", false)}
                 >
                   关闭机房拦截
-                </button>
+                </ToneButton>
               )}
               {mod.id === "project_guard" && (
-                <button
-                  type="button"
-                  className={`${BTN_SM_BASE} h-7 px-2.5 text-[11.5px]`}
+                <ToneButton
+                  variant="secondary"
+                  size="xs"
                   onClick={() =>
                     onNavigateTarget({
                       kind: "settings",
@@ -958,14 +917,10 @@ export function SafetyOverviewSection({
                     absoluteStrokeWidth
                     aria-hidden="true"
                   />
-                </button>
+                </ToneButton>
               )}
               {target && (
-                <button
-                  type="button"
-                  className={`${BTN_SM_BASE} h-7 px-2.5 text-[11.5px]`}
-                  onClick={() => onNavigateTarget(target)}
-                >
+                <ToneButton variant="secondary" size="xs" onClick={() => onNavigateTarget(target)}>
                   {target.kind === "checks" ? "查看实测证据" : target.label}
                   {target.kind !== "checks" && (
                     <ArrowUpRight
@@ -975,7 +930,7 @@ export function SafetyOverviewSection({
                       aria-hidden="true"
                     />
                   )}
-                </button>
+                </ToneButton>
               )}
             </div>
           </div>
@@ -1105,9 +1060,9 @@ export function SafetyOverviewSection({
                   {overview.headline}
                 </h3>
                 {overview.applicableCount > 0 && (
-                  <span className="tone-tabular inline-flex items-center rounded-full bg-[var(--tone-bg-subtle)] px-2 py-0.5 font-sans text-[11px] font-medium text-[var(--tone-ink-muted)] tabular-nums">
+                  <ToneBadge tone="neutral">
                     {overview.guardedCount}/{overview.applicableCount}
-                  </span>
+                  </ToneBadge>
                 )}
               </div>
 
@@ -1147,21 +1102,14 @@ export function SafetyOverviewSection({
           {/* Right Action Dock — strictly aligned to the px-5 vertical rail */}
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
             {quickFixItems.length > 0 && (
-              <button
-                type="button"
-                className={`${BTN_SM_BASE} h-8 px-3.5`}
+              <ToneButton
+                variant="secondary"
+                size="sm"
+                loading={batchOptimizing}
                 disabled={batchOptimizing || applyMutation.isPending}
                 onClick={() => void runBatchOptimize()}
               >
-                {batchOptimizing ? (
-                  <LoaderCircle
-                    size={12}
-                    strokeWidth={TONE_ICON_STROKE}
-                    absoluteStrokeWidth
-                    className="spin"
-                    aria-hidden="true"
-                  />
-                ) : (
+                {!batchOptimizing && (
                   <Zap
                     size={12}
                     strokeWidth={TONE_ICON_STROKE}
@@ -1174,39 +1122,33 @@ export function SafetyOverviewSection({
                   : quickFixItems.length === 1
                     ? "一键应用建议"
                     : `一键应用 ${quickFixItems.length} 项`}
-              </button>
+              </ToneButton>
             )}
-            <button
-              type="button"
-              className={`${BTN_SM_PRIMARY} h-8 px-3.5`}
+            <ToneButton
+              variant="primary"
+              size="sm"
+              loading={isScanning || startingEnv}
               disabled={isScanning || startingEnv}
               onClick={() => void handleRealCheck()}
             >
-              {isScanning || startingEnv ? (
-                <LoaderCircle
-                  size={12}
-                  strokeWidth={TONE_ICON_STROKE}
-                  absoluteStrokeWidth
-                  className="spin"
-                  aria-hidden="true"
-                />
-              ) : running === false && onStartEnvironment ? (
-                <Play
-                  size={11}
-                  strokeWidth={TONE_ICON_STROKE}
-                  absoluteStrokeWidth
-                  aria-hidden="true"
-                />
-              ) : (
-                <Radar
-                  size={12}
-                  strokeWidth={TONE_ICON_STROKE}
-                  absoluteStrokeWidth
-                  aria-hidden="true"
-                />
-              )}
+              {!(isScanning || startingEnv) &&
+                (running === false && onStartEnvironment ? (
+                  <Play
+                    size={11}
+                    strokeWidth={TONE_ICON_STROKE}
+                    absoluteStrokeWidth
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Radar
+                    size={12}
+                    strokeWidth={TONE_ICON_STROKE}
+                    absoluteStrokeWidth
+                    aria-hidden="true"
+                  />
+                ))}
               {heroPrimaryLabel}
-            </button>
+            </ToneButton>
           </div>
         </div>
       </section>
@@ -1258,26 +1200,20 @@ export function SafetyOverviewSection({
             detail="当前仅放行原生或住宅节点"
             actions={
               <>
-                <button
-                  type="button"
-                  className={`${BTN_SM_BASE} h-8 px-3.5`}
+                <ToneButton
+                  variant="secondary"
+                  size="sm"
+                  loading={
+                    applyingAction === "disable_hosting_shield:off" && applyMutation.isPending
+                  }
                   disabled={applyMutation.isPending || batchOptimizing}
                   onClick={() => void runApply("disable_hosting_shield", false)}
                 >
-                  {applyingAction === "disable_hosting_shield:off" && applyMutation.isPending && (
-                    <LoaderCircle
-                      size={12}
-                      strokeWidth={TONE_ICON_STROKE}
-                      absoluteStrokeWidth
-                      className="spin"
-                      aria-hidden="true"
-                    />
-                  )}
                   关闭机房拦截
-                </button>
-                <button
-                  type="button"
-                  className={`${BTN_SM_BASE} h-8 px-3.5`}
+                </ToneButton>
+                <ToneButton
+                  variant="secondary"
+                  size="sm"
                   onClick={() =>
                     onNavigateTarget({
                       kind: "settings",
@@ -1295,7 +1231,7 @@ export function SafetyOverviewSection({
                     absoluteStrokeWidth
                     aria-hidden="true"
                   />
-                </button>
+                </ToneButton>
               </>
             }
           />
@@ -1350,9 +1286,10 @@ export function SafetyOverviewSection({
                 <span className="text-[var(--tone-ink-muted)]">{mod.title}</span>
                 <span>当前模式不适用</span>
                 {target && (
-                  <button
-                    type="button"
-                    className={`${BTN_TEXT} px-1 py-0 text-xs`}
+                  <ToneButton
+                    variant="ghost"
+                    size="xs"
+                    className="h-auto px-1 py-0 text-xs"
                     onClick={() => onNavigateTarget(target)}
                   >
                     {target.label}
@@ -1364,7 +1301,7 @@ export function SafetyOverviewSection({
                         aria-hidden="true"
                       />
                     )}
-                  </button>
+                  </ToneButton>
                 )}
               </div>
             );

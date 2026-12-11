@@ -128,16 +128,19 @@ vi.mock("./browser-settings", () => ({
 vi.mock("./settings", () => ({
   SettingsPanel: ({
     initialSection,
+    initialIntent,
     autoOpenAddSource,
     onLoginClaudeAccount,
   }: {
     initialSection: string;
+    initialIntent?: string;
     autoOpenAddSource?: boolean;
     onLoginClaudeAccount?: (id?: string) => Promise<unknown>;
   }) => (
     <div
       data-testid="settings-panel"
       data-section={initialSection}
+      data-intent={initialIntent || ""}
       data-auto-open={String(Boolean(autoOpenAddSource))}
     >
       {onLoginClaudeAccount && (
@@ -1161,5 +1164,45 @@ describe("AppContent unified code-server workbench", () => {
 
     // Ensure healthy bridge state updates cleanly
     currentBridgeState = { ...currentBridgeState, bridge_running: true, bridge_error: "" };
+  });
+
+  it("opens maintenance.restore settings target when clicking 查看恢复选项 on welcome startup error", async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/settings") {
+        return { timezone: "Asia/Shanghai", browser_home_url: "https://www.bing.com/" };
+      }
+      if (path === "/status") {
+        return {
+          vm_running: false,
+          ready: false,
+          can_restore: true,
+          projects: [],
+          project_groups: [],
+          safety: { gate: { mode: "closed" }, report: { checks: [] } },
+          job: {
+            running: false,
+            kind: "start",
+            message: "启动隔离环境失败",
+            error: "配置校验未通过",
+          },
+        };
+      }
+      if (path === "/proxy") {
+        return { active: false, running: false, core_available: true, sources: [] };
+      }
+      if (path === "/providers") {
+        return { active_mode: "subscription", providers: [], presets: [] };
+      }
+      return {};
+    });
+
+    renderApp();
+
+    const restoreBtn = await screen.findByRole("button", { name: "查看恢复选项" });
+    fireEvent.click(restoreBtn);
+
+    const settingsPanel = await screen.findByTestId("settings-panel");
+    expect(settingsPanel).toHaveAttribute("data-section", "maintenance");
+    expect(settingsPanel).toHaveAttribute("data-intent", "maintenance.restore");
   });
 });

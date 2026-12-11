@@ -60,6 +60,10 @@ func TestAboutReleaseRespectsStableAndPrereleaseChannels(t *testing.T) {
 	if pre.Status != "available" || pre.Version != "0.3.0-rc.1" || !pre.Prerelease {
 		t.Fatalf("prerelease channel missed rc: %+v", pre)
 	}
+	prefixed := checkPublishedReleaseForChannel(context.Background(), client, " v0.2.0 ", catalog.ChannelStable)
+	if prefixed.Status != "current" || prefixed.Version != "0.2.0" || prefixed.Prerelease {
+		t.Fatalf("normalized v-prefixed version failed: %+v", prefixed)
+	}
 }
 
 func TestAboutSourceComparisonDirection(t *testing.T) {

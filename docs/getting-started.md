@@ -18,7 +18,7 @@
 
 在[项目主页](https://ladybox.chendahuang.com/#download)点击「下载应用」，或直接前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 `LadyBox-<版本>-macos-arm64.dmg` 与 `SHA256SUMS`。
 
-1. 先使用 `SHA256SUMS` 核对下载文件完整性（`shasum -a 256 -c SHA256SUMS`），再打开 Apple Silicon `.dmg`，将 **LadyBox** 拖入 Applications（应用程序）。
+1. 先使用 `SHA256SUMS` 核对下载文件完整性（`shasum -a 256 --ignore-missing -c SHA256SUMS`），再打开 Apple Silicon `.dmg`，将 **LadyBox** 拖入 Applications（应用程序）。
 2. 从「应用程序」启动 `/Applications/LadyBox.app`（本地源码构建安装位于 `~/Applications/LadyBox.app`）。
 3. **首次打开（开源 Ad-hoc 签名包）**：当前开源直发版本采用 Ad-hoc 本地自签名、未经 Apple 公证。在确认 `SHA256SUMS` 一致的前提下，首次打开如遇 macOS Gatekeeper 拦截，可前往「系统设置 → 隐私与安全性」点击「仍要打开」，或在终端运行 `xattr -dr com.apple.quarantine /Applications/LadyBox.app` 完成首次放行（切勿全局关闭 Gatekeeper）。
 
@@ -158,10 +158,10 @@ LadyBox 运行轻量的 Debian 13 Linux 隔离环境（无完整桌面），并�
 
 安装、重装、更新和卸载均保留个人数据。默认配置目录为 `~/.ladybox/`，包含本地配置、代理与账号记录及虚拟磁盘记录；更换应用安装位置不会更换默认数据目录。若已有环境却再次出现首次初始化界面，请先按[配置与数据目录检查](troubleshooting.md#已有环境却再次显示初始化)核对路径，切勿清空原目录。
 
-应用支持内置版本发现与平滑升级：打开应用后会定期检查新版本，也可以随时通过菜单栏「LadyBox → 检查更新…」或「设置 → 关于」手动检查：
+应用支持内置版本发现与平滑升级：打开应用后会定期检查新版本，也可以随时通过菜单栏「LadyBox → 检查应用更新…」或「设置 → 关于」手动检查，并在「设置 → 关于 → 更新通道」切换 **正式版**（仅接收稳定发行版）或 **测试版**（抢先体验测试版，正式版发布时自动转正）：
 
 - **Apple Developer ID 公证版**：点击顶栏更新按钮或弹窗确认即可自动下载安装包、独立校验 SHA-256 与 Apple 签名/公证，并在确认停止隔离环境后通过 `CageUpdateInstaller` 原子替换应用并自动重启（启动失败时自动回滚至原版本）；
-- **开源 Ad-hoc 发行版**：应用内自动发现新版本并引导前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载最新 Apple Silicon `.dmg`，核对 `SHA256SUMS` 后退出旧应用并覆盖安装至 `/Applications/LadyBox.app`；
+- **开源 Ad-hoc 发行版**：按所选更新通道自动发现新版本，并在顶栏、菜单栏与「关于」页提供对应版本直达下载入口，前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载最新 Apple Silicon `.dmg`，核对 `SHA256SUMS` 后退出旧应用并覆盖安装至 `/Applications/LadyBox.app`；
 - **本地源码构建版**：同样支持应用内发现新版本，升级时可重新源码构建（`bash scripts/build-app.sh --install`）或下载校验后的 `.dmg` 替换。
 
 卸载时将 `LadyBox.app` 移到废纸篓即可，不会自动删除共享项目、下载暂存（`~/.ladybox-downloads/Downloads/`）或 `~/.ladybox/` 中的配置与虚拟磁盘；如需彻底清理，请先完成备份。

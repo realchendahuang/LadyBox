@@ -1,8 +1,14 @@
 import { useMutation } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api, native, nativeAvailable, uploadFile } from "./api";
+import {
+  ToneAlert,
+  ToneButton,
+  ToneFileDropzone,
+  ToneProgress,
+  type ToneUploadFile,
+} from "./components/tone";
 import { Modal } from "./modal";
-import { BTN_BASE, BTN_PRIMARY, ERROR_BANNER } from "./panel-ui";
 import { useWorkspaceStore } from "./stores";
 
 export interface UploadRequestItem {
@@ -18,12 +24,21 @@ export interface BrowserUploadsProps {
   onStatus: (message: string) => void;
 }
 
+function formatUploadSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
 export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
   const storeUploads = useWorkspaceStore((state) => state.browser.uploads) as
     | UploadRequestItem[]
     | undefined;
   const activeRequests = requests ?? storeUploads ?? [];
 
+  const fileInputId = useId();
   const [hidden, setHidden] = useState("");
   const request = activeRequests.find(
     (item) => item.id !== hidden && (!item.kind || item.kind === "chooser"),
@@ -32,6 +47,7 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
   const [choosing, setChoosing] = useState(false);
   const [error, setError] = useState("");
   const [percent, setPercent] = useState(0);
+  const [uploadFiles, setUploadFiles] = useState<ToneUploadFile[]>([]);
   const transfer = useRef<AbortController | undefined>(undefined);
   const requestId = request?.id;
 
@@ -41,6 +57,7 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
     setChoosing(false);
     setError("");
     setPercent(0);
+    setUploadFiles([]);
     return () => transfer.current?.abort();
   }, [requestId]);
 
@@ -62,6 +79,7 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
     setChoosing(false);
     setProgress("");
     setPercent(0);
+    setUploadFiles([]);
     setHidden(request.id);
     cancelMutation.mutate({ path: action("cancel"), body });
   };
@@ -78,22 +96,45 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
     const controller = new AbortController();
     transfer.current = controller;
     setError("");
+    const batchItems: ToneUploadFile[] = files.map((file, idx) => ({
+      id: `${request.id}-${idx}-${file.name}`,
+      name: file.name,
+      size: formatUploadSize(file.size),
+      progress: 0,
+      status: "queued",
+    }));
+    setUploadFiles(batchItems);
+    let activeIndex = 0;
     try {
       for (let i = 0; i < files.length; i++) {
+        activeIndex = i;
         const file = files[i];
         if (!file) continue;
         setProgress(`正在传递 ${i + 1}/${files.length}：${file.name}`);
         setPercent(0);
+        setUploadFiles((prev) =>
+          prev.map((item, idx) =>
+            idx === i ? { ...item, status: "uploading", progress: 0 } : item,
+          ),
+        );
         await uploadFile(
           `/input/files/${target}/${request.id}?${new URLSearchParams({ name: file.name })}`,
           file,
           {
             signal: controller.signal,
-            onProgress: (loaded, total) =>
-              setPercent(total ? Math.min(100, Math.floor((loaded * 100) / total)) : 100),
+            onProgress: (loaded, total) => {
+              const nextPct = total ? Math.min(100, Math.floor((loaded * 100) / total)) : 100;
+              setPercent(nextPct);
+              setUploadFiles((prev) =>
+                prev.map((item, idx) => (idx === i ? { ...item, progress: nextPct } : item)),
+              );
+            },
           },
         );
         if (controller.signal.aborted) return;
+        setUploadFiles((prev) =>
+          prev.map((item, idx) => (idx === i ? { ...item, status: "done", progress: 100 } : item)),
+        );
       }
       setProgress("正在交给应用…");
       await api(action("finish"), body);
@@ -101,6 +142,7 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
       setHidden(request.id);
       setProgress("");
       setPercent(0);
+      setUploadFiles([]);
       onStatus("所选文件已交给应用，请在应用中确认上传结果");
     } catch (err) {
       if (!controller.signal.aborted) {
@@ -108,6 +150,11 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
         setError(message);
         setProgress("");
         setPercent(0);
+        setUploadFiles((prev) =>
+          prev.map((item, idx) =>
+            idx === activeIndex ? { ...item, status: "error", error: message } : item,
+          ),
+        );
         // A failed batch must not retain half of the selected files.
         await api(action("cancel"), body).catch(() => {});
         onStatus(`${message}；请重新点击上传按钮`);
@@ -162,12 +209,16 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
         title="不支持上传文件夹"
         onClose={cancel}
         footer={
-          <button type="button" className={BTN_PRIMARY} onClick={cancel}>
+          <ToneButton variant="primary" size="sm" onClick={cancel}>
             关闭
-          </button>
+          </ToneButton>
         }
       >
-        <div className="modal-body flex flex-col gap-2.5" />
+        <div className="modal-body flex flex-col gap-2.5">
+          <ToneAlert tone="warning">
+            隔离环境暂不支持直接上传文件夹，请压缩为 ZIP 后再上传。
+          </ToneAlert>
+        </div>
       </Modal>
     );
   }
@@ -177,52 +228,59 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
       title="上传本机文件"
       onClose={cancel}
       footer={
-        <button type="button" className={BTN_BASE} onClick={cancel}>
+        <ToneButton variant="secondary" size="sm" onClick={cancel}>
           取消上传
-        </button>
+        </ToneButton>
       }
     >
-      <div className="modal-body browser-upload-body flex flex-col gap-2.5">
+      <div className="modal-body browser-upload-body flex flex-col gap-3">
         {nativeAvailable() ? (
-          <button
-            type="button"
-            className={BTN_PRIMARY}
+          <ToneButton
+            variant="primary"
+            size="md"
+            loading={choosing}
             disabled={Boolean(progress) || choosing}
             onClick={() => void choose()}
           >
             选择本机文件
-          </button>
+          </ToneButton>
         ) : (
-          <label className="field flex flex-col gap-1.5 text-sm font-medium text-[var(--tone-ink)]">
-            选择本机文件
-            <input
-              type="file"
-              className="w-full text-sm text-[var(--tone-ink)] file:mr-2.5 file:rounded-pill file:border file:border-[var(--tone-glass-nested-border)] file:bg-[var(--tone-glass-nested-bg)] file:px-3 file:py-1 file:text-xs file:text-[var(--tone-ink)] hover:file:bg-[var(--tone-glass-nested-fill)]"
-              multiple={request.multiple}
+          <div className="field flex flex-col gap-1.5">
+            <label htmlFor={fileInputId} className="text-sm font-medium text-[var(--tone-ink)]">
+              选择本机文件
+            </label>
+            <ToneFileDropzone
+              id={fileInputId}
+              files={uploadFiles}
+              multiple={Boolean(request.multiple)}
               disabled={Boolean(progress)}
-              onChange={(event) => void select(Array.from(event.target.files || []))}
+              hint={request.multiple ? "单文件不超过 2 GB · 最多 100 个文件" : "单文件不超过 2 GB"}
+              onFilesSelected={(selected) => void select(selected)}
+              onRemoveFile={(id) => {
+                if (progress) return;
+                setUploadFiles((prev) => prev.filter((item) => item.id !== id));
+              }}
             />
-          </label>
+          </div>
         )}
         {progress && (
-          <>
-            <p role="status" className="tone-tabular font-sans tabular-nums">
+          <div className="space-y-1.5">
+            <p
+              role="status"
+              className="tone-tabular m-0 font-sans text-xs text-[var(--tone-ink-secondary)] tabular-nums"
+            >
               {progress}
               {nativeAvailable() ? "" : ` · ${percent}%`}
             </p>
-            <progress
-              className="w-full accent-[var(--tone-accent)]"
-              aria-label="文件传递进度"
-              max="100"
-              value={nativeAvailable() ? undefined : percent}
+            <ToneProgress
+              ariaLabel="文件传递进度"
+              value={nativeAvailable() ? 0 : percent}
+              indeterminate={nativeAvailable()}
+              size="sm"
             />
-          </>
+          </div>
         )}
-        {error && (
-          <p role="alert" className={ERROR_BANNER}>
-            {error}
-          </p>
-        )}
+        {error && <ToneAlert tone="danger">{error}</ToneAlert>}
       </div>
     </Modal>
   );

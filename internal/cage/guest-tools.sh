@@ -171,7 +171,7 @@ cage_install_tool() (
   set -euo pipefail
   local tool="$1" arch current='' wanted url checksum artifact mirror=''
   arch="$(dpkg --print-architecture)"
-  case "$arch" in arm64) ;; *) echo 'Cage tool packages support arm64 only.' >&2; exit 1 ;; esac
+  case "$arch" in arm64) ;; *) echo 'LadyBox tool packages support arm64 only.' >&2; exit 1 ;; esac
   case "$tool" in
     gh)
       wanted="$CAGE_GH_VERSION"
@@ -228,7 +228,7 @@ cage_install_tool() (
       fi
       if command -v claude >/dev/null; then current="$(DISABLE_AUTOUPDATER=1 claude --version | cage_tool_version)" || current=''; fi
       ;;
-    *) echo 'Unknown Cage tool.' >&2; exit 2 ;;
+    *) echo 'Unknown LadyBox tool.' >&2; exit 2 ;;
   esac
   local current_cmp="${current#v}" wanted_cmp="${wanted#v}"
   if [ "$tool" != kasmvnc ]; then

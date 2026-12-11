@@ -1862,4 +1862,95 @@ describe("IdeWorkspaceView", () => {
     expect(screen.getByRole("button", { name: "重置缩放至 100%" })).toHaveTextContent("200%");
     expect(zoomInBtn).toBeDisabled();
   });
+
+  it("keeps IdeHeader, onboarding strip, and IdeSidebar borderless without nested boxes or heavy primary buttons", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          ideStatus={{
+            available: true,
+            running: true,
+            mode: "pure",
+            origin: "http://localhost:18444",
+            port: 18444,
+            active_project: "/host/alpha",
+            active_account_id: "default",
+          }}
+          selectedProject="/host/alpha"
+          sidebarCollapsed={false}
+          settingsOpen={false}
+          ready
+          running
+          busy={false}
+          networkMode="closed"
+          accountSignedIn={false}
+          accountsLoaded
+          accounts={[]}
+          providersState={{
+            active_mode: "subscription",
+            active_provider_id: "",
+            bridge_running: false,
+            providers: [],
+            presets: [],
+          }}
+          browserTabs={[]}
+          onOpenProject={vi.fn()}
+          onManageAccounts={vi.fn()}
+          onManageProviders={vi.fn()}
+          onOpenSafety={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onNotify={vi.fn()}
+          onFallbackClipboard={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("region", { name: "首次使用引导" })).toBeInTheDocument();
+    });
+
+    // 1. IdeHeader toolbar actions are all ghost (no outline boxes or heavy primary fill even when active)
+    const attachBtn = screen.getByRole("button", { name: "贴图" });
+    const termBtn = screen.getByRole("button", { name: "终端" });
+    const layoutBtn = screen.getByRole("button", { name: /切换 IDE/ });
+    expect(attachBtn).toHaveAttribute("data-tone-variant", "ghost");
+    expect(termBtn).toHaveAttribute("data-tone-variant", "ghost");
+    expect(layoutBtn).toHaveAttribute("data-tone-variant", "ghost");
+
+    fireEvent.click(layoutBtn);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /纯净对话/ })).toHaveAttribute(
+        "data-tone-variant",
+        "ghost",
+      );
+    });
+
+    // 2. Onboarding guide strip uses lightweight ghost text actions grouped right-aligned with dismiss button
+    const guide = screen.getByRole("region", { name: "首次使用引导" });
+    expect(guide.children).toHaveLength(2);
+    const guideActions = guide.children[1] as HTMLElement;
+    expect(guideActions.className).toContain("ml-auto");
+    expect(guideActions.contains(screen.getByRole("button", { name: "关闭引导提示" }))).toBe(true);
+    for (const btn of guide.querySelectorAll("button[data-tone-variant]")) {
+      expect(btn).toHaveAttribute("data-tone-variant", "ghost");
+    }
+
+    // 3. IdeSidebar enforces space over nested borders (no .ide-sidebar-selected white card, no .tone-kbd box, no companion card border)
+    const sidebar = container.querySelector("aside.ide-sidebar") as HTMLElement;
+    expect(sidebar.querySelector(".ide-sidebar-selected")).toBeNull();
+    expect(sidebar.querySelector(".tone-kbd")).toBeNull();
+    expect(sidebar.querySelector(".tone-hover-card")).toBeNull();
+    const newConvBtn = screen.getByRole("button", { name: /^新建对话/ });
+    expect(newConvBtn.className).toContain("border-0");
+    expect(newConvBtn.className).toContain("shadow-none");
+    const companionWrap = screen
+      .getByRole("button", { name: "LadyBox 迷你伴侣" })
+      .closest(".group\\/companion") as HTMLElement;
+    expect(companionWrap.className).toContain("border-0");
+    expect(companionWrap.className).toContain("bg-transparent");
+  });
 });

@@ -25,11 +25,21 @@ const (
 	ChannelPrerelease Channel = "prerelease"
 )
 
+// NormalizeVersionTag normalizes a version string (with or without a leading "v")
+// into a "v"-prefixed SemVer candidate tag. Returns "" when the input is empty.
+func NormalizeVersionTag(current string) string {
+	trimmed := strings.TrimPrefix(strings.TrimSpace(current), "v")
+	if trimmed == "" {
+		return ""
+	}
+	return "v" + trimmed
+}
+
 // DefaultChannel derives the default update channel from the running version:
 // prerelease builds follow the prerelease channel, while stable builds follow
 // the stable channel.
 func DefaultChannel(current string) Channel {
-	tag := "v" + strings.TrimPrefix(strings.TrimSpace(current), "v")
+	tag := NormalizeVersionTag(current)
 	if semver.IsValid(tag) && semver.Canonical(tag) == tag && semver.Prerelease(tag) != "" {
 		return ChannelPrerelease
 	}
@@ -83,7 +93,7 @@ func SelectForChannel(releases []Release, current, goos, goarch string, channel 
 	if _, err := archiveName(current, goos, goarch); err != nil {
 		return nil, err
 	}
-	currentTag := "v" + current
+	currentTag := NormalizeVersionTag(current)
 	if !semver.IsValid(currentTag) || semver.Canonical(currentTag) != currentTag {
 		return nil, errors.New("当前应用版本无效，无法安全比较更新")
 	}

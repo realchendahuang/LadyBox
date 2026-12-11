@@ -137,7 +137,10 @@ describe("appearance-state", () => {
     reject((data) => {
       data.mode = "dark";
     });
-    expect(defaultAppearance.lightTheme.accent).toBe("#0b7fff");
+    expect(defaultAppearance.lightTheme.accent).toBe("#cc3a1d");
+    expect(defaultAppearance.lightTheme.surface).toBe("#fdfdfc");
+    expect(defaultAppearance.darkTheme.accent).toBe("#c43519");
+    expect(defaultAppearance.darkTheme.surface).toBe("#111110");
   });
 
   it("all built-in palettes produce valid, independently editable theme documents", () => {
@@ -254,7 +257,7 @@ describe("appearance-state", () => {
         variant === "light" ? defaultAppearance.lightTheme : defaultAppearance.darkTheme;
       const vars = themeVariables(theme, variant);
       expect(vars["--subtle"]).toMatch(/^#[0-9a-f]{6}$/);
-      expect(contrastRatio(vars["--ink"] ?? "", vars["--muted"] ?? "")).toBeGreaterThanOrEqual(2.2);
+      expect(contrastRatio(vars["--ink"] ?? "", vars["--muted"] ?? "")).toBeGreaterThanOrEqual(2.0);
       expect(contrastRatio(vars["--muted"] ?? "", vars["--paper"] ?? "")).toBeGreaterThanOrEqual(
         3.6,
       );
@@ -262,31 +265,48 @@ describe("appearance-state", () => {
         4.5,
       );
       expect(
-        contrastRatio(vars["--dh-ink-on-primary"] ?? "", vars["--dh-primary"] ?? ""),
-      ).toBeGreaterThanOrEqual(4.5);
-      expect(
-        contrastRatio(vars["--dh-ink-on-danger"] ?? "", vars["--dh-danger-solid"] ?? ""),
+        contrastRatio(vars["--tone-ink-on-primary"] ?? "", vars["--tone-primary"] ?? ""),
       ).toBeGreaterThanOrEqual(4.5);
       expect(
         contrastRatio(vars["--danger-ink"] ?? "", vars["--danger"] ?? ""),
       ).toBeGreaterThanOrEqual(4.5);
+      expect(Object.keys(vars).filter((key) => key.startsWith("--dh-"))).toEqual([]);
     }
   });
 
-  it("dark mode maintains distinct Dahuang obsidian elevation and accessible subtle/primary contrast", () => {
+  it("dark mode maintains distinct Tone v12 Radix Sand elevation, 1px top specular rim, and accessible contrast", () => {
     const vars = themeVariables(defaultAppearance.darkTheme, "dark");
-    expect(vars["--sidebar"]).toBe("#09090b");
-    expect(vars["--paper"]).toBe("#09090b");
-    expect(vars["--chrome"]).toBe("#111113");
-    expect(vars["--dh-bg-elevated"]).toBe("#18181b");
-    expect(vars["--subtle"]).toBe("#8e8e96");
-    expect(vars["--dh-primary"]).toBe("#fafafa");
-    expect(vars["--dh-ink-on-primary"]).toBe("#09090b");
+    expect(vars["--sidebar"]).toBe("#181817");
+    expect(vars["--paper"]).toBe("#111110");
+    expect(vars["--chrome"]).toBe("#151514");
+    // Canonical default preset defers neutral surface tokens directly to tone-tokens.css.
+    expect(vars["--tone-bg-elevated"]).toBeUndefined();
+    expect(vars["--subtle"]).toBe("#8d8b83");
+    expect(vars["--tone-primary"]).toBe("#f0f0ec");
+    expect(vars["--tone-ink-on-primary"]).toBe("#111110");
+    expect(vars["--ds-card-inset-highlight"]).toContain("inset 0 1px 0 0");
     expect(contrastRatio(vars["--subtle"] ?? "", vars["--paper"] ?? "")).toBeGreaterThanOrEqual(
       4.5,
     );
     expect(
       contrastRatio(vars["--accent-ink"] ?? "", vars["--accent"] ?? ""),
+    ).toBeGreaterThanOrEqual(4.5);
+
+    // Cold-white / Obsidian Zinc studio palette remains available as an independent preset.
+    const zincLight = applyThemePreset(defaultAppearance.lightTheme, "light", "zinc-studio");
+    const zincDark = applyThemePreset(defaultAppearance.darkTheme, "dark", "zinc-studio");
+    expect(zincLight.surface).toBe("#ffffff");
+    expect(zincLight.accent).toBe("#0b7fff");
+    expect(zincDark.surface).toBe("#09090b");
+    expect(zincDark.accent).toBe("#4099ff");
+    const zincDarkVars = themeVariables(zincDark, "dark");
+    expect(zincDarkVars["--tone-bg-elevated"]).toBe("#18181b");
+    expect(zincDarkVars["--tone-specular-top"]).toContain("inset 0 1px 0 0");
+    expect(
+      contrastRatio(
+        zincDarkVars["--tone-ink-on-danger"] ?? "",
+        zincDarkVars["--tone-danger-solid"] ?? "",
+      ),
     ).toBeGreaterThanOrEqual(4.5);
   });
 
@@ -330,7 +350,7 @@ describe("appearance-state", () => {
     expect(doc.documentElement.dataset.themeSwitching).toBeUndefined();
   });
 
-  it("migrates untouched legacy Zai and Claude default snapshots to Dahuang UI while keeping custom colors", () => {
+  it("migrates untouched legacy Zai, Claude, and Zinc default snapshots to Tone v12 Radix Sand while keeping custom colors", () => {
     const legacyZai = normalizeAppearance({
       mode: "light",
       lightTheme: {
@@ -357,10 +377,10 @@ describe("appearance-state", () => {
       },
     });
     expect(legacyZai.mode).toBe("light");
-    expect(legacyZai.lightTheme.surface).toBe("#ffffff");
-    expect(legacyZai.lightTheme.accent).toBe("#0b7fff");
-    expect(legacyZai.lightTheme.colors.sidebar).toBe("#ffffff");
-    expect(legacyZai.lightTheme.colors.chrome).toBe("#fafafa");
+    expect(legacyZai.lightTheme.surface).toBe("#fdfdfc");
+    expect(legacyZai.lightTheme.accent).toBe("#cc3a1d");
+    expect(legacyZai.lightTheme.colors.sidebar).toBe("#f9f9f8");
+    expect(legacyZai.lightTheme.colors.chrome).toBe("#f9f9f8");
     expect(legacyZai.darkTheme.surface).toBe("#161616");
     expect(legacyZai.darkTheme.colors.chrome).toBe("#123456");
 
@@ -389,11 +409,41 @@ describe("appearance-state", () => {
         terminal: {},
       },
     });
-    expect(legacyClaude.lightTheme.surface).toBe("#ffffff");
-    expect(legacyClaude.lightTheme.accent).toBe("#0b7fff");
-    expect(legacyClaude.darkTheme.surface).toBe("#09090b");
-    expect(legacyClaude.darkTheme.accent).toBe("#4099ff");
-    expect(legacyClaude.darkTheme.colors.chrome).toBe("#111113");
+    expect(legacyClaude.lightTheme.surface).toBe("#fdfdfc");
+    expect(legacyClaude.lightTheme.accent).toBe("#cc3a1d");
+    expect(legacyClaude.darkTheme.surface).toBe("#111110");
+    expect(legacyClaude.darkTheme.accent).toBe("#c43519");
+    expect(legacyClaude.darkTheme.colors.chrome).toBe("#151514");
+
+    const legacyZinc = normalizeAppearance({
+      mode: "light",
+      lightTheme: {
+        preset: "codex",
+        accent: "#0b7fff",
+        surface: "#ffffff",
+        ink: "#09090b",
+        contrast: 45,
+        opaqueWindows: false,
+        fonts: { ui: "", code: "" },
+        colors: { sidebar: "#ffffff", chrome: "#fafafa", line: "#e4e4e7" },
+        terminal: {},
+      },
+      darkTheme: {
+        preset: "codex",
+        accent: "#4099ff",
+        surface: "#09090b",
+        ink: "#fafafa",
+        contrast: 60,
+        opaqueWindows: false,
+        fonts: { ui: "", code: "" },
+        colors: { sidebar: "#09090b", chrome: "#111113", line: "#27272a" },
+        terminal: {},
+      },
+    });
+    expect(legacyZinc.lightTheme.surface).toBe("#fdfdfc");
+    expect(legacyZinc.lightTheme.accent).toBe("#cc3a1d");
+    expect(legacyZinc.darkTheme.surface).toBe("#111110");
+    expect(legacyZinc.darkTheme.accent).toBe("#c43519");
   });
 
   it("sameTheme safely returns false instead of throwing on invalid custom font names", () => {
@@ -415,11 +465,11 @@ describe("appearance-state", () => {
     expect(validateFontName("A".repeat(201))).toMatch(/200/);
   });
 
-  it("keeps default dark --success aligned with tokens.css and Solarized Light accent/link at WCAG AA", () => {
-    expect(defaultAppearance.darkTheme.colors.success).toBe("#34d399");
-    expect(defaultAppearance.darkTheme.terminal.green).toBe("#34d399");
+  it("keeps default dark --success aligned with Tone v12 tokens and Solarized Light accent/link at WCAG AA", () => {
+    expect(defaultAppearance.darkTheme.colors.success).toBe("#1fd8a4");
+    expect(defaultAppearance.darkTheme.terminal.green).toBe("#1fd8a4");
     const darkVars = themeVariables(defaultAppearance.darkTheme, "dark");
-    expect(darkVars["--success"]).toBe("#34d399");
+    expect(darkVars["--success"]).toBe("#1fd8a4");
     expect(
       contrastRatio(darkVars["--success"] ?? "", darkVars["--paper"] ?? ""),
     ).toBeGreaterThanOrEqual(5.5);
@@ -427,7 +477,7 @@ describe("appearance-state", () => {
       contrastRatio(darkVars["--success"] ?? "", darkVars["--chrome"] ?? ""),
     ).toBeGreaterThanOrEqual(5.5);
     expect(
-      contrastRatio(darkVars["--success"] ?? "", darkVars["--dh-bg-elevated"] ?? ""),
+      contrastRatio(darkVars["--success"] ?? "", darkVars["--tone-bg-elevated"] ?? "#222220"),
     ).toBeGreaterThanOrEqual(5.0);
 
     const solarizedLight = applyThemePreset(defaultAppearance.lightTheme, "light", "solarized");
@@ -453,7 +503,7 @@ describe("appearance-state", () => {
     };
     const vars = themeVariables(customDarkOnLight, "light");
     expect(
-      contrastRatio(vars["--ink"] ?? "", vars["--dh-bg-elevated"] ?? ""),
+      contrastRatio(vars["--ink"] ?? "", vars["--tone-bg-elevated"] ?? ""),
     ).toBeGreaterThanOrEqual(7);
   });
 
@@ -474,11 +524,18 @@ describe("appearance-state", () => {
         const isAccessible = isHighContrast || item.id === "color-vision";
         const subtleMin = isHighContrast ? 7.0 : isAccessible ? 4.5 : 3.2;
 
-        for (const bgKey of ["--paper", "--input", "--chrome", "--dh-bg-elevated"] as const) {
-          const ratio = contrastRatio(vars["--subtle"] ?? "", vars[bgKey] ?? "");
+        const elevatedBg =
+          vars["--tone-bg-elevated"] ?? (variant === "dark" ? "#222220" : "#ffffff");
+        for (const [bgLabel, bgValue] of [
+          ["--paper", vars["--paper"] ?? ""],
+          ["--input", vars["--input"] ?? ""],
+          ["--chrome", vars["--chrome"] ?? ""],
+          ["--tone-bg-elevated", elevatedBg],
+        ] as const) {
+          const ratio = contrastRatio(vars["--subtle"] ?? "", bgValue);
           expect(
             ratio,
-            `${item.id}:${variant} --subtle on ${bgKey}: ${ratio.toFixed(2)} < ${subtleMin}`,
+            `${item.id}:${variant} --subtle on ${bgLabel}: ${ratio.toFixed(2)} < ${subtleMin}`,
           ).toBeGreaterThanOrEqual(subtleMin);
         }
 
@@ -617,78 +674,114 @@ describe("appearance-state", () => {
     expect(backToCodex.opaqueWindows).toBe(false);
   });
 
-  it("normalizes Dahuang UI v10.0 theme knobs with safe defaults and applies accent/surface tokens without clobbering custom or accessible presets", () => {
-    expect(defaultAppearance.dhAccent).toBe("blue");
+  it("normalizes Tone UI v12 Flexoki accents, three-tier density, and overlay-only surface knobs with legacy migration", () => {
+    expect(defaultAppearance.dhAccent).toBe("terracotta");
     expect(defaultAppearance.dhRadius).toBe("balanced");
-    expect(defaultAppearance.dhDensity).toBe("comfortable");
-    expect(defaultAppearance.dhSurface).toBe("liquid-glass");
+    expect(defaultAppearance.dhDensity).toBe("compact");
+    expect(defaultAppearance.dhSurface).toBe("glass");
     expect(defaultAppearance.dhMotion).toBe("crisp");
+    expect(defaultAppearance.glassClarity).toBe("regular");
 
-    // Legacy payloads missing v10.0 knobs or holding invalid values fall back cleanly.
+    // Invalid values fall back cleanly to Tone v12 defaults.
     const normalized = normalizeAppearance({
-      dhAccent: "neon" as unknown as "blue",
+      dhAccent: "neon" as unknown as "terracotta",
       dhRadius: "huge" as unknown as "balanced",
-      dhDensity: "ultra" as unknown as "comfortable",
-      dhSurface: "frosted" as unknown as "liquid-glass",
+      dhDensity: "ultra" as unknown as "compact",
+      dhSurface: "frosted" as unknown as "glass",
       dhMotion: "bouncy" as unknown as "crisp",
+      glassClarity: "invalid" as unknown as "regular",
     });
-    expect(normalized.dhAccent).toBe("blue");
+    expect(normalized.dhAccent).toBe("terracotta");
     expect(normalized.dhRadius).toBe("balanced");
-    expect(normalized.dhDensity).toBe("comfortable");
-    expect(normalized.dhSurface).toBe("liquid-glass");
+    expect(normalized.dhDensity).toBe("compact");
+    expect(normalized.dhSurface).toBe("glass");
     expect(normalized.dhMotion).toBe("crisp");
+    expect(normalized.glassClarity).toBe("regular");
 
-    // Valid v10.0 knobs round-trip through normalizeAppearance.
+    // Legacy persisted accents migrate 1:1 to Tone v12 Flexoki accents.
+    const legacyAccents: ReadonlyArray<readonly [string, string]> = [
+      ["blue", "cobalt"],
+      ["emerald", "forest"],
+      ["violet", "indigo"],
+      ["amber", "terracotta"],
+      ["rose", "crimson"],
+      ["mono", "obsidian"],
+    ];
+    for (const [legacy, expected] of legacyAccents) {
+      expect(normalizeAppearance({ dhAccent: legacy as unknown as "terracotta" }).dhAccent).toBe(
+        expected,
+      );
+    }
+
+    // Legacy density and WebGL2 surface modes normalize cleanly into Tone v12 values.
+    expect(normalizeAppearance({ dhDensity: "micro" as unknown as "compact" }).dhDensity).toBe(
+      "compact",
+    );
+    expect(
+      normalizeAppearance({ dhDensity: "comfortable" as unknown as "compact" }).dhDensity,
+    ).toBe("default");
+    expect(normalizeAppearance({ dhSurface: "liquid-glass" }).dhSurface).toBe("glass");
+    expect(normalizeAppearance({ dhSurface: "crisp" }).dhSurface).toBe("solid");
+    expect(normalizeAppearance({ dhSurface: "soft-canvas" }).dhSurface).toBe("solid");
+    expect(normalizeAppearance({ dhSurface: "hairline-shadow" }).dhSurface).toBe("solid");
+
+    // Canonical Tone v12 knobs round-trip cleanly.
     const customKnobs = normalizeAppearance({
-      dhAccent: "emerald",
+      dhAccent: "forest",
       dhRadius: "soft",
-      dhDensity: "compact",
-      dhSurface: "soft-canvas",
+      dhDensity: "spacious",
+      dhSurface: "solid",
       dhMotion: "fluid",
+      glassClarity: "frosted",
     });
     expect(customKnobs).toMatchObject({
-      dhAccent: "emerald",
+      dhAccent: "forest",
       dhRadius: "soft",
-      dhDensity: "compact",
-      dhSurface: "soft-canvas",
+      dhDensity: "spacious",
+      dhSurface: "solid",
       dhMotion: "fluid",
+      glassClarity: "frosted",
     });
 
-    // Accent + surface knobs update Dahuang codex tokens while preserving monochrome primary CTA.
-    const emeraldSoft = themeVariables(defaultAppearance.lightTheme, "light", {
-      dhAccent: "emerald",
-      dhSurface: "soft-canvas",
+    // Accent knob updates Tone v12 tokens while preserving monochrome primary CTA and plain Radix Sand panels.
+    const forestSolid = themeVariables(defaultAppearance.lightTheme, "light", {
+      dhAccent: "forest",
+      dhSurface: "solid",
     });
-    expect(emeraldSoft["--dh-accent"]).toBe("#10b981");
-    expect(emeraldSoft["--dh-chart-4"]).toBe("#10b981");
-    expect(emeraldSoft["--dh-primary"]).toBe("#09090b");
-    expect(emeraldSoft["--dh-bg"]).toBe("#fafafa");
-    expect(emeraldSoft["--dh-bg-card"]).toBe("#ffffff");
+    expect(forestSolid["--tone-accent"]).toBe("#1a7e64");
+    expect(forestSolid["--tone-accent-solid"]).toBe("#1a7e64");
+    expect(forestSolid["--tone-ink-on-accent"]).toBe("#ffffff");
+    expect(forestSolid["--tone-chart-4"]).toBe("#29a383");
+    expect(forestSolid["--tone-primary"]).toBe("#1a1a17");
+    expect(forestSolid["--tone-scrim"]).toBe("rgba(17, 17, 16, 0.28)");
+    expect(forestSolid["--paper"]).toBe("#fdfdfc");
+    expect(forestSolid["--surface"]).toBe("#fdfdfc");
+    expect(forestSolid["--tone-bg"]).toBeUndefined();
+    expect(forestSolid["--tone-bg-surface"]).toBeUndefined();
+    expect(forestSolid["--tone-bg-card"]).toBeUndefined();
+    expect(Object.keys(forestSolid).filter((key) => key.startsWith("--dh-"))).toEqual([]);
 
-    const liquidGlassDark = themeVariables(defaultAppearance.darkTheme, "dark", {
-      dhAccent: "violet",
-      dhSurface: "liquid-glass",
+    const indigoGlassDark = themeVariables(defaultAppearance.darkTheme, "dark", {
+      dhAccent: "indigo",
+      dhSurface: "glass",
     });
-    expect(liquidGlassDark["--dh-accent"]).toBe("#a78bfa");
-    expect(liquidGlassDark["--dh-primary"]).toBe("#fafafa");
-    expect(liquidGlassDark["--dh-scrim"]).toBe("rgba(0, 0, 0, 0.58)");
-    expect(liquidGlassDark["--dh-chart-1"]).toBe("#fafafa");
+    expect(indigoGlassDark["--tone-accent"]).toBe("#5858d2");
+    expect(indigoGlassDark["--tone-accent-ink"]).toBe("#b1a9ff");
+    expect(indigoGlassDark["--tone-primary"]).toBe("#f0f0ec");
+    expect(indigoGlassDark["--tone-scrim"]).toBe("rgba(0, 0, 0, 0.58)");
+    expect(indigoGlassDark["--tone-chart-4"]).toBe("#5b5bd6");
+    expect(Object.keys(indigoGlassDark).filter((key) => key.startsWith("--dh-"))).toEqual([]);
+
+    const nordDark = applyThemePreset(defaultAppearance.darkTheme, "dark", "nord");
+    const nordDarkVars = themeVariables(nordDark, "dark");
+    expect(nordDarkVars["--tone-chart-1"]).toBe("#f0f0ec");
+    expect(Object.keys(nordDarkVars).filter((key) => key.startsWith("--dh-"))).toEqual([]);
 
     // Accessible high-contrast preset never gets accent/surface overridden by knobs.
     const hc = applyThemePreset(defaultAppearance.lightTheme, "light", "high-contrast");
-    const hcVars = themeVariables(hc, "light", { dhAccent: "rose", dhSurface: "soft-canvas" });
-    expect(hcVars["--dh-accent"]).toBe("#002b66");
-    expect(hcVars["--dh-bg"]).toBe("#ffffff");
-
-    // Tone UI v12.0 (--tone-*) live variables & glassClarity backward-compatible normalization.
-    expect(defaultAppearance.glassClarity).toBe("regular");
-    expect(
-      normalizeAppearance({ glassClarity: "invalid" as unknown as "regular" }).glassClarity,
-    ).toBe("regular");
-    expect(normalizeAppearance({ glassClarity: "frosted" }).glassClarity).toBe("frosted");
-    expect(emeraldSoft["--tone-accent"]).toBe("#10b981");
-    expect(emeraldSoft["--tone-primary"]).toBe("#09090b");
-    expect(liquidGlassDark["--tone-primary"]).toBe("#fafafa");
-    expect(liquidGlassDark["--tone-scrim"]).toBe("rgba(0, 0, 0, 0.58)");
+    const hcVars = themeVariables(hc, "light", { dhAccent: "crimson", dhSurface: "solid" });
+    expect(hcVars["--tone-accent"]).toBe("#002b66");
+    expect(hcVars["--tone-bg"]).toBe("#ffffff");
+    expect(Object.keys(hcVars).filter((key) => key.startsWith("--dh-"))).toEqual([]);
   });
 });

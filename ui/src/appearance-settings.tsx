@@ -5,10 +5,11 @@ import {
   type AppearanceConfig,
   type AppearanceMode,
   applyThemePreset,
-  DH_ACCENT_OPTIONS,
   defaultAppearance,
   getPresetDisplayName,
   isHighContrastTheme,
+  normalizeToneDensity,
+  normalizeToneSurface,
   presetDisplayName,
   presetGroups,
   presets,
@@ -16,10 +17,13 @@ import {
   resolveClaudeFontFamily,
   resolveCodeFontFamily,
   type ThemeVariant,
+  TONE_ACCENT_OPTIONS,
+  TONE_DENSITY_OPTIONS,
   TONE_GLASS_CLARITY_OPTIONS,
+  TONE_SURFACE_OPTIONS,
   themeCatalog,
 } from "./appearance-state";
-import { ToneSwitch } from "./components/tone";
+import { ToneAlert, ToneButton, ToneSwitch } from "./components/tone";
 import {
   CLAUDE_FONT_SUGGESTIONS,
   CODE_FONT_SUGGESTIONS,
@@ -38,17 +42,11 @@ import {
   SettingsSegmented,
 } from "./features/settings/SettingsPrimitives";
 import { InlineSelect } from "./inline-select";
-import { BTN_QUIET, BTN_TEXT, ERROR_BANNER } from "./panel-helpers";
 
 const APPEARANCE_MODE_OPTIONS: ReadonlyArray<{ value: AppearanceMode; label: string }> = [
   { value: "system", label: "跟随系统" },
   { value: "light", label: "浅色" },
   { value: "dark", label: "深色" },
-];
-
-const WINDOW_MATERIAL_OPTIONS: ReadonlyArray<{ value: "liquid-glass" | "solid"; label: string }> = [
-  { value: "liquid-glass", label: "液态玻璃" },
-  { value: "solid", label: "纯色" },
 ];
 
 const REDUCED_MOTION_OPTIONS: ReadonlyArray<{ value: ReducedMotionPreference; label: string }> = [
@@ -57,7 +55,7 @@ const REDUCED_MOTION_OPTIONS: ReadonlyArray<{ value: ReducedMotionPreference; la
   { value: "off", label: "关闭" },
 ];
 
-/** Settings page for theme selection, liquid glass material, LadyBox & Code Server / Claude Code typography, and motion options. */
+/** Settings page for Tone UI v12 theme selection, overlay glass material, density, typography, and motion options. */
 export function AppearanceSettings() {
   const { appearance, theme, variant, loading, saving, error, update, retry } = useAppearance();
   const [editingVariant, setEditingVariant] = useState<ThemeVariant>(variant);
@@ -87,9 +85,12 @@ export function AppearanceSettings() {
   const markPresetSwitched = () => setPresetSwitchToken((prev) => prev + 1);
 
   const isHighContrast = isHighContrastTheme(theme);
-  const isLiquidGlass =
-    !isHighContrast && !theme.opaqueWindows && appearance.dhSurface === "liquid-glass";
-  const materialValue: "liquid-glass" | "solid" = isLiquidGlass ? "liquid-glass" : "solid";
+  const isOverlayGlass =
+    !isHighContrast &&
+    !theme.opaqueWindows &&
+    normalizeToneSurface(appearance.dhSurface) === "glass";
+  const materialValue: "glass" | "solid" = isOverlayGlass ? "glass" : "solid";
+  const densityValue = normalizeToneDensity(appearance.dhDensity);
   const isDefaultCodexTheme = theme.preset === "codex" && !isHighContrast;
 
   const uiFontValue = theme.fonts?.ui ?? "";
@@ -119,7 +120,7 @@ export function AppearanceSettings() {
 
   const saveIndicator = saving ? (
     <span
-      className="inline-flex items-center gap-1.5 text-xs text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+      className="inline-flex items-center gap-1.5 text-xs text-[var(--tone-ink-muted)]"
       role="status"
     >
       <LoaderCircle
@@ -131,11 +132,14 @@ export function AppearanceSettings() {
       保存中
     </span>
   ) : error ? (
-    <span className="inline-flex items-center gap-1.5 text-xs text-danger" role="status">
+    <span
+      className="inline-flex items-center gap-1.5 text-xs text-[var(--tone-danger-ink)]"
+      role="status"
+    >
       未保存
-      <button type="button" className={BTN_TEXT} onClick={() => void retry()}>
+      <ToneButton type="button" size="xs" variant="link" onClick={() => void retry()}>
         重试
-      </button>
+      </ToneButton>
     </span>
   ) : null;
 
@@ -217,19 +221,19 @@ export function AppearanceSettings() {
           </SettingsRow>
 
           <SettingsRow
-            label="窗口材质"
-            meta={isHighContrast ? "高对比度主题自动使用纯色背景" : "纯色模式关闭液态玻璃效果"}
+            label="浮层材质"
+            meta={isHighContrast ? "高对比度主题自动使用纯色浮层" : "纯色模式关闭浮层玻璃效果"}
             searchId="appearance.dhSurface"
           >
             <SettingsSegmented
-              ariaLabel="窗口材质"
+              ariaLabel="浮层材质"
               value={materialValue}
               disabled={isHighContrast}
-              options={WINDOW_MATERIAL_OPTIONS}
+              options={TONE_SURFACE_OPTIONS}
               onChange={(next) => {
                 const opaqueWindows = next === "solid";
                 void patch({
-                  dhSurface: next === "liquid-glass" ? "liquid-glass" : "crisp",
+                  dhSurface: next,
                   lightTheme: { ...appearance.lightTheme, opaqueWindows },
                   darkTheme: { ...appearance.darkTheme, opaqueWindows },
                 });
@@ -239,14 +243,14 @@ export function AppearanceSettings() {
 
           <SettingsRow
             label="玻璃通透度"
-            meta={isLiquidGlass ? undefined : "切换为「液态玻璃」后可调节"}
+            meta={isOverlayGlass ? undefined : "切换为「浮层玻璃」后可调节"}
             searchId="appearance.glassClarity"
           >
             <SettingsSegmented
               ariaLabel="玻璃通透度"
               value={appearance.glassClarity}
               options={TONE_GLASS_CLARITY_OPTIONS}
-              disabled={!isLiquidGlass}
+              disabled={!isOverlayGlass}
               onChange={(glassClarity) => patch({ glassClarity })}
             />
           </SettingsRow>
@@ -262,7 +266,7 @@ export function AppearanceSettings() {
               disabled={!isDefaultCodexTheme}
               className="m-0 inline-flex flex-wrap items-center gap-1.5 border-0 p-0 disabled:opacity-50"
             >
-              {DH_ACCENT_OPTIONS.map((option) => {
+              {TONE_ACCENT_OPTIONS.map((option) => {
                 const selected = appearance.dhAccent === option.value;
                 return (
                   <button
@@ -273,15 +277,15 @@ export function AppearanceSettings() {
                     title={option.label}
                     disabled={!isDefaultCodexTheme}
                     onClick={() => patch({ dhAccent: option.value })}
-                    className={`tone-pressable dh-press inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-[border-color,background-color,color,box-shadow] duration-[var(--tone-dur-micro,110ms)] focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] focus-visible:outline-none ${
+                    className={`tone-focus tone-pressable inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-[border-color,background-color,color,box-shadow] duration-[var(--tone-dur-micro)] ${
                       selected
-                        ? "border border-[var(--tone-primary,var(--dh-primary))] bg-[var(--tone-bg-surface)] text-[var(--tone-ink,var(--dh-ink))] shadow-[var(--tone-shadow-xs)]"
-                        : "border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted,var(--dh-ink-muted))] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink,var(--dh-ink))]"
+                        ? "border border-[var(--tone-primary)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink)] shadow-[var(--tone-shadow-xs)]"
+                        : "border border-[var(--tone-border-control)] bg-[var(--tone-bg-surface)] text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
                     }`}
                   >
                     <span
-                      data-dh-accent={option.value}
-                      className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--dh-accent)] ring-1 ring-black/10 ring-inset dark:ring-white/20"
+                      data-tone-accent={option.value}
+                      className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--tone-accent)] ring-1 ring-black/10 ring-inset dark:ring-white/20"
                       aria-hidden="true"
                     />
                     <span>{option.label}</span>
@@ -290,16 +294,30 @@ export function AppearanceSettings() {
               })}
             </fieldset>
           </SettingsRow>
+
+          <SettingsRow label="界面密度" searchId="appearance.dhDensity">
+            <SettingsSegmented
+              ariaLabel="界面密度"
+              value={densityValue}
+              options={TONE_DENSITY_OPTIONS}
+              onChange={(dhDensity) => patch({ dhDensity })}
+            />
+          </SettingsRow>
         </SettingsGroup>
 
         <SettingsGroup
           title="字体与排版"
           action={
             hasCustomTypography ? (
-              <button type="button" className={BTN_QUIET} onClick={() => void resetTypography()}>
+              <ToneButton
+                type="button"
+                size="xs"
+                variant="secondary"
+                onClick={() => void resetTypography()}
+              >
                 <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
                 恢复默认字体
-              </button>
+              </ToneButton>
             ) : null
           }
         >
@@ -388,25 +406,23 @@ export function AppearanceSettings() {
 
           <div className="bg-[var(--tone-bg-subtle)] px-5 py-4">
             <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="text-2xs font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
-                排版预览
-              </span>
-              <span className="tone-tabular font-mono text-2xs text-[var(--tone-ink-faint,var(--dh-ink-faint))] tabular-nums">
+              <span className="text-xs font-medium text-[var(--tone-ink-muted)]">排版预览</span>
+              <span className="tone-tabular font-mono text-xs text-[var(--tone-ink-faint)] tabular-nums">
                 对话 {appearance.claudeFontSize}px · 代码 {appearance.codeFontSize}px
               </span>
             </div>
             <div
-              className="space-y-2 rounded-[14px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-3.5"
+              className="space-y-2 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-3.5"
               style={{
                 fontFamily: resolveClaudeFontFamily(claudeFontValue, uiFontValue),
                 fontSize: `${appearance.claudeFontSize}px`,
               }}
             >
-              <p className="m-0 leading-[1.55] text-[var(--tone-ink,var(--dh-ink))]">
+              <p className="m-0 leading-[1.55] text-[var(--tone-ink)]">
                 代码编辑与 Claude 对话排版实时同步。
               </p>
               <pre
-                className="tone-code-surface m-0 overflow-x-auto rounded-[10px] px-3 py-2 leading-[1.5] text-[var(--tone-ink,var(--dh-ink))]"
+                className="tone-code-surface m-0 overflow-x-auto rounded-[var(--tone-radius-md)] px-3 py-2 leading-[1.5] text-[var(--tone-ink)]"
                 style={{
                   fontFamily: resolveCodeFontFamily(codeFontValue),
                   fontSize: `${appearance.codeFontSize}px`,
@@ -470,11 +486,7 @@ export function AppearanceSettings() {
           </div>
         </SettingsCollapsible>
 
-        {(themeError || error) && (
-          <div className={ERROR_BANNER} role="alert">
-            {themeError || error}
-          </div>
-        )}
+        {(themeError || error) && <ToneAlert tone="destructive">{themeError || error}</ToneAlert>}
       </fieldset>
     </div>
   );

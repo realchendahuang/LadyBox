@@ -64,10 +64,30 @@ export function computeTargetVersion(current, mode, existingTags = [], explicitV
   return `${parsed.major}.${parsed.minor}.${parsed.patch + 1n}-${mode}.1`;
 }
 
+export function validateNotesPath(notesPath, targetVersion) {
+  if (!notesPath) return null;
+  if (
+    typeof notesPath !== 'string' ||
+    !/^docs\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.md$/.test(notesPath) ||
+    notesPath.split('/').some(part => part === '.' || part === '..')
+  ) {
+    return `发行说明路径 ${notesPath} 无效：必须为 docs/ 目录下已提交的 Markdown 文件（不含 . 或 .. 路径段）`;
+  }
+  const defaultNotes = `docs/releases/v${targetVersion}.md`;
+  if (notesPath.startsWith('docs/releases/') && notesPath !== defaultNotes) {
+    return `发行说明路径 ${notesPath} 必须与目标版本一致（应为 ${defaultNotes}）`;
+  }
+  return null;
+}
+
 export function buildDispatchArgs({ version, notesPath = '', signing = 'adhoc' }) {
   parseVersion(version);
   if (signing !== 'adhoc' && signing !== 'developer-id') {
     throw new Error(`不支持的签名模式：${signing}（仅支持 adhoc 或 developer-id）`);
+  }
+  if (notesPath) {
+    const notesError = validateNotesPath(notesPath, version);
+    if (notesError) throw new Error(notesError);
   }
   const args = [
     'workflow', 'run', 'release.yml',
@@ -147,12 +167,26 @@ function runPreflight({ targetVersion, notesPath }) {
   } else if (localHead !== remoteHead) {
     issues.push(`本地 main (${localHead.slice(0, 8)}) 与 origin/main (${remoteHead.slice(0, 8)}) 不一致，请先 git pull / git push`);
   }
+  const repoFilesCheck = spawnSync(process.execPath, [join(repoRoot, 'scripts/check-repository-files.mjs')], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
+  if (repoFilesCheck.status !== 0) {
+    issues.push(`仓库文件边界校验未通过：${(repoFilesCheck.stderr || repoFilesCheck.stdout).trim()}`);
+  }
   const versionCheck = spawnSync(process.execPath, [join(repoRoot, 'scripts/check-version.mjs')], {
     cwd: repoRoot,
     encoding: 'utf8',
   });
   if (versionCheck.status !== 0) {
     issues.push(`版本一致性校验未通过：${(versionCheck.stderr || versionCheck.stdout).trim()}`);
+  }
+  const prebakedCheck = spawnSync(process.execPath, [join(repoRoot, 'scripts/update-prebaked-manifest.mjs'), '--check'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
+  if (prebakedCheck.status !== 0) {
+    issues.push(`预烘焙镜像清单校验未通过：${(prebakedCheck.stderr || prebakedCheck.stdout).trim()}`);
   }
 
   let resolvedNotes = notesPath;
@@ -164,10 +198,10 @@ function runPreflight({ targetVersion, notesPath }) {
       issues.push(`检测到 ${defaultNotes} 尚未提交到 HEAD，请提交并 push 后再发版`);
     }
   } else if (resolvedNotes) {
-    if (resolvedNotes.startsWith('docs/releases/') && resolvedNotes !== defaultNotes) {
-      issues.push(`发行说明路径 ${resolvedNotes} 必须与目标版本一致（应为 ${defaultNotes}）`);
-    }
-    if (!fileCommittedInHead(resolvedNotes)) {
+    const notesError = validateNotesPath(resolvedNotes, targetVersion);
+    if (notesError) {
+      issues.push(notesError);
+    } else if (!fileCommittedInHead(resolvedNotes)) {
       issues.push(`发行说明 ${resolvedNotes} 尚未提交到 HEAD`);
     } else if (fileDiffersFromHead(resolvedNotes)) {
       issues.push(`发行说明 ${resolvedNotes} 存在未提交改动`);
@@ -237,9 +271,10 @@ function main() {
   const targetVersion = computeTargetVersion(current, mode, tags, values.version);
   const isPrerelease = targetVersion.includes('-');
   const { issues, resolvedNotes } = runPreflight({ targetVersion, notesPath: values.notes });
+  const notesError = resolvedNotes ? validateNotesPath(resolvedNotes, targetVersion) : null;
   const dispatchArgs = buildDispatchArgs({
     version: targetVersion,
-    notesPath: resolvedNotes,
+    notesPath: notesError ? '' : resolvedNotes,
     signing: values.signing,
   });
 

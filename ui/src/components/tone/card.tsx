@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ToneGlassTierContext, ToneLiquidLayer } from "./glass";
+import { ToneGlassTierContext } from "./glass";
 import { toneCn } from "./utils";
 
 export type ToneCardVariant = "default" | "subtle" | "outline" | "glass" | "soft";
@@ -13,11 +13,11 @@ export interface ToneCardProps extends React.HTMLAttributes<HTMLDivElement> {
   radius?: ToneCardRadius;
   elevated?: boolean;
   interactive?: boolean;
-  /** Repaint WebGL2 backdrop every frame when animated content moves behind `variant="glass"`. */
+  /** @deprecated Legacy optical layer prop retained as a no-op for backward compatibility. */
   live?: boolean;
-  /** Optional CSS selector for bounded backdrop sampling behind `variant="glass"`. */
+  /** @deprecated Legacy optical layer prop retained as a no-op for backward compatibility. */
   backdrop?: string;
-  /** Optional React ref for bounded backdrop container behind `variant="glass"`. */
+  /** @deprecated Legacy optical layer prop retained as a no-op for backward compatibility. */
   backdropRef?: React.RefObject<HTMLElement | null>;
 }
 
@@ -37,6 +37,10 @@ export const ToneCard = React.forwardRef<HTMLDivElement, ToneCardProps>(function
   },
   ref,
 ) {
+  void live;
+  void backdrop;
+  void backdropRef;
+
   const isGlass = variant === "glass";
   const variantClass = isGlass
     ? "tone-glass-vessel relative overflow-visible border"
@@ -50,37 +54,28 @@ export const ToneCard = React.forwardRef<HTMLDivElement, ToneCardProps>(function
 
   const radiusVar =
     radius === "3xl"
-      ? "var(--tone-radius-3xl)"
+      ? "calc(var(--tone-radius-xl) + 8px)"
       : radius === "2xl"
-        ? "var(--tone-radius-2xl)"
+        ? "calc(var(--tone-radius-xl) + 4px)"
         : radius === "xl"
           ? "var(--tone-radius-xl)"
           : isGlass
-            ? "28px"
-            : "24px";
+            ? "var(--tone-radius-xl)"
+            : "var(--tone-radius-lg)";
 
   const radiusClass =
     radius === "3xl"
-      ? "rounded-[var(--tone-radius-3xl)]"
+      ? "rounded-[calc(var(--tone-radius-xl)+8px)]"
       : radius === "2xl"
-        ? "rounded-[var(--tone-radius-2xl)]"
+        ? "rounded-[calc(var(--tone-radius-xl)+4px)]"
         : radius === "xl"
           ? "rounded-[var(--tone-radius-xl)]"
           : isGlass
-            ? "rounded-[28px]"
-            : "rounded-[24px]";
+            ? "rounded-[var(--tone-radius-xl)]"
+            : "rounded-[var(--tone-radius-lg)]";
 
   const content = isGlass ? (
-    <ToneGlassTierContext.Provider value="vessel">
-      <ToneLiquidLayer
-        preset="card"
-        live={live}
-        backdrop={backdrop}
-        backdropRef={backdropRef}
-        allowNested={true}
-      />
-      {children}
-    </ToneGlassTierContext.Provider>
+    <ToneGlassTierContext.Provider value="vessel">{children}</ToneGlassTierContext.Provider>
   ) : (
     children
   );
@@ -88,9 +83,6 @@ export const ToneCard = React.forwardRef<HTMLDivElement, ToneCardProps>(function
   return (
     <div
       ref={ref}
-      data-tone-glass-host={isGlass ? "" : undefined}
-      data-tone-glass-shadow={isGlass ? "css" : undefined}
-      data-tone-glass-preset={isGlass ? "card" : undefined}
       data-tone-glass-tier={isGlass ? "vessel" : undefined}
       style={
         {
@@ -164,7 +156,7 @@ export const ToneCardDescription = React.forwardRef<
     <p
       ref={ref}
       className={toneCn(
-        "text-[length:var(--tone-text-sm)] leading-relaxed text-[var(--tone-ink-muted)]",
+        "text-[length:var(--tone-text-caption)] leading-relaxed text-[var(--tone-ink-muted)]",
         className,
       )}
       {...props}

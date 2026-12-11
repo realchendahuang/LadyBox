@@ -11,8 +11,8 @@ import {
   type ClientContext,
   setClientContext,
 } from "./client-context";
+import { ToneAlert, ToneButton } from "./components/tone";
 import logo from "./logo.png";
-import { BTN_BASE, BTN_PRIMARY, ERROR_BANNER } from "./panel-ui";
 import { useWorkbenchStore } from "./stores";
 import { useWindowVisibility } from "./window-visibility";
 
@@ -174,17 +174,19 @@ export function ClientRoot({ children }: ClientRootProps) {
   }, [windowVisible, sessionReady, isHealthyLocalConnected, refresh]);
 
   return (
-    <div className="client-shell flex h-dvh min-h-dvh min-w-0 flex-col bg-[var(--tone-bg,var(--dh-bg))] text-[var(--tone-ink,var(--dh-ink))]">
+    <div className="client-shell flex h-dvh min-h-dvh min-w-0 flex-col bg-[var(--tone-bg)] text-[var(--tone-ink)]">
       {error && (
-        <div
-          className={`${ERROR_BANNER} client-error m-2.5 flex items-center justify-between gap-2.5 text-sm [:root[data-macos-titlebar='inline']_&]:mt-11`}
-          role="alert"
+        <ToneAlert
+          tone="destructive"
+          className="client-error m-2.5 text-sm [:root[data-macos-titlebar='inline']_&]:mt-11"
+          action={
+            <ToneButton variant="secondary" size="sm" onClick={() => location.reload()}>
+              重新连接
+            </ToneButton>
+          }
         >
           {error}
-          <button type="button" className={BTN_BASE} onClick={() => location.reload()}>
-            重新连接
-          </button>
-        </div>
+        </ToneAlert>
       )}
       {context ? (
         <LocalEnvironment context={context} refresh={refresh}>
@@ -192,7 +194,7 @@ export function ClientRoot({ children }: ClientRootProps) {
         </LocalEnvironment>
       ) : (
         !error && (
-          <div className="client-loading flex flex-1 items-center justify-center gap-2.5 bg-[var(--tone-bg,var(--dh-bg))] text-base text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+          <div className="client-loading flex flex-1 items-center justify-center gap-2.5 bg-[var(--tone-bg)] text-base text-[var(--tone-ink-muted)]">
             <LoaderCircle className="spin" size={18} strokeWidth={1.5} aria-hidden="true" />
             正在连接 LadyBox…
           </div>
@@ -354,7 +356,7 @@ function LocalEnvironment({ context, refresh, children }: LocalEnvironmentProps)
   if (waitingForLocal) {
     return (
       <div
-        className="client-loading flex flex-1 items-center justify-center gap-2.5 bg-[var(--tone-bg,var(--dh-bg))] text-base text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+        className="client-loading flex flex-1 items-center justify-center gap-2.5 bg-[var(--tone-bg)] text-base text-[var(--tone-ink-muted)]"
         role="status"
       >
         <LoaderCircle className="spin" size={18} strokeWidth={1.5} aria-hidden="true" />
@@ -365,25 +367,25 @@ function LocalEnvironment({ context, refresh, children }: LocalEnvironmentProps)
 
   return (
     <main className="environment-picker tn-prose-cjk grid min-w-0 flex-1 place-items-center overflow-auto bg-[var(--tone-bg)] px-5 py-6">
-      <div className="tone-card dh-card w-[min(100%,460px)] rounded-[var(--tone-radius-2xl,16px)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-7 py-[26px]">
+      <div className="tone-card w-[min(100%,460px)] rounded-[var(--tone-radius-2xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-7 py-[26px]">
         <img className="environment-logo mb-3 h-8 w-8 object-contain" src={logo} alt="" />
-        <h1 className="mt-0 mb-1.5 text-[20px] font-semibold tracking-[-0.02em] text-[var(--tone-ink,var(--dh-ink))]">
+        <h1 className="mt-0 mb-1.5 text-[20px] font-semibold tracking-[-0.02em] text-[var(--tone-ink)]">
           {localLost ? "重新连接本机工作台" : "本机工作台连接未完成"}
         </h1>
         {localStatus?.known && localStatus.available === false && !localStatus.service_running && (
-          <p className="mt-0 mb-3.5 text-sm leading-normal text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+          <p className="mt-0 mb-3.5 text-sm leading-normal text-[var(--tone-ink-muted)]">
             本机运行组件不可用。
           </p>
         )}
         {displayError && (
-          <p className={ERROR_BANNER} role="alert">
+          <ToneAlert tone="destructive" className="my-2">
             {displayError}
-          </p>
+          </ToneAlert>
         )}
         <div className="environment-actions mt-3 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            className={`${BTN_PRIMARY} inline-flex items-center justify-center gap-1.5`}
+          <ToneButton
+            variant="primary"
+            size="md"
             disabled={
               busy ||
               (localStatus?.available === false &&
@@ -394,7 +396,7 @@ function LocalEnvironment({ context, refresh, children }: LocalEnvironmentProps)
           >
             <Computer size={16} strokeWidth={1.5} aria-hidden="true" />
             重新连接本机
-          </button>
+          </ToneButton>
         </div>
       </div>
     </main>

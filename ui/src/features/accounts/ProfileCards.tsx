@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import crabIcon from "../../claude-account-crab.svg";
+import { ToneAlert, ToneBadge, ToneButton } from "../../components/tone";
 import { InlineSelect } from "../../inline-select";
 import { AnimatePresence, MOTION_EASE, m } from "../../motion";
 import {
@@ -54,7 +55,7 @@ export function DetectedProfile({
   const usage = useUsageCheck(profile, usageEnvironment, perform, change);
   return (
     <m.article
-      className="claude-profile claude-detected tone-card dh-card mb-2.5 rounded-[var(--tone-radius-xl)] border !border-dashed border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-[9px] pt-2 pb-1.5 @[391px]:px-4 @[391px]:pt-3.5 @[391px]:pb-3"
+      className="claude-profile claude-detected tone-card mb-2.5 rounded-[var(--tone-radius-xl)] border !border-dashed border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-[9px] pt-2 pb-1.5 @[391px]:px-4 @[391px]:pt-3.5 @[391px]:pb-3"
       aria-label={profile.email}
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
@@ -76,9 +77,12 @@ export function DetectedProfile({
               {profile.email}
             </h4>
             {profile.plan && (
-              <span className="claude-profile-plan max-w-[7em] overflow-hidden rounded-full bg-[var(--tone-bg-muted)] px-2 py-px text-2xs font-medium text-ellipsis whitespace-nowrap text-[var(--tone-ink-secondary)]">
+              <ToneBadge
+                tone="neutral"
+                className="claude-profile-plan max-w-[7em] overflow-hidden text-ellipsis"
+              >
                 {profile.plan}
-              </span>
+              </ToneBadge>
             )}
           </div>
           <div className="claude-profile-meta mt-px flex min-w-0 items-center gap-1.5 text-xs text-[var(--tone-ink-muted)]">
@@ -182,7 +186,7 @@ export function ProfileCard({
 
   return (
     <m.article
-      className="claude-profile tone-card dh-card tone-hover-card mb-2.5 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-[9px] pt-2 pb-1.5 transition-[border-color] duration-[var(--tone-dur-micro)] @[391px]:px-4 @[391px]:pt-3.5 @[391px]:pb-3"
+      className="claude-profile tone-card tone-hover-card mb-2.5 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-[9px] pt-2 pb-1.5 transition-[border-color] duration-[var(--tone-dur-micro)] @[391px]:px-4 @[391px]:pt-3.5 @[391px]:pb-3"
       aria-label={displayName}
       data-enabled={profile.enabled}
       initial={{ opacity: 0, y: 6 }}
@@ -271,40 +275,31 @@ export function ProfileCard({
                   {displayName}
                 </h4>
                 {profile.plan && (
-                  <span className="claude-profile-plan max-w-[7em] overflow-hidden rounded-full bg-[var(--tone-bg-muted)] px-2 py-px text-2xs font-medium text-ellipsis whitespace-nowrap text-[var(--tone-ink-secondary)]">
+                  <ToneBadge
+                    tone="neutral"
+                    className="claude-profile-plan max-w-[7em] overflow-hidden text-ellipsis"
+                  >
                     {profile.plan}
-                  </span>
+                  </ToneBadge>
                 )}
                 {profile.banned && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--tone-danger-soft)] px-2 py-px text-xs font-medium whitespace-nowrap text-[var(--tone-danger-ink)]">
-                    <span
-                      className="h-1.5 w-1.5 rounded-full bg-[var(--tone-danger)]"
-                      aria-hidden="true"
-                    />
+                  <ToneBadge tone="danger" dot>
                     已封禁
-                  </span>
+                  </ToneBadge>
                 )}
                 {profile.archived && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--tone-bg-muted)] px-2 py-px text-xs font-medium whitespace-nowrap text-[var(--tone-ink-muted)]">
-                    <span
-                      className="h-1.5 w-1.5 rounded-full bg-[var(--tone-ink-faint)]"
-                      aria-hidden="true"
-                    />
+                  <ToneBadge tone="neutral" dot>
                     已归档
-                  </span>
+                  </ToneBadge>
                 )}
                 {!profile.banned &&
                   !profile.archived &&
                   activeBrowserAccount &&
                   (browserAccountKey === activeBrowserAccount ||
                     (fromTerminal && activeBrowserAccount === "default")) && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--tone-success-soft)] px-2 py-px text-xs font-medium whitespace-nowrap text-[var(--tone-success-ink)]">
-                      <span
-                        className="h-1.5 w-1.5 rounded-full bg-[var(--tone-success)]"
-                        aria-hidden="true"
-                      />
+                    <ToneBadge tone="success" dot>
                       当前浏览器
-                    </span>
+                    </ToneBadge>
                   )}
                 <button
                   type="button"
@@ -343,7 +338,7 @@ export function ProfileCard({
               </span>
             )}
             {active > 0 && (
-              <span className="claude-profile-active tone-tabular dh-tabular font-sans text-xs whitespace-nowrap text-[var(--tone-ink-muted)] tabular-nums">
+              <span className="claude-profile-active tone-tabular font-sans text-xs whitespace-nowrap text-[var(--tone-ink-muted)] tabular-nums">
                 {active} 个终端运行中
               </span>
             )}
@@ -362,7 +357,7 @@ export function ProfileCard({
             }}
           />
           <span
-            className="dh-switch-track h-[16px] w-[28px] rounded-full border border-[var(--tone-border)] bg-[var(--tone-bg-muted)] p-0.5 peer-checked:border-[var(--tone-primary)] peer-checked:bg-[var(--tone-primary)] peer-focus-visible:shadow-[var(--tone-shadow-focus)] before:block before:h-2.5 before:w-2.5 before:rounded-full before:bg-[var(--tone-bg-card)] before:shadow-[var(--tone-shadow-xs)] before:transition-transform before:duration-[var(--tone-dur-control)] before:ease-[var(--tone-ease-spring-snappy)] before:content-[''] peer-checked:before:translate-x-3 peer-checked:before:bg-[var(--tone-ink-on-primary)]"
+            className="h-[16px] w-[28px] rounded-full border border-[var(--tone-border)] bg-[var(--tone-bg-muted)] p-0.5 peer-checked:border-[var(--tone-primary)] peer-checked:bg-[var(--tone-primary)] peer-focus-visible:shadow-[var(--tone-shadow-focus)] before:block before:h-2.5 before:w-2.5 before:rounded-full before:bg-[var(--tone-bg-card)] before:shadow-[var(--tone-shadow-xs)] before:transition-transform before:duration-[var(--tone-dur-control)] before:ease-[var(--tone-ease-spring-snappy)] before:content-[''] peer-checked:before:translate-x-3 peer-checked:before:bg-[var(--tone-ink-on-primary)]"
             aria-hidden="true"
           />
           <span>{profile.enabled ? "参与分配" : "已暂停"}</span>
@@ -370,14 +365,14 @@ export function ProfileCard({
       </div>
       <ProfileUsage quota={profile.quota} state={usage.state} />
       {boundMismatch && (
-        <p
-          className="claude-exit-mismatch my-1.5 mb-0.5 rounded-[var(--tone-radius-md)] border border-[var(--tone-warning-border)] bg-[var(--tone-warning-soft)] px-2.5 py-1.5 text-xs leading-[1.45] text-[var(--tone-ink)]"
-          role="status"
+        <ToneAlert
+          tone="warning"
+          className="claude-exit-mismatch my-1.5 mb-0.5 px-2.5 py-1.5 text-xs"
         >
           {boundMissing
             ? `未找到绑定节点「${boundRaw}」`
             : `绑定节点「${matchedNode?.name || boundRaw}」与当前「${activeNode?.name || activeExitNode}」不一致`}
-        </p>
+        </ToneAlert>
       )}
       <div className="claude-profile-actions mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-[var(--tone-border-subtle)] pt-2">
         {!profile.banned && !profile.archived && profile.status === "ready" && (
@@ -438,9 +433,10 @@ export function ProfileCard({
           检查状态
         </button>
         {!profile.banned ? (
-          <button
-            type="button"
-            className="quiet-button tone-press dh-press inline-flex h-7 min-h-[22px] cursor-[var(--control-cursor,pointer)] items-center justify-center gap-1 rounded-[var(--tone-radius-xs)] border-0 bg-transparent px-1.5 py-0.5 text-xs leading-[1.25] font-medium whitespace-nowrap text-[var(--tone-ink-muted)] focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)] disabled:cursor-default disabled:opacity-45"
+          <ToneButton
+            variant="ghost"
+            size="xs"
+            className="quiet-button min-h-[22px] gap-1 px-1.5 py-0.5 text-xs text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]"
             disabled={busy}
             onClick={async () => {
               if (
@@ -457,7 +453,7 @@ export function ProfileCard({
           >
             <Ban size={12} strokeWidth={1.5} />
             标记封禁
-          </button>
+          </ToneButton>
         ) : (
           <button
             type="button"

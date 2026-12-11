@@ -47,6 +47,7 @@ import {
   ToneGlassSurface,
   ToneKbd,
   TonePortal,
+  useModalStack,
   useToneMotionEnabled,
 } from "./tone";
 
@@ -154,6 +155,18 @@ function quotaToneClass(usedPercentage: number | undefined): string {
   return "text-[var(--tone-ink-secondary)]";
 }
 
+const MODAL_DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]';
+
+const DIALOG_FOCUSABLE_SELECTOR =
+  'input:not([disabled]):not([type="hidden"]),button:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])';
+
+function getDialogFocusables(container: HTMLElement | null): HTMLElement[] {
+  if (!container) return [];
+  return [...container.querySelectorAll<HTMLElement>(DIALOG_FOCUSABLE_SELECTOR)].filter(
+    (node) => !node.closest('[hidden], [aria-hidden="true"]'),
+  );
+}
+
 function matchesTokens(haystack: string, rawQuery: string): boolean {
   const trimmed = rawQuery.trim().toLowerCase();
   if (!trimmed) return true;
@@ -162,7 +175,7 @@ function matchesTokens(haystack: string, rawQuery: string): boolean {
 }
 
 /**
- * Tone UI v12 Liquid Glass Global `⌘K` Command Palette.
+ * Tone UI v12 pure-CSS floating glass Global `⌘K` Command Palette.
  * Provides 0ms synchronous open/focus, opaque inner results surface, CJK IME safety,
  * and unified search across workspace actions, projects, Claude sessions, accounts/providers, and settings.
  */
@@ -204,6 +217,9 @@ export function GlobalCommandPalette({
   onSelectSetting,
 }: GlobalCommandPaletteProps) {
   useNativeOverlayMask(open);
+  const { isTop } = useModalStack(open);
+  const isTopRef = useRef(isTop);
+  isTopRef.current = isTop;
   const motionEnabled = useToneMotionEnabled();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -248,8 +264,20 @@ export function GlobalCommandPalette({
   // Global capture listener for Escape, Mod+K toggle, and cage-close-modal while open.
   useEffect(() => {
     if (!open) return undefined;
+    const isTopDialog = () => {
+      if (!isTopRef.current) return false;
+      const node = dialogRef.current;
+      if (!node) return true;
+      const allDialogs = [...document.querySelectorAll(MODAL_DIALOG_SELECTOR)];
+      const ownIdx = allDialogs.indexOf(node);
+      return (
+        ownIdx < 0 ||
+        !allDialogs.slice(ownIdx + 1).some((other) => !other.hasAttribute("data-tone-modal-stack"))
+      );
+    };
     const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
       if (isImeComposing(event)) return;
+      if (!isTopDialog()) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -265,9 +293,33 @@ export function GlobalCommandPalette({
         event.preventDefault();
         event.stopImmediatePropagation();
         closePalette(true);
+        return;
+      }
+      if (event.key === "Tab" && dialogRef.current) {
+        const nodes = getDialogFocusables(dialogRef.current);
+        if (!nodes.length) {
+          event.preventDefault();
+          dialogRef.current.focus();
+          return;
+        }
+        const index =
+          document.activeElement instanceof HTMLElement
+            ? nodes.indexOf(document.activeElement)
+            : -1;
+        if (event.shiftKey && index <= 0) {
+          event.preventDefault();
+          nodes.at(-1)?.focus();
+        } else if (!event.shiftKey && (index === nodes.length - 1 || index < 0)) {
+          event.preventDefault();
+          nodes[0]?.focus();
+        }
       }
     };
-    const onCloseModal = () => closePalette(true);
+    const onCloseModal = () => {
+      if (isTopDialog()) {
+        closePalette(true);
+      }
+    };
     window.addEventListener("keydown", onWindowKeyDown, true);
     document.addEventListener("cage-close-modal", onCloseModal);
     return () => {
@@ -316,7 +368,7 @@ export function GlobalCommandPalette({
             />
           ),
           trailing: (
-            <span className="text-[11px] text-[var(--tone-ink-muted)]">
+            <span className="text-xs text-[var(--tone-ink-muted)]">
               {ideLayoutMode === "ide" ? "完整 IDE" : "纯对话"}
             </span>
           ),
@@ -403,7 +455,7 @@ export function GlobalCommandPalette({
           <Globe2 size={14} strokeWidth={TONE_ICON_STROKE} absoluteStrokeWidth aria-hidden="true" />
         ),
         trailing: browserDrawerOpen ? (
-          <span className="text-[11px] text-[var(--tone-ink-muted)]">已展开</span>
+          <span className="text-xs text-[var(--tone-ink-muted)]">已展开</span>
         ) : undefined,
         execute: onToggleBrowser,
       });
@@ -495,11 +547,11 @@ export function GlobalCommandPalette({
           />
         ),
         trailing: isCurrentProject ? (
-          <span className="rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-selected)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--tone-ink)]">
+          <span className="rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-selected)] px-1.5 py-0.5 text-xs font-medium text-[var(--tone-ink)]">
             当前项目
           </span>
         ) : (
-          <span className="max-w-[180px] truncate font-mono text-[11px] text-[var(--tone-ink-muted)]">
+          <span className="max-w-[180px] truncate font-mono text-xs text-[var(--tone-ink-muted)]">
             {workspace}
           </span>
         ),
@@ -558,7 +610,7 @@ export function GlobalCommandPalette({
               />
             )}
             {activity === "waiting_permission" && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--tone-warning-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--tone-warning-ink)]">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--tone-warning-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--tone-warning-ink)]">
                 <span
                   className="h-1.5 w-1.5 rounded-full bg-[var(--tone-warning)]"
                   aria-hidden="true"
@@ -567,16 +619,16 @@ export function GlobalCommandPalette({
               </span>
             )}
             {activity === "running" && (
-              <span className="inline-flex items-center gap-1 text-[11px] text-[var(--tone-accent-ink)]">
+              <span className="inline-flex items-center gap-1 text-xs text-[var(--tone-accent-ink)]">
                 <span
-                  className={`h-1.5 w-1.5 rounded-full bg-[var(--tone-accent)] ${motionEnabled ? "dh-dot-pulse" : ""}`}
+                  className={`h-1.5 w-1.5 rounded-full bg-[var(--tone-accent)] ${motionEnabled ? "animate-pulse motion-reduce:animate-none" : ""}`}
                   aria-hidden="true"
                 />
                 运行中
               </span>
             )}
             {activity === "completed" && (
-              <span className="inline-flex items-center gap-1 text-[11px] text-[var(--tone-success-ink)]">
+              <span className="inline-flex items-center gap-1 text-xs text-[var(--tone-success-ink)]">
                 <span
                   className="h-1.5 w-1.5 rounded-full bg-[var(--tone-success)]"
                   aria-hidden="true"
@@ -584,16 +636,16 @@ export function GlobalCommandPalette({
                 已完成
               </span>
             )}
-            <span className="max-w-[110px] truncate rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-muted)] px-1.5 py-0.5 text-[11px] text-[var(--tone-ink-secondary)]">
+            <span className="max-w-[110px] truncate rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-muted)] px-1.5 py-0.5 text-xs text-[var(--tone-ink-secondary)]">
               {projectLabel}
             </span>
             {relTime && (
-              <span className="tone-tabular text-[11px] text-[var(--tone-ink-muted)] tabular-nums">
+              <span className="tone-tabular text-xs text-[var(--tone-ink-muted)] tabular-nums">
                 {relTime}
               </span>
             )}
             {isCurrentSession && (
-              <span className="rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-selected)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--tone-ink)]">
+              <span className="rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-selected)] px-1.5 py-0.5 text-xs font-medium text-[var(--tone-ink)]">
                 当前
               </span>
             )}
@@ -634,13 +686,13 @@ export function GlobalCommandPalette({
         trailing: (
           <span className="tone-tabular inline-flex shrink-0 items-center gap-1.5 tabular-nums">
             {rem5h !== null && (
-              <span className={`text-[11px] ${quotaToneClass(used5h)}`}>5h 余 {rem5h}%</span>
+              <span className={`text-xs ${quotaToneClass(used5h)}`}>5h 余 {rem5h}%</span>
             )}
             {rem7d !== null && (
-              <span className={`text-[11px] ${quotaToneClass(used7d)}`}>7d 余 {rem7d}%</span>
+              <span className={`text-xs ${quotaToneClass(used7d)}`}>7d 余 {rem7d}%</span>
             )}
             {isCurrentAccount && (
-              <span className="rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-selected)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--tone-ink)]">
+              <span className="rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-selected)] px-1.5 py-0.5 text-xs font-medium text-[var(--tone-ink)]">
                 当前
               </span>
             )}
@@ -678,15 +730,15 @@ export function GlobalCommandPalette({
             ),
             trailing: (
               <span className="inline-flex shrink-0 items-center gap-1.5">
-                <span className="max-w-[120px] truncate text-[11px] text-[var(--tone-ink-muted)]">
+                <span className="max-w-[120px] truncate text-xs text-[var(--tone-ink-muted)]">
                   {currentProvider.name}
                 </span>
                 {isCurrentModel ? (
-                  <span className="rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-selected)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--tone-ink)]">
+                  <span className="rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-selected)] px-1.5 py-0.5 text-xs font-medium text-[var(--tone-ink)]">
                     当前
                   </span>
                 ) : (
-                  <span className="text-[11px] text-[var(--tone-success-ink)]">无需重启</span>
+                  <span className="text-xs text-[var(--tone-success-ink)]">无需重启</span>
                 )}
               </span>
             ),
@@ -714,12 +766,12 @@ export function GlobalCommandPalette({
         trailing: (
           <span className="inline-flex shrink-0 items-center gap-1.5">
             {provider.default_model && (
-              <span className="max-w-[150px] truncate font-mono text-[11px] text-[var(--tone-ink-muted)]">
+              <span className="max-w-[150px] truncate font-mono text-xs text-[var(--tone-ink-muted)]">
                 {provider.default_model}
               </span>
             )}
             {isCurrentProvider && (
-              <span className="rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-selected)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--tone-ink)]">
+              <span className="rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-selected)] px-1.5 py-0.5 text-xs font-medium text-[var(--tone-ink)]">
                 当前
               </span>
             )}
@@ -751,7 +803,7 @@ export function GlobalCommandPalette({
           />
         ),
         trailing: (
-          <span className="shrink-0 text-[11px] text-[var(--tone-ink-muted)]">
+          <span className="shrink-0 text-xs text-[var(--tone-ink-muted)]">
             {entry.sectionLabel}
           </span>
         ),
@@ -871,7 +923,7 @@ export function GlobalCommandPalette({
       <div
         data-testid="global-command-palette-scrim"
         data-macos-no-drag="true"
-        className={`${MODAL_SCRIM} macos-titlebar-no-drag fixed inset-0 z-[55] flex items-start justify-center overscroll-contain px-4 pt-[min(12vh,84px)]`}
+        className={`${MODAL_SCRIM} macos-titlebar-no-drag fixed inset-0 z-[var(--tone-z-popover)] flex items-start justify-center overscroll-contain px-4 pt-[min(12vh,84px)]`}
       >
         <div
           aria-hidden="true"
@@ -883,6 +935,7 @@ export function GlobalCommandPalette({
           role="dialog"
           aria-modal="true"
           aria-label="全局命令面板"
+          data-tone-modal-stack="true"
           data-macos-no-drag="true"
           tier="floating"
           variant="elevated"
@@ -891,7 +944,7 @@ export function GlobalCommandPalette({
           className={`${GLASS_ELEVATED} tn-prose-cjk relative z-10 flex w-full max-w-[580px] flex-col gap-2 overflow-visible !rounded-[28px] p-2.5`}
         >
           {/* Recessed neutral search input header */}
-          <div className="relative z-10 flex h-10 items-center gap-2.5 rounded-[16px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/80 px-3.5">
+          <div className="relative z-10 flex h-10 items-center gap-2.5 rounded-[16px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/80 px-3.5 transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] focus-within:border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)]">
             <Search
               size={15}
               strokeWidth={TONE_ICON_STROKE}
@@ -913,7 +966,7 @@ export function GlobalCommandPalette({
               autoComplete="off"
               autoCorrect="off"
               spellCheck={false}
-              className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[13px] text-[var(--tone-ink)] placeholder:text-[var(--tone-ink-faint)] focus:outline-none"
+              className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[13px] text-[var(--tone-ink)] placeholder:text-[var(--tone-ink-faint)] focus:outline-none focus-visible:outline-none"
             />
             {query ? (
               <button
@@ -924,7 +977,7 @@ export function GlobalCommandPalette({
                   setActiveIndex(0);
                   inputRef.current?.focus({ preventScroll: true });
                 }}
-                className="inline-flex h-6 w-6 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-[var(--tone-radius-sm)] border-0 bg-transparent text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+                className="tone-focus inline-flex h-6 w-6 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-[var(--tone-radius-sm)] border-0 bg-transparent text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
               >
                 <X
                   size={13}
@@ -952,7 +1005,7 @@ export function GlobalCommandPalette({
             ) : (
               groupedSections.map((section) => (
                 <div key={section.key} className="space-y-0.5">
-                  <div className="px-2.5 pt-1 pb-0.5 text-[11px] font-medium text-[var(--tone-ink-muted)] select-none">
+                  <div className="px-2.5 pt-1 pb-0.5 text-xs font-medium text-[var(--tone-ink-muted)] select-none">
                     {section.title}
                   </div>
                   {section.entries.map(({ item, index }) => {
@@ -966,7 +1019,7 @@ export function GlobalCommandPalette({
                         data-palette-index={index}
                         onMouseEnter={() => setActiveIndex(index)}
                         onClick={() => runItem(item)}
-                        className={`flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2.5 rounded-[10px] border-0 px-2.5 py-2 text-left text-[13px] transition-colors duration-[var(--tone-dur-instant)] focus:outline-none ${
+                        className={`tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2.5 rounded-[10px] border-0 px-2.5 py-2 text-left text-[13px] transition-colors duration-[var(--tone-dur-instant)] focus-visible:shadow-[var(--tone-shadow-focus)] ${
                           active
                             ? "bg-[var(--tone-bg-selected)] font-medium text-[var(--tone-ink)]"
                             : "bg-transparent text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)]"

@@ -107,6 +107,18 @@ for (const code of codes) {
   assert.ok(html.includes('name="twitter:card"'), `${code}: twitter:card meta tag missing`);
   assert.ok(html.includes('dir="ltr"'), `${code}: incorrect reading direction`);
   assert.ok(html.includes("/ladybox-hero.png"), `${code}: new hero artwork is missing`);
+  assert.ok(html.includes("/ladybox-hero.webp"), `${code}: WebP hero artwork source is missing`);
+  assert.ok(
+    html.includes('property="og:image" content="https://ladybox.chendahuang.com/ladybox-og.jpg"') &&
+      html.includes('property="og:image:width" content="1200"') &&
+      html.includes('property="og:image:height" content="630"'),
+    `${code}: 1200x630 OG image metadata is missing`,
+  );
+  assert.ok(
+    fs.existsSync(path.join(dist, "ladybox-hero.webp")) &&
+      fs.existsSync(path.join(dist, "ladybox-og.jpg")),
+    `${code}: optimized hero/OG assets were not shipped`,
+  );
   assert.ok(!html.includes("claude-cage-character.png"), `${code}: legacy iron-cage hero remains`);
   assert.ok(html.includes("<h2>为什么要把她关起来</h2>"), `${code}: manifesto heading missing`);
   assert.ok(
@@ -308,8 +320,23 @@ assert.ok(
   "privacy page missing meta description",
 );
 assert.ok(
+  privacyHTML.includes('class="nav-guide"') && privacyHTML.includes('href="#main"'),
+  "privacy page missing mobile nav-guide link or skip link",
+);
+assert.ok(
   privacyHTML.includes("SIL Open Font License 1.1"),
   "privacy page missing Geist OFL notice",
+);
+
+const notFoundHTML = fs.readFileSync(path.join(dist, "404.html"), "utf8");
+assert.ok(
+  notFoundHTML.includes('name="robots" content="noindex"') &&
+    notFoundHTML.includes('<meta name="description"'),
+  "404 page missing noindex or meta description",
+);
+assert.ok(
+  notFoundHTML.includes('class="nav-guide"') && notFoundHTML.includes('href="#main"'),
+  "404 page missing mobile nav-guide link or skip link",
 );
 
 const robots = fs.readFileSync(path.join(dist, "robots.txt"), "utf8");

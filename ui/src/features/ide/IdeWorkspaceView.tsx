@@ -14,9 +14,9 @@ import {
 import { normalizeURL, writeClipboard } from "../../api";
 import type { DownloadItem } from "../../browser-downloads";
 import type { ClaudeAccountProfile, ClaudeExitNode } from "../../claude-accounts";
+import { ToneButton } from "../../components/tone";
 import { AnimatePresence, MOTION_EASE, m } from "../../motion";
 import { isNativeBrowserAvailable } from "../../native-browser";
-import { BTN_ICON, BTN_SM_BASE, BTN_SM_PRIMARY } from "../../panel-ui";
 import { isGuestLocalURL } from "../../safety-state";
 import {
   DEFAULT_BROWSER_DRAWER_WIDTH,
@@ -1080,25 +1080,25 @@ export function IdeWorkspaceView({
           {showOnboardingGuide && (
             <section
               aria-label="首次使用引导"
-              className="relative flex flex-none flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] py-2 pr-9 pl-3 text-xs"
+              className="flex flex-none flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)]/75 py-1.5 pr-2 pl-3 text-xs"
             >
-              <div className="flex min-w-[180px] flex-1 items-center gap-2">
+              <div className="flex min-w-0 items-center gap-1.5 text-[var(--tone-ink-muted)]">
                 {isOffline ? (
                   <WifiOff
-                    size={13}
+                    size={12.5}
                     strokeWidth={1.5}
-                    className="shrink-0 text-[var(--tone-accent)]"
+                    className="shrink-0 text-[var(--tone-ink-muted)]"
                     aria-hidden="true"
                   />
                 ) : (
                   <Plug
-                    size={13}
+                    size={12.5}
                     strokeWidth={1.5}
-                    className="shrink-0 text-[var(--tone-accent)]"
+                    className="shrink-0 text-[var(--tone-ink-muted)]"
                     aria-hidden="true"
                   />
                 )}
-                <span className="leading-snug text-ink">
+                <span className="truncate leading-snug text-[var(--tone-ink-secondary)]">
                   {setupProxy
                     ? "离线模式 · 未登录"
                     : isOffline
@@ -1106,17 +1106,19 @@ export function IdeWorkspaceView({
                       : "未登录官方账号"}
                 </span>
               </div>
-              <div className="flex max-w-full min-w-0 flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  className={`${BTN_SM_PRIMARY} h-auto min-h-control-sm max-w-full text-left whitespace-normal`}
+              <div className="ml-auto flex max-w-full min-w-0 flex-wrap items-center gap-1">
+                <ToneButton
+                  variant="ghost"
+                  size="xs"
+                  className="h-6 max-w-full px-2 text-xs font-medium enabled:text-[var(--tone-accent-ink)] enabled:hover:bg-[var(--tone-accent-soft)] enabled:hover:text-[var(--tone-accent-ink)]"
                   onClick={onManageProviders ?? onOpenSettings}
                 >
                   配置自定义供应商
-                </button>
-                <button
-                  type="button"
-                  className={`${BTN_SM_BASE} h-auto min-h-control-sm max-w-full text-left whitespace-normal`}
+                </ToneButton>
+                <ToneButton
+                  variant="ghost"
+                  size="xs"
+                  className="h-6 max-w-full px-2 text-xs enabled:font-normal enabled:text-[var(--tone-ink-muted)] enabled:hover:bg-[var(--tone-bg-hover)] enabled:hover:text-[var(--tone-ink)]"
                   onClick={() => {
                     if (setupProxy) {
                       (onConfigureProxy ?? onOpenSettings)();
@@ -1128,17 +1130,18 @@ export function IdeWorkspaceView({
                   }}
                 >
                   {setupProxy ? "去配置代理" : isOffline ? "查看网络检查" : "管理 Claude 账号"}
-                </button>
+                </ToneButton>
+                <ToneButton
+                  variant="ghost"
+                  size="icon-sm"
+                  className="h-6 w-6 enabled:text-[var(--tone-ink-faint)] enabled:hover:text-[var(--tone-ink)]"
+                  aria-label="关闭引导提示"
+                  title="收起提示"
+                  onClick={() => setGuideDismissed(true)}
+                >
+                  <X size={12} strokeWidth={1.5} aria-hidden="true" />
+                </ToneButton>
               </div>
-              <button
-                type="button"
-                className={`${BTN_ICON} absolute top-1.5 right-1.5 h-6 min-h-6 w-6 text-muted`}
-                aria-label="关闭引导提示"
-                title="收起提示"
-                onClick={() => setGuideDismissed(true)}
-              >
-                <X size={12} strokeWidth={1.5} aria-hidden="true" />
-              </button>
             </section>
           )}
 

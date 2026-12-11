@@ -113,15 +113,16 @@ describe("WorkbenchTopBar", () => {
 
     const pill = screen.getByRole("button", { name: "环境状态：未启动" });
     expect(pill).toBeInTheDocument();
+    expect(pill).not.toHaveClass("tone-glass-lens", "tone-glass-interactive");
+    expect(pill.querySelector(".environment-shield")).toBeNull();
     expect(screen.queryByRole("button", { name: /隔离浏览器/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/延迟/)).not.toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "LadyBox 环境" })).toBeInTheDocument();
 
     fireEvent.click(pill);
     const controlCenter = screen.getByRole("dialog", { name: "LadyBox 控制中心" });
     expect(controlCenter).toBeInTheDocument();
-    expect(controlCenter).toHaveClass("dh-chrome-glass-elevated");
-    expect(document.querySelector("header.workbench-topbar")).toHaveClass("dh-chrome-glass-bar");
+    expect(controlCenter).toHaveClass("tone-glass-floating", "tone-chrome-glass-elevated");
+    expect(document.querySelector("header.workbench-topbar")).toHaveClass("tone-chrome-glass-bar");
     expect(document.querySelector("header.workbench-topbar")?.contains(controlCenter)).toBe(false);
     expect(screen.getAllByText("未启动").length).toBeGreaterThanOrEqual(2);
     const tzLabel = screen.getByText("Tokyo");
@@ -194,14 +195,17 @@ describe("WorkbenchTopBar", () => {
     fireEvent.click(screen.getByRole("button", { name: "收起侧栏" }));
     expect(props.onToggleSidebar).toHaveBeenCalledTimes(1);
 
-    // Runtime-only topbar browser button with tab count badge
+    // Runtime-only topbar browser button with tab count badge (borderless ghost + soft active fill)
     const topbarBrowserBtn = screen.getByRole("button", { name: "隔离浏览器（2 个标签页）" });
     expect(topbarBrowserBtn).toHaveAttribute("aria-pressed", "true");
+    expect(topbarBrowserBtn).not.toHaveClass("tone-glass-lens", "tone-glass-pill-active");
+    expect(topbarBrowserBtn).toHaveClass("border-0", "bg-[var(--tone-bg-active)]");
     fireEvent.click(topbarBrowserBtn);
     expect(props.onToggleBrowser).toHaveBeenCalledTimes(1);
 
-    expect(screen.getByRole("img", { name: "环境运行正常，网络检查通过" })).toBeInTheDocument();
     const pill = screen.getByRole("button", { name: "环境状态：运行中" });
+    expect(pill).not.toHaveClass("tone-glass-lens", "tone-glass-interactive");
+    expect(pill.querySelector(".environment-shield")).toBeNull();
     expect(pill).toHaveTextContent("日本");
     expect(pill).toHaveTextContent("42 ms");
 
@@ -306,6 +310,8 @@ describe("WorkbenchTopBar", () => {
 
     const safetyPill = screen.getByRole("button", { name: "安全状态：需处理" });
     expect(safetyPill).toHaveTextContent("需处理");
+    expect(safetyPill).toHaveClass("bg-[var(--tone-danger-soft)]", "text-[var(--tone-danger-ink)]");
+    expect(safetyPill).not.toHaveClass("tone-glass-lens");
 
     fireEvent.click(safetyPill);
     expect(useOverlayStore.getState().safetyOpen).toBe(true);
@@ -400,7 +406,7 @@ describe("WorkbenchTopBar", () => {
     expect(document.activeElement).toBe(first);
   });
 
-  it("renders score-free status pills (已守护 / N 项建议 / 外网已拦截) instead of gaming score fractions", () => {
+  it("folds non-danger safety states into quiet icon-only ghost button and expands warning label only on danger", () => {
     const baseReport: ArmorReport = {
       total_score: 72,
       max_achievable_score: 72,
@@ -435,6 +441,7 @@ describe("WorkbenchTopBar", () => {
       active_alerts: [],
     };
 
+    // 1. Healthy (ok) -> quiet borderless icon-only ghost button with accessible label + tooltip
     const okClient = createAppQueryClient();
     okClient.setQueryData(queryKeys.safety.armor(), baseReport);
     const { unmount: unmountOk } = render(
@@ -444,10 +451,45 @@ describe("WorkbenchTopBar", () => {
     );
 
     const okPill = screen.getByRole("button", { name: "安全状态：已守护" });
-    expect(okPill).toHaveTextContent("已守护");
-    expect(okPill).not.toHaveTextContent("分");
+    expect(okPill).toHaveTextContent("");
+    expect(okPill).toHaveClass("h-7", "w-7", "border-0", "bg-transparent");
+    expect(okPill).not.toHaveClass("tone-glass-lens");
+    expect(okPill).toHaveAttribute("title", expect.stringContaining("已守护"));
+    fireEvent.click(okPill);
+    expect(useOverlayStore.getState().safetyOpen).toBe(true);
+    useOverlayStore.getState().reset();
     unmountOk();
 
+    // 2. Pending verification (warning / 待实测) -> also folded to icon-only ghost button (no noisy text)
+    const pendingClient = createAppQueryClient();
+    pendingClient.setQueryData(queryKeys.safety.armor(), {
+      ...baseReport,
+      tier: "ready",
+      base_modules: [
+        {
+          id: "airlock_protocol",
+          layer: "base",
+          title: "代理与协议隔离",
+          description: "零直连",
+          earned_points: 0,
+          max_points: 18,
+          status: "available",
+          evidence: "等待实测",
+        },
+      ],
+    });
+    const { unmount: unmountPending } = render(
+      <QueryClientProvider client={pendingClient}>
+        <WorkbenchTopBar {...buildProps()} />
+      </QueryClientProvider>,
+    );
+    const pendingBtn = screen.getByRole("button", { name: "安全状态：待实测" });
+    expect(pendingBtn).toHaveTextContent("");
+    expect(pendingBtn).toHaveClass("border-0", "bg-transparent");
+    expect(pendingBtn).toHaveAttribute("title", expect.stringContaining("待实测"));
+    unmountPending();
+
+    // 3. Danger alert (外网已拦截) -> explicitly expands label with soft danger fill
     const blockedClient = createAppQueryClient();
     blockedClient.setQueryData(queryKeys.safety.armor(), {
       ...baseReport,
@@ -467,11 +509,12 @@ describe("WorkbenchTopBar", () => {
         <WorkbenchTopBar {...buildProps()} />
       </QueryClientProvider>,
     );
-    expect(screen.getByRole("button", { name: "安全状态：外网已拦截" })).toHaveTextContent(
-      "外网已拦截",
-    );
+    const blockedBtn = screen.getByRole("button", { name: "安全状态：外网已拦截" });
+    expect(blockedBtn).toHaveTextContent("外网已拦截");
+    expect(blockedBtn).toHaveClass("bg-[var(--tone-danger-soft)]", "text-[var(--tone-danger-ink)]");
     unmountBlocked();
 
+    // 4. Suggestion (idle / 1 项建议) -> quiet icon-only ghost button with full aria-label & tooltip
     const suggestionClient = createAppQueryClient();
     suggestionClient.setQueryData(queryKeys.safety.armor(), {
       ...baseReport,
@@ -494,9 +537,10 @@ describe("WorkbenchTopBar", () => {
         <WorkbenchTopBar {...buildProps()} />
       </QueryClientProvider>,
     );
-    expect(screen.getByRole("button", { name: "安全状态：1 项建议" })).toHaveTextContent(
-      "1 项建议",
-    );
+    const suggestionBtn = screen.getByRole("button", { name: "安全状态：1 项建议" });
+    expect(suggestionBtn).toHaveTextContent("");
+    expect(suggestionBtn).toHaveClass("border-0", "bg-transparent");
+    expect(suggestionBtn).toHaveAttribute("title", expect.stringContaining("1 项建议"));
   });
 
   it("labels ballooned guest memory denominator as elastic pool with quota ceiling and omits label when fixed", () => {
@@ -585,6 +629,9 @@ describe("WorkbenchTopBar", () => {
 
     const cmdBtn = screen.getByRole("button", { name: "全局命令面板" });
     expect(cmdBtn).toHaveTextContent("⌘K");
+    expect(cmdBtn).toHaveClass("border-0", "bg-transparent");
+    expect(cmdBtn).not.toHaveClass("tone-glass-lens", "rounded-full");
+    expect(cmdBtn.querySelector(".tone-kbd")).toBeNull();
     fireEvent.click(cmdBtn);
     expect(onOpenCommandPalette).toHaveBeenCalledTimes(1);
   });

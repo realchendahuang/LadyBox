@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  compareSemverTags,
   isPrerelease,
   releaseAssets,
   checksumFor,
@@ -14,6 +15,7 @@ import {
   platformMetadata,
   resolvePlatforms,
   selectPublicRelease,
+  sortReleases,
   request,
   publicManifestRelease,
 } from "./sync-release.mjs";
@@ -469,4 +471,42 @@ test("automatic website release selection prefers stable over newer prerelease w
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("release sorting orders by canonical SemVer descending with timestamp tiebreaker and NaN guard", () => {
+  assert.ok(compareSemverTags("v0.2.0", "v0.1.10") > 0);
+  assert.ok(compareSemverTags("v0.2.0", "v0.2.0-rc.1") > 0);
+  assert.ok(compareSemverTags("v0.2.0-alpha.10", "v0.2.0-alpha.2") > 0);
+  assert.ok(compareSemverTags("v0.2.0-beta.1", "v0.2.0-alpha.99") > 0);
+  assert.ok(compareSemverTags("v0.2.0-rc.1", "v0.2.0-1") > 0);
+  assert.ok(compareSemverTags("v0.2.0-rc.1.1", "v0.2.0-rc.1") > 0);
+  assert.ok(compareSemverTags("v0.1.0", "guest-image-v0.1.9") > 0);
+
+  const backport = fixture("0.1.10");
+  backport.published_at = "2026-12-20T00:00:00Z";
+  const newerStable = fixture("0.2.0");
+  newerStable.published_at = "2026-12-10T00:00:00Z";
+  const missingTimestamp = fixture("0.1.9");
+  missingTimestamp.published_at = undefined;
+  missingTimestamp.created_at = "not-a-date";
+  const nonSemver = {
+    tag_name: "guest-image-v0.1.9",
+    published_at: "2026-12-25T00:00:00Z",
+    draft: false,
+    prerelease: false,
+    assets: [],
+  };
+
+  const ordered = sortReleases([nonSemver, missingTimestamp, backport, newerStable]);
+  assert.deepEqual(
+    ordered.map((r) => r.tag_name),
+    ["v0.2.0", "v0.1.10", "v0.1.9", "guest-image-v0.1.9"],
+  );
+  // Higher SemVer wins over a newer published_at backport.
+  assert.equal(selectPublicRelease([backport, newerStable])?.tag_name, "v0.2.0");
+
+  // Same SemVer tag falls back cleanly to timestamp tiebreaker without NaN corruption.
+  const newerCopy = { ...fixture("0.2.0"), published_at: "2026-12-12T00:00:00Z" };
+  const olderCopy = { ...fixture("0.2.0"), published_at: "invalid" };
+  assert.equal(sortReleases([olderCopy, newerCopy])[0], newerCopy);
 });

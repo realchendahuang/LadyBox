@@ -339,12 +339,12 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
     }
   });
 
-  it("synchronizes both light and dark opaqueWindows and dhSurface from 窗口材质 segmented control", async () => {
+  it("synchronizes both light and dark opaqueWindows and dhSurface from 浮层材质 segmented control", async () => {
     useAppearanceStore.setState({
       appearance: {
         ...normalizeAppearance(structuredClone(defaultAppearance)),
         mode: "light",
-        dhSurface: "liquid-glass",
+        dhSurface: "glass",
         lightTheme: { ...defaultAppearance.lightTheme, opaqueWindows: false },
         darkTheme: { ...defaultAppearance.darkTheme, opaqueWindows: false },
       },
@@ -359,7 +359,7 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
       </QueryClientProvider>,
     );
 
-    const glassBtn = screen.getByRole("button", { name: "液态玻璃" });
+    const glassBtn = screen.getByRole("button", { name: "浮层玻璃" });
     const solidBtn = screen.getByRole("button", { name: "纯色" });
     expect(glassBtn).toHaveAttribute("aria-pressed", "true");
     await act(async () => {
@@ -367,7 +367,7 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     const updated = useAppearanceStore.getState().appearance;
-    expect(updated.dhSurface).toBe("crisp");
+    expect(updated.dhSurface).toBe("solid");
     expect(updated.lightTheme.opaqueWindows).toBe(true);
     expect(updated.darkTheme.opaqueWindows).toBe(true);
     expect(screen.getByRole("button", { name: "磨砂" })).toBeDisabled();
@@ -424,7 +424,7 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
     expect(deleteBtn.className).not.toContain("text-ink");
   });
 
-  it("exposes Tone UI v12 material/glass clarity, accent, and LadyBox/Code Server/Claude typography controls with IME guard", async () => {
+  it("exposes Tone UI v12 material/glass clarity, Flexoki accent, density, and LadyBox/Code Server/Claude typography controls with IME guard", async () => {
     useAppearanceStore.setState({
       appearance: normalizeAppearance(structuredClone(defaultAppearance)),
       loading: false,
@@ -438,20 +438,21 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
       </QueryClientProvider>,
     );
 
-    expect(screen.getByRole("button", { name: "液态玻璃" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "浮层玻璃" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
     expect(screen.getByRole("button", { name: "磨砂" })).not.toBeDisabled();
-    // Dead/placebo controls are removed from UI.
-    expect(screen.queryByRole("button", { name: "紧凑" })).toBeNull();
+    expect(screen.getByRole("button", { name: "紧凑" })).toHaveAttribute("aria-pressed", "true");
+    // Dead/placebo controls remain removed from UI.
     expect(screen.queryByRole("button", { name: "流畅" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "指针光标" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "字体平滑" })).toBeNull();
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "磨砂" }));
-      fireEvent.click(screen.getByRole("button", { name: "翠绿" }));
+      fireEvent.click(screen.getByRole("button", { name: "松绿" }));
+      fireEvent.click(screen.getByRole("button", { name: "宽松" }));
       fireEvent.click(screen.getByRole("button", { name: "增大Claude 对话字号" }));
       fireEvent.click(screen.getByRole("button", { name: "增大代码与终端字号" }));
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -459,7 +460,8 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
 
     const updated = useAppearanceStore.getState().appearance;
     expect(updated.glassClarity).toBe("frosted");
-    expect(updated.dhAccent).toBe("emerald");
+    expect(updated.dhAccent).toBe("forest");
+    expect(updated.dhDensity).toBe("spacious");
     expect(updated.claudeFontSize).toBe(15);
     expect(updated.codeFontSize).toBe(13);
 
@@ -493,7 +495,7 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
       fireEvent.click(screen.getByRole("button", { name: "纯色" }));
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(useAppearanceStore.getState().appearance.dhSurface).toBe("crisp");
+    expect(useAppearanceStore.getState().appearance.dhSurface).toBe("solid");
     expect(screen.getByRole("button", { name: "磨砂" })).toBeDisabled();
 
     // IME composition Enter (keyCode 229) must NOT blur/commit FontSizeInput prematurely.

@@ -1,28 +1,16 @@
-import {
-  Check,
-  ChevronRight,
-  Eye,
-  EyeOff,
-  LoaderCircle,
-  Lock,
-  RotateCcw,
-  Trash2,
-  Unplug,
-} from "lucide-react";
+import { ChevronRight, Eye, EyeOff, Lock, RotateCcw, Trash2, Unplug } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ToneSwitch } from "../../components/tone";
+import {
+  ToneAlert,
+  ToneBadge,
+  ToneButton,
+  ToneInput,
+  ToneSegmentedControl,
+  ToneSwitch,
+} from "../../components/tone";
 import { InlineSelect } from "../../inline-select";
 import { Modal } from "../../modal";
-import {
-  BTN_BASE,
-  BTN_PRIMARY,
-  BTN_QUIET,
-  BTN_TEXT,
-  ERROR_BANNER,
-  INPUT_MD,
-  isImeComposing,
-} from "../../panel-helpers";
-import { SettingsSegmented } from "../settings/SettingsPrimitives";
+import { isImeComposing } from "../../panel-helpers";
 import {
   countModelOverrides,
   formatCategoryLabel,
@@ -453,11 +441,6 @@ export function ProviderEditorModal({
   const quickModels = showAllModels ? discoveredModels : discoveredModels.slice(0, 6);
   const effectiveRouteLabel = formatEffectiveRouteLabel(testResult?.effective_route);
 
-  const ghostActionClasses =
-    "dh-press inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-[var(--tone-radius-lg)] border-0 bg-transparent text-[length:var(--tone-text-caption)] font-medium text-[var(--tone-ink-muted)] leading-[1.25] whitespace-nowrap transition-colors duration-[var(--tone-dur-micro)] cursor-[var(--control-cursor,pointer)] hover:enabled:text-[var(--tone-ink)] hover:enabled:bg-[var(--tone-bg-hover)] disabled:opacity-45 disabled:cursor-default focus-visible:outline-none focus-visible:shadow-[var(--tone-shadow-focus)]";
-  const secondaryActionClasses = `${BTN_BASE} h-9 min-h-9 px-3.5 rounded-[var(--tone-radius-lg)] text-[length:var(--tone-text-caption)]`;
-  const primaryActionClasses = `${BTN_PRIMARY} h-9 min-h-9 px-4 rounded-[var(--tone-radius-lg)] text-[length:var(--tone-text-caption)]`;
-
   return (
     <Modal
       title={mode === "edit" ? `编辑供应商 · ${editing?.name || ""}` : "添加模型供应商"}
@@ -466,60 +449,45 @@ export function ProviderEditorModal({
       onClose={saving ? undefined : onClose}
       footer={
         <>
-          <button
-            type="button"
-            className={`${ghostActionClasses} mr-auto -ml-1.5`}
+          <ToneButton
+            variant="ghost"
+            size="md"
+            className="mr-auto -ml-1.5"
             onClick={onClose}
             disabled={saving}
           >
             取消
-          </button>
+          </ToneButton>
           {mode === "create" ? (
             <>
-              <button
-                type="button"
-                className={secondaryActionClasses}
+              <ToneButton
+                variant="secondary"
+                size="md"
                 disabled={saving}
                 onClick={() => void handleSubmit(undefined, { activateAfterSave: false })}
               >
                 仅保存
-              </button>
-              <button
-                type="button"
-                className={primaryActionClasses}
+              </ToneButton>
+              <ToneButton
+                variant="primary"
+                size="md"
+                loading={saving}
                 disabled={saving}
                 onClick={() => void handleSubmit(undefined, { activateAfterSave: true })}
               >
-                {saving && (
-                  <LoaderCircle
-                    size={13}
-                    strokeWidth={1.5}
-                    absoluteStrokeWidth
-                    className="spin"
-                    aria-hidden="true"
-                  />
-                )}
                 <span>{saving ? "保存中…" : "保存并启用"}</span>
-              </button>
+              </ToneButton>
             </>
           ) : (
-            <button
-              type="button"
-              className={primaryActionClasses}
+            <ToneButton
+              variant="primary"
+              size="md"
+              loading={saving}
               disabled={saving}
               onClick={() => void handleSubmit(undefined, { activateAfterSave: false })}
             >
-              {saving && (
-                <LoaderCircle
-                  size={13}
-                  strokeWidth={1.5}
-                  absoluteStrokeWidth
-                  className="spin"
-                  aria-hidden="true"
-                />
-              )}
               <span>{saving ? "保存中…" : "保存修改"}</span>
-            </button>
+            </ToneButton>
           )}
         </>
       }
@@ -537,7 +505,7 @@ export function ProviderEditorModal({
       >
         {/* Compact preset selector bar in create mode */}
         {mode === "create" && presets.length > 0 && (
-          <div className="flex items-center gap-2.5 rounded-[var(--tone-radius-lg,10px)] border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-2.5 py-2">
+          <div className="flex items-center gap-2.5 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-2.5 py-2">
             <ProviderIconBadge
               iconKey={draft.icon_key}
               presetId={draft.preset_id}
@@ -548,7 +516,7 @@ export function ProviderEditorModal({
             />
             <label
               htmlFor="provider-preset-select"
-              className="shrink-0 text-xs font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))]"
+              className="shrink-0 text-xs font-medium text-[var(--tone-ink-muted)]"
             >
               预设模板
             </label>
@@ -578,46 +546,43 @@ export function ProviderEditorModal({
           <div className="grid gap-1.5">
             <label
               htmlFor="provider-name"
-              className="text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]"
+              className="text-xs font-medium text-[var(--tone-ink-secondary)]"
             >
               显示名称
             </label>
-            <input
+            <ToneInput
               id="provider-name"
+              size="sm"
               type="text"
               value={draft.name}
               onChange={(event) => update({ name: event.target.value })}
               placeholder="输入供应商名称"
               maxLength={80}
               disabled={saving}
-              className={`${INPUT_MD} text-[13px]`}
             />
           </div>
 
           <div className="grid gap-1.5">
-            <span className="text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]">
-              认证方式
-            </span>
-            <SettingsSegmented
+            <span className="text-xs font-medium text-[var(--tone-ink-secondary)]">认证方式</span>
+            <ToneSegmentedControl
               ariaLabel="认证方式"
               value={draft.auth_mode}
-              options={AUTH_MODE_OPTIONS}
-              tone="surface"
-              disabled={saving}
+              options={AUTH_MODE_OPTIONS.map((opt) => ({ ...opt, disabled: saving }))}
+              fullWidth
               onChange={(next) => update({ auth_mode: next })}
-              className="h-control-md w-full justify-between p-[3px] [&>button]:h-full [&>button]:min-h-0 [&>button]:flex-1 [&>button]:px-2"
             />
           </div>
 
           <div className="grid gap-1.5 sm:col-span-2">
             <label
               htmlFor="provider-base-url"
-              className="text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]"
+              className="text-xs font-medium text-[var(--tone-ink-secondary)]"
             >
               接口地址（Base URL）
             </label>
-            <input
+            <ToneInput
               id="provider-base-url"
+              size="sm"
               type="url"
               value={draft.base_url}
               onChange={(event) => update({ base_url: event.target.value })}
@@ -625,10 +590,10 @@ export function ProviderEditorModal({
               spellCheck={false}
               autoComplete="off"
               disabled={saving}
-              className={`${INPUT_MD} font-mono text-xs`}
+              className="font-mono text-xs"
             />
             {baseUrlHint && (
-              <p className="m-0 text-[11px] leading-[1.45] text-[var(--tone-warning-ink,var(--dh-warning-ink))]">
+              <p className="m-0 text-xs leading-[1.45] text-[var(--tone-warning-ink)]">
                 {baseUrlHint}
               </p>
             )}
@@ -638,17 +603,15 @@ export function ProviderEditorModal({
             <div className="flex items-center justify-between gap-2">
               <label
                 htmlFor="provider-api-key"
-                className="text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]"
+                className="text-xs font-medium text-[var(--tone-ink-secondary)]"
               >
                 {draft.auth_mode === "api_key" ? "Anthropic API Key" : "API Key / Auth Token"}
               </label>
               <div className="flex items-center gap-2.5 text-xs">
-                <span className="inline-flex items-center gap-1.5 text-[var(--tone-ink-muted,var(--dh-ink-muted))]">
+                <span className="inline-flex items-center gap-1.5 text-[var(--tone-ink-muted)]">
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
-                      keyConfigured
-                        ? "bg-[var(--tone-success,var(--dh-success))]"
-                        : "bg-[var(--tone-ink-faint,var(--dh-ink-faint))]/60"
+                      keyConfigured ? "bg-[var(--tone-success)]" : "bg-[var(--tone-ink-faint)]/60"
                     }`}
                     aria-hidden="true"
                   />
@@ -661,9 +624,9 @@ export function ProviderEditorModal({
                   </span>
                 </span>
                 {mode === "edit" && editing?.has_api_key && (
-                  <button
-                    type="button"
-                    className={BTN_TEXT}
+                  <ToneButton
+                    variant="ghost"
+                    size="xs"
                     disabled={saving}
                     onClick={() =>
                       update({
@@ -683,14 +646,15 @@ export function ProviderEditorModal({
                         <span>清除密钥</span>
                       </>
                     )}
-                  </button>
+                  </ToneButton>
                 )}
               </div>
             </div>
 
             <div className="relative">
-              <input
+              <ToneInput
                 id="provider-api-key"
+                size="sm"
                 type={showKey ? "text" : "password"}
                 value={draft.api_key ?? ""}
                 onChange={(event) => update({ api_key: event.target.value })}
@@ -704,66 +668,63 @@ export function ProviderEditorModal({
                 autoComplete="off"
                 spellCheck={false}
                 disabled={saving}
-                className={`${INPUT_MD} pr-9 font-mono text-xs`}
+                className="font-mono text-xs"
+                trailing={
+                  <ToneButton
+                    variant="ghost"
+                    size="icon-sm"
+                    className="h-6 w-6"
+                    aria-label={showKey ? "隐藏密钥" : "显示密钥"}
+                    title={
+                      hasTypedKey ? (showKey ? "隐藏密钥" : "显示密钥") : "输入密钥后可切换显示"
+                    }
+                    disabled={saving || !hasTypedKey}
+                    onClick={() => setShowKey((prev) => !prev)}
+                  >
+                    {showKey ? (
+                      <EyeOff size={14} strokeWidth={1.5} aria-hidden="true" />
+                    ) : (
+                      <Eye size={14} strokeWidth={1.5} aria-hidden="true" />
+                    )}
+                  </ToneButton>
+                }
               />
-              <button
-                type="button"
-                className="absolute top-1/2 right-1.5 inline-flex h-6 w-6 -translate-y-1/2 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-[var(--tone-radius-xs,4px)] border-0 bg-transparent text-[var(--tone-ink-muted,var(--dh-ink-muted))] focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] focus-visible:outline-none hover:enabled:bg-[var(--tone-bg-hover,var(--dh-bg-hover))] hover:enabled:text-[var(--tone-ink,var(--dh-ink))] disabled:cursor-default disabled:opacity-35"
-                aria-label={showKey ? "隐藏密钥" : "显示密钥"}
-                title={hasTypedKey ? (showKey ? "隐藏密钥" : "显示密钥") : "输入密钥后可切换显示"}
-                disabled={saving || !hasTypedKey}
-                onClick={() => setShowKey((prev) => !prev)}
-              >
-                {showKey ? (
-                  <EyeOff size={14} strokeWidth={1.5} aria-hidden="true" />
-                ) : (
-                  <Eye size={14} strokeWidth={1.5} aria-hidden="true" />
-                )}
-              </button>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5 sm:col-span-2">
-            <span className="shrink-0 text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]">
+            <span className="shrink-0 text-xs font-medium text-[var(--tone-ink-secondary)]">
               出站方式
             </span>
             {parsedUrl.isLoopback ? (
               <div
                 role="status"
-                className="inline-flex items-center gap-2 rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-info-border,var(--dh-info-border))] bg-[var(--tone-info-soft,var(--dh-info-soft))] px-2.5 py-1 text-xs leading-[1.4]"
+                className="inline-flex items-center gap-2 rounded-[var(--tone-radius-md)] border border-[var(--tone-info-border)] bg-[var(--tone-info-soft)] px-2.5 py-1 text-xs leading-[1.4]"
               >
                 <span className="inline-flex items-center gap-1.5 font-medium text-strong">
                   <Lock
                     size={12}
                     strokeWidth={1.5}
-                    className="text-[var(--tone-info-ink,var(--dh-info-ink))]"
+                    className="text-[var(--tone-info-ink)]"
                     aria-hidden="true"
                   />
                   本机桥接（自动锁定）
                 </span>
-                <span
-                  className="text-[var(--tone-info-ink,var(--dh-info-ink))]/60"
-                  aria-hidden="true"
-                >
+                <span className="text-[var(--tone-info-ink)]/60" aria-hidden="true">
                   ·
                 </span>
-                <span className="font-medium text-[var(--tone-info-ink,var(--dh-info-ink))]">
-                  免代理
-                </span>
+                <span className="font-medium text-[var(--tone-info-ink)]">免代理</span>
               </div>
             ) : (
-              <SettingsSegmented
+              <ToneSegmentedControl
                 ariaLabel="出站方式"
                 value={cloudNetworkValue}
-                options={CLOUD_NETWORK_OPTIONS}
-                tone="surface"
-                disabled={saving}
+                options={CLOUD_NETWORK_OPTIONS.map((opt) => ({ ...opt, disabled: saving }))}
                 onChange={(next) => update({ network_mode: next })}
-                className="h-[32px] w-fit p-[3px] [&>button]:h-full [&>button]:min-h-0 [&>button]:px-2.5"
               />
             )}
             {!parsedUrl.isLoopback && isAnthropicOfficial && cloudNetworkValue !== "proxy" && (
-              <p className="m-0 w-full text-[11px] leading-[1.45] text-[var(--tone-warning-ink,var(--dh-warning-ink))]">
+              <p className="m-0 w-full text-xs leading-[1.45] text-[var(--tone-warning-ink)]">
                 官方 Anthropic 接口建议选择「经代理」，避免受限地区宿主机 IP 直连触发风控。
               </p>
             )}
@@ -771,38 +732,28 @@ export function ProviderEditorModal({
         </div>
 
         {/* Model Configuration + Live Probe */}
-        <div className="space-y-3 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] pt-3.5">
+        <div className="space-y-3 border-t border-[var(--tone-border-subtle)] pt-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="m-0 text-xs font-semibold tracking-[0.01em] text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]">
+            <h3 className="m-0 text-xs font-semibold tracking-[0.01em] text-[var(--tone-ink-secondary)]">
               模型配置
             </h3>
-            <button
-              type="button"
-              className={`${BTN_QUIET} rounded-[var(--tone-radius-md)]`}
+            <ToneButton
+              variant="secondary"
+              size="xs"
+              loading={testing}
               disabled={testing || saving}
               onClick={() => void handleTest()}
             >
-              {testing ? (
-                <LoaderCircle size={12} strokeWidth={1.5} className="spin" aria-hidden="true" />
-              ) : (
-                <Unplug size={12} strokeWidth={1.5} aria-hidden="true" />
-              )}
+              {!testing && <Unplug size={12} strokeWidth={1.5} aria-hidden="true" />}
               <span>{testing ? "正在探测…" : "测试并获取模型列表"}</span>
-            </button>
+            </ToneButton>
           </div>
 
           {testResult && (
-            <div
-              role={testResult.ok ? "status" : "alert"}
-              className={
-                testResult.ok
-                  ? "tone-tabular dh-tabular flex items-center gap-2 rounded-[var(--tone-radius-md,8px)] border border-[var(--tone-success-border,var(--dh-success-border))] bg-[var(--tone-success-soft,var(--dh-success-soft))] px-3 py-2 text-xs leading-[1.5] text-[var(--tone-success-ink,var(--dh-success-ink))] tabular-nums"
-                  : `${ERROR_BANNER} mt-0`
-              }
+            <ToneAlert
+              tone={testResult.ok ? "success" : "destructive"}
+              className="tone-tabular text-xs tabular-nums"
             >
-              {testResult.ok && (
-                <Check size={13} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
-              )}
               <span className="min-w-0 break-words">
                 {testResult.ok
                   ? [
@@ -817,13 +768,13 @@ export function ProviderEditorModal({
                       .join(" · ")
                   : testResult.message || "连接测试失败"}
               </span>
-            </div>
+            </ToneAlert>
           )}
 
           <div className="grid gap-1.5">
             <label
               htmlFor="provider-default-model"
-              className="text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]"
+              className="text-xs font-medium text-[var(--tone-ink-secondary)]"
             >
               默认模型
             </label>
@@ -854,10 +805,10 @@ export function ProviderEditorModal({
                       type="button"
                       disabled={saving}
                       onClick={() => update({ default_model: modelId })}
-                      className={`dh-press max-w-full cursor-[var(--control-cursor,pointer)] truncate rounded-[var(--tone-radius-sm,6px)] border px-2 py-0.5 font-mono text-[11px] transition-[border-color,background-color,color] duration-[var(--tone-dur-instant,75ms)] ${
+                      className={`tone-pressable tone-focus max-w-full cursor-[var(--control-cursor,pointer)] truncate rounded-[var(--tone-radius-sm)] border px-2 py-0.5 font-mono text-xs transition-[border-color,background-color,color] duration-[var(--tone-dur-instant)] ${
                         selected
-                          ? "border-[var(--tone-primary,var(--dh-primary))] bg-[var(--tone-primary,var(--dh-primary))] font-medium text-[var(--tone-ink-on-primary,var(--dh-ink-on-primary))]"
-                          : "border-[var(--tone-border,var(--dh-border))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] text-muted hover:border-[var(--tone-border-hover,var(--dh-border-hover))] hover:text-strong"
+                          ? "border-[var(--tone-primary)] bg-[var(--tone-primary)] font-medium text-[var(--tone-ink-on-primary)]"
+                          : "border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] text-muted hover:border-[var(--tone-border-hover)] hover:text-strong"
                       }`}
                       title={modelId}
                     >
@@ -866,14 +817,14 @@ export function ProviderEditorModal({
                   );
                 })}
                 {discoveredModels.length > 6 && (
-                  <button
-                    type="button"
-                    className={BTN_TEXT}
+                  <ToneButton
+                    variant="ghost"
+                    size="xs"
                     disabled={saving}
                     onClick={() => setShowAllModels((prev) => !prev)}
                   >
                     {showAllModels ? "收起列表" : `展开全部（${discoveredModels.length}）`}
-                  </button>
+                  </ToneButton>
                 )}
               </fieldset>
             )}
@@ -886,33 +837,29 @@ export function ProviderEditorModal({
               data-no-press="true"
               aria-expanded={advancedOpen}
               onClick={() => setAdvancedOpen((prev) => !prev)}
-              className="-mx-2 flex w-[calc(100%+16px)] cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-md,8px)] border-0 bg-transparent px-2 py-1.5 text-xs font-medium text-[var(--tone-ink-muted,var(--dh-ink-muted))] transition-colors duration-[var(--tone-dur-micro,110ms)] hover:bg-[var(--tone-bg-hover,var(--dh-bg-hover))] hover:text-[var(--tone-ink,var(--dh-ink))] focus-visible:shadow-[var(--tone-shadow-focus,var(--dh-shadow-focus))] focus-visible:outline-none"
+              className="-mx-2 flex w-[calc(100%+16px)] cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-md)] border-0 bg-transparent px-2 py-1.5 text-xs font-medium text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-micro)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)] focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none"
             >
               <span className="inline-flex items-center gap-1.5">
                 <ChevronRight
                   size={14}
                   strokeWidth={1.5}
-                  className={`transition-transform duration-[var(--tone-dur-control,160ms)] ${
+                  className={`transition-transform duration-[var(--tone-dur-control)] ${
                     advancedOpen ? "rotate-90" : ""
                   }`}
                   aria-hidden="true"
                 />
                 <span>高级模型映射与选项</span>
               </span>
-              {overrideCount > 0 && (
-                <span className="tone-tabular rounded-[var(--tone-radius-xs,4px)] border border-[var(--tone-border-subtle,var(--dh-border-subtle))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))] tabular-nums">
-                  {overrideCount} 项映射
-                </span>
-              )}
+              {overrideCount > 0 && <ToneBadge tone="neutral">{overrideCount} 项映射</ToneBadge>}
             </button>
 
             {advancedOpen && (
-              <div className="mt-2 space-y-3.5 rounded-[var(--tone-radius-lg,10px)] border border-[var(--tone-border-subtle,var(--dh-border-subtle))] bg-[var(--tone-bg-subtle,var(--dh-bg-subtle))]/70 p-3.5">
+              <div className="mt-2 space-y-3.5 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)]/70 p-3.5">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="grid gap-1.5">
                     <label
                       htmlFor="provider-opus-model"
-                      className="text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]"
+                      className="text-xs font-medium text-[var(--tone-ink-secondary)]"
                     >
                       Opus 模型
                     </label>
@@ -936,7 +883,7 @@ export function ProviderEditorModal({
                   <div className="grid gap-1.5">
                     <label
                       htmlFor="provider-sonnet-model"
-                      className="text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]"
+                      className="text-xs font-medium text-[var(--tone-ink-secondary)]"
                     >
                       Sonnet 模型
                     </label>
@@ -960,7 +907,7 @@ export function ProviderEditorModal({
                   <div className="grid gap-1.5">
                     <label
                       htmlFor="provider-haiku-model"
-                      className="text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]"
+                      className="text-xs font-medium text-[var(--tone-ink-secondary)]"
                     >
                       Haiku 模型
                     </label>
@@ -984,7 +931,7 @@ export function ProviderEditorModal({
                   <div className="grid gap-1.5">
                     <label
                       htmlFor="provider-small-fast-model"
-                      className="text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]"
+                      className="text-xs font-medium text-[var(--tone-ink-secondary)]"
                     >
                       轻量快速模型
                     </label>
@@ -1006,11 +953,11 @@ export function ProviderEditorModal({
                   </div>
                 </div>
 
-                <div className="space-y-3 border-t border-[var(--tone-border-subtle,var(--dh-border-subtle))] pt-3">
+                <div className="space-y-3 border-t border-[var(--tone-border-subtle)] pt-3">
                   <div className="flex items-center justify-between gap-4">
                     <label
                       htmlFor="provider-disable-telemetry"
-                      className="block min-w-0 text-xs font-medium text-[var(--tone-ink,var(--dh-ink))]"
+                      className="block min-w-0 text-xs font-medium text-[var(--tone-ink)]"
                     >
                       关闭非必要遥测与检查
                     </label>
@@ -1028,7 +975,7 @@ export function ProviderEditorModal({
                   <div className="flex items-center justify-between gap-4">
                     <label
                       htmlFor="provider-disable-betas"
-                      className="block min-w-0 text-xs font-medium text-[var(--tone-ink,var(--dh-ink))]"
+                      className="block min-w-0 text-xs font-medium text-[var(--tone-ink)]"
                     >
                       禁用实验性 Beta 请求头
                     </label>
@@ -1047,31 +994,33 @@ export function ProviderEditorModal({
                     <div className="grid gap-1.5">
                       <label
                         htmlFor="provider-env-timeout"
-                        className="text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]"
+                        className="text-xs font-medium text-[var(--tone-ink-secondary)]"
                       >
                         API 超时 (ms)
                       </label>
-                      <input
+                      <ToneInput
                         id="provider-env-timeout"
+                        size="sm"
                         type="text"
                         inputMode="numeric"
                         value={draft.extra_env?.API_TIMEOUT_MS ?? ""}
                         onChange={(event) => updateExtraEnv("API_TIMEOUT_MS", event.target.value)}
                         placeholder="如 600000"
                         disabled={saving}
-                        className={`${INPUT_MD} font-mono text-xs`}
+                        className="font-mono text-xs"
                       />
                     </div>
 
                     <div className="grid gap-1.5">
                       <label
                         htmlFor="provider-env-max-output"
-                        className="text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]"
+                        className="text-xs font-medium text-[var(--tone-ink-secondary)]"
                       >
                         最大输出 Token
                       </label>
-                      <input
+                      <ToneInput
                         id="provider-env-max-output"
+                        size="sm"
                         type="text"
                         inputMode="numeric"
                         value={draft.extra_env?.CLAUDE_CODE_MAX_OUTPUT_TOKENS ?? ""}
@@ -1080,19 +1029,20 @@ export function ProviderEditorModal({
                         }
                         placeholder="如 16384"
                         disabled={saving}
-                        className={`${INPUT_MD} font-mono text-xs`}
+                        className="font-mono text-xs"
                       />
                     </div>
 
                     <div className="grid gap-1.5">
                       <label
                         htmlFor="provider-env-thinking"
-                        className="text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]"
+                        className="text-xs font-medium text-[var(--tone-ink-secondary)]"
                       >
                         思考预算 Token
                       </label>
-                      <input
+                      <ToneInput
                         id="provider-env-thinking"
+                        size="sm"
                         type="text"
                         inputMode="numeric"
                         value={draft.extra_env?.MAX_THINKING_TOKENS ?? ""}
@@ -1101,14 +1051,14 @@ export function ProviderEditorModal({
                         }
                         placeholder="如 10000"
                         disabled={saving}
-                        className={`${INPUT_MD} font-mono text-xs`}
+                        className="font-mono text-xs"
                       />
                     </div>
 
                     <div className="grid gap-1.5">
                       <label
                         htmlFor="provider-env-effort"
-                        className="text-xs font-medium text-[var(--tone-ink-secondary,var(--dh-ink-secondary))]"
+                        className="text-xs font-medium text-[var(--tone-ink-secondary)]"
                       >
                         推理深度
                       </label>
@@ -1133,11 +1083,7 @@ export function ProviderEditorModal({
           </div>
         </div>
 
-        {error && (
-          <div role="alert" className={ERROR_BANNER}>
-            {error}
-          </div>
-        )}
+        {error && <ToneAlert tone="destructive">{error}</ToneAlert>}
       </form>
     </Modal>
   );

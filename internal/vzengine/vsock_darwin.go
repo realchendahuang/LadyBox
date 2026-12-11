@@ -50,6 +50,12 @@ type VsockBridge struct {
 	// dialFDFn is an optional test hook supplying raw socketpair FDs without a live VZ VM.
 	dialFDFn func(ctx context.Context, port uint32) (int, error)
 
+	// Optional unexported CGo test seams; nil in production.
+	startConnectFn     func(vmPtr, queuePtr unsafe.Pointer, port uint32) *vsockDialState
+	bindListenerPortFn func(vmPtr, queuePtr, listenerPtr unsafe.Pointer, port uint32) error
+	teardownListenerFn func(vmPtr, queuePtr, listenerPtr, delegatePtr unsafe.Pointer, ports []uint32, handle cgo.Handle)
+	releaseHandlesFn   func(vmPtr, queuePtr unsafe.Pointer)
+
 	mu             sync.RWMutex
 	vmPtr          unsafe.Pointer
 	queuePtr       unsafe.Pointer
@@ -108,6 +114,36 @@ func (b *VsockBridge) canDialFD() bool {
 	return ok
 }
 
+func (b *VsockBridge) startConnect(vmPtr, queuePtr unsafe.Pointer, port uint32) *vsockDialState {
+	if b.startConnectFn != nil {
+		return b.startConnectFn(vmPtr, queuePtr, port)
+	}
+	return cgoStartVsockConnect(vmPtr, queuePtr, port)
+}
+
+func (b *VsockBridge) bindListenerPort(vmPtr, queuePtr, listenerPtr unsafe.Pointer, port uint32) error {
+	if b.bindListenerPortFn != nil {
+		return b.bindListenerPortFn(vmPtr, queuePtr, listenerPtr, port)
+	}
+	return cgoBindVsockListenerPort(vmPtr, queuePtr, listenerPtr, port)
+}
+
+func (b *VsockBridge) teardownListener(vmPtr, queuePtr, listenerPtr, delegatePtr unsafe.Pointer, ports []uint32, handle cgo.Handle) {
+	if b.teardownListenerFn != nil {
+		b.teardownListenerFn(vmPtr, queuePtr, listenerPtr, delegatePtr, ports, handle)
+		return
+	}
+	cgoTeardownVsockListener(vmPtr, queuePtr, listenerPtr, delegatePtr, ports, handle)
+}
+
+func (b *VsockBridge) releaseHandles(vmPtr, queuePtr unsafe.Pointer) {
+	if b.releaseHandlesFn != nil {
+		b.releaseHandlesFn(vmPtr, queuePtr)
+		return
+	}
+	cgoReleaseVsockHandles(vmPtr, queuePtr)
+}
+
 // DialFD opens an AF_VSOCK connection to guest port and returns an owned
 // close-on-exec file descriptor (atomically detaching VZVirtioSocketConnection's
 // internal _fd via [conn close] to eliminate go-vz GC double-close).
@@ -118,17 +154,23 @@ func (b *VsockBridge) DialFD(ctx context.Context, port uint32) (int, error) {
 	if b.dialFDFn != nil {
 		return b.dialFDFn(ctx, port)
 	}
+	if err := ctx.Err(); err != nil {
+		return -1, err
+	}
 	b.mu.RLock()
-	closed := b.closed
-	vmPtr, queuePtr := b.vmPtr, b.queuePtr
-	b.mu.RUnlock()
-	if closed {
+	if b.closed {
+		b.mu.RUnlock()
 		return -1, errors.New("vsock bridge closed")
 	}
-	if vmPtr == nil || queuePtr == nil {
+	if b.vmPtr == nil || b.queuePtr == nil {
+		b.mu.RUnlock()
 		return -1, errors.New("vsock native CGo handles unavailable")
 	}
-	fd, err := cgoVsockConnectFD(ctx, vmPtr, queuePtr, port)
+	// Hold b.mu.RLock across the non-blocking retain + dispatch_async enqueue
+	// so Close() cannot release vmPtr/queuePtr before lbvzVsockConnectToPort runs.
+	st := b.startConnect(b.vmPtr, b.queuePtr, port)
+	b.mu.RUnlock()
+	fd, err := waitVsockDialState(ctx, st)
 	runtime.KeepAlive(b)
 	return fd, err
 }
@@ -203,37 +245,31 @@ func (b *VsockBridge) StartReverseListener(ctx context.Context) error {
 		b.mu.Unlock()
 		return nil
 	}
-	vmPtr, queuePtr := b.vmPtr, b.queuePtr
-	hasListener := b.listenerPtr != nil || len(b.legacyLn) > 0
-	b.mu.Unlock()
-
-	if hasListener {
+	if b.listenerPtr != nil || len(b.legacyLn) > 0 {
+		b.mu.Unlock()
 		return nil
 	}
-
-	if vmPtr != nil && queuePtr != nil {
+	if b.vmPtr != nil && b.queuePtr != nil {
 		lnPtr, delPtr, handle, err := cgoCreateVsockListener(b)
 		if err != nil {
+			b.mu.Unlock()
 			return err
 		}
 		bound := make([]uint32, 0, len(defaultReverseVsockPorts))
 		for _, port := range defaultReverseVsockPorts {
-			if bindErr := cgoBindVsockListenerPort(vmPtr, queuePtr, lnPtr, port); bindErr != nil {
-				cgoTeardownVsockListener(vmPtr, queuePtr, lnPtr, delPtr, bound, handle)
+			if bindErr := b.bindListenerPort(b.vmPtr, b.queuePtr, lnPtr, port); bindErr != nil {
+				b.teardownListener(b.vmPtr, b.queuePtr, lnPtr, delPtr, bound, handle)
+				b.mu.Unlock()
 				return fmt.Errorf("listen vsock port %d: %w", port, bindErr)
 			}
 			bound = append(bound, port)
 		}
-
-		b.mu.Lock()
-		if b.closed {
-			b.mu.Unlock()
-			cgoTeardownVsockListener(vmPtr, queuePtr, lnPtr, delPtr, bound, handle)
-			return nil
-		}
 		b.listenerPtr = lnPtr
 		b.delegatePtr = delPtr
 		b.listenerHandle = handle
+		if b.listeningPorts == nil {
+			b.listeningPorts = make(map[uint32]struct{}, len(bound))
+		}
 		for _, p := range bound {
 			b.listeningPorts[p] = struct{}{}
 		}
@@ -244,6 +280,7 @@ func (b *VsockBridge) StartReverseListener(ctx context.Context) error {
 		})
 		return nil
 	}
+	b.mu.Unlock()
 
 	// Fallback path when CGo handles were not captured.
 	dev, err := b.socketDevice()
@@ -337,6 +374,7 @@ func (b *VsockBridge) SetReverseTargetForPort(vsockPort uint32, hostAddr string)
 	}
 
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.reverseTargets == nil {
 		b.reverseTargets = make(map[uint32]string)
 	}
@@ -345,22 +383,14 @@ func (b *VsockBridge) SetReverseTargetForPort(vsockPort uint32, hostAddr string)
 	} else {
 		b.reverseTargets[vsockPort] = trimmed
 	}
-	needDynamicBind := trimmed != "" && !b.closed && b.listenerPtr != nil && b.vmPtr != nil && b.queuePtr != nil
-	if needDynamicBind {
-		if _, exists := b.listeningPorts[vsockPort]; exists {
-			needDynamicBind = false
+	if trimmed != "" && !b.closed && b.listenerPtr != nil && b.vmPtr != nil && b.queuePtr != nil {
+		if b.listeningPorts == nil {
+			b.listeningPorts = make(map[uint32]struct{})
 		}
-	}
-	vmPtr, queuePtr, lnPtr := b.vmPtr, b.queuePtr, b.listenerPtr
-	b.mu.Unlock()
-
-	if needDynamicBind {
-		if bindErr := cgoBindVsockListenerPort(vmPtr, queuePtr, lnPtr, vsockPort); bindErr == nil {
-			b.mu.Lock()
-			if !b.closed && b.listeningPorts != nil {
+		if _, exists := b.listeningPorts[vsockPort]; !exists {
+			if bindErr := b.bindListenerPort(b.vmPtr, b.queuePtr, b.listenerPtr, vsockPort); bindErr == nil {
 				b.listeningPorts[vsockPort] = struct{}{}
 			}
-			b.mu.Unlock()
 		}
 	}
 	return nil
@@ -470,10 +500,10 @@ func (b *VsockBridge) Close() {
 		}
 	}
 	if lnPtr != nil || delPtr != nil || handle != 0 {
-		cgoTeardownVsockListener(vmPtr, queuePtr, lnPtr, delPtr, ports, handle)
+		b.teardownListener(vmPtr, queuePtr, lnPtr, delPtr, ports, handle)
 	}
 	if vmPtr != nil || queuePtr != nil {
-		cgoReleaseVsockHandles(vmPtr, queuePtr)
+		b.releaseHandles(vmPtr, queuePtr)
 	}
 }
 

@@ -14,8 +14,14 @@ import {
 
 export {
   GLASS_CLARITY_OPTIONS,
+  TONE_ACCENT_OPTIONS,
+  TONE_DENSITY_OPTIONS,
   TONE_GLASS_CLARITY_OPTIONS,
+  TONE_SURFACE_OPTIONS,
+  type ToneAccentPreset,
+  type ToneDensity,
   type ToneGlassClarity,
+  type ToneSurfaceMode,
 } from "./appearance-state";
 
 export interface AppearanceContextValue {

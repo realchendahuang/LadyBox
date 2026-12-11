@@ -16,8 +16,67 @@ const apiURL = `https://api.github.com/repos/${repository}/releases`;
 // so published builds up to 0.1.8-rc can still self-update in place).
 const maxReleaseAssetBytes = 512 * 1024 * 1024;
 const sourceArchive = (name) => /^mihomo-v[\d.]+-source\.tar\.gz$/.test(name);
+const canonicalSemverTag =
+  /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?$/;
+
 export const isPrerelease = (release) =>
   Boolean(release?.prerelease) || String(release?.tag_name || "").includes("-");
+
+function parseSemverTag(tag) {
+  const match = canonicalSemverTag.exec(String(tag || ""));
+  if (!match) return null;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    prerelease: match[4] ? match[4].split(".") : [],
+  };
+}
+
+function comparePrereleaseIdentifiers(a, b) {
+  const aNumeric = /^\d+$/.test(a);
+  const bNumeric = /^\d+$/.test(b);
+  if (aNumeric && bNumeric) {
+    const diff = BigInt(a) - BigInt(b);
+    return diff < 0n ? -1 : diff > 0n ? 1 : 0;
+  }
+  if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function compareSemverTags(aTag, bTag) {
+  const a = parseSemverTag(aTag);
+  const b = parseSemverTag(bTag);
+  if (!a && !b) return 0;
+  if (!a) return -1;
+  if (!b) return 1;
+  for (const field of ["major", "minor", "patch"]) {
+    if (a[field] !== b[field]) return a[field] < b[field] ? -1 : 1;
+  }
+  if (a.prerelease.length === 0 && b.prerelease.length === 0) return 0;
+  if (a.prerelease.length === 0) return 1;
+  if (b.prerelease.length === 0) return -1;
+  const limit = Math.min(a.prerelease.length, b.prerelease.length);
+  for (let i = 0; i < limit; i++) {
+    const cmp = comparePrereleaseIdentifiers(a.prerelease[i], b.prerelease[i]);
+    if (cmp !== 0) return cmp;
+  }
+  return a.prerelease.length - b.prerelease.length;
+}
+
+function releaseTimestamp(release) {
+  const raw = release?.published_at || release?.created_at || "";
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function sortReleases(releases) {
+  return [...releases].sort((a, b) => {
+    const semverDiff = compareSemverTags(b?.tag_name, a?.tag_name);
+    if (semverDiff !== 0) return semverDiff;
+    return releaseTimestamp(b) - releaseTimestamp(a);
+  });
+}
 
 export async function request(url, timeout = 180_000, { fetchImpl = fetch } = {}) {
   const target = new URL(url);
@@ -229,9 +288,10 @@ function hasCompleteReleaseAssets(item) {
 }
 
 export function selectPublicRelease(releases) {
+  const ordered = sortReleases(releases);
   return (
-    releases.find((item) => !isPrerelease(item) && hasCompleteReleaseAssets(item)) ||
-    releases.find((item) => hasCompleteReleaseAssets(item))
+    ordered.find((item) => !isPrerelease(item) && hasCompleteReleaseAssets(item)) ||
+    ordered.find((item) => hasCompleteReleaseAssets(item))
   );
 }
 
@@ -243,10 +303,7 @@ async function publishedReleases() {
     releases.push(...(await response.json()));
     url = response.headers.get("link")?.match(/<([^>]+)>; rel="next"/)?.[1];
   }
-  return releases.sort(
-    (a, b) =>
-      Date.parse(b.published_at || b.created_at) - Date.parse(a.published_at || a.created_at),
-  );
+  return sortReleases(releases);
 }
 
 async function checksumText(release) {

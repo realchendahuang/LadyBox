@@ -4,8 +4,8 @@ import {
   TONE_ICON_STROKE,
   ToneGlassSurfaceContext,
   ToneGlassTierContext,
-  ToneLiquidLayer,
   TonePortal,
+  useModalStack,
 } from "./components/tone";
 import { isKeyboardModality, setFocusModality } from "./focus-modality";
 import {
@@ -32,6 +32,8 @@ export interface ModalProps {
   footer?: ReactNode;
   anchor?: HTMLElement | null;
 }
+
+const MODAL_DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]';
 
 const FOCUSABLE_SELECTOR =
   'input:not([disabled]):not([type="hidden"]),button:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])';
@@ -103,6 +105,9 @@ export function Modal({
   closeRef.current = onClose;
 
   useNativeOverlayMask(true);
+  const { isTop, zIndex } = useModalStack(true);
+  const isTopRef = useRef(isTop);
+  isTopRef.current = isTop;
 
   useLayoutEffect(() => {
     if (!anchor) return undefined;
@@ -147,8 +152,20 @@ export function Modal({
       findInitialFocusTarget(panelNode, isKeyboardModality()).focus();
     }
 
+    const isTopModal = () => {
+      if (!isTopRef.current) return false;
+      const node = panel.current;
+      if (!node) return true;
+      const allDialogs = [...document.querySelectorAll(MODAL_DIALOG_SELECTOR)];
+      const ownIdx = allDialogs.indexOf(node);
+      return (
+        ownIdx < 0 ||
+        !allDialogs.slice(ownIdx + 1).some((other) => !other.hasAttribute("data-tone-modal-stack"))
+      );
+    };
+
     const key = (e: KeyboardEvent) => {
-      if ([...document.querySelectorAll('[role="dialog"]')].at(-1) !== panel.current) return;
+      if (!isTopModal()) return;
       if (e.key === "Escape") {
         if (
           e.target instanceof Element &&
@@ -182,7 +199,7 @@ export function Modal({
     };
 
     const closeEvent = () => {
-      if ([...document.querySelectorAll('[role="dialog"]')].at(-1) === panel.current) {
+      if (isTopModal()) {
         closeRef.current?.();
       }
     };
@@ -216,10 +233,8 @@ export function Modal({
           : "w-[min(440px,100%)]";
 
   const panelClasses = [
-    "modal tn-prose-cjk tone-glass-floating relative flex flex-col border text-[var(--tone-ink)] overflow-visible outline-none",
-    anchor
-      ? "tone-chrome-glass dh-chrome-glass"
-      : "tone-chrome-glass-elevated dh-chrome-glass-elevated",
+    "modal tn-prose-cjk tone-glass-floating tone-focus relative flex flex-col border text-[var(--tone-ink)] overflow-visible focus:outline-none focus-visible:shadow-[var(--tone-shadow-focus)]",
+    anchor ? "tone-chrome-glass" : "tone-chrome-glass-elevated",
     sizeClass,
     compact ? "compact" : "",
     anchor
@@ -263,6 +278,7 @@ export function Modal({
   const modalContent = (
     <m.div
       className={scrimClasses}
+      style={zIndex > 50 ? { zIndex } : undefined}
       data-macos-no-drag="true"
       initial={anchor ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -276,9 +292,7 @@ export function Modal({
         ref={panel}
         tabIndex={-1}
         style={panelRadiusStyle}
-        data-tone-glass-host=""
-        data-tone-glass-shadow="css"
-        data-tone-glass-preset="dialog"
+        data-tone-modal-stack="true"
         data-tone-glass-surface="true"
         data-tone-glass-tier="floating"
         className={panelClasses}
@@ -294,7 +308,6 @@ export function Modal({
         }
         transition={TONE_SPRING_FLUID}
       >
-        <ToneLiquidLayer preset="dialog" />
         <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[inherit]">
           <ToneGlassSurfaceContext.Provider value={true}>
             <ToneGlassTierContext.Provider value="floating">

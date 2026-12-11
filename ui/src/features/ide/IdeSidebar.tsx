@@ -33,15 +33,22 @@ import {
   useState,
 } from "react";
 import type { ClaudeAccountProfile, ClaudeExitNode } from "../../claude-accounts";
-import { ToneGlassSurface, ToneKbd, TonePortal, ToneProgressiveBlur } from "../../components/tone";
+import {
+  ToneAlert,
+  ToneBadge,
+  ToneContextMenu,
+  ToneDropdownMenu,
+  type ToneDropdownMenuItem,
+  TonePopover,
+  ToneProgressiveBlur,
+} from "../../components/tone";
 import { isKeyboardModality } from "../../focus-modality";
 import { reducedMotionMode, useReducedMotionActive } from "../../motion";
 import { isImeComposing } from "../../panel-helpers";
-import { BTN_ICON, GLASS_ELEVATED } from "../../panel-ui";
+import { BTN_ICON } from "../../panel-ui";
 import { useWorkbenchStore } from "../../stores";
 import { useAppearanceStore } from "../../stores/appearance";
 import { useIdeStore } from "../../stores/ide";
-import { useNativeOverlayMask } from "../../stores/native-overlay";
 import { useWindowVisibility } from "../../window-visibility";
 import { projectName } from "../../workspace-state";
 import { getBoxTimePhase, getBoxWhisper } from "../box-status/boxAmbiance";
@@ -83,7 +90,15 @@ function handleMenuArrowNavigation(
   event: ReactKeyboardEvent<HTMLDivElement>,
   container: HTMLElement | null,
   onClose: () => void,
+  trigger?: HTMLElement | null,
 ): void {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    onClose();
+    trigger?.focus();
+    return;
+  }
   const items = getEnabledMenuItems(container);
   if (!items.length) return;
   const currentIndex = items.indexOf(document.activeElement as HTMLElement);
@@ -249,20 +264,8 @@ export function IdeSidebar({
   const [filterOpen, setFilterOpen] = useState(false);
   const [filterQuery, setFilterQuery] = useState("");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const [projectMenu, setProjectMenu] = useState<{
-    workspace: string;
-    name: string;
-    x: number;
-    y: number;
-  } | null>(null);
-  const [sessionMenu, setSessionMenu] = useState<{
-    project: string;
-    sessionId: string;
-    title: string;
-    pinned: boolean;
-    x: number;
-    y: number;
-  } | null>(null);
+  const [openProjectMenuWorkspace, setOpenProjectMenuWorkspace] = useState<string | null>(null);
+  const [openSessionMenuKey, setOpenSessionMenuKey] = useState<string | null>(null);
   const [renamingSession, setRenamingSession] = useState<{
     project: string;
     sessionId: string;
@@ -276,11 +279,7 @@ export function IdeSidebar({
   const renameCancelRef = useRef(false);
   const accountTriggerRef = useRef<HTMLButtonElement | null>(null);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
-  const projectMenuRef = useRef<HTMLDivElement | null>(null);
-  const sessionMenuRef = useRef<HTMLDivElement | null>(null);
   const hasDefaultAccountEntry = accounts.some((item) => item.source === "default");
-
-  useNativeOverlayMask(accountMenuOpen || Boolean(projectMenu) || Boolean(sessionMenu));
 
   // Derive live companion mood from active Claude sessions across all authorized projects.
   let waitingPermissionTarget: { workspace: string; sessionId: string } | null = null;
@@ -380,26 +379,12 @@ export function IdeSidebar({
   }, [renamingSession]);
 
   useEffect(() => {
-    if (!accountMenuOpen && !projectMenu && !sessionMenu) return undefined;
+    if (!accountMenuOpen) return undefined;
     const frameId = requestAnimationFrame(() => {
-      if (accountMenuOpen) {
-        if (isKeyboardModality()) {
-          (getEnabledMenuItems(accountMenuRef.current)[0] ?? accountMenuRef.current)?.focus();
-        } else {
-          accountMenuRef.current?.focus();
-        }
-      } else if (projectMenu) {
-        if (isKeyboardModality()) {
-          (getEnabledMenuItems(projectMenuRef.current)[0] ?? projectMenuRef.current)?.focus();
-        } else {
-          projectMenuRef.current?.focus();
-        }
-      } else if (sessionMenu) {
-        if (isKeyboardModality()) {
-          (getEnabledMenuItems(sessionMenuRef.current)[0] ?? sessionMenuRef.current)?.focus();
-        } else {
-          sessionMenuRef.current?.focus();
-        }
+      if (isKeyboardModality()) {
+        (getEnabledMenuItems(accountMenuRef.current)[0] ?? accountMenuRef.current)?.focus();
+      } else {
+        accountMenuRef.current?.focus();
       }
     });
     const onKeyDown = (event: KeyboardEvent) => {
@@ -407,11 +392,8 @@ export function IdeSidebar({
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        const restoreAccount = accountMenuOpen;
         setAccountMenuOpen(false);
-        setProjectMenu(null);
-        setSessionMenu(null);
-        if (restoreAccount) accountTriggerRef.current?.focus();
+        accountTriggerRef.current?.focus();
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -419,45 +401,7 @@ export function IdeSidebar({
       cancelAnimationFrame(frameId);
       window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [accountMenuOpen, projectMenu, sessionMenu]);
-
-  const openProjectContextMenu = (
-    workspace: string,
-    name: string,
-    clientX: number,
-    clientY: number,
-  ) => {
-    setAccountMenuOpen(false);
-    setSessionMenu(null);
-    const maxX = Math.max(8, (typeof window !== "undefined" ? window.innerWidth : 1024) - 176);
-    const maxY = Math.max(8, (typeof window !== "undefined" ? window.innerHeight : 768) - 136);
-    setProjectMenu({
-      workspace,
-      name,
-      x: Math.max(8, Math.min(clientX, maxX)),
-      y: Math.max(8, Math.min(clientY, maxY)),
-    });
-  };
-
-  const openSessionContextMenu = (
-    project: string,
-    sess: IdeSessionSummary,
-    clientX: number,
-    clientY: number,
-  ) => {
-    setAccountMenuOpen(false);
-    setProjectMenu(null);
-    const maxX = Math.max(8, (typeof window !== "undefined" ? window.innerWidth : 1024) - 160);
-    const maxY = Math.max(8, (typeof window !== "undefined" ? window.innerHeight : 768) - 128);
-    setSessionMenu({
-      project,
-      sessionId: sess.id,
-      title: sessionDisplayTitle(sess),
-      pinned: Boolean(sess.pinned),
-      x: Math.max(8, Math.min(clientX, maxX)),
-      y: Math.max(8, Math.min(clientY, maxY)),
-    });
-  };
+  }, [accountMenuOpen]);
 
   const commitSessionRename = () => {
     if (!renamingSession) return;
@@ -496,10 +440,10 @@ export function IdeSidebar({
       className="ide-sidebar flex w-[248px] flex-none flex-col bg-transparent px-2.5 select-none"
       aria-label="Claude 项目与对话"
     >
-      <div className="flex-none pt-0.5 pb-2.5">
+      <div className="flex-none pt-0.5 pb-2">
         <button
           type="button"
-          className="dh-press tone-glass-lens tone-glass-interactive flex h-8 w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-md px-2.5 text-sm font-medium text-strong disabled:cursor-default disabled:opacity-45"
+          className="tone-pressable tone-focus flex h-8 w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-md)] border-0 bg-[var(--tone-bg-subtle)]/70 px-2.5 text-sm font-medium text-[var(--tone-ink)] shadow-none transition-colors duration-[var(--tone-dur-instant)] hover:enabled:bg-[var(--tone-bg-hover)] disabled:cursor-default disabled:opacity-45"
           disabled={busy || !activeProject}
           onClick={() => onNewConversation()}
           title={activeProject ? "新建对话 ⌘N" : "请先添加项目"}
@@ -509,12 +453,14 @@ export function IdeSidebar({
               size={15}
               strokeWidth={1.5}
               absoluteStrokeWidth
-              className="flex-none text-strong"
+              className="flex-none text-[var(--tone-ink-secondary)]"
               aria-hidden="true"
             />
             <span className="truncate">新建对话</span>
           </span>
-          <ToneKbd className="shrink-0">⌘N</ToneKbd>
+          <kbd className="tone-tabular shrink-0 border-0 bg-transparent px-0 font-mono text-xs leading-none font-normal text-[var(--tone-ink-faint)] shadow-none select-none">
+            ⌘N
+          </kbd>
         </button>
       </div>
 
@@ -525,8 +471,8 @@ export function IdeSidebar({
           intensity="subtle"
           className="absolute inset-x-0 top-0 z-10"
         />
-        <div className="tone-scrollbar min-h-0 flex-1 [scrollbar-width:thin] overflow-x-clip overflow-y-auto pt-4 pb-3">
-          <div className="flex h-6 items-center justify-between pr-0.5 pl-2 text-xs font-medium text-muted">
+        <div className="tone-scrollbar min-h-0 flex-1 overflow-x-clip overflow-y-auto pt-4 pb-3">
+          <div className="flex h-6 items-center justify-between pr-0.5 pl-2 text-xs font-medium text-[var(--tone-ink-muted)]">
             <span>项目</span>
             <span className="flex items-center gap-0.5">
               {projects.length > 0 && (
@@ -534,8 +480,8 @@ export function IdeSidebar({
                   type="button"
                   className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] ${
                     filterOpen || normalizedFilter
-                      ? "bg-[var(--tone-bg-hover)] text-strong"
-                      : "text-muted"
+                      ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)]"
+                      : "text-[var(--tone-ink-muted)]"
                   }`}
                   aria-label="筛选对话"
                   title="筛选对话"
@@ -557,7 +503,7 @@ export function IdeSidebar({
               )}
               <button
                 type="button"
-                className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-muted`}
+                className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)]`}
                 onClick={onRefreshSessions}
                 disabled={sessionsLoading}
                 aria-label="刷新对话列表"
@@ -572,7 +518,7 @@ export function IdeSidebar({
               </button>
               <button
                 type="button"
-                className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-muted`}
+                className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)]`}
                 onClick={onCreateProject ?? onOpenProject}
                 disabled={busy}
                 aria-label="添加项目"
@@ -584,11 +530,11 @@ export function IdeSidebar({
           </div>
 
           {filterOpen && (
-            <div className="mx-1 mt-1 mb-1.5 flex h-[26px] items-center gap-1.5 rounded-md border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] px-2 transition-[border-color] duration-[var(--tone-dur-micro)] focus-within:!border-[var(--tone-accent)]">
+            <div className="mx-1 mt-1 mb-1.5 flex h-[26px] items-center gap-1.5 rounded-[var(--tone-radius-md)] border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] px-2 transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] focus-within:!border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)]">
               <Search
                 size={12}
                 strokeWidth={1.5}
-                className="shrink-0 text-muted"
+                className="shrink-0 text-[var(--tone-ink-muted)]"
                 aria-hidden="true"
               />
               <input
@@ -609,12 +555,12 @@ export function IdeSidebar({
                 aria-label="搜索项目或对话"
                 placeholder="筛选对话…"
                 spellCheck={false}
-                className="min-w-0 flex-1 border-0 bg-transparent text-xs text-ink outline-none placeholder:text-[var(--tone-ink-faint)]"
+                className="min-w-0 flex-1 border-0 bg-transparent text-xs text-[var(--tone-ink)] placeholder:text-[var(--tone-ink-faint)] focus-visible:outline-none"
               />
               {filterQuery && (
                 <button
                   type="button"
-                  className={`${BTN_ICON} h-4 min-h-4 w-4 text-muted`}
+                  className={`${BTN_ICON} h-4 min-h-4 w-4 text-[var(--tone-ink-muted)]`}
                   aria-label="清空筛选"
                   onClick={() => {
                     setFilterQuery("");
@@ -628,12 +574,9 @@ export function IdeSidebar({
           )}
 
           {sessionsError && (
-            <p
-              role="alert"
-              className="mx-1 mt-1 mb-2 rounded-sm border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-2.5 py-2 text-xs leading-snug text-muted"
-            >
+            <ToneAlert tone="destructive" className="mx-1 mt-1 mb-2 px-2.5 py-2 text-xs">
               {sessionsError}
-            </p>
+            </ToneAlert>
           )}
 
           <div className="mt-1 space-y-0.5">
@@ -664,18 +607,58 @@ export function IdeSidebar({
                 ? filteredSessions
                 : filteredSessions.slice(0, SESSION_PREVIEW_LIMIT);
 
+              const projectMenuItems: ToneDropdownMenuItem[] = [
+                {
+                  id: "new-conversation",
+                  label: "新建对话",
+                  icon: <MessageSquarePlus size={13} strokeWidth={1.5} aria-hidden="true" />,
+                  onSelect: () => onNewConversation(proj.workspace),
+                },
+                ...(onOpenProjectTerminal
+                  ? [
+                      {
+                        id: "open-terminal",
+                        label: "打开内置终端",
+                        icon: <SquareTerminal size={13} strokeWidth={1.5} aria-hidden="true" />,
+                        onSelect: () => onOpenProjectTerminal(proj.workspace),
+                      },
+                    ]
+                  : []),
+                {
+                  id: "edit-project",
+                  label: "编辑项目…",
+                  icon: <PencilLine size={13} strokeWidth={1.5} aria-hidden="true" />,
+                  onSelect: () => {
+                    if (onManageProject) onManageProject(proj.workspace, "edit");
+                    else onOpenProject();
+                  },
+                },
+                {
+                  id: "remove-project",
+                  label: "移除项目…",
+                  destructive: true,
+                  icon: <FolderMinus size={13} strokeWidth={1.5} aria-hidden="true" />,
+                  onSelect: () => {
+                    if (onManageProject) onManageProject(proj.workspace, "remove");
+                    else onOpenProject();
+                  },
+                },
+              ];
+
+              const projectMenuActive = openProjectMenuWorkspace === proj.workspace;
+
               return (
                 <section key={proj.workspace} aria-label={`项目 ${displayName}`}>
                   <div
-                    className={`group flex items-center rounded-md transition-colors duration-[60ms] hover:bg-[var(--tone-glass-nested-fill)] ${
+                    className={`group flex items-center rounded-[var(--tone-radius-md)] transition-colors duration-[60ms] ${
                       isActiveProject
-                        ? "ide-sidebar-selected tone-glass-pill-active font-medium text-strong"
-                        : "text-ink"
+                        ? "bg-[var(--tone-bg-active)] font-medium text-[var(--tone-ink)]"
+                        : "bg-transparent text-[var(--tone-ink-secondary)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
                     }`}
                   >
                     <button
                       type="button"
-                      className="flex h-sidebar-row w-5 items-center justify-center border-0 bg-transparent p-0 text-muted"
+                      className="tone-focus flex h-sidebar-row w-5 items-center justify-center rounded-[var(--tone-radius-sm)] border-0 bg-transparent p-0 text-[var(--tone-ink-muted)]"
                       aria-label={collapsed ? `展开 ${displayName}` : `收起 ${displayName}`}
                       aria-expanded={!collapsed}
                       onClick={() => toggleProjectCollapsed(proj.workspace)}
@@ -686,42 +669,40 @@ export function IdeSidebar({
                         <ChevronDown size={13} strokeWidth={1.5} aria-hidden="true" />
                       )}
                     </button>
-                    <button
-                      type="button"
-                      className="flex h-sidebar-row min-h-sidebar-row min-w-0 flex-1 items-center gap-1.5 border-0 bg-transparent pr-1 text-left text-sm text-inherit"
-                      title={proj.workspace}
-                      onClick={() => onSelectProject(proj.workspace)}
-                      onContextMenu={(event) => {
-                        event.preventDefault();
-                        openProjectContextMenu(
-                          proj.workspace,
-                          displayName,
-                          event.clientX,
-                          event.clientY,
-                        );
-                      }}
+                    <ToneContextMenu
+                      items={projectMenuItems}
+                      mobileSheet={false}
+                      locale="zh"
+                      className="min-w-0 flex-1"
                     >
-                      {!collapsed ? (
-                        <FolderOpen
-                          size={14}
-                          strokeWidth={1.5}
-                          className="flex-none text-muted"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <Folder
-                          size={14}
-                          strokeWidth={1.5}
-                          className="flex-none text-muted"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="truncate">{displayName}</span>
-                    </button>
+                      <button
+                        type="button"
+                        className="tone-focus flex h-sidebar-row min-h-sidebar-row w-full min-w-0 items-center gap-1.5 rounded-[var(--tone-radius-sm)] border-0 bg-transparent pr-1 text-left text-sm text-inherit"
+                        title={proj.workspace}
+                        onClick={() => onSelectProject(proj.workspace)}
+                      >
+                        {!collapsed ? (
+                          <FolderOpen
+                            size={14}
+                            strokeWidth={1.5}
+                            className="flex-none text-[var(--tone-ink-muted)]"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Folder
+                            size={14}
+                            strokeWidth={1.5}
+                            className="flex-none text-[var(--tone-ink-muted)]"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="truncate">{displayName}</span>
+                      </button>
+                    </ToneContextMenu>
                     {onOpenProjectTerminal && (
                       <button
                         type="button"
-                        className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-muted opacity-0 transition-opacity duration-[60ms] group-hover:opacity-100 focus-visible:opacity-100`}
+                        className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)] opacity-0 transition-opacity duration-[60ms] group-hover:opacity-100 focus-visible:opacity-100`}
                         aria-label={`在 ${displayName} 打开终端`}
                         title="打开内置终端"
                         onClick={() => onOpenProjectTerminal(proj.workspace)}
@@ -731,41 +712,43 @@ export function IdeSidebar({
                     )}
                     <button
                       type="button"
-                      className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-muted opacity-0 transition-opacity duration-[60ms] group-hover:opacity-100 focus-visible:opacity-100`}
+                      className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)] opacity-0 transition-opacity duration-[60ms] group-hover:opacity-100 focus-visible:opacity-100`}
                       aria-label={`在 ${displayName} 新建对话`}
                       title="新建对话"
                       onClick={() => onNewConversation(proj.workspace)}
                     >
                       <Plus size={13} strokeWidth={1.5} aria-hidden="true" />
                     </button>
-                    <button
-                      type="button"
-                      className={`${BTN_ICON} mr-0.5 h-[22px] min-h-[22px] w-[22px] text-muted opacity-0 transition-opacity duration-[60ms] group-hover:opacity-100 focus-visible:opacity-100 ${
-                        projectMenu?.workspace === proj.workspace
-                          ? "bg-[var(--tone-bg-hover)] text-strong opacity-100"
-                          : ""
-                      }`}
-                      aria-label={`管理项目 ${displayName}`}
-                      title="更多操作"
-                      aria-haspopup="menu"
-                      aria-expanded={projectMenu?.workspace === proj.workspace}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        const rect = event.currentTarget.getBoundingClientRect();
-                        openProjectContextMenu(
-                          proj.workspace,
-                          displayName,
-                          rect.right - 160,
-                          rect.bottom + 4,
-                        );
-                      }}
-                    >
-                      <MoreHorizontal size={13} strokeWidth={1.5} aria-hidden="true" />
-                    </button>
+                    <ToneDropdownMenu
+                      items={projectMenuItems}
+                      align="end"
+                      side="bottom"
+                      mobileSheet={false}
+                      locale="zh"
+                      open={projectMenuActive}
+                      onOpenChange={(next) =>
+                        setOpenProjectMenuWorkspace(next ? proj.workspace : null)
+                      }
+                      trigger={
+                        <button
+                          type="button"
+                          className={`${BTN_ICON} mr-0.5 h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)] opacity-0 transition-opacity duration-[60ms] group-hover:opacity-100 focus-visible:opacity-100 ${
+                            projectMenuActive
+                              ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)] opacity-100"
+                              : ""
+                          }`}
+                          aria-label={`管理项目 ${displayName}`}
+                          title="更多操作"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          <MoreHorizontal size={13} strokeWidth={1.5} aria-hidden="true" />
+                        </button>
+                      }
+                    />
                   </div>
 
                   {!collapsed && visibleSessions.length === 0 && (
-                    <div className="py-1 pr-2 pl-7 text-xs text-subtle">
+                    <div className="py-1 pr-2 pl-7 text-xs text-[var(--tone-ink-faint)]">
                       {normalizedFilter ? "无匹配对话" : "暂无历史对话"}
                     </div>
                   )}
@@ -780,9 +763,8 @@ export function IdeSidebar({
                         const isRenaming =
                           renamingSession?.project === proj.workspace &&
                           renamingSession.sessionId === sess.id;
-                        const menuActive =
-                          sessionMenu?.project === proj.workspace &&
-                          sessionMenu.sessionId === sess.id;
+                        const sessionKey = `${proj.workspace}::${sess.id}`;
+                        const menuActive = openSessionMenuKey === sessionKey;
 
                         if (isRenaming) {
                           return (
@@ -815,125 +797,178 @@ export function IdeSidebar({
                                     commitSessionRename();
                                   }
                                 }}
-                                className="h-[24px] w-full rounded-sm border !border-[var(--tone-accent)] border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] px-1.5 text-xs text-ink outline-none"
+                                className="tone-input-focus h-[24px] w-full rounded-[var(--tone-radius-sm)] border !border-[var(--tone-accent)] bg-[var(--tone-bg-input)] px-1.5 text-xs text-[var(--tone-ink)]"
                               />
                             </form>
                           );
                         }
 
+                        const sessionMenuItems: ToneDropdownMenuItem[] = onManageSession
+                          ? [
+                              {
+                                id: "pin",
+                                label: sess.pinned ? "取消置顶" : "置顶对话",
+                                icon: sess.pinned ? (
+                                  <PinOff size={13} strokeWidth={1.5} aria-hidden="true" />
+                                ) : (
+                                  <Pin size={13} strokeWidth={1.5} aria-hidden="true" />
+                                ),
+                                onSelect: () => {
+                                  void onManageSession(
+                                    proj.workspace,
+                                    sess.id,
+                                    sess.pinned ? "unpin" : "pin",
+                                  );
+                                },
+                              },
+                              {
+                                id: "rename",
+                                label: "重命名",
+                                icon: <PencilLine size={13} strokeWidth={1.5} aria-hidden="true" />,
+                                onSelect: () => {
+                                  setRenameDraft(title);
+                                  setRenamingSession({
+                                    project: proj.workspace,
+                                    sessionId: sess.id,
+                                    initialTitle: title,
+                                  });
+                                },
+                              },
+                              {
+                                id: "delete",
+                                label: "删除对话",
+                                destructive: true,
+                                icon: <Trash2 size={13} strokeWidth={1.5} aria-hidden="true" />,
+                                onSelect: () => {
+                                  void onManageSession(proj.workspace, sess.id, "delete");
+                                },
+                              },
+                            ]
+                          : [];
+
+                        const sessionButton = (
+                          <button
+                            type="button"
+                            aria-current={isCurrent ? "page" : undefined}
+                            className={`tone-focus flex min-h-[28px] w-full min-w-0 items-center gap-1.5 pl-2 ${
+                              onManageSession ? "pr-6 group-hover/session:pr-6" : "pr-2"
+                            } cursor-[var(--control-cursor,pointer)] rounded-[var(--tone-radius-md)] border-0 bg-transparent py-1 text-left text-xs text-inherit`}
+                            onClick={() => onSelectSession(proj.workspace, sess.id)}
+                            title={
+                              sess.activity_summary ? `${title} · ${sess.activity_summary}` : title
+                            }
+                          >
+                            {sess.pinned && (
+                              <Pin
+                                size={11}
+                                strokeWidth={1.5}
+                                className="flex-none text-[var(--tone-accent)]"
+                                aria-label="已置顶"
+                              />
+                            )}
+                            <span className="min-w-0 flex-1 truncate">{title}</span>
+                            {activity === "waiting_permission" && (
+                              <ToneBadge
+                                role="status"
+                                aria-label="待确认"
+                                tone="warning"
+                                variant="soft"
+                                dot
+                                className="flex-none px-1.5 py-0"
+                              >
+                                待确认
+                              </ToneBadge>
+                            )}
+                            {activity === "running" && (
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  sess.active
+                                    ? "bg-[var(--tone-success)]"
+                                    : "bg-[var(--tone-accent)]"
+                                } ${allowPulse ? "animate-pulse" : ""} flex-none`}
+                                data-pulse={allowPulse ? "true" : "false"}
+                                role="status"
+                                aria-label={sess.active ? "运行中" : "后台运行中"}
+                                title={sess.active ? "运行中" : "后台运行中"}
+                              />
+                            )}
+                            {activity === "completed" && (
+                              <Check
+                                size={11}
+                                strokeWidth={1.5}
+                                className="flex-none text-[var(--tone-success)]"
+                                role="status"
+                                aria-label="已完成"
+                              />
+                            )}
+                            {relTime && activity !== "waiting_permission" && (
+                              <span
+                                className={`tone-tabular flex-none font-sans text-xs text-[var(--tone-ink-faint)] tabular-nums ${
+                                  onManageSession
+                                    ? "group-focus-within/session:opacity-0 group-hover/session:opacity-0"
+                                    : ""
+                                }`}
+                              >
+                                {relTime}
+                              </span>
+                            )}
+                          </button>
+                        );
+
                         return (
                           <div
                             key={sess.id}
-                            className={`group/session relative flex items-center rounded-md transition-colors duration-[60ms] ${
+                            className={`group/session relative flex items-center rounded-[var(--tone-radius-md)] transition-colors duration-[60ms] ${
                               isCurrent
-                                ? "ide-sidebar-selected tone-glass-pill-active font-medium text-strong"
-                                : "bg-transparent text-ink hover:bg-[var(--tone-glass-nested-fill)]"
+                                ? "bg-[var(--tone-bg-active)] font-medium text-[var(--tone-ink)]"
+                                : "bg-transparent text-[var(--tone-ink-secondary)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
                             }`}
                           >
-                            <button
-                              type="button"
-                              aria-current={isCurrent ? "page" : undefined}
-                              className={`flex min-h-[28px] min-w-0 flex-1 items-center gap-1.5 pl-2 ${
-                                onManageSession ? "pr-6 group-hover/session:pr-6" : "pr-2"
-                              } cursor-[var(--control-cursor,pointer)] rounded-md border-0 bg-transparent py-1 text-left text-xs text-inherit`}
-                              onClick={() => onSelectSession(proj.workspace, sess.id)}
-                              onContextMenu={(event) => {
-                                if (!onManageSession) return;
-                                event.preventDefault();
-                                openSessionContextMenu(
-                                  proj.workspace,
-                                  sess,
-                                  event.clientX,
-                                  event.clientY,
-                                );
-                              }}
-                              title={
-                                sess.activity_summary
-                                  ? `${title} · ${sess.activity_summary}`
-                                  : title
-                              }
-                            >
-                              {sess.pinned && (
-                                <Pin
-                                  size={11}
-                                  strokeWidth={1.5}
-                                  className="flex-none text-[var(--tone-accent)]"
-                                  aria-label="已置顶"
-                                />
-                              )}
-                              <span className="min-w-0 flex-1 truncate">{title}</span>
-                              {activity === "waiting_permission" && (
-                                <span
-                                  role="status"
-                                  aria-label="待确认"
-                                  className="inline-flex flex-none items-center gap-1 rounded-full border border-[var(--tone-warning-border)] bg-[var(--tone-warning-soft)] px-1.5 py-0.5 text-[10px] leading-none font-medium text-[var(--tone-warning-ink)]"
-                                >
-                                  <span
-                                    className="h-1.5 w-1.5 rounded-full bg-[var(--tone-warning)]"
-                                    aria-hidden="true"
-                                  />
-                                  待确认
-                                </span>
-                              )}
-                              {activity === "running" && (
-                                <span
-                                  className={`h-1.5 w-1.5 rounded-full ${
-                                    sess.active
-                                      ? "bg-[var(--tone-success)]"
-                                      : "bg-[var(--tone-accent)]"
-                                  } ${allowPulse ? "dh-dot-pulse" : ""} flex-none`}
-                                  role="status"
-                                  aria-label={sess.active ? "运行中" : "后台运行中"}
-                                  title={sess.active ? "运行中" : "后台运行中"}
-                                />
-                              )}
-                              {activity === "completed" && (
-                                <Check
-                                  size={11}
-                                  strokeWidth={1.5}
-                                  className="flex-none text-[var(--tone-success)]"
-                                  role="status"
-                                  aria-label="已完成"
-                                />
-                              )}
-                              {relTime && activity !== "waiting_permission" && (
-                                <span
-                                  className={`tone-tabular flex-none font-sans text-xs text-subtle tabular-nums ${
-                                    onManageSession
-                                      ? "group-focus-within/session:opacity-0 group-hover/session:opacity-0"
-                                      : ""
-                                  }`}
-                                >
-                                  {relTime}
-                                </span>
-                              )}
-                            </button>
+                            {onManageSession ? (
+                              <ToneContextMenu
+                                items={sessionMenuItems}
+                                mobileSheet={false}
+                                locale="zh"
+                                className="min-w-0 flex-1"
+                              >
+                                {sessionButton}
+                              </ToneContextMenu>
+                            ) : (
+                              <div className="min-w-0 flex-1">{sessionButton}</div>
+                            )}
 
                             {onManageSession && (
-                              <button
-                                type="button"
-                                className={`${BTN_ICON} absolute right-0.5 h-[22px] min-h-[22px] w-[22px] text-muted opacity-0 transition-opacity duration-[60ms] group-hover/session:opacity-100 focus-visible:opacity-100 ${
-                                  menuActive
-                                    ? "bg-[var(--tone-bg-hover)] text-strong opacity-100"
-                                    : ""
-                                }`}
-                                aria-label="对话更多操作"
-                                title="对话操作"
-                                aria-haspopup="menu"
-                                aria-expanded={menuActive}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  const rect = event.currentTarget.getBoundingClientRect();
-                                  openSessionContextMenu(
-                                    proj.workspace,
-                                    sess,
-                                    rect.right - 144,
-                                    rect.bottom + 4,
-                                  );
-                                }}
-                              >
-                                <MoreHorizontal size={12.5} strokeWidth={1.5} aria-hidden="true" />
-                              </button>
+                              <ToneDropdownMenu
+                                items={sessionMenuItems}
+                                align="end"
+                                side="bottom"
+                                mobileSheet={false}
+                                locale="zh"
+                                open={menuActive}
+                                onOpenChange={(next) =>
+                                  setOpenSessionMenuKey(next ? sessionKey : null)
+                                }
+                                className="absolute right-0.5"
+                                trigger={
+                                  <button
+                                    type="button"
+                                    className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)] opacity-0 transition-opacity duration-[60ms] group-hover/session:opacity-100 focus-visible:opacity-100 ${
+                                      menuActive
+                                        ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)] opacity-100"
+                                        : ""
+                                    }`}
+                                    aria-label="对话更多操作"
+                                    title="对话操作"
+                                    onClick={(event) => event.stopPropagation()}
+                                  >
+                                    <MoreHorizontal
+                                      size={12.5}
+                                      strokeWidth={1.5}
+                                      aria-hidden="true"
+                                    />
+                                  </button>
+                                }
+                              />
                             )}
                           </div>
                         );
@@ -941,7 +976,7 @@ export function IdeSidebar({
                       {!normalizedFilter && filteredSessions.length > SESSION_PREVIEW_LIMIT && (
                         <button
                           type="button"
-                          className="tone-tabular w-full rounded-xs border-0 bg-transparent px-2 py-1 text-left font-sans text-xs text-muted tabular-nums transition-colors duration-[60ms] hover:text-strong"
+                          className="tone-tabular tone-focus w-full rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2 py-1 text-left font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums transition-colors duration-[60ms] hover:text-[var(--tone-ink)]"
                           onClick={() =>
                             setExpandedAll((prev) => ({
                               ...prev,
@@ -961,15 +996,15 @@ export function IdeSidebar({
             {projects.length === 0 && (
               <button
                 type="button"
-                className="dh-press tone-hover-card mt-1.5 grid w-full cursor-[var(--control-cursor,default)] gap-1 rounded-lg border border-dashed border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-3 py-2.5 text-left disabled:opacity-50"
+                className="tone-pressable tone-focus mt-1.5 grid w-full cursor-[var(--control-cursor,pointer)] gap-1 rounded-[var(--tone-radius-md)] border border-dashed border-[var(--tone-border-subtle)] bg-transparent px-3 py-2 text-left transition-colors duration-[60ms] hover:enabled:bg-[var(--tone-bg-hover)] disabled:opacity-50"
                 disabled={busy}
                 onClick={onCreateProject ?? onOpenProject}
               >
-                <span className="flex items-center gap-1.5 text-xs font-medium text-strong">
+                <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--tone-ink)]">
                   <FolderOpen
                     size={13}
                     strokeWidth={1.5}
-                    className="flex-none text-strong"
+                    className="flex-none text-[var(--tone-ink-secondary)]"
                     aria-hidden="true"
                   />
                   <span>添加第一个项目</span>
@@ -986,192 +1021,23 @@ export function IdeSidebar({
         />
       </div>
 
-      {sessionMenu && onManageSession && (
-        <TonePortal>
-          <div
-            className="fixed inset-0 z-[45] bg-transparent"
-            aria-hidden="true"
-            onPointerDown={(event) => {
-              event.stopPropagation();
-              setSessionMenu(null);
-            }}
-          />
-          <ToneGlassSurface
-            ref={sessionMenuRef}
-            tabIndex={-1}
-            variant="elevated"
-            rounded="lg"
-            className={`${GLASS_ELEVATED} fixed z-[46] w-36 space-y-0.5 border-[var(--tone-border-strong)] p-1 focus:outline-none`}
-            style={{ left: sessionMenu.x, top: sessionMenu.y }}
-            role="menu"
-            aria-label="对话操作菜单"
-            onKeyDown={(event) =>
-              handleMenuArrowNavigation(event, sessionMenuRef.current, () => setSessionMenu(null))
-            }
-          >
-            <button
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
-              onClick={() => {
-                const { project, sessionId, pinned } = sessionMenu;
-                setSessionMenu(null);
-                void onManageSession(project, sessionId, pinned ? "unpin" : "pin");
-              }}
-            >
-              {sessionMenu.pinned ? (
-                <PinOff size={13} strokeWidth={1.5} aria-hidden="true" />
-              ) : (
-                <Pin size={13} strokeWidth={1.5} aria-hidden="true" />
-              )}
-              <span>{sessionMenu.pinned ? "取消置顶" : "置顶对话"}</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
-              onClick={() => {
-                const { project, sessionId, title } = sessionMenu;
-                setSessionMenu(null);
-                setRenameDraft(title);
-                setRenamingSession({ project, sessionId, initialTitle: title });
-              }}
-            >
-              <PencilLine size={13} strokeWidth={1.5} aria-hidden="true" />
-              <span>重命名</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-danger)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
-              onClick={() => {
-                const { project, sessionId } = sessionMenu;
-                setSessionMenu(null);
-                void onManageSession(project, sessionId, "delete");
-              }}
-            >
-              <Trash2 size={13} strokeWidth={1.5} aria-hidden="true" />
-              <span>删除对话</span>
-            </button>
-          </ToneGlassSurface>
-        </TonePortal>
-      )}
-
-      {projectMenu && (
-        <>
-          <div
-            className="fixed inset-0 z-[39] bg-transparent"
-            aria-hidden="true"
-            onPointerDown={(event) => {
-              event.stopPropagation();
-              setProjectMenu(null);
-            }}
-          />
-          <ToneGlassSurface
-            ref={projectMenuRef}
-            tabIndex={-1}
-            variant="elevated"
-            rounded="lg"
-            className={`${GLASS_ELEVATED} fixed z-40 w-44 space-y-0.5 border-[var(--tone-border-strong)] p-1 focus:outline-none`}
-            style={{ left: projectMenu.x, top: projectMenu.y }}
-            role="menu"
-            aria-label={`项目 ${projectMenu.name} 操作菜单`}
-            onKeyDown={(event) =>
-              handleMenuArrowNavigation(event, projectMenuRef.current, () => setProjectMenu(null))
-            }
-          >
-            <button
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
-              onClick={() => {
-                const target = projectMenu.workspace;
-                setProjectMenu(null);
-                onNewConversation(target);
-              }}
-            >
-              <MessageSquarePlus size={13} strokeWidth={1.5} aria-hidden="true" />
-              <span>新建对话</span>
-            </button>
-            {onOpenProjectTerminal && (
-              <button
-                type="button"
-                role="menuitem"
-                tabIndex={-1}
-                className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
-                onClick={() => {
-                  const target = projectMenu.workspace;
-                  setProjectMenu(null);
-                  onOpenProjectTerminal(target);
-                }}
-              >
-                <SquareTerminal size={13} strokeWidth={1.5} aria-hidden="true" />
-                <span>打开内置终端</span>
-              </button>
-            )}
-            <button
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
-              onClick={() => {
-                const target = projectMenu.workspace;
-                setProjectMenu(null);
-                if (onManageProject) onManageProject(target, "edit");
-                else onOpenProject();
-              }}
-            >
-              <PencilLine size={13} strokeWidth={1.5} aria-hidden="true" />
-              <span>编辑项目…</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-danger)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
-              onClick={() => {
-                const target = projectMenu.workspace;
-                setProjectMenu(null);
-                if (onManageProject) onManageProject(target, "remove");
-                else onOpenProject();
-              }}
-            >
-              <FolderMinus size={13} strokeWidth={1.5} aria-hidden="true" />
-              <span>移除项目…</span>
-            </button>
-          </ToneGlassSurface>
-        </>
-      )}
-
-      {/* Mini LadyBox desktop companion reacting live to Claude Code session states */}
-      <div className="flex-none border-t border-[var(--tone-border)] pt-2 pb-1.5">
-        <div className="group/companion tone-hover-card flex items-center gap-2 rounded-lg border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-2 py-1.5 transition-colors duration-150">
+      {/* Mini LadyBox desktop companion, account switcher, and settings */}
+      <div className="relative flex-none space-y-0.5 border-t border-[var(--tone-border-subtle)] pt-2 pb-2.5">
+        <div className="group/companion flex items-center gap-2 rounded-[var(--tone-radius-md)] border-0 bg-transparent px-1.5 py-1.5 shadow-none transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)]">
           <button
             type="button"
-            className="flex min-w-0 flex-1 cursor-[var(--control-cursor,pointer)] items-center gap-2 border-0 bg-transparent p-0 text-left focus-visible:outline-none"
+            className="tone-focus flex min-w-0 flex-1 cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-[var(--tone-radius-sm)] border-0 bg-transparent p-0 text-left"
             onClick={handleCompanionInteract}
             aria-label="LadyBox 迷你伴侣"
             title={waitingPermissionTarget ? "点击跳转至待确认会话" : "轻敲迷你玻璃盒互动"}
           >
-            <span className="relative flex h-9 w-9 flex-none items-center justify-center overflow-hidden rounded-md border border-[color-mix(in_srgb,var(--tone-warning)_32%,var(--tone-glass-nested-border))] bg-[var(--tone-glass-nested-bg)]">
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute top-0.5 left-0.5 h-1.5 w-1.5 rounded-tl-[2px] border-t border-l border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]"
-              />
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute right-0.5 bottom-0.5 h-1.5 w-1.5 rounded-br-[2px] border-r border-b border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]"
-              />
+            <span className="relative flex h-8 w-8 flex-none items-center justify-center overflow-hidden rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-subtle)]/75">
               <img
                 src={selectSpriteImage(companionSprite, { animated: allowPulse })}
                 alt=""
                 aria-hidden="true"
                 draggable={false}
-                className="h-8 w-8 object-contain select-none"
+                className="h-7 w-7 object-contain select-none"
               />
             </span>
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -1179,15 +1045,15 @@ export function IdeSidebar({
                 <span
                   className={`inline-block h-1.5 w-1.5 flex-none rounded-full ${
                     (runningSessionCount > 0 || Boolean(waitingPermissionTarget)) && allowPulse
-                      ? "dh-dot-pulse"
+                      ? "animate-pulse"
                       : ""
                   }`}
                   style={{ backgroundColor: companionDotColor }}
                   aria-hidden="true"
                 />
-                <span className="truncate text-xs font-medium text-strong">LadyBox</span>
+                <span className="truncate text-xs font-medium text-[var(--tone-ink)]">LadyBox</span>
               </span>
-              <span className="truncate text-[11px] leading-tight text-muted">
+              <span className="truncate text-xs leading-tight text-[var(--tone-ink-muted)]">
                 {companionCaption}
               </span>
             </span>
@@ -1196,7 +1062,7 @@ export function IdeSidebar({
           <div className="flex flex-none items-center gap-0.5">
             <button
               type="button"
-              className={`${BTN_ICON} h-6 min-h-6 w-6 flex-none text-muted hover:text-strong`}
+              className={`${BTN_ICON} h-6 min-h-6 w-6 flex-none text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]`}
               aria-label="打开 LadyBox 状态与分享"
               title="环境状态与分享"
               onClick={() => openManagementPage("box-status")}
@@ -1206,7 +1072,7 @@ export function IdeSidebar({
             {onStopEnvironment && (
               <button
                 type="button"
-                className={`${BTN_ICON} h-6 min-h-6 w-6 flex-none text-muted hover:bg-[var(--tone-danger-soft)] hover:text-[var(--tone-danger-ink)]`}
+                className={`${BTN_ICON} h-6 min-h-6 w-6 flex-none text-[var(--tone-ink-muted)] hover:bg-[var(--tone-danger-soft)] hover:text-[var(--tone-danger-ink)]`}
                 aria-label="停止虚拟机"
                 title="手动停止虚拟机"
                 disabled={busy}
@@ -1217,339 +1083,336 @@ export function IdeSidebar({
             )}
           </div>
         </div>
-      </div>
 
-      <div className="relative flex-none space-y-0.5 border-t border-[var(--tone-border-subtle)] pt-1.5 pb-2.5">
-        {accountMenuOpen && (
-          <>
-            <div
-              className="fixed inset-0 z-[39] bg-transparent"
-              aria-hidden="true"
-              onPointerDown={(event) => {
-                event.stopPropagation();
-                setAccountMenuOpen(false);
-              }}
-            />
-            <ToneGlassSurface
-              ref={accountMenuRef}
-              id={accountMenuId}
-              tabIndex={-1}
-              variant="elevated"
-              rounded="lg"
-              className={`${GLASS_ELEVATED} absolute right-0 bottom-full left-0 z-40 mb-1.5 max-h-[min(360px,55vh)] space-y-0.5 overflow-y-auto border-[var(--tone-border-strong)] p-1 focus:outline-none`}
-              role="menu"
-              aria-label="切换 Claude 账号与模型供应商"
-              onKeyDown={(event) =>
-                handleMenuArrowNavigation(event, accountMenuRef.current, () =>
-                  setAccountMenuOpen(false),
-                )
+        <TonePopover
+          open={accountMenuOpen}
+          onOpenChange={(next) => {
+            setAccountMenuOpen(next);
+            if (next) onRefreshProviders?.();
+          }}
+          side="top"
+          align="start"
+          sideOffset={6}
+          locale="zh"
+          className="w-[232px] min-w-[232px] p-1"
+          trigger={
+            <button
+              ref={accountTriggerRef}
+              type="button"
+              className="tone-focus flex h-control-sm min-h-control-sm w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-[var(--tone-radius-md)] border-0 bg-transparent px-2 text-xs text-[var(--tone-ink-secondary)] transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)] aria-expanded:bg-[var(--tone-bg-active)] aria-expanded:text-[var(--tone-ink)]"
+              aria-haspopup="menu"
+              aria-expanded={accountMenuOpen}
+              aria-controls={accountMenuOpen ? accountMenuId : undefined}
+              title={
+                isProviderMode && resolvedProviderName
+                  ? `${resolvedProviderName}${resolvedProviderModel ? ` · ${resolvedProviderModel}` : ""}`
+                  : activeAccountLabel
               }
             >
-              {isProviderMode &&
-                activeProvider &&
-                onSwitchProviderModel &&
-                candidateModels.length > 1 && (
-                  <>
-                    <div className="flex items-center justify-between gap-2 px-2.5 pt-1 pb-0.5 text-[11px] font-medium text-subtle">
-                      <span>当前模型</span>
-                      <span className="text-[10px] font-normal text-muted">无需重启</span>
-                    </div>
-                    {candidateModels.slice(0, 8).map((modelId) => {
-                      const selected = resolvedProviderModel === modelId;
-                      return (
-                        <button
-                          key={modelId}
-                          type="button"
-                          role="menuitem"
-                          tabIndex={-1}
-                          disabled={modelSwitching}
-                          className={`flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-sm border-0 px-2.5 py-1.5 text-left text-xs focus-visible:outline-none disabled:opacity-50 ${
-                            selected
-                              ? "bg-[var(--tone-bg-selected)] font-medium text-strong"
-                              : "bg-transparent text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
-                          }`}
-                          onClick={() => {
-                            setAccountMenuOpen(false);
-                            if (!selected) {
-                              onSwitchProviderModel(activeProvider.id, modelId);
-                            }
-                          }}
-                          title={modelId}
-                        >
-                          <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                            <Sparkles
-                              size={11.5}
-                              strokeWidth={1.5}
-                              className="shrink-0 text-muted"
-                              aria-hidden="true"
-                            />
-                            <span className="truncate font-mono text-[11px]">{modelId}</span>
-                          </span>
-                          {selected && (
-                            <Check
-                              size={12}
-                              strokeWidth={1.5}
-                              absoluteStrokeWidth
-                              className="shrink-0 text-[var(--tone-success-ink)]"
-                              aria-label="当前模型"
-                            />
-                          )}
-                        </button>
-                      );
-                    })}
-                    <div className="my-1 border-t border-[var(--tone-border-subtle)]" />
-                  </>
-                )}
-
-              <div className="px-2.5 pt-1 pb-0.5 text-[11px] font-medium text-subtle">
-                Claude 官方订阅
-              </div>
-              {!hasDefaultAccountEntry && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  tabIndex={-1}
-                  className={`flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-sm border-0 px-2.5 py-1.5 text-left text-xs focus-visible:outline-none ${
-                    !isProviderMode && activeAccountId === "default"
-                      ? "bg-[var(--tone-bg-selected)] font-medium text-strong"
-                      : "bg-transparent text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
-                  }`}
-                  onClick={() => {
-                    setAccountMenuOpen(false);
-                    onSwitchAccount("default");
-                  }}
-                >
-                  <span className="truncate">{defaultAccountLabel}</span>
-                  {!isProviderMode && activeAccountId === "default" && (
-                    <span className="shrink-0 font-medium text-strong">当前</span>
-                  )}
-                </button>
-              )}
-              {accounts.map((acc) => {
-                const targetGuestId = accountGuestId(acc);
-                const selected = !isProviderMode && activeAccountId === targetGuestId;
-                const boundExitLabel = acc.bound_exit_node
-                  ? resolveExitNodeLabel(acc.bound_exit_node, exitNodes)
-                  : "";
-                const quota = summarizeAccountQuota(acc);
-                const quotaToneClass =
-                  quota.severity === "danger"
-                    ? "text-[var(--tone-danger-ink)]"
-                    : quota.severity === "warning"
-                      ? "text-[var(--tone-warning-ink)]"
-                      : "text-muted";
-                return (
-                  <button
-                    key={acc.id}
-                    type="button"
-                    role="menuitem"
-                    tabIndex={-1}
-                    className={`flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-sm border-0 px-2.5 py-1.5 text-left text-xs focus-visible:outline-none ${
-                      selected
-                        ? "bg-[var(--tone-bg-selected)] font-medium text-strong"
-                        : "bg-transparent text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
-                    }`}
-                    onClick={() => {
-                      setAccountMenuOpen(false);
-                      onSwitchAccount(acc.source === "default" ? "default" : acc.id);
-                    }}
-                  >
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate">{acc.label || acc.email || "默认账号"}</span>
-                      {boundExitLabel && (
-                        <span className="truncate text-xs text-muted" title={boundExitLabel}>
-                          绑定节点：{boundExitLabel}
-                        </span>
-                      )}
-                    </span>
-                    <span className="flex flex-none items-center gap-1.5">
-                      {quota.fiveHourRemain !== null && (
-                        <span
-                          className={`tone-tabular font-sans text-[11px] tabular-nums ${quotaToneClass}`}
-                        >
-                          5h {quota.fiveHourRemain}%
-                        </span>
-                      )}
-                      {selected && <span className="font-medium text-strong">当前</span>}
-                    </span>
-                  </button>
-                );
-              })}
-
-              <div className="my-1 border-t border-[var(--tone-border-subtle)]" />
-
-              <div className="px-2.5 pt-1 pb-0.5 text-[11px] font-medium text-subtle">
-                自定义供应商
-              </div>
-              {providers.length === 0 ? (
-                <button
-                  type="button"
-                  role="menuitem"
-                  tabIndex={-1}
-                  title="配置自定义供应商"
-                  className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-[var(--tone-accent-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
-                  onClick={() => {
-                    setAccountMenuOpen(false);
-                    if (onManageProviders) onManageProviders();
-                    else onOpenSettings();
-                  }}
-                >
-                  <Plus size={12} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
-                  <span>添加自定义供应商</span>
-                </button>
+              {providerSwitching ? (
+                <LoaderCircle
+                  size={14}
+                  strokeWidth={1.5}
+                  className="spin flex-none text-[var(--tone-ink-muted)]"
+                  aria-hidden="true"
+                />
+              ) : isProviderMode && resolvedProviderName ? (
+                <ProviderIconBadge
+                  iconKey={activeProvider?.icon_key}
+                  presetId={activeProvider?.preset_id}
+                  name={resolvedProviderName}
+                  baseUrl={activeProvider?.base_url}
+                  boxSize="xs"
+                  active
+                />
               ) : (
-                providers.map((provider) => {
-                  const selected = isProviderMode && activeProviderId === provider.id;
-                  return (
-                    <button
-                      key={provider.id}
-                      type="button"
-                      role="menuitem"
-                      tabIndex={-1}
-                      disabled={providerSwitching}
-                      className={`flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-sm border-0 px-2.5 py-1.5 text-left text-xs focus-visible:outline-none disabled:opacity-50 ${
-                        selected
-                          ? "bg-[var(--tone-bg-selected)] font-medium text-strong"
-                          : "bg-transparent text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
-                      }`}
-                      onClick={() => {
-                        setAccountMenuOpen(false);
-                        onActivateProvider?.(provider.id);
-                      }}
-                    >
-                      <ProviderIconBadge
-                        iconKey={provider.icon_key}
-                        presetId={provider.preset_id}
-                        name={provider.name}
-                        baseUrl={provider.base_url}
-                        boxSize="xs"
-                        active={selected}
-                      />
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate">{provider.name}</span>
-                        {provider.default_model && (
-                          <span className="truncate font-mono text-[11px] text-muted">
-                            {provider.default_model}
-                          </span>
-                        )}
-                      </span>
-                      {selected && (
-                        <span className="flex-none font-medium text-[var(--tone-success-ink)]">
-                          当前
+                <UsersRound
+                  size={14}
+                  strokeWidth={1.5}
+                  className="flex-none text-[var(--tone-ink-muted)]"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="flex-1 truncate text-left">
+                {isProviderMode && resolvedProviderName ? resolvedProviderName : activeAccountLabel}
+              </span>
+              {isProviderMode && resolvedProviderName && (
+                <span
+                  className="h-1.5 w-1.5 flex-none rounded-full bg-[var(--tone-success)]"
+                  aria-hidden="true"
+                />
+              )}
+            </button>
+          }
+        >
+          <div
+            ref={accountMenuRef}
+            id={accountMenuId}
+            tabIndex={-1}
+            className="tone-scrollbar tone-focus max-h-[min(360px,55vh)] space-y-0.5 overflow-y-auto"
+            role="menu"
+            aria-label="切换 Claude 账号与模型供应商"
+            onKeyDown={(event) =>
+              handleMenuArrowNavigation(
+                event,
+                accountMenuRef.current,
+                () => setAccountMenuOpen(false),
+                accountTriggerRef.current,
+              )
+            }
+          >
+            {isProviderMode &&
+              activeProvider &&
+              onSwitchProviderModel &&
+              candidateModels.length > 1 && (
+                <>
+                  <div className="flex items-center justify-between gap-2 px-2.5 pt-1 pb-0.5 text-xs font-medium text-[var(--tone-ink-faint)]">
+                    <span>当前模型</span>
+                    <ToneBadge tone="neutral" variant="soft" className="px-1.5 py-0">
+                      无需重启
+                    </ToneBadge>
+                  </div>
+                  {candidateModels.slice(0, 8).map((modelId) => {
+                    const selected = resolvedProviderModel === modelId;
+                    return (
+                      <button
+                        key={modelId}
+                        type="button"
+                        role="menuitem"
+                        tabIndex={-1}
+                        disabled={modelSwitching}
+                        className={`tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-sm)] border-0 px-2.5 py-1.5 text-left text-xs disabled:opacity-50 ${
+                          selected
+                            ? "bg-[var(--tone-bg-selected)] font-medium text-[var(--tone-ink)]"
+                            : "bg-transparent text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
+                        }`}
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          if (!selected) {
+                            onSwitchProviderModel(activeProvider.id, modelId);
+                          }
+                        }}
+                        title={modelId}
+                      >
+                        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                          <Sparkles
+                            size={12}
+                            strokeWidth={1.5}
+                            className="shrink-0 text-[var(--tone-ink-muted)]"
+                            aria-hidden="true"
+                          />
+                          <span className="truncate font-mono text-xs">{modelId}</span>
                         </span>
-                      )}
-                    </button>
-                  );
-                })
+                        {selected && (
+                          <Check
+                            size={12}
+                            strokeWidth={1.5}
+                            absoluteStrokeWidth
+                            className="shrink-0 text-[var(--tone-success-ink)]"
+                            aria-label="当前模型"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                  <div className="my-1 border-t border-[var(--tone-border-subtle)]" />
+                </>
               )}
 
-              <div className="my-1 border-t border-[var(--tone-border-subtle)]" />
-
-              {onOpenHandoff && activeProject && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  tabIndex={-1}
-                  className="flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
-                  onClick={() => {
-                    setAccountMenuOpen(false);
-                    onOpenHandoff();
-                  }}
-                >
-                  <ArrowRightLeft size={12.5} strokeWidth={1.5} aria-hidden="true" />
-                  <span>上下文接力…</span>
-                </button>
-              )}
-              {onManageProviders && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  tabIndex={-1}
-                  className="w-full cursor-[var(--control-cursor,pointer)] rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-muted hover:bg-[var(--tone-bg-hover)] hover:text-strong focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
-                  onClick={() => {
-                    setAccountMenuOpen(false);
-                    onManageProviders();
-                  }}
-                >
-                  管理供应商…
-                </button>
-              )}
+            <div className="px-2.5 pt-1 pb-0.5 text-xs font-medium text-[var(--tone-ink-faint)]">
+              Claude 官方订阅
+            </div>
+            {!hasDefaultAccountEntry && (
               <button
                 type="button"
                 role="menuitem"
                 tabIndex={-1}
-                className="w-full cursor-[var(--control-cursor,pointer)] rounded-sm border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-muted hover:bg-[var(--tone-bg-hover)] hover:text-strong focus-visible:bg-[var(--tone-bg-hover)] focus-visible:outline-none"
+                className={`tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-sm)] border-0 px-2.5 py-1.5 text-left text-xs ${
+                  !isProviderMode && activeAccountId === "default"
+                    ? "bg-[var(--tone-bg-selected)] font-medium text-[var(--tone-ink)]"
+                    : "bg-transparent text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
+                }`}
                 onClick={() => {
                   setAccountMenuOpen(false);
-                  onManageAccounts();
+                  onSwitchAccount("default");
                 }}
               >
-                管理 Claude 账号…
+                <span className="truncate">{defaultAccountLabel}</span>
+                {!isProviderMode && activeAccountId === "default" && (
+                  <span className="shrink-0 font-medium text-[var(--tone-ink)]">当前</span>
+                )}
               </button>
-            </ToneGlassSurface>
-          </>
-        )}
+            )}
+            {accounts.map((acc) => {
+              const targetGuestId = accountGuestId(acc);
+              const selected = !isProviderMode && activeAccountId === targetGuestId;
+              const boundExitLabel = acc.bound_exit_node
+                ? resolveExitNodeLabel(acc.bound_exit_node, exitNodes)
+                : "";
+              const quota = summarizeAccountQuota(acc);
+              const quotaToneClass =
+                quota.severity === "danger"
+                  ? "text-[var(--tone-danger-ink)]"
+                  : quota.severity === "warning"
+                    ? "text-[var(--tone-warning-ink)]"
+                    : "text-[var(--tone-ink-muted)]";
+              return (
+                <button
+                  key={acc.id}
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  className={`tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-sm)] border-0 px-2.5 py-1.5 text-left text-xs ${
+                    selected
+                      ? "bg-[var(--tone-bg-selected)] font-medium text-[var(--tone-ink)]"
+                      : "bg-transparent text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
+                  }`}
+                  onClick={() => {
+                    setAccountMenuOpen(false);
+                    onSwitchAccount(acc.source === "default" ? "default" : acc.id);
+                  }}
+                >
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate">{acc.label || acc.email || "默认账号"}</span>
+                    {boundExitLabel && (
+                      <span
+                        className="truncate text-xs text-[var(--tone-ink-muted)]"
+                        title={boundExitLabel}
+                      >
+                        绑定节点：{boundExitLabel}
+                      </span>
+                    )}
+                  </span>
+                  <span className="flex flex-none items-center gap-1.5">
+                    {quota.fiveHourRemain !== null && (
+                      <span
+                        className={`tone-tabular font-sans text-xs tabular-nums ${quotaToneClass}`}
+                      >
+                        5h {quota.fiveHourRemain}%
+                      </span>
+                    )}
+                    {selected && <span className="font-medium text-[var(--tone-ink)]">当前</span>}
+                  </span>
+                </button>
+              );
+            })}
+
+            <div className="my-1 border-t border-[var(--tone-border-subtle)]" />
+
+            <div className="px-2.5 pt-1 pb-0.5 text-xs font-medium text-[var(--tone-ink-faint)]">
+              自定义供应商
+            </div>
+            {providers.length === 0 ? (
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                title="配置自定义供应商"
+                className="tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-[var(--tone-accent-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  if (onManageProviders) onManageProviders();
+                  else onOpenSettings();
+                }}
+              >
+                <Plus size={12} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
+                <span>添加自定义供应商</span>
+              </button>
+            ) : (
+              providers.map((provider) => {
+                const selected = isProviderMode && activeProviderId === provider.id;
+                return (
+                  <button
+                    key={provider.id}
+                    type="button"
+                    role="menuitem"
+                    tabIndex={-1}
+                    disabled={providerSwitching}
+                    className={`tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-sm)] border-0 px-2.5 py-1.5 text-left text-xs disabled:opacity-50 ${
+                      selected
+                        ? "bg-[var(--tone-bg-selected)] font-medium text-[var(--tone-ink)]"
+                        : "bg-transparent text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
+                    }`}
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      onActivateProvider?.(provider.id);
+                    }}
+                  >
+                    <ProviderIconBadge
+                      iconKey={provider.icon_key}
+                      presetId={provider.preset_id}
+                      name={provider.name}
+                      baseUrl={provider.base_url}
+                      boxSize="xs"
+                      active={selected}
+                    />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate">{provider.name}</span>
+                      {provider.default_model && (
+                        <span className="truncate font-mono text-xs text-[var(--tone-ink-muted)]">
+                          {provider.default_model}
+                        </span>
+                      )}
+                    </span>
+                    {selected && (
+                      <span className="flex-none font-medium text-[var(--tone-success-ink)]">
+                        当前
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            )}
+
+            <div className="my-1 border-t border-[var(--tone-border-subtle)]" />
+
+            {onOpenHandoff && activeProject && (
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className="tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  onOpenHandoff();
+                }}
+              >
+                <ArrowRightLeft size={12.5} strokeWidth={1.5} aria-hidden="true" />
+                <span>上下文接力…</span>
+              </button>
+            )}
+            {onManageProviders && (
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className="tone-focus w-full cursor-[var(--control-cursor,pointer)] rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)] focus-visible:bg-[var(--tone-bg-hover)]"
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  onManageProviders();
+                }}
+              >
+                管理供应商…
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              className="tone-focus w-full cursor-[var(--control-cursor,pointer)] rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)] focus-visible:bg-[var(--tone-bg-hover)]"
+              onClick={() => {
+                setAccountMenuOpen(false);
+                onManageAccounts();
+              }}
+            >
+              管理 Claude 账号…
+            </button>
+          </div>
+        </TonePopover>
 
         <button
-          ref={accountTriggerRef}
           type="button"
-          className="flex h-control-sm min-h-control-sm w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-md border-0 bg-transparent px-2 text-xs text-ink transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)]"
-          onClick={() => {
-            setProjectMenu(null);
-            setSessionMenu(null);
-            setAccountMenuOpen((open) => {
-              const next = !open;
-              if (next) onRefreshProviders?.();
-              return next;
-            });
-          }}
-          aria-haspopup="menu"
-          aria-expanded={accountMenuOpen}
-          aria-controls={accountMenuOpen ? accountMenuId : undefined}
-          title={
-            isProviderMode && resolvedProviderName
-              ? `${resolvedProviderName}${resolvedProviderModel ? ` · ${resolvedProviderModel}` : ""}`
-              : activeAccountLabel
-          }
-        >
-          {providerSwitching ? (
-            <LoaderCircle
-              size={14}
-              strokeWidth={1.5}
-              className="spin flex-none text-muted"
-              aria-hidden="true"
-            />
-          ) : isProviderMode && resolvedProviderName ? (
-            <ProviderIconBadge
-              iconKey={activeProvider?.icon_key}
-              presetId={activeProvider?.preset_id}
-              name={resolvedProviderName}
-              baseUrl={activeProvider?.base_url}
-              boxSize="xs"
-              active
-            />
-          ) : (
-            <UsersRound
-              size={14}
-              strokeWidth={1.5}
-              className="flex-none text-muted"
-              aria-hidden="true"
-            />
-          )}
-          <span className="flex-1 truncate text-left">
-            {isProviderMode && resolvedProviderName ? resolvedProviderName : activeAccountLabel}
-          </span>
-          {isProviderMode && resolvedProviderName && (
-            <span
-              className="h-1.5 w-1.5 flex-none rounded-full bg-[var(--tone-success)]"
-              aria-hidden="true"
-            />
-          )}
-        </button>
-
-        <button
-          type="button"
-          className="flex h-control-sm min-h-control-sm w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2 text-xs text-ink transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)]"
+          className="tone-focus flex h-control-sm min-h-control-sm w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-md)] border-0 bg-transparent px-2 text-xs text-[var(--tone-ink-secondary)] transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
           onClick={onOpenSettings}
           aria-label="设置"
           title="设置 ⌘,"
@@ -1558,12 +1421,14 @@ export function IdeSidebar({
             <Settings
               size={14}
               strokeWidth={1.5}
-              className="flex-none text-muted"
+              className="flex-none text-[var(--tone-ink-muted)]"
               aria-hidden="true"
             />
             <span className="truncate">设置</span>
           </span>
-          <ToneKbd className="shrink-0">⌘,</ToneKbd>
+          <kbd className="tone-tabular shrink-0 border-0 bg-transparent px-0 font-mono text-xs leading-none font-normal text-[var(--tone-ink-faint)] shadow-none select-none">
+            ⌘,
+          </kbd>
         </button>
       </div>
     </aside>

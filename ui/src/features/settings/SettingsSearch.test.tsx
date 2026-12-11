@@ -76,4 +76,29 @@ describe("SettingsSearch keyboard modifier handling & shared catalog", () => {
       ),
     ).toBe(true);
   });
+
+  it("traps Tab and Shift+Tab keyboard focus inside the search dialog", async () => {
+    render(
+      <>
+        <button type="button">outside-settings-control</button>
+        <SettingsSearch onSelect={vi.fn()} />
+      </>,
+    );
+
+    fireEvent.click(screen.getByTestId("settings-search-open"));
+    const dialog = await screen.findByTestId("settings-search-dialog");
+    const input = screen.getByTestId("settings-search-input");
+    const options = dialog.querySelectorAll<HTMLButtonElement>('button[role="option"]');
+    const lastOption = options[options.length - 1];
+    expect(lastOption).toBeDefined();
+    expect(document.activeElement).toBe(input);
+
+    // Shift+Tab from first focusable wraps to last option in dialog
+    fireEvent.keyDown(window, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(lastOption);
+
+    // Tab from last focusable wraps back to the search input
+    fireEvent.keyDown(window, { key: "Tab" });
+    expect(document.activeElement).toBe(input);
+  });
 });

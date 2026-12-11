@@ -15,17 +15,20 @@ const base = import.meta.env.BASE_URL;
   <meta name="theme-color" content="#fdfdfc" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#111110" media="(prefers-color-scheme: dark)" />
   <GoogleAnalytics />
+  <meta name="robots" content="noindex" />
+  <meta name="description" content="请求的 LadyBox 页面未找到，请返回首页或浏览使用文档。" />
   <title>页面未找到 · LadyBox</title>
   <link rel="icon" href={`${base}cage-icon.png`} />
 </head>
 <body>
+  <a class="skip" href="#main">跳到正文</a>
   <header class="nav">
     <div class="nav-inner wrap">
       <a class="brand" href={base}><img src={`${base}cage-icon.png`} width="26" height="26" alt="" /><span>LadyBox</span></a>
-      <nav aria-label="主导航"><a href={base}>官网首页</a><a href={`${base}docs/`}>使用文档</a></nav>
+      <nav aria-label="主导航"><a href={base}>官网首页</a><a class="nav-guide" href={`${base}docs/`}>使用文档</a></nav>
     </div>
   </header>
-  <main class="wrap error-page">
+  <main id="main" class="wrap error-page">
     <div class="error-card">
       <span class="version-pill"><span class="status-dot" aria-hidden="true"></span>404</span>
       <h1>这个页面暂时找不到。</h1>

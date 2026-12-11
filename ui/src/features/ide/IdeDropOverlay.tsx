@@ -1,6 +1,6 @@
 import { ImagePlus, LoaderCircle } from "lucide-react";
 import type { DragEvent } from "react";
-import { ToneGlassSurface } from "../../components/tone";
+import { ToneGlass } from "../../components/tone";
 
 export interface IdeDropOverlayProps {
   visible: boolean;
@@ -25,10 +25,10 @@ export function IdeDropOverlay({
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
-      className="ide-drop-overlay absolute inset-0 z-40 flex items-center justify-center bg-[color-mix(in_srgb,var(--tone-canvas-base)_52%,transparent)] backdrop-blur-sm select-none"
+      className="ide-drop-overlay absolute inset-0 z-40 flex items-center justify-center bg-[color-mix(in_srgb,var(--tone-bg)_72%,transparent)] select-none"
     >
-      <ToneGlassSurface
-        variant="elevated"
+      <ToneGlass
+        tier="floating"
         rounded="xl"
         className="pointer-events-none flex items-center gap-2.5 !border-dashed !border-[var(--tone-accent)] px-5 py-3.5"
       >
@@ -49,10 +49,10 @@ export function IdeDropOverlay({
             aria-hidden="true"
           />
         )}
-        <span className="text-sm font-medium text-strong">
+        <span className="text-sm font-medium text-[var(--tone-ink)]">
           {uploading ? "正在附加文件…" : "松开以附加到当前项目"}
         </span>
-      </ToneGlassSurface>
+      </ToneGlass>
     </section>
   );
 }

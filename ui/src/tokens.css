@@ -1,25 +1,35 @@
 /* ============================================================================
  * LadyBox Host Semantic & Compatibility Token Bridge
- * Loaded AFTER canonical `styles/tone-tokens.css` (Tone UI TN-BRAND-111 v12.0
- * Full-System 4-Tier Radical Liquid Glass Standard).
+ * Loaded AFTER canonical `styles/tone-tokens.css` (Tone UI TN-BRAND-111 v12.0:
+ * Radix Sand 14-Step Warm Neutrals · Flexoki 90/9/1 Restraint · Pure CSS Overlay Glass).
  *
  * Single Source of Truth:
- * - All `--tone-*` tokens, `.tone-liquid-canvas`, 4-tier `.tone-glass-substrate`
- *   / `.tone-glass-vessel` / `.tone-glass-lens` / `.tone-glass-floating`,
- *   Snell refraction, prism rims, springs, and accessibility fallbacks live in
- *   `styles/tone-tokens.css`.
+ * - All canonical `--tone-*` tokens, Apple G² continuous squircle corners,
+ *   three-tier density (`compact` / `default` / `spacious`), pure CSS floating
+ *   overlay glass (`.tone-glass*`), `.tone-scrollbar` / `.tone-no-scrollbar`,
+ *   springs, and accessibility fallbacks live in `styles/tone-tokens.css`.
  * - This file ONLY provides LadyBox's host variables (`--paper`, `--ink`,
- *   desktop geometry `--workbench-header-height`, `--sidebar-width`, etc.) and
- *   backward-compatible `--dh-*` / `.dh-*` / `.tn-prose-cjk` aliases mapped
- *   cleanly onto `--tone-*`.
+ *   desktop geometry `--workbench-header-height`, `--sidebar-width`, etc.),
+ *   ergonomic radius knobs, and scoped Flexoki accent swatch tokens.
  * ============================================================================ */
 
 :root {
+  /* 0. Backward-Compatible Tone v12 Bridge Aliases (Preserves Wave 1/2 Consumers) */
+  --tone-radius-xs: 4px;
+  --tone-radius-2xl: var(--tone-radius-lg);
+  --tone-radius-3xl: var(--tone-radius-xl);
+  --tone-space-2-5: 10px;
+  --tone-z-dropdown: var(--tone-z-popover);
+  --tone-shadow-composer: var(--tone-shadow-sm);
+  --tone-shadow-sheet: -12px 0 32px -8px rgba(17, 17, 16, 0.14);
+  --tone-dur-fast: var(--tone-dur-micro);
+  --tone-dur-base: var(--tone-dur-control);
+
   /* 1. Host Semantic Palette (Default Light — Live-Bound by Theme Presets) */
   --paper: var(--tone-bg);
   --surface: var(--tone-bg-surface);
   --chrome: var(--tone-bg-subtle);
-  --chrome-dark: var(--tone-bg-muted);
+  --chrome-dark: var(--tone-bg-recessed);
   --sidebar: var(--tone-bg-sidebar);
   --sidebar-ink: var(--tone-ink);
   --toolbar: var(--tone-bg-surface);
@@ -47,14 +57,13 @@
   --inactive: var(--tone-ink-faint);
   --scrim: var(--tone-scrim);
 
-  /* 2. Desktop Typography & Font-Size Ladder (Preserves Compact 13/12 Desktop Rhythm) */
+  /* 2. Desktop Typography & Font-Size Ladder (Compact 13/12 Desktop Rhythm · Hard 12px Floor) */
   --ui-font-family: var(--tone-font-sans);
   --code-font-family: var(--tone-font-mono);
   --ui-font-size: 13px;
   --code-font-size: 12px;
 
-  --text-2xs: max(10px, calc(var(--ui-font-size, 13px) - 2px));
-  --text-xs: calc(var(--ui-font-size, 13px) - 1px);
+  --text-xs: max(12px, calc(var(--ui-font-size, 13px) - 1px));
   --text-sm: var(--ui-font-size, 13px);
   --text-base: calc(var(--ui-font-size, 13px) + 1px);
   --text-md: calc(var(--ui-font-size, 13px) + 2px);
@@ -82,7 +91,7 @@
   --sidebar-row-height: 32px;
   --statusbar-height: 30px;
 
-  /* 4. Concentric Radii & Shadows Mapped 1:1 to Tone UI */
+  /* 4. Concentric Radii & Shadows Mapped 1:1 to Tone UI v12 */
   --radius-xs: var(--tone-radius-xs);
   --radius-sm: var(--tone-radius-sm);
   --radius-md: var(--tone-radius-md);
@@ -103,453 +112,105 @@
   --ds-control-bg: var(--tone-bg-muted);
   --ds-brand-soft: var(--tone-accent-soft);
   --ds-card-inset-highlight: none;
-
-  /* 6. Legacy `--dh-*` Compatibility Aliases (Live-Bound 1:1 to `--tone-*`) */
-  --dh-neutral-0: var(--tone-neutral-0);
-  --dh-neutral-50: var(--tone-neutral-50);
-  --dh-neutral-100: var(--tone-neutral-100);
-  --dh-neutral-150: var(--tone-neutral-150);
-  --dh-neutral-200: var(--tone-neutral-200);
-  --dh-neutral-300: var(--tone-neutral-300);
-  --dh-neutral-400: var(--tone-neutral-400);
-  --dh-neutral-500: var(--tone-neutral-500);
-  --dh-neutral-600: var(--tone-neutral-600);
-  --dh-neutral-700: var(--tone-neutral-700);
-  --dh-neutral-800: var(--tone-neutral-800);
-  --dh-neutral-850: var(--tone-neutral-850);
-  --dh-neutral-900: var(--tone-neutral-900);
-  --dh-neutral-950: var(--tone-neutral-950);
-
-  --dh-bg: var(--tone-bg);
-  --dh-bg-surface: var(--tone-bg-surface);
-  --dh-bg-card: var(--tone-bg-card);
-  --dh-bg-sidebar: var(--tone-bg-sidebar);
-  --dh-bg-recessed: var(--tone-bg-recessed);
-  --dh-bg-subtle: var(--tone-bg-subtle);
-  --dh-bg-muted: var(--tone-bg-muted);
-  --dh-bg-elevated: var(--tone-bg-elevated);
-  --dh-bg-popover: var(--tone-bg-popover);
-  --dh-bg-input: var(--tone-bg-input);
-  --dh-bg-hover: var(--tone-bg-hover);
-  --dh-bg-selected: var(--tone-bg-selected);
-  --dh-bg-active: var(--tone-bg-active);
-  --dh-bg-bubble: var(--tone-bg-bubble);
-  --dh-scrim: var(--tone-scrim);
-
-  --dh-ink: var(--tone-ink);
-  --dh-ink-secondary: var(--tone-ink-secondary);
-  --dh-ink-muted: var(--tone-ink-muted);
-  --dh-ink-faint: var(--tone-ink-faint);
-
-  --dh-primary: var(--tone-primary);
-  --dh-primary-hover: var(--tone-primary-hover);
-  --dh-primary-active: var(--tone-primary-active);
-  --dh-ink-on-primary: var(--tone-ink-on-primary);
-
-  --dh-secondary: var(--tone-secondary);
-  --dh-secondary-hover: var(--tone-secondary-hover);
-  --dh-ink-on-secondary: var(--tone-ink-on-secondary);
-
-  --dh-accent: var(--tone-accent);
-  --dh-accent-hover: var(--tone-accent-hover);
-  --dh-accent-ink: var(--tone-accent-ink);
-  --dh-accent-soft: var(--tone-accent-soft);
-  --dh-accent-border: var(--tone-accent-border);
-
-  --dh-border: var(--tone-border);
-  --dh-border-subtle: var(--tone-border-subtle);
-  --dh-border-strong: var(--tone-border-strong);
-  --dh-border-hover: var(--tone-border-hover);
-  --dh-ring: var(--tone-ring);
-  --dh-ring-neutral: var(--tone-ring-neutral);
-  --dh-specular-top: var(--tone-specular-top);
-
-  --dh-success: var(--tone-success);
-  --dh-success-ink: var(--tone-success-ink);
-  --dh-success-soft: var(--tone-success-soft);
-  --dh-success-border: var(--tone-success-border);
-  --dh-warning: var(--tone-warning);
-  --dh-warning-ink: var(--tone-warning-ink);
-  --dh-warning-soft: var(--tone-warning-soft);
-  --dh-warning-border: var(--tone-warning-border);
-  --dh-danger: var(--tone-danger);
-  --dh-danger-solid: var(--tone-danger-solid);
-  --dh-danger-ink: var(--tone-danger-ink);
-  --dh-danger-soft: var(--tone-danger-soft);
-  --dh-danger-border: var(--tone-danger-border);
-  --dh-ink-on-danger: var(--tone-ink-on-danger);
-  --dh-info: var(--tone-info);
-  --dh-info-ink: var(--tone-info-ink);
-  --dh-info-soft: var(--tone-info-soft);
-  --dh-info-border: var(--tone-info-border);
-  --dh-ai: var(--tone-ai);
-  --dh-ai-ink: var(--tone-ai-ink);
-  --dh-ai-soft: var(--tone-ai-soft);
-  --dh-ai-border: var(--tone-ai-border);
-
-  --dh-chart-1: var(--tone-chart-1);
-  --dh-chart-2: var(--tone-chart-2);
-  --dh-chart-3: var(--tone-chart-3);
-  --dh-chart-4: var(--tone-chart-4);
-  --dh-chart-5: var(--tone-chart-5);
-
-  --dh-font-sans: var(--tone-font-sans);
-  --dh-font-mono: var(--tone-font-mono);
-  --dh-ui-font-size: var(--tone-ui-font-size);
-  --dh-text-2xs: var(--tone-text-2xs);
-  --dh-text-xs: var(--tone-text-xs);
-  --dh-text-sm: var(--tone-text-sm);
-  --dh-text-caption: var(--tone-text-caption);
-  --dh-text-base: var(--tone-text-base);
-  --dh-text-lg: var(--tone-text-lg);
-  --dh-text-xl: var(--tone-text-xl);
-  --dh-text-2xl: var(--tone-text-2xl);
-  --dh-text-3xl: var(--tone-text-3xl);
-
-  --dh-row-py: var(--tone-row-py);
-  --dh-card-p: var(--tone-card-p);
-  --dh-control-h: var(--tone-control-h);
-  --dh-titlebar-h: var(--tone-titlebar-h);
-  --dh-traffic-lights-w: var(--tone-traffic-lights-w);
-  --dh-safe-top: var(--tone-safe-top);
-  --dh-safe-bottom: var(--tone-safe-bottom);
-  --dh-safe-left: var(--tone-safe-left);
-  --dh-safe-right: var(--tone-safe-right);
-  --dh-mobile-header-h: var(--tone-mobile-header-h);
-  --dh-mobile-tabbar-h: var(--tone-mobile-tabbar-h);
-  --dh-sheet-handle-w: var(--tone-sheet-handle-w);
-  --dh-sheet-handle-h: var(--tone-sheet-handle-h);
-
-  --dh-radius-xs: var(--tone-radius-xs);
-  --dh-radius-sm: var(--tone-radius-sm);
-  --dh-radius-md: var(--tone-radius-md);
-  --dh-radius-lg: var(--tone-radius-lg);
-  --dh-radius-xl: var(--tone-radius-xl);
-  --dh-radius-2xl: var(--tone-radius-2xl);
-  --dh-radius-pill: var(--tone-radius-pill);
-
-  --dh-shadow-xs: var(--tone-shadow-xs);
-  --dh-shadow-sm: var(--tone-shadow-sm);
-  --dh-shadow-md: var(--tone-shadow-md);
-  --dh-shadow-lg: var(--tone-shadow-lg);
-  --dh-shadow-composer: var(--tone-shadow-composer);
-  --dh-shadow-focus: var(--tone-shadow-focus);
-  --dh-shadow-card: var(--tone-shadow-card);
-  --dh-shadow-popover: var(--tone-shadow-popover);
-  --dh-shadow-sheet: var(--tone-shadow-sheet);
-
-  --dh-dur-instant: var(--tone-dur-instant);
-  --dh-dur-micro: var(--tone-dur-micro);
-  --dh-dur-control: var(--tone-dur-control);
-  --dh-dur-surface: var(--tone-dur-surface);
-  --dh-dur-sheet: var(--tone-dur-sheet);
-  --dh-dur-spring: var(--tone-dur-spring);
-  --dh-dur-roll: var(--tone-dur-roll);
-  --dh-dur-fast: var(--tone-dur-micro);
-  --dh-dur-base: var(--tone-dur-control);
-  --dh-dur-panel: var(--tone-dur-surface);
-
-  --dh-ease-out: var(--tone-ease-out);
-  --dh-ease-in-out: var(--tone-ease-in-out);
-  --dh-ease-drawer: var(--tone-ease-drawer);
-  --dh-ease-spring: var(--tone-ease-spring);
-  --dh-ease-spring-snappy: var(--tone-ease-spring-snappy);
-  --dh-ease-spring-soft: var(--tone-ease-spring-soft);
-
-  --dh-glass-bg: var(--tone-glass-bg);
-  --dh-glass-bg-clear: var(--tone-glass-bg-clear);
-  --dh-glass-bg-elevated: var(--tone-glass-bg-elevated);
-  --dh-glass-blur: var(--tone-glass-blur);
-  --dh-glass-blur-clear: var(--tone-glass-blur-clear);
-  --dh-glass-saturate: var(--tone-glass-saturate);
-  --dh-glass-brightness: var(--tone-glass-brightness);
-  --dh-glass-border: var(--tone-glass-border);
-  --dh-glass-specular: var(--tone-glass-specular);
-  --dh-glass-specular-mid: var(--tone-glass-specular-mid);
-  --dh-glass-specular-bottom: var(--tone-glass-specular-bottom);
-  --dh-glass-glint: var(--tone-glass-glint);
-  --dh-glass-pill-bg: var(--tone-glass-pill-bg);
-  --dh-glass-pill-border: var(--tone-glass-pill-border);
-  --dh-glass-shadow: var(--tone-glass-shadow);
-  --dh-glass-shadow-sm: var(--tone-glass-shadow-sm);
-
-  --dh-z-base: var(--tone-z-base);
-  --dh-z-sticky: var(--tone-z-sticky);
-  --dh-z-header: var(--tone-z-header);
-  --dh-z-dock: var(--tone-z-dock);
-  --dh-z-dropdown: var(--tone-z-dropdown);
-  --dh-z-popover: var(--tone-z-popover);
-  --dh-z-modal: var(--tone-z-modal);
-  --dh-z-toast: var(--tone-z-toast);
-  --dh-z-tooltip: var(--tone-z-tooltip);
 }
 
 /* ============================================================================
- * Ergonomic Radius & Density Knobs (Scoped Overrides)
+ * Ergonomic Radius Overrides (Scoped Knobs)
  * ============================================================================ */
 
-[data-dh-radius="sharp"] {
+[data-tone-radius="sharp"] {
   --tone-radius-xs: 2px;
-  --tone-radius-sm: 3px;
-  --tone-radius-md: 4px;
-  --tone-radius-lg: 6px;
-  --tone-radius-xl: 8px;
+  --tone-radius-sm: 4px;
+  --tone-radius-md: 6px;
+  --tone-radius-lg: 10px;
+  --tone-radius-xl: 14px;
   --tone-radius-2xl: 10px;
 }
 
-[data-dh-radius="soft"] {
+[data-tone-radius="soft"] {
   --tone-radius-xs: 6px;
   --tone-radius-sm: 8px;
-  --tone-radius-md: 10px;
-  --tone-radius-lg: 14px;
-  --tone-radius-xl: 16px;
-  --tone-radius-2xl: 22px;
-}
-
-/* Scoped Accent Swatch Tokens (Light & Dark) for Accent Picker & BoxShareCard */
-[data-dh-accent="blue"] {
-  --dh-accent: #0064e3;
-  --tone-accent: #0064e3;
-}
-[data-dh-accent="emerald"] {
-  --dh-accent: #10b981;
-  --tone-accent: #10b981;
-}
-[data-dh-accent="violet"] {
-  --dh-accent: #7c3aed;
-  --tone-accent: #7c3aed;
-}
-[data-dh-accent="amber"] {
-  --dh-accent: #d97706;
-  --tone-accent: #d97706;
-}
-[data-dh-accent="rose"] {
-  --dh-accent: #e11d48;
-  --tone-accent: #e11d48;
-}
-[data-dh-accent="mono"] {
-  --dh-accent: #09090b;
-  --tone-accent: #09090b;
-}
-
-.dark [data-dh-accent="blue"],
-[data-theme="dark"] [data-dh-accent="blue"] {
-  --dh-accent: #4099ff;
-  --tone-accent: #4099ff;
-}
-.dark [data-dh-accent="emerald"],
-[data-theme="dark"] [data-dh-accent="emerald"] {
-  --dh-accent: #34d399;
-  --tone-accent: #34d399;
-}
-.dark [data-dh-accent="violet"],
-[data-theme="dark"] [data-dh-accent="violet"] {
-  --dh-accent: #a78bfa;
-  --tone-accent: #a78bfa;
-}
-.dark [data-dh-accent="amber"],
-[data-theme="dark"] [data-dh-accent="amber"] {
-  --dh-accent: #fbbf24;
-  --tone-accent: #fbbf24;
-}
-.dark [data-dh-accent="rose"],
-[data-theme="dark"] [data-dh-accent="rose"] {
-  --dh-accent: #fb7185;
-  --tone-accent: #fb7185;
-}
-.dark [data-dh-accent="mono"],
-[data-theme="dark"] [data-dh-accent="mono"] {
-  --dh-accent: #fafafa;
-  --tone-accent: #fafafa;
-}
-
-/* Achromatic Dark Glass Clarity Presets (Matched to Architectural Obsidian #08090a) */
-.dark[data-tone-glass-clarity="clear"],
-[data-theme="dark"][data-tone-glass-clarity="clear"],
-[data-tone-mode="dark"][data-tone-glass-clarity="clear"] {
-  --tone-glass-bg: rgba(18, 19, 22, 0.44);
-  --tone-glass-bg-clear: rgba(18, 19, 22, 0.28);
-  --tone-glass-bg-elevated: rgba(14, 15, 18, 0.62);
-  --tone-glass-floating-bg: rgba(14, 15, 18, 0.56);
-  --tone-glass-bar-bg: rgba(12, 13, 16, 0.62);
-  --tone-glass-bar-blur: 10px;
-  --tone-glass-blur: 4px;
-  --tone-glass-blur-clear: 0px;
-  --tone-glass-saturate: 130%;
-}
-
-.dark[data-tone-glass-clarity="frosted"],
-[data-theme="dark"][data-tone-glass-clarity="frosted"],
-[data-tone-mode="dark"][data-tone-glass-clarity="frosted"] {
-  --tone-glass-bg: rgba(18, 19, 22, 0.78);
-  --tone-glass-bg-clear: rgba(18, 19, 22, 0.58);
-  --tone-glass-bg-elevated: rgba(14, 15, 18, 0.88);
-  --tone-glass-floating-bg: rgba(14, 15, 18, 0.82);
-  --tone-glass-bar-bg: rgba(12, 13, 16, 0.84);
-  --tone-glass-bar-blur: 22px;
-  --tone-glass-blur: 18px;
-  --tone-glass-blur-clear: 8px;
-  --tone-glass-saturate: 145%;
-}
-
-.dark[data-tone-glass-clarity="tinted"],
-[data-theme="dark"][data-tone-glass-clarity="tinted"],
-[data-tone-mode="dark"][data-tone-glass-clarity="tinted"] {
-  --tone-glass-bg: rgba(18, 19, 22, 0.9);
-  --tone-glass-bg-clear: rgba(18, 19, 22, 0.78);
-  --tone-glass-bg-elevated: rgba(14, 15, 18, 0.94);
-  --tone-glass-floating-bg: rgba(14, 15, 18, 0.9);
-  --tone-glass-bar-bg: rgba(12, 13, 16, 0.92);
-  --tone-glass-bar-blur: 28px;
-  --tone-glass-blur: 28px;
-  --tone-glass-blur-clear: 14px;
-  --tone-glass-saturate: 135%;
+  --tone-radius-md: 12px;
+  --tone-radius-lg: 18px;
+  --tone-radius-xl: 24px;
+  --tone-radius-2xl: 18px;
 }
 
 /* ============================================================================
- * Legacy `.dh-*` & `.tn-prose-cjk` Compatibility Classes (Deferred to Canonical Tone UI)
+ * Scoped Tone UI v12 Flexoki Accent Swatch Tokens (Light & Dark)
+ * Scoped strictly to non-`:root` elements (Accent Picker swatches & BoxShareCard
+ * probe) so `<html>` itself always resolves canonical `tone-tokens.css` / inline
+ * theme tokens without light-mode cascade clobbering.
  * ============================================================================ */
 
-.dh-tabular {
-  font-variant-numeric: tabular-nums;
+:where(:not(:root))[data-tone-accent="terracotta"] {
+  --tone-accent: #cc3a1d;
 }
 
-.dh-wrap-phrase {
-  overflow-wrap: break-word;
-  word-break: normal;
-  line-break: strict;
-  text-wrap: pretty;
+:where(:not(:root))[data-tone-accent="cobalt"] {
+  --tone-accent: #006fca;
 }
 
-@supports (word-break: auto-phrase) {
-  .dh-wrap-phrase {
-    word-break: auto-phrase;
-  }
+:where(:not(:root))[data-tone-accent="forest"] {
+  --tone-accent: #1a7e64;
 }
 
-.tn-prose-cjk {
-  font-family: var(--tone-font-sans);
-  line-height: 1.65;
-  overflow-wrap: break-word;
-  word-break: normal;
-  line-break: strict;
+:where(:not(:root))[data-tone-accent="indigo"] {
+  --tone-accent: #5b5bd6;
 }
 
-.dh-display-heading {
-  font-family: var(--tone-font-sans);
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  line-height: 1.15;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+:where(:not(:root))[data-tone-accent="crimson"] {
+  --tone-accent: #ce2d32;
 }
 
-.dh-focus:focus-visible {
-  outline: none;
-  box-shadow: var(--tone-shadow-focus);
+:where(:not(:root))[data-tone-accent="obsidian"] {
+  --tone-accent: #1a1a17;
 }
 
-.dh-no-scrollbar {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+:where(.dark, [data-theme="dark"], [data-tone-mode="dark"])
+  :where(:not(:root))[data-tone-accent="terracotta"],
+:where(.dark, [data-theme="dark"], [data-tone-mode="dark"]):where(
+    :not(:root)
+  )[data-tone-accent="terracotta"] {
+  --tone-accent: #e54d2e;
 }
 
-.dh-no-scrollbar::-webkit-scrollbar {
-  display: none;
+:where(.dark, [data-theme="dark"], [data-tone-mode="dark"])
+  :where(:not(:root))[data-tone-accent="cobalt"],
+:where(.dark, [data-theme="dark"], [data-tone-mode="dark"]):where(
+    :not(:root)
+  )[data-tone-accent="cobalt"] {
+  --tone-accent: #0090ff;
 }
 
-.dh-scroll-fade-r {
-  -webkit-mask-image: linear-gradient(
-    to right,
-    #000000 0%,
-    #000000 calc(100% - 28px),
-    transparent 100%
-  );
-  mask-image: linear-gradient(to right, #000000 0%, #000000 calc(100% - 28px), transparent 100%);
+:where(.dark, [data-theme="dark"], [data-tone-mode="dark"])
+  :where(:not(:root))[data-tone-accent="forest"],
+:where(.dark, [data-theme="dark"], [data-tone-mode="dark"]):where(
+    :not(:root)
+  )[data-tone-accent="forest"] {
+  --tone-accent: #29a383;
 }
 
-@layer components {
-  .dh-touch-target {
-    position: relative;
-  }
+:where(.dark, [data-theme="dark"], [data-tone-mode="dark"])
+  :where(:not(:root))[data-tone-accent="indigo"],
+:where(.dark, [data-theme="dark"], [data-tone-mode="dark"]):where(
+    :not(:root)
+  )[data-tone-accent="indigo"] {
+  --tone-accent: #6e6ade;
 }
 
-.dh-touch-target::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: max(100%, 44px);
-  height: max(100%, 44px);
-  transform: translate(-50%, -50%);
+:where(.dark, [data-theme="dark"], [data-tone-mode="dark"])
+  :where(:not(:root))[data-tone-accent="crimson"],
+:where(.dark, [data-theme="dark"], [data-tone-mode="dark"]):where(
+    :not(:root)
+  )[data-tone-accent="crimson"] {
+  --tone-accent: #e5484d;
 }
 
-.dh-pt-safe {
-  padding-top: var(--tone-safe-top);
-}
-
-.dh-pb-safe {
-  padding-bottom: var(--tone-safe-bottom);
-}
-
-.dh-overscroll-contain {
-  overscroll-behavior: contain;
-}
-
-.dh-tap-highlight-none {
-  -webkit-tap-highlight-color: transparent;
-}
-
-.dh-press,
-.dh-pressable {
-  transition-property: transform, background-color, border-color, color, box-shadow, opacity;
-  transition-duration: var(--tone-dur-micro);
-  transition-timing-function: var(--tone-ease-out);
-}
-
-.dh-press:active:not(:disabled),
-.dh-pressable:active:not(:disabled) {
-  transform: scale(0.975);
-}
-
-.dh-hover-card {
-  transition:
-    border-color var(--tone-dur-micro) var(--tone-ease-out),
-    box-shadow var(--tone-dur-control) var(--tone-ease-out),
-    background-color var(--tone-dur-micro) var(--tone-ease-out);
-}
-
-/* Architectural Neutral Panel for `.dh-card` (Zero Milky CSS Blur Spam on Layout Containers) */
-@layer components {
-  .dh-card:not(.tone-glass-vessel):not(.tone-glass-substrate):not(.tone-glass-floating) {
-    position: relative;
-    color: var(--tone-ink);
-    border: 1px solid var(--tone-border);
-    border-radius: 20px;
-    background-color: var(--tone-bg-surface);
-  }
-}
-
-.dh-code-surface {
-  font-family: var(--tone-font-mono);
-  font-feature-settings:
-    "liga" 0,
-    "ss09" 1;
-}
-
-.dh-skeleton {
-  position: relative;
-  overflow: hidden;
-  background-color: var(--tone-bg-subtle);
-  border-radius: var(--tone-radius-md);
-}
-
-.dh-spinner {
-  animation: tone-spin 0.8s linear infinite;
-}
-
-.dh-modal-scrim {
-  background-color: var(--tone-scrim);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+:where(.dark, [data-theme="dark"], [data-tone-mode="dark"])
+  :where(:not(:root))[data-tone-accent="obsidian"],
+:where(.dark, [data-theme="dark"], [data-tone-mode="dark"]):where(
+    :not(:root)
+  )[data-tone-accent="obsidian"] {
+  --tone-accent: #f0f0ec;
 }
