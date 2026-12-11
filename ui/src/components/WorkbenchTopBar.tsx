@@ -45,7 +45,7 @@ import {
   reducedMotionMode,
   useReducedMotionActive,
 } from "../motion";
-import { NetworkLatency, useNetworkLatency } from "../network-latency";
+import { NetworkLatency } from "../network-latency";
 import { BTN_ICON, GLASS_ELEVATED } from "../panel-ui";
 import type { NetworkStateResult } from "../safety-state";
 import { useNativeOverlayMask, useOverlayStore, useWorkbenchStore } from "../stores";
@@ -110,20 +110,6 @@ function formatGB(bytes: number | undefined): string {
   if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return "";
   const gb = bytes / 1024 ** 3;
   return `${gb >= 10 ? gb.toFixed(0) : gb.toFixed(1)} GB`;
-}
-
-function formatCompactRegion(country: string): string {
-  const trimmed = country.trim();
-  if (!trimmed) return "";
-  const aliases: Record<string, string> = {
-    "United States": "US",
-    "United States of America": "US",
-    "United Kingdom": "UK",
-    "South Korea": "KR",
-    "Hong Kong": "HK",
-    "New Zealand": "NZ",
-  };
-  return aliases[trimmed] ?? trimmed;
 }
 
 function formatShortTimezone(timezone?: string): string {
@@ -238,16 +224,17 @@ export function WorkbenchTopBar({
     poll: Boolean(running && !settingsOpen && windowVisible && !connectionError),
   });
   const armorReport = armorQuery.data ?? null;
+  const safetyPill = armorReport ? deriveSafetyOverviewState(armorReport) : null;
+  const safetyTitle = safetyPill
+    ? safetyPill.headline.includes(safetyPill.pillLabel)
+      ? `${safetyPill.headline} · 打开安全中心`
+      : `${safetyPill.headline}（${safetyPill.pillLabel}）· 打开安全中心`
+    : "";
 
   const healthy = Boolean(status.ready && network.mode === "open" && !connectionError);
   const latencyEnabled = Boolean(
     running && !busy && !connectionError && !setupProxy && !settingsOpen,
   );
-  const { delayMs } = useNetworkLatency({
-    enabled: latencyEnabled,
-    revision: proxy?.revision,
-    selected: proxy?.selected,
-  });
 
   // Poll live hardware telemetry ONLY while the popover is open, visible, and the VM is running.
   const resources = useBoxResources(
@@ -438,9 +425,11 @@ export function WorkbenchTopBar({
               : "仅本地工作区可用"
             : "等待网络与环境检查";
 
-  const compactRegion =
-    running && !busy && !connectionError ? formatCompactRegion(status.location?.country || "") : "";
   const shortTimezone = formatShortTimezone(settings.timezone);
+  const showOfflineQuickActions = Boolean(
+    running && !busy && !connectionError && (offlineRunning || network.mode !== "open"),
+  );
+  const showProviderQuickAction = !customProviderActive || Boolean(bridgeError);
   const providerSummary = customProviderActive
     ? [activeProviderName || "自定义供应商", activeProviderModel].filter(Boolean).join(" · ")
     : "官方订阅";
@@ -480,6 +469,8 @@ export function WorkbenchTopBar({
     onCloseBrowserTab,
   );
   const isSplitBrowser = Boolean(browserActive && browserDisplayMode === "docked");
+  const showSplitControl = Boolean(browserReady && unifiedTabsActive && onToggleBrowser);
+  const showClaudeWeb = Boolean(browserReady && onOpenClaudeWeb && !offlineRunning && !setupProxy);
   const browserBadge = connectionError
     ? "离线"
     : busy
@@ -577,107 +568,153 @@ export function WorkbenchTopBar({
               transition={{ duration: 0.16, ease: MOTION_EASE }}
               className={`box-control-popover ${GLASS_ELEVATED} tone-chrome-glass-elevated tn-prose-cjk tone-focus relative max-h-[calc(100dvh-56px)] w-full overflow-visible rounded-[28px] focus:outline-none focus-visible:shadow-[var(--tone-shadow-focus)]`}
             >
-              <div className="relative z-10 flex max-h-[calc(100dvh-56px)] flex-col gap-2 overflow-y-auto overscroll-contain rounded-[inherit] p-2.5">
+              <div className="tone-scrollbar relative z-10 flex max-h-[calc(100dvh-56px)] flex-col gap-2 overflow-y-auto overscroll-contain rounded-[inherit] p-2.5">
                 <ToneGlassSurfaceContext.Provider value={true}>
-                  {/* 1. Mini Glass-Box Hero Header + Primary Power Control */}
-                  <div className="flex items-center gap-3 rounded-[18px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/80 p-2.5">
-                    <button
-                      type="button"
-                      onClick={handleHeroTap}
-                      title="轻敲玻璃盒互动"
-                      aria-label="轻敲玻璃盒互动"
-                      className="tone-pressable relative flex h-[48px] w-[48px] flex-none cursor-[var(--control-cursor,pointer)] items-center justify-center overflow-hidden rounded-[12px] border border-[var(--tone-border)] bg-[var(--tone-bg-stage)] p-0 hover:border-[var(--tone-border-hover)]"
-                    >
-                      <span className="pointer-events-none absolute top-1 left-1 h-2 w-2 rounded-tl-[2px] border-t border-l border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]" />
-                      <span className="pointer-events-none absolute top-1 right-1 h-2 w-2 rounded-tr-[2px] border-t border-r border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]" />
-                      <span className="pointer-events-none absolute bottom-1 left-1 h-2 w-2 rounded-bl-[2px] border-b border-l border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]" />
-                      <span className="pointer-events-none absolute right-1 bottom-1 h-2 w-2 rounded-br-[2px] border-r border-b border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]" />
-                      <img
-                        src={moodSprite}
-                        alt=""
-                        className="h-[40px] w-[40px] object-contain select-none"
-                        draggable={false}
-                      />
-                    </button>
-
-                    <div className="grid min-w-0 flex-1 gap-0.5">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span
-                          className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
-                            busy || moodMeta.scanning || resolvedMood === "working"
-                              ? "animate-pulse motion-reduce:animate-none"
-                              : ""
-                          }`}
-                          style={{
-                            backgroundColor: connectionError
-                              ? "var(--tone-danger)"
-                              : offlineRunning
-                                ? customProviderActive
-                                  ? bridgeDotColor
-                                  : "var(--tone-info)"
-                                : moodMeta.auraColor,
-                          }}
-                          aria-hidden="true"
+                  {/* 1. Mini Glass-Box Hero Header + Primary Power Control + Offline Quick Actions */}
+                  <div className="flex flex-col gap-2 rounded-[18px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/80 p-2.5">
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={handleHeroTap}
+                        title="轻敲玻璃盒互动"
+                        aria-label="轻敲玻璃盒互动"
+                        className="tone-pressable relative flex h-[48px] w-[48px] flex-none cursor-[var(--control-cursor,pointer)] items-center justify-center overflow-hidden rounded-[12px] border border-[var(--tone-border)] bg-[var(--tone-bg-stage)] p-0 hover:border-[var(--tone-border-hover)]"
+                      >
+                        <span className="pointer-events-none absolute top-1 left-1 h-2 w-2 rounded-tl-[2px] border-t border-l border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]" />
+                        <span className="pointer-events-none absolute top-1 right-1 h-2 w-2 rounded-tr-[2px] border-t border-r border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]" />
+                        <span className="pointer-events-none absolute bottom-1 left-1 h-2 w-2 rounded-bl-[2px] border-b border-l border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]" />
+                        <span className="pointer-events-none absolute right-1 bottom-1 h-2 w-2 rounded-br-[2px] border-r border-b border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]" />
+                        <img
+                          src={moodSprite}
+                          alt=""
+                          className="h-[40px] w-[40px] object-contain select-none"
+                          draggable={false}
                         />
-                        <span className="truncate text-[13px] leading-tight font-semibold text-[var(--tone-ink)]">
-                          {busy && status.job?.message ? status.job.message : popoverStatusTitle}
+                      </button>
+
+                      <div className="grid min-w-0 flex-1 gap-0.5">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
+                              busy || moodMeta.scanning || resolvedMood === "working"
+                                ? "animate-pulse motion-reduce:animate-none"
+                                : ""
+                            }`}
+                            style={{
+                              backgroundColor: connectionError
+                                ? "var(--tone-danger)"
+                                : offlineRunning
+                                  ? customProviderActive
+                                    ? bridgeDotColor
+                                    : "var(--tone-info)"
+                                  : moodMeta.auraColor,
+                            }}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate text-[13px] leading-tight font-semibold text-[var(--tone-ink)]">
+                            {busy && status.job?.message ? status.job.message : popoverStatusTitle}
+                          </span>
+                        </div>
+                        <span className="truncate pl-3 text-xs leading-tight text-[var(--tone-ink-muted)]">
+                          {popoverStatusSubtitle}
                         </span>
                       </div>
-                      <span className="truncate pl-3 text-xs leading-tight text-[var(--tone-ink-muted)]">
-                        {popoverStatusSubtitle}
-                      </span>
+
+                      {!running && !busy && onStart ? (
+                        <ToneButton
+                          variant="primary"
+                          size="xs"
+                          className="h-7 shrink-0 rounded-full px-3 text-xs whitespace-nowrap"
+                          disabled={!canWake}
+                          onClick={() => {
+                            closePopover(false);
+                            void onStart();
+                          }}
+                          title="启动隔离虚拟机"
+                        >
+                          <Power
+                            size={12}
+                            strokeWidth={TONE_ICON_STROKE}
+                            absoluteStrokeWidth
+                            aria-hidden="true"
+                          />
+                          <span>启动</span>
+                        </ToneButton>
+                      ) : (
+                        <ToneButton
+                          variant="outline"
+                          size="xs"
+                          className="h-7 shrink-0 rounded-full px-3 text-xs whitespace-nowrap hover:enabled:border-[var(--tone-danger-border)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]"
+                          disabled={
+                            Boolean(startRequest) ||
+                            (!running && !busy) ||
+                            (status.job?.kind === "stop" && busy)
+                          }
+                          onClick={() => {
+                            closePopover(false);
+                            void onStop();
+                          }}
+                          title="手动停止虚拟机，释放内存与 CPU"
+                        >
+                          <Power
+                            size={12}
+                            strokeWidth={TONE_ICON_STROKE}
+                            absoluteStrokeWidth
+                            aria-hidden="true"
+                          />
+                          <span>停止</span>
+                        </ToneButton>
+                      )}
                     </div>
 
-                    {!running && !busy && onStart ? (
-                      <ToneButton
-                        variant="primary"
-                        size="xs"
-                        className="h-7 shrink-0 rounded-full px-3 text-xs whitespace-nowrap"
-                        disabled={!canWake}
-                        onClick={() => {
-                          closePopover(false);
-                          void onStart();
-                        }}
-                        title="启动隔离虚拟机"
-                      >
-                        <Power
-                          size={12}
-                          strokeWidth={TONE_ICON_STROKE}
-                          absoluteStrokeWidth
-                          aria-hidden="true"
-                        />
-                        <span>启动</span>
-                      </ToneButton>
-                    ) : (
-                      <ToneButton
-                        variant="outline"
-                        size="xs"
-                        className="h-7 shrink-0 rounded-full px-3 text-xs whitespace-nowrap hover:enabled:border-[var(--tone-danger-border)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]"
-                        disabled={
-                          Boolean(startRequest) ||
-                          (!running && !busy) ||
-                          (status.job?.kind === "stop" && busy)
-                        }
-                        onClick={() => {
-                          closePopover(false);
-                          void onStop();
-                        }}
-                        title="手动停止虚拟机，释放内存与 CPU"
-                      >
-                        <Power
-                          size={12}
-                          strokeWidth={TONE_ICON_STROKE}
-                          absoluteStrokeWidth
-                          aria-hidden="true"
-                        />
-                        <span>停止</span>
-                      </ToneButton>
+                    {showOfflineQuickActions && (
+                      <div className="flex items-center gap-1.5 border-t border-[var(--tone-border-subtle)] pt-2">
+                        {showProviderQuickAction && (
+                          <ToneButton
+                            variant="soft-accent"
+                            size="xs"
+                            className="h-7 flex-1 rounded-full px-2.5 text-xs whitespace-nowrap"
+                            onClick={() => {
+                              closePopover(false);
+                              if (onOpenProviders) onOpenProviders();
+                              else openSettings("providers");
+                            }}
+                          >
+                            <Plug
+                              size={12}
+                              strokeWidth={TONE_ICON_STROKE}
+                              absoluteStrokeWidth
+                              aria-hidden="true"
+                            />
+                            <span>配置自定义供应商</span>
+                          </ToneButton>
+                        )}
+                        <ToneButton
+                          variant="soft"
+                          size="xs"
+                          className={`h-7 rounded-full px-2.5 text-xs whitespace-nowrap ${
+                            showProviderQuickAction ? "shrink-0" : "flex-1"
+                          }`}
+                          onClick={() => {
+                            closePopover(false);
+                            openSafetyCenter("checks");
+                          }}
+                        >
+                          <Shield
+                            size={12}
+                            strokeWidth={TONE_ICON_STROKE}
+                            absoluteStrokeWidth
+                            aria-hidden="true"
+                          />
+                          <span>查看网络检查</span>
+                        </ToneButton>
+                      </div>
                     )}
                   </div>
 
                   {/* 2. Box Capabilities & Environment Telemetry Rows */}
                   <div className="divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[18px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/80">
-                    {/* Row 1: Isolated Browser + claude.ai Shortcut */}
+                    {/* Row 1: Isolated Browser + Split Toggle / claude.ai Shortcut */}
                     <div className="flex min-h-[40px] items-center transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]">
                       <button
                         type="button"
@@ -702,44 +739,66 @@ export function WorkbenchTopBar({
                         <span className="shrink-0 text-xs font-medium whitespace-nowrap text-[var(--tone-ink)]">
                           隔离浏览器
                         </span>
+                        {browserReady && !showSplitControl && !showClaudeWeb && (
+                          <span className="tone-tabular min-w-0 flex-1 text-right font-sans text-xs whitespace-nowrap text-[var(--tone-ink-muted)]">
+                            {browserBadge}
+                          </span>
+                        )}
                       </button>
                       {browserReady ? (
-                        onOpenClaudeWeb && !offlineRunning && !setupProxy ? (
+                        showSplitControl || showClaudeWeb ? (
                           <div className="mr-2.5 flex flex-none items-center gap-1.5">
-                            {browserTabCount > 0 && (
+                            {!showSplitControl && browserTabCount > 0 && (
                               <span className="tone-tabular font-sans text-xs whitespace-nowrap text-[var(--tone-ink-muted)]">
                                 {browserBadge}
                               </span>
                             )}
-                            <ToneButton
-                              variant="soft"
-                              size="xs"
-                              className="h-6 rounded-full px-2 text-xs"
-                              onClick={() => {
-                                closePopover(false);
-                                onOpenClaudeWeb();
-                              }}
-                            >
-                              <WarmRayMark
-                                size={11}
-                                className="shrink-0 text-[var(--tone-accent)]"
-                              />
-                              <span>claude.ai</span>
-                            </ToneButton>
+                            {showSplitControl && (
+                              <ToneButton
+                                variant={isSplitBrowser ? "soft-accent" : "soft"}
+                                size="xs"
+                                className="h-6 rounded-full px-2 text-xs whitespace-nowrap"
+                                aria-pressed={isSplitBrowser}
+                                onClick={() => {
+                                  closePopover(false);
+                                  onToggleBrowser?.();
+                                }}
+                              >
+                                <Columns2
+                                  size={11}
+                                  strokeWidth={TONE_ICON_STROKE}
+                                  absoluteStrokeWidth
+                                  aria-hidden="true"
+                                />
+                                <span>{isSplitBrowser ? "收起分屏" : "分屏对照"}</span>
+                              </ToneButton>
+                            )}
+                            {showClaudeWeb && (
+                              <ToneButton
+                                variant="soft"
+                                size="xs"
+                                className="h-6 rounded-full px-2 text-xs whitespace-nowrap"
+                                onClick={() => {
+                                  closePopover(false);
+                                  onOpenClaudeWeb?.();
+                                }}
+                              >
+                                <WarmRayMark
+                                  size={11}
+                                  className="shrink-0 text-[var(--tone-accent)]"
+                                />
+                                <span>claude.ai</span>
+                              </ToneButton>
+                            )}
                           </div>
                         ) : (
-                          <>
-                            <span className="tone-tabular mr-1 shrink-0 font-sans text-xs whitespace-nowrap text-[var(--tone-ink-muted)]">
-                              {browserBadge}
-                            </span>
-                            <ChevronRight
-                              size={13}
-                              strokeWidth={TONE_ICON_STROKE}
-                              absoluteStrokeWidth
-                              className="pointer-events-none mr-3 shrink-0 text-[var(--tone-ink-faint)]"
-                              aria-hidden="true"
-                            />
-                          </>
+                          <ChevronRight
+                            size={13}
+                            strokeWidth={TONE_ICON_STROKE}
+                            absoluteStrokeWidth
+                            className="pointer-events-none mr-3 shrink-0 text-[var(--tone-ink-faint)]"
+                            aria-hidden="true"
+                          />
                         )
                       ) : (
                         <span className="mr-3 shrink-0 text-xs whitespace-nowrap text-[var(--tone-ink-faint)]">
@@ -849,8 +908,17 @@ export function WorkbenchTopBar({
                         closePopover(false);
                         openSafetyCenter("checks");
                       }}
+                      title={safetyTitle || undefined}
                     >
-                      {healthy ? (
+                      {safetyPill?.tone === "danger" ? (
+                        <ShieldAlert
+                          size={14}
+                          strokeWidth={TONE_ICON_STROKE}
+                          absoluteStrokeWidth
+                          className="shrink-0 text-[var(--tone-danger)]"
+                          aria-hidden="true"
+                        />
+                      ) : healthy || safetyPill?.tone === "ok" ? (
                         <ShieldCheck
                           size={14}
                           strokeWidth={TONE_ICON_STROKE}
@@ -863,17 +931,46 @@ export function WorkbenchTopBar({
                           size={14}
                           strokeWidth={TONE_ICON_STROKE}
                           absoluteStrokeWidth
-                          className="shrink-0 text-[var(--tone-ink-muted)]"
+                          className={
+                            safetyPill?.tone === "warning"
+                              ? "shrink-0 text-[var(--tone-warning)]"
+                              : "shrink-0 text-[var(--tone-ink-muted)]"
+                          }
                           aria-hidden="true"
                         />
                       )}
                       <span className="shrink-0 text-xs font-medium whitespace-nowrap text-[var(--tone-ink)]">
                         网络安全
                       </span>
-                      <span
-                        className={`min-w-0 flex-1 text-right text-xs font-medium whitespace-nowrap ${safetyTag.tone}`}
-                      >
-                        {safetyTag.label}
+                      <span className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+                        <span
+                          className={`truncate text-xs font-medium whitespace-nowrap ${safetyTag.tone}`}
+                        >
+                          {safetyTag.label}
+                        </span>
+                        {safetyPill && safetyPill.pillLabel !== safetyTag.label && (
+                          <>
+                            <span
+                              className="text-xs text-[var(--tone-ink-faint)]"
+                              aria-hidden="true"
+                            >
+                              ·
+                            </span>
+                            <span
+                              className={`tone-tabular shrink-0 text-xs font-medium whitespace-nowrap ${
+                                safetyPill.tone === "danger"
+                                  ? "text-[var(--tone-danger-ink)]"
+                                  : safetyPill.tone === "warning"
+                                    ? "text-[var(--tone-warning-ink)]"
+                                    : safetyPill.tone === "ok"
+                                      ? "text-[var(--tone-success-ink)]"
+                                      : "text-[var(--tone-ink-muted)]"
+                              }`}
+                            >
+                              {safetyPill.pillLabel}
+                            </span>
+                          </>
+                        )}
                       </span>
                       <ChevronRight
                         size={13}
@@ -981,6 +1078,45 @@ export function WorkbenchTopBar({
                         aria-hidden="true"
                       />
                     </button>
+
+                    {/* Row 6: Global Command Palette */}
+                    {onOpenCommandPalette && !connectionError && (
+                      <button
+                        type="button"
+                        data-testid="control-center-command-palette"
+                        className="flex min-h-[40px] w-full cursor-[var(--control-cursor,default)] items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]"
+                        onClick={() => {
+                          closePopover(false);
+                          onOpenCommandPalette();
+                        }}
+                      >
+                        <Search
+                          size={14}
+                          strokeWidth={TONE_ICON_STROKE}
+                          absoluteStrokeWidth
+                          className="shrink-0 text-[var(--tone-ink-muted)]"
+                          aria-hidden="true"
+                        />
+                        <span className="shrink-0 text-xs font-medium whitespace-nowrap text-[var(--tone-ink)]">
+                          命令面板
+                        </span>
+                        <span className="flex min-w-0 flex-1 items-center justify-end">
+                          <kbd
+                            style={{ fontFamily: "var(--tone-font-kbd, var(--tone-font-mono))" }}
+                            className="tone-tabular text-xs leading-none font-normal text-[var(--tone-ink-muted)]"
+                          >
+                            ⌘K
+                          </kbd>
+                        </span>
+                        <ChevronRight
+                          size={13}
+                          strokeWidth={TONE_ICON_STROKE}
+                          absoluteStrokeWidth
+                          className="shrink-0 text-[var(--tone-ink-faint)]"
+                          aria-hidden="true"
+                        />
+                      </button>
+                    )}
                   </div>
 
                   {/* 3. Live Hardware Resources (100% Opaque Subtle Card) */}
@@ -1232,101 +1368,36 @@ export function WorkbenchTopBar({
         </div>
       )}
 
-      {/* Right zone: optional app update badge + quiet ghost toolbar actions + single status capsule */}
+      {/* Right zone: optional app update badge + danger-only alert / split-exit icon + single minimal status capsule */}
       <div className="workbench-topbar-right relative flex flex-none items-center gap-1">
         <AppUpdateButton updates={appUpdates} />
 
-        {armorReport &&
-          (() => {
-            const safetyPill = deriveSafetyOverviewState(armorReport);
-            const isDanger = safetyPill.tone === "danger";
-            const isOk = safetyPill.tone === "ok";
-            const safetyTitle = safetyPill.headline.includes(safetyPill.pillLabel)
-              ? `${safetyPill.headline} · 打开安全中心`
-              : `${safetyPill.headline}（${safetyPill.pillLabel}）· 打开安全中心`;
-            return (
-              <button
-                type="button"
-                className={
-                  isDanger
-                    ? "topbar-armor-pill tone-press tone-tabular tone-focus inline-flex h-[26px] cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-full border-0 bg-[var(--tone-danger-soft)] px-2.5 text-xs font-medium whitespace-nowrap text-[var(--tone-danger-ink)] transition-colors duration-[var(--tone-dur-instant)] hover:brightness-[0.97]"
-                    : "topbar-armor-pill tone-press tone-focus inline-flex h-7 w-7 shrink-0 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-[var(--tone-radius-md)] border-0 bg-transparent text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
-                }
-                onClick={() => {
-                  closePopover(false);
-                  openSafetyCenter("overview");
-                }}
-                aria-label={safetyPill.pillAriaLabel}
-                title={safetyTitle}
-              >
-                {isDanger ? (
-                  <ShieldAlert
-                    size={13.5}
-                    strokeWidth={TONE_ICON_STROKE}
-                    absoluteStrokeWidth
-                    className="shrink-0 text-[var(--tone-danger)]"
-                    aria-hidden="true"
-                  />
-                ) : isOk ? (
-                  <ShieldCheck
-                    size={14}
-                    strokeWidth={TONE_ICON_STROKE}
-                    absoluteStrokeWidth
-                    className="shrink-0 text-[var(--tone-success)]"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <Shield
-                    size={14}
-                    strokeWidth={TONE_ICON_STROKE}
-                    absoluteStrokeWidth
-                    className={
-                      safetyPill.tone === "warning"
-                        ? "shrink-0 text-[var(--tone-warning)]"
-                        : "shrink-0 text-[var(--tone-ink-muted)]"
-                    }
-                    aria-hidden="true"
-                  />
-                )}
-                {isDanger && (
-                  <span className="tone-tabular text-xs leading-none font-medium">
-                    {safetyPill.pillLabel}
-                  </span>
-                )}
-              </button>
-            );
-          })()}
-
-        {onOpenCommandPalette && running && status.ready && !connectionError && (
+        {safetyPill?.tone === "danger" && (
           <button
             type="button"
-            data-testid="topbar-command-palette"
-            className="topbar-command-pill tone-press tone-focus group inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1 rounded-[var(--tone-radius-md)] border-0 bg-transparent px-2 text-xs whitespace-nowrap text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+            className="topbar-armor-pill tone-press tone-tabular tone-focus inline-flex h-[26px] cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-full border-0 bg-[var(--tone-danger-soft)] px-2.5 text-xs font-medium whitespace-nowrap text-[var(--tone-danger-ink)] transition-colors duration-[var(--tone-dur-instant)] hover:brightness-[0.97]"
             onClick={() => {
               closePopover(false);
-              onOpenCommandPalette();
+              openSafetyCenter("overview");
             }}
-            aria-label="全局命令面板"
-            title="全局命令面板 ⌘K"
+            aria-label={safetyPill.pillAriaLabel}
+            title={safetyTitle}
           >
-            <Search
-              size={13}
+            <ShieldAlert
+              size={13.5}
               strokeWidth={TONE_ICON_STROKE}
               absoluteStrokeWidth
-              className="shrink-0"
+              className="shrink-0 text-[var(--tone-danger)]"
               aria-hidden="true"
             />
-            <kbd
-              style={{ fontFamily: "var(--tone-font-kbd, var(--tone-font-mono))" }}
-              className="tone-tabular text-xs leading-none font-normal text-[var(--tone-ink-faint)] transition-colors duration-[var(--tone-dur-instant)] group-hover:text-[var(--tone-ink-muted)]"
-            >
-              ⌘K
-            </kbd>
+            <span className="tone-tabular text-xs leading-none font-medium">
+              {safetyPill.pillLabel}
+            </span>
           </button>
         )}
 
         <AnimatePresence initial={false}>
-          {browserReady && (onToggleBrowser || onOpenBrowser) && (
+          {browserReady && isSplitBrowser && (onToggleBrowser || onOpenBrowser) && (
             <m.button
               key="topbar-browser-btn"
               type="button"
@@ -1334,61 +1405,22 @@ export function WorkbenchTopBar({
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.94 }}
               transition={{ duration: 0.14, ease: MOTION_EASE }}
-              className={`topbar-browser-button tone-press tone-focus tone-tabular inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-[var(--tone-radius-md)] border-0 px-2 text-xs font-medium whitespace-nowrap transition-colors duration-[var(--tone-dur-instant)] ${
-                (unifiedTabsActive ? isSplitBrowser : browserActive)
-                  ? "bg-[var(--tone-bg-active)] text-[var(--tone-ink)]"
-                  : "bg-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
-              }`}
+              className="topbar-browser-button tone-press tone-focus inline-flex h-7 w-7 shrink-0 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-[var(--tone-radius-md)] border-0 bg-[var(--tone-bg-active)] text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]"
               onClick={() => {
                 closePopover(false);
                 (onToggleBrowser ?? onOpenBrowser)?.();
               }}
-              aria-pressed={unifiedTabsActive ? isSplitBrowser : browserActive}
-              aria-label={
-                unifiedTabsActive
-                  ? isSplitBrowser
-                    ? "收起分屏浏览器"
-                    : "分屏对照浏览器"
-                  : browserTabCount > 0
-                    ? `隔离浏览器（${browserTabCount} 个标签页）`
-                    : "隔离浏览器"
-              }
-              title={
-                unifiedTabsActive
-                  ? isSplitBrowser
-                    ? "收起右侧分屏"
-                    : "与工作区分屏对照"
-                  : "隔离浏览器"
-              }
+              aria-pressed={true}
+              aria-label="收起分屏浏览器"
+              title="收起右侧分屏"
             >
-              {unifiedTabsActive ? (
-                <>
-                  <Columns2
-                    size={13.5}
-                    strokeWidth={TONE_ICON_STROKE}
-                    absoluteStrokeWidth
-                    className="shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span className="text-xs leading-none max-[900px]:hidden">分屏</span>
-                </>
-              ) : (
-                <>
-                  <Globe2
-                    size={13.5}
-                    strokeWidth={TONE_ICON_STROKE}
-                    absoluteStrokeWidth
-                    className="shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span className="text-xs leading-none max-[600px]:hidden">浏览器</span>
-                  {browserTabCount > 0 && (
-                    <span className="tone-tabular text-xs leading-none text-[var(--tone-ink-muted)]">
-                      {browserTabCount}
-                    </span>
-                  )}
-                </>
-              )}
+              <Columns2
+                size={14}
+                strokeWidth={TONE_ICON_STROKE}
+                absoluteStrokeWidth
+                className="shrink-0"
+                aria-hidden="true"
+              />
             </m.button>
           )}
         </AnimatePresence>
@@ -1432,18 +1464,6 @@ export function WorkbenchTopBar({
           <span className="text-xs leading-none font-medium text-[var(--tone-ink)]">
             {pillLabel}
           </span>
-
-          {compactRegion && (
-            <span className="max-w-[92px] truncate text-xs text-[var(--tone-ink-muted)] max-[780px]:hidden">
-              {compactRegion}
-            </span>
-          )}
-
-          {delayMs !== null && latencyEnabled && (
-            <span className="tone-tabular font-sans text-[length:var(--tone-text-xs)] text-[var(--tone-ink-muted)] max-[680px]:hidden">
-              {delayMs} ms
-            </span>
-          )}
 
           <ChevronDown
             size={12}

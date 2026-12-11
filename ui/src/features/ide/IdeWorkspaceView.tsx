@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Plug, WifiOff, X } from "lucide-react";
 import {
   type ChangeEvent,
   type MutableRefObject,
@@ -14,7 +13,6 @@ import {
 import { normalizeURL, writeClipboard } from "../../api";
 import type { DownloadItem } from "../../browser-downloads";
 import type { ClaudeAccountProfile, ClaudeExitNode } from "../../claude-accounts";
-import { ToneButton } from "../../components/tone";
 import { AnimatePresence, MOTION_EASE, m } from "../../motion";
 import { isNativeBrowserAvailable } from "../../native-browser";
 import { isGuestLocalURL } from "../../safety-state";
@@ -164,7 +162,6 @@ export function IdeWorkspaceView({
   setupProxy = false,
   networkMode,
   accountSignedIn,
-  accountsLoaded = true,
   accounts,
   exitNodes = [],
   onAtomicSwitchAccount,
@@ -196,7 +193,6 @@ export function IdeWorkspaceView({
   onManageProject,
   onActiveProjectChange,
   onManageAccounts,
-  onStopEnvironment,
   onOpenSettings,
   onNotify,
   onFallbackClipboard,
@@ -219,7 +215,6 @@ export function IdeWorkspaceView({
 
   const [drawerZoom, setDrawerZoom] = useState(1);
   const [drawerAddress, setDrawerAddress] = useState("");
-  const [guideDismissed, setGuideDismissed] = useState(false);
   const [bypassOfflineUrl, setBypassOfflineUrl] = useState("");
   const [nativeLoading, setNativeLoading] = useState(false);
   const [failClosedBlocked, setFailClosedBlocked] = useState(false);
@@ -707,13 +702,6 @@ export function IdeWorkspaceView({
   const officialAccountSignedIn =
     accountSignedIn ?? accounts.some((item) => item.status !== "signed_out");
   const isOffline = Boolean(setupProxy || (networkMode && networkMode !== "open"));
-  const stateHydrated = ready && running && accountsLoaded && Boolean(ideStatus || providersState);
-  const showOnboardingGuide =
-    !guideDismissed &&
-    stateHydrated &&
-    resolvedActiveMode === "subscription" &&
-    !officialAccountSignedIn &&
-    Boolean(activeProject);
   const currentDrawerUrl = activeBrowserTab?.url || "";
   const showDrawerOfflineOverlay = Boolean(
     ready &&
@@ -1010,7 +998,6 @@ export function IdeWorkspaceView({
               onManageAccounts={onManageAccounts}
               onManageProviders={onManageProviders}
               onOpenProjectTerminal={(proj) => void toggleTerminal(proj)}
-              onStopEnvironment={onStopEnvironment}
               onOpenSettings={onOpenSettings}
             />
           </m.div>
@@ -1058,6 +1045,8 @@ export function IdeWorkspaceView({
             attaching={uploadingAttachment}
             layoutMode={layoutMode}
             modePending={modePending}
+            setupProxy={setupProxy}
+            isOffline={isOffline}
             onToggleLayoutMode={() => void toggleLayoutMode()}
             onToggleTerminal={() => void toggleTerminal()}
             onNewTerminal={() => void newTerminal()}
@@ -1074,76 +1063,10 @@ export function IdeWorkspaceView({
             onManageAccounts={onManageAccounts}
             onReloadViewport={() => void selectProject(activeProject, true)}
             onManageProviders={onManageProviders}
+            onConfigureProxy={onConfigureProxy}
+            onOpenSafety={onOpenSafety}
             onOpenSettings={onOpenSettings}
           />
-
-          {showOnboardingGuide && (
-            <section
-              aria-label="首次使用引导"
-              className="flex flex-none flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)]/75 py-1.5 pr-2 pl-3 text-xs"
-            >
-              <div className="flex min-w-0 items-center gap-1.5 text-[var(--tone-ink-muted)]">
-                {isOffline ? (
-                  <WifiOff
-                    size={12.5}
-                    strokeWidth={1.5}
-                    className="shrink-0 text-[var(--tone-ink-muted)]"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <Plug
-                    size={12.5}
-                    strokeWidth={1.5}
-                    className="shrink-0 text-[var(--tone-ink-muted)]"
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="truncate leading-snug text-[var(--tone-ink-secondary)]">
-                  {setupProxy
-                    ? "离线模式 · 未登录"
-                    : isOffline
-                      ? "外网已关闭 · 未登录"
-                      : "未登录官方账号"}
-                </span>
-              </div>
-              <div className="ml-auto flex max-w-full min-w-0 flex-wrap items-center gap-1">
-                <ToneButton
-                  variant="ghost"
-                  size="xs"
-                  className="h-6 max-w-full px-2 text-xs font-medium enabled:text-[var(--tone-accent-ink)] enabled:hover:bg-[var(--tone-accent-soft)] enabled:hover:text-[var(--tone-accent-ink)]"
-                  onClick={onManageProviders ?? onOpenSettings}
-                >
-                  配置自定义供应商
-                </ToneButton>
-                <ToneButton
-                  variant="ghost"
-                  size="xs"
-                  className="h-6 max-w-full px-2 text-xs enabled:font-normal enabled:text-[var(--tone-ink-muted)] enabled:hover:bg-[var(--tone-bg-hover)] enabled:hover:text-[var(--tone-ink)]"
-                  onClick={() => {
-                    if (setupProxy) {
-                      (onConfigureProxy ?? onOpenSettings)();
-                    } else if (isOffline) {
-                      (onOpenSafety ?? onOpenSettings)();
-                    } else {
-                      onManageAccounts();
-                    }
-                  }}
-                >
-                  {setupProxy ? "去配置代理" : isOffline ? "查看网络检查" : "管理 Claude 账号"}
-                </ToneButton>
-                <ToneButton
-                  variant="ghost"
-                  size="icon-sm"
-                  className="h-6 w-6 enabled:text-[var(--tone-ink-faint)] enabled:hover:text-[var(--tone-ink)]"
-                  aria-label="关闭引导提示"
-                  title="收起提示"
-                  onClick={() => setGuideDismissed(true)}
-                >
-                  <X size={12} strokeWidth={1.5} aria-hidden="true" />
-                </ToneButton>
-              </div>
-            </section>
-          )}
 
           <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
             <IdeViewportPool

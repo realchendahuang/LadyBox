@@ -460,7 +460,7 @@ describe("AppContent unified code-server workbench", () => {
     });
   });
 
-  it("toggles right-side browser drawer in offline mode and guides proxy setup before official Claude login", async () => {
+  it("toggles right-side split browser via Control Center in offline mode and guides proxy setup before official Claude login", async () => {
     mockReadyWorkspaceApi({
       proxy: { active: false, selected: "" },
       networkMode: "closed",
@@ -468,20 +468,36 @@ describe("AppContent unified code-server workbench", () => {
 
     renderApp();
 
-    const pill = await screen.findByRole("button", { name: "环境状态：离线运行中" });
+    await waitFor(() => {
+      expect(document.title).toBe("app · LadyBox");
+    });
+    const pill = screen.getByRole("button", { name: "环境状态：离线运行中" });
     expect(pill).toBeInTheDocument();
 
-    // 1. Topbar browser button toggles right-side isolated browser drawer in-place
+    // 1. Default topbar right zone keeps only the minimal status pill (no browser/split/⌘K clutter)
     expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: /隔离浏览器/ }));
-    expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
+    expect(
+      screen.queryByRole("button", { name: /隔离浏览器|分屏对照|收起分屏浏览器|全局命令面板/ }),
+    ).not.toBeInTheDocument();
 
-    // 2. In offline mode (no proxy), Control Center hides the dead claude.ai shortcut
+    // Opening Control Center exposes offline quick actions + split browser toggle and hides dead claude.ai shortcut
     fireEvent.click(pill);
     expect(screen.queryByRole("button", { name: "claude.ai" })).not.toBeInTheDocument();
     expect(screen.getByText("未配置")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "配置自定义供应商" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "查看网络检查" })).toBeInTheDocument();
 
-    // 3. Logging in official Claude account without proxy shows prompt and routes to network setup
+    // Trigger split browser from Control Center -> surfaces minimal single-icon collapse button in topbar
+    fireEvent.click(screen.getByRole("button", { name: "分屏对照" }));
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
+    expect(useIdeStore.getState().browserDisplayMode).toBe("docked");
+    const collapseSplitBtn = screen.getByRole("button", { name: "收起分屏浏览器" });
+    expect(collapseSplitBtn).toBeInTheDocument();
+    fireEvent.click(collapseSplitBtn);
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
+
+    // 2. Logging in official Claude account without proxy shows prompt and routes to network setup
+    fireEvent.click(pill);
     fireEvent.click(screen.getByRole("button", { name: /Claude 账号/ }));
     await waitFor(() => {
       expect(screen.getByTestId("settings-panel")).toHaveAttribute(
@@ -944,7 +960,7 @@ describe("AppContent unified code-server workbench", () => {
     }
   });
 
-  it("opens GlobalCommandPalette via topbar ⌘K pill or Mod+K and routes ladybox:notification-click to target session", async () => {
+  it("opens GlobalCommandPalette via Control Center entry or Mod+K without topbar ⌘K pill and routes ladybox:notification-click to target session", async () => {
     mockReadyWorkspaceApi({
       projects: ["/workspace/app"],
       extra: (path) => {
@@ -978,8 +994,10 @@ describe("AppContent unified code-server workbench", () => {
       expect(document.title).toBe("app · LadyBox");
     });
 
-    // 1. Subtle ⌘K pill in WorkbenchTopBar opens GlobalCommandPalette synchronously
-    fireEvent.click(screen.getByRole("button", { name: "全局命令面板" }));
+    // 1. Topbar has no permanent ⌘K pill; Control Center exposes 命令面板 ⌘K entry
+    expect(screen.queryByRole("button", { name: "全局命令面板" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "环境状态：运行中" }));
+    fireEvent.click(screen.getByTestId("control-center-command-palette"));
     const palette = screen.getByRole("dialog", { name: "全局命令面板" });
     expect(palette).toBeInTheDocument();
     expect(within(palette).getByText("审查出口指纹")).toBeInTheDocument();

@@ -135,7 +135,8 @@ describe("WorkbenchTopBar", () => {
     expect(screen.queryByRole("dialog", { name: "LadyBox 控制中心" })).not.toBeInTheDocument();
   });
 
-  it("renders calm offline running status when running without proxy configured", () => {
+  it("renders calm offline running status with single right-side pill and exposes offline quick actions inside Control Center", () => {
+    const onOpenProviders = vi.fn();
     renderTopBar({
       running: true,
       setupProxy: true,
@@ -149,27 +150,46 @@ describe("WorkbenchTopBar", () => {
         projects: ["/workspace/demo"],
         job: { running: false },
       },
+      onOpenProviders,
     });
 
     const pill = screen.getByRole("button", { name: "环境状态：离线运行中" });
     expect(pill).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "隔离浏览器" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /隔离浏览器|分屏/ })).not.toBeInTheDocument();
+    expect(document.querySelectorAll(".workbench-topbar-right > button")).toHaveLength(1);
 
     fireEvent.click(pill);
     expect(screen.getByRole("dialog", { name: "LadyBox 控制中心" })).toBeInTheDocument();
     expect(screen.getByText("已就绪")).toBeInTheDocument();
     expect(screen.getByText("离线模式")).toBeInTheDocument();
+
+    // Offline quick actions replace the removed 3rd-layer workspace banner
+    fireEvent.click(screen.getByRole("button", { name: "配置自定义供应商" }));
+    expect(onOpenProviders).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: "LadyBox 控制中心" })).not.toBeInTheDocument();
+
+    fireEvent.click(pill);
+    fireEvent.click(screen.getByRole("button", { name: "查看网络检查" }));
+    expect(useOverlayStore.getState().safetyOpen).toBe(true);
+    expect(useOverlayStore.getState().safetyTab).toBe("checks");
   });
 
-  it("renders runtime-only topbar browser button, sidebar toggle, healthy shield, region, live latency, and Control Center actions when running", () => {
+  it("keeps topbar right zone to one minimal status pill while moving region, latency, split toggle, and actions into Control Center", () => {
     mockDelay.delayMs = 42;
+    const onOpenCommandPalette = vi.fn();
     const { props } = renderTopBar({
       running: true,
       showSidebarToggle: true,
+      showUnifiedTabs: true,
+      activeProjectLabel: "demo",
+      browserTabs: [
+        { id: "tab-1", kind: "web", title: "Docs", url: "https://example.com" },
+        { id: "tab-2", kind: "web", title: "Ref", url: "https://example.org" },
+      ],
       runtimeLabel: "运行中",
       boxMood: "ready_idle",
       browserTabCount: 2,
-      browserActive: true,
+      browserActive: false,
       claudeAccounts: [
         {
           id: "acc-1",
@@ -189,35 +209,45 @@ describe("WorkbenchTopBar", () => {
         location: { ip: "203.0.113.10", country: "日本", city: "东京" },
         job: { running: false },
       },
+      onSelectWorkspace: vi.fn(),
+      onSelectBrowserTab: vi.fn(),
+      onNewBrowserTab: vi.fn(),
+      onCloseBrowserTab: vi.fn(),
+      onOpenCommandPalette,
     });
 
     // Workspace-only sidebar toggle
     fireEvent.click(screen.getByRole("button", { name: "收起侧栏" }));
     expect(props.onToggleSidebar).toHaveBeenCalledTimes(1);
 
-    // Runtime-only topbar browser button with tab count badge (borderless ghost + soft active fill)
-    const topbarBrowserBtn = screen.getByRole("button", { name: "隔离浏览器（2 个标签页）" });
-    expect(topbarBrowserBtn).toHaveAttribute("aria-pressed", "true");
-    expect(topbarBrowserBtn).not.toHaveClass("tone-glass-lens", "tone-glass-pill-active");
-    expect(topbarBrowserBtn).toHaveClass("border-0", "bg-[var(--tone-bg-active)]");
-    fireEvent.click(topbarBrowserBtn);
-    expect(props.onToggleBrowser).toHaveBeenCalledTimes(1);
+    // Normal state: right zone has strictly 1 button (minimal status pill) — no browser/split/⌘K/region/latency clutter
+    expect(document.querySelectorAll(".workbench-topbar-right > button")).toHaveLength(1);
+    expect(
+      screen.queryByRole("button", { name: /收起分屏浏览器|分屏对照/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("topbar-command-palette")).not.toBeInTheDocument();
 
     const pill = screen.getByRole("button", { name: "环境状态：运行中" });
     expect(pill).not.toHaveClass("tone-glass-lens", "tone-glass-interactive");
     expect(pill.querySelector(".environment-shield")).toBeNull();
-    expect(pill).toHaveTextContent("日本");
-    expect(pill).toHaveTextContent("42 ms");
+    expect(pill).toHaveTextContent("运行中");
+    expect(pill).not.toHaveTextContent("日本");
+    expect(pill).not.toHaveTextContent("42 ms");
 
     fireEvent.click(pill);
     expect(screen.getByRole("dialog", { name: "LadyBox 控制中心" })).toBeInTheDocument();
-    expect(screen.getByText("2 个标签")).toBeInTheDocument();
     expect(screen.getByText("主力 Max")).toBeInTheDocument();
     expect(screen.getByText("5h 24%")).toBeInTheDocument();
     expect(screen.getByText("203.0.113.10 · 日本 · 东京")).toBeInTheDocument();
     expect(screen.getByTestId("popover-latency")).toHaveTextContent("42 ms");
 
+    // Toggle split browser directly from Control Center
+    fireEvent.click(screen.getByRole("button", { name: "分屏对照" }));
+    expect(props.onToggleBrowser).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: "LadyBox 控制中心" })).not.toBeInTheDocument();
+
     // Open claude.ai shortcut from Control Center browser row
+    fireEvent.click(pill);
     fireEvent.click(screen.getByRole("button", { name: "claude.ai" }));
     expect(props.onOpenClaudeWeb).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog", { name: "LadyBox 控制中心" })).not.toBeInTheDocument();
@@ -234,6 +264,12 @@ describe("WorkbenchTopBar", () => {
     expect(useOverlayStore.getState().safetyTab).toBe("checks");
     expect(screen.queryByRole("dialog", { name: "LadyBox 控制中心" })).not.toBeInTheDocument();
 
+    // Open command palette from Control Center
+    fireEvent.click(pill);
+    fireEvent.click(screen.getByTestId("control-center-command-palette"));
+    expect(onOpenCommandPalette).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: "LadyBox 控制中心" })).not.toBeInTheDocument();
+
     // Reopen and navigate to full status page
     fireEvent.click(pill);
     fireEvent.click(screen.getByRole("button", { name: "环境状态与分享" }));
@@ -243,6 +279,44 @@ describe("WorkbenchTopBar", () => {
     fireEvent.click(pill);
     fireEvent.click(screen.getByRole("button", { name: "停止" }));
     expect(props.onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("reveals minimal single-icon split-collapse button in topbar only while in docked split browser mode", () => {
+    const runningStatus = {
+      ready: true,
+      vm_running: true,
+      workspace: "/workspace/demo",
+      projects: ["/workspace/demo"],
+      job: { running: false },
+    };
+
+    // 1. Full-stage browser mode -> no topbar browser button
+    const { unmount: unmountFull } = renderTopBar({
+      running: true,
+      runtimeLabel: "运行中",
+      network: { mode: "open", label: "安全放行" },
+      status: runningStatus,
+      browserActive: true,
+      browserDisplayMode: "full",
+    });
+    expect(screen.queryByRole("button", { name: /分屏|隔离浏览器/ })).not.toBeInTheDocument();
+    unmountFull();
+
+    // 2. Docked split mode -> quiet single-icon collapse button appears
+    const { props } = renderTopBar({
+      running: true,
+      runtimeLabel: "运行中",
+      network: { mode: "open", label: "安全放行" },
+      status: runningStatus,
+      browserActive: true,
+      browserDisplayMode: "docked",
+    });
+    const collapseBtn = screen.getByRole("button", { name: "收起分屏浏览器" });
+    expect(collapseBtn).toHaveAttribute("aria-pressed", "true");
+    expect(collapseBtn).toHaveTextContent("");
+    expect(collapseBtn).toHaveClass("h-7", "w-7", "border-0", "bg-[var(--tone-bg-active)]");
+    fireEvent.click(collapseBtn);
+    expect(props.onToggleBrowser).toHaveBeenCalledTimes(1);
   });
 
   it("dismisses the Control Center popover on Escape key", () => {
@@ -406,7 +480,7 @@ describe("WorkbenchTopBar", () => {
     expect(document.activeElement).toBe(first);
   });
 
-  it("folds non-danger safety states into quiet icon-only ghost button and expands warning label only on danger", () => {
+  it("hides non-danger safety pills from topbar while keeping them inside Control Center, and surfaces danger alerts in topbar", () => {
     const baseReport: ArmorReport = {
       total_score: 72,
       max_achievable_score: 72,
@@ -441,7 +515,7 @@ describe("WorkbenchTopBar", () => {
       active_alerts: [],
     };
 
-    // 1. Healthy (ok) -> quiet borderless icon-only ghost button with accessible label + tooltip
+    // 1. Healthy (ok) -> hidden from topbar; reachable inside Control Center
     const okClient = createAppQueryClient();
     okClient.setQueryData(queryKeys.safety.armor(), baseReport);
     const { unmount: unmountOk } = render(
@@ -450,17 +524,15 @@ describe("WorkbenchTopBar", () => {
       </QueryClientProvider>,
     );
 
-    const okPill = screen.getByRole("button", { name: "安全状态：已守护" });
-    expect(okPill).toHaveTextContent("");
-    expect(okPill).toHaveClass("h-7", "w-7", "border-0", "bg-transparent");
-    expect(okPill).not.toHaveClass("tone-glass-lens");
-    expect(okPill).toHaveAttribute("title", expect.stringContaining("已守护"));
-    fireEvent.click(okPill);
+    expect(screen.queryByRole("button", { name: /安全状态：/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "环境状态：未启动" }));
+    expect(screen.getByText("已守护")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /网络安全/ }));
     expect(useOverlayStore.getState().safetyOpen).toBe(true);
     useOverlayStore.getState().reset();
     unmountOk();
 
-    // 2. Pending verification (warning / 待实测) -> also folded to icon-only ghost button (no noisy text)
+    // 2. Pending verification (warning / 待实测) -> hidden from topbar; visible inside Control Center
     const pendingClient = createAppQueryClient();
     pendingClient.setQueryData(queryKeys.safety.armor(), {
       ...baseReport,
@@ -483,13 +555,12 @@ describe("WorkbenchTopBar", () => {
         <WorkbenchTopBar {...buildProps()} />
       </QueryClientProvider>,
     );
-    const pendingBtn = screen.getByRole("button", { name: "安全状态：待实测" });
-    expect(pendingBtn).toHaveTextContent("");
-    expect(pendingBtn).toHaveClass("border-0", "bg-transparent");
-    expect(pendingBtn).toHaveAttribute("title", expect.stringContaining("待实测"));
+    expect(screen.queryByRole("button", { name: /安全状态：/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "环境状态：未启动" }));
+    expect(screen.getByText("待实测")).toBeInTheDocument();
     unmountPending();
 
-    // 3. Danger alert (外网已拦截) -> explicitly expands label with soft danger fill
+    // 3. Danger alert (外网已拦截) -> explicitly surfaces in topbar with soft danger fill
     const blockedClient = createAppQueryClient();
     blockedClient.setQueryData(queryKeys.safety.armor(), {
       ...baseReport,
@@ -514,7 +585,7 @@ describe("WorkbenchTopBar", () => {
     expect(blockedBtn).toHaveClass("bg-[var(--tone-danger-soft)]", "text-[var(--tone-danger-ink)]");
     unmountBlocked();
 
-    // 4. Suggestion (idle / 1 项建议) -> quiet icon-only ghost button with full aria-label & tooltip
+    // 4. Suggestion (idle / 1 项建议) -> hidden from topbar; visible inside Control Center
     const suggestionClient = createAppQueryClient();
     suggestionClient.setQueryData(queryKeys.safety.armor(), {
       ...baseReport,
@@ -537,10 +608,9 @@ describe("WorkbenchTopBar", () => {
         <WorkbenchTopBar {...buildProps()} />
       </QueryClientProvider>,
     );
-    const suggestionBtn = screen.getByRole("button", { name: "安全状态：1 项建议" });
-    expect(suggestionBtn).toHaveTextContent("");
-    expect(suggestionBtn).toHaveClass("border-0", "bg-transparent");
-    expect(suggestionBtn).toHaveAttribute("title", expect.stringContaining("1 项建议"));
+    expect(screen.queryByRole("button", { name: /安全状态：/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "环境状态：未启动" }));
+    expect(screen.getByText("1 项建议")).toBeInTheDocument();
   });
 
   it("labels ballooned guest memory denominator as elastic pool with quota ceiling and omits label when fixed", () => {
@@ -607,12 +677,8 @@ describe("WorkbenchTopBar", () => {
     expect(screen.queryByText(/弹性池/)).not.toBeInTheDocument();
   });
 
-  it("renders subtle ⌘K command pill only when running and ready with onOpenCommandPalette", () => {
+  it("removes permanent ⌘K command pill from topbar and exposes 命令面板 ⌘K inside Control Center", () => {
     const onOpenCommandPalette = vi.fn();
-    const { unmount } = renderTopBar({ onOpenCommandPalette });
-    expect(screen.queryByRole("button", { name: "全局命令面板" })).not.toBeInTheDocument();
-    unmount();
-
     renderTopBar({
       running: true,
       runtimeLabel: "运行中",
@@ -627,12 +693,17 @@ describe("WorkbenchTopBar", () => {
       onOpenCommandPalette,
     });
 
-    const cmdBtn = screen.getByRole("button", { name: "全局命令面板" });
+    // No permanent search/⌘K pill in the topbar
+    expect(screen.queryByTestId("topbar-command-palette")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /全局命令面板|命令面板/ })).not.toBeInTheDocument();
+
+    // Accessible inside Control Center popover
+    fireEvent.click(screen.getByRole("button", { name: "环境状态：运行中" }));
+    const cmdBtn = screen.getByTestId("control-center-command-palette");
+    expect(cmdBtn).toHaveTextContent("命令面板");
     expect(cmdBtn).toHaveTextContent("⌘K");
-    expect(cmdBtn).toHaveClass("border-0", "bg-transparent");
-    expect(cmdBtn).not.toHaveClass("tone-glass-lens", "rounded-full");
-    expect(cmdBtn.querySelector(".tone-kbd")).toBeNull();
     fireEvent.click(cmdBtn);
     expect(onOpenCommandPalette).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: "LadyBox 控制中心" })).not.toBeInTheDocument();
   });
 });

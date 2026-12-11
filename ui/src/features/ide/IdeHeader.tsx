@@ -10,9 +10,11 @@ import {
   Plug,
   RefreshCw,
   Settings,
+  ShieldCheck,
   Sparkles,
   SquareTerminal,
   UsersRound,
+  WifiOff,
 } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -83,6 +85,8 @@ export interface IdeHeaderProps {
   attaching?: boolean;
   layoutMode: IdeLayoutMode;
   modePending?: boolean;
+  setupProxy?: boolean;
+  isOffline?: boolean;
   onToggleLayoutMode: () => void;
   onToggleTerminal?: () => void;
   onNewTerminal?: () => void;
@@ -95,11 +99,16 @@ export interface IdeHeaderProps {
   onManageAccounts?: () => void;
   onReloadViewport: () => void;
   onManageProviders?: () => void;
+  onConfigureProxy?: () => void;
+  onOpenSafety?: () => void;
   onOpenSettings: () => void;
 }
 
 const MENU_ITEM_BASE =
   "tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-instant)] hover:enabled:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] disabled:cursor-default disabled:opacity-45";
+
+const MENU_KBD_CLASS =
+  "tone-tabular shrink-0 border-0 bg-transparent px-0 font-mono text-xs leading-none font-normal text-[var(--tone-ink-faint)] shadow-none select-none";
 
 export function IdeHeader({
   activeProject,
@@ -126,6 +135,8 @@ export function IdeHeader({
   attaching = false,
   layoutMode,
   modePending = false,
+  setupProxy = false,
+  isOffline = false,
   onToggleLayoutMode,
   onToggleTerminal,
   onNewTerminal,
@@ -138,6 +149,8 @@ export function IdeHeader({
   onManageAccounts,
   onReloadViewport,
   onManageProviders,
+  onConfigureProxy,
+  onOpenSafety,
   onOpenSettings,
 }: IdeHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -709,60 +722,19 @@ export function IdeHeader({
           </ToneButton>
         )}
 
-        {onAttachImage && (
+        {layoutMode === "ide" && (
           <ToneButton
             variant="ghost"
             size="xs"
             className="h-7 px-2 text-xs whitespace-nowrap"
-            disabled={!activeProject || attaching}
-            onClick={onAttachImage}
-            aria-label="贴图"
-            title="粘贴图片或选择文件附加给 Claude"
+            disabled={modePending || !activeProject}
+            onClick={onToggleLayoutMode}
+            title="返回纯净对话 ⌘⇧E"
           >
-            {attaching ? (
-              <LoaderCircle size={13} strokeWidth={1.5} className="spin" aria-hidden="true" />
-            ) : (
-              <ImagePlus size={13} strokeWidth={1.5} aria-hidden="true" />
-            )}
-            <span>贴图</span>
+            <WarmRayMark size={13} className="text-current" />
+            <span>纯净对话</span>
           </ToneButton>
         )}
-
-        {onToggleTerminal && (
-          <ToneButton
-            variant="ghost"
-            size="xs"
-            className="h-7 px-2 text-xs whitespace-nowrap"
-            disabled={!activeProject}
-            onClick={onToggleTerminal}
-            title="终端 ⌘J"
-          >
-            <SquareTerminal size={13} strokeWidth={1.5} aria-hidden="true" />
-            <span>终端</span>
-          </ToneButton>
-        )}
-
-        <ToneButton
-          variant="ghost"
-          size="xs"
-          className="h-7 px-2 text-xs whitespace-nowrap aria-pressed:bg-[var(--tone-bg-active)] aria-pressed:font-medium aria-pressed:text-[var(--tone-ink)]"
-          disabled={modePending || !activeProject}
-          onClick={onToggleLayoutMode}
-          aria-pressed={layoutMode === "ide"}
-          title={layoutMode === "pure" ? "切换 IDE ⌘⇧E" : "纯净对话 ⌘⇧E"}
-        >
-          {layoutMode === "pure" ? (
-            <>
-              <Code2 size={13} strokeWidth={1.5} aria-hidden="true" />
-              <span>切换 IDE</span>
-            </>
-          ) : (
-            <>
-              <WarmRayMark size={13} className="text-current" />
-              <span>纯净对话</span>
-            </>
-          )}
-        </ToneButton>
 
         <div className="relative">
           <TonePopover
@@ -775,7 +747,7 @@ export function IdeHeader({
             align="end"
             sideOffset={4}
             locale="zh"
-            className="w-52 min-w-[208px] p-1"
+            className="w-56 min-w-[224px] p-1"
             trigger={
               <ToneButton
                 ref={menuTriggerRef}
@@ -808,67 +780,61 @@ export function IdeHeader({
                 )
               }
             >
-              {onToggleDiffDrawer && (
+              {onAttachImage && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  disabled={!activeProject || attaching}
+                  className={MENU_ITEM_BASE}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onAttachImage();
+                  }}
+                >
+                  {attaching ? (
+                    <LoaderCircle
+                      size={13}
+                      strokeWidth={1.5}
+                      className="spin shrink-0"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <ImagePlus
+                      size={13}
+                      strokeWidth={1.5}
+                      className="shrink-0"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="min-w-0 flex-1 truncate">附加图片或文件…</span>
+                </button>
+              )}
+
+              {onToggleTerminal && (
                 <button
                   type="button"
                   role="menuitem"
                   tabIndex={-1}
                   disabled={!activeProject}
+                  aria-label="终端 ⌘J"
                   className={MENU_ITEM_BASE}
                   onClick={() => {
                     setMenuOpen(false);
-                    onToggleDiffDrawer();
+                    onToggleTerminal();
                   }}
                 >
-                  <GitBranch size={13} strokeWidth={1.5} aria-hidden="true" />
-                  <span>查看 Git 改动</span>
+                  <SquareTerminal
+                    size={13}
+                    strokeWidth={1.5}
+                    className="shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 flex-1 truncate">终端</span>
+                  <kbd className={MENU_KBD_CLASS}>⌘J</kbd>
                 </button>
               )}
-              {onOpenHandoff && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  tabIndex={-1}
-                  disabled={!activeProject}
-                  className={MENU_ITEM_BASE}
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenHandoff();
-                  }}
-                >
-                  <ArrowRightLeft size={13} strokeWidth={1.5} aria-hidden="true" />
-                  <span>上下文接力…</span>
-                </button>
-              )}
-              <button
-                type="button"
-                role="menuitem"
-                tabIndex={-1}
-                disabled={!activeProject}
-                className={MENU_ITEM_BASE}
-                onClick={() => {
-                  setMenuOpen(false);
-                  onReloadViewport();
-                }}
-              >
-                <RefreshCw size={13} strokeWidth={1.5} aria-hidden="true" />
-                <span>重新连接当前视图</span>
-              </button>
-              {onManageProviders && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  tabIndex={-1}
-                  className={MENU_ITEM_BASE}
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onManageProviders();
-                  }}
-                >
-                  <Plug size={13} strokeWidth={1.5} aria-hidden="true" />
-                  <span>管理模型供应商</span>
-                </button>
-              )}
+
               {onNewTerminal && (
                 <button
                   type="button"
@@ -881,22 +847,180 @@ export function IdeHeader({
                     onNewTerminal();
                   }}
                 >
-                  <SquareTerminal size={13} strokeWidth={1.5} aria-hidden="true" />
-                  <span>新建内置终端</span>
+                  <SquareTerminal
+                    size={13}
+                    strokeWidth={1.5}
+                    className="shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 flex-1 truncate">新建内置终端</span>
                 </button>
               )}
+
               <button
                 type="button"
                 role="menuitem"
                 tabIndex={-1}
+                disabled={modePending || !activeProject}
+                aria-label={layoutMode === "pure" ? "切换完整 IDE ⌘⇧E" : "返回纯净对话 ⌘⇧E"}
+                className={MENU_ITEM_BASE}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onToggleLayoutMode();
+                }}
+              >
+                {layoutMode === "pure" ? (
+                  <Code2 size={13} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
+                ) : (
+                  <WarmRayMark size={13} className="shrink-0 text-current" />
+                )}
+                <span className="min-w-0 flex-1 truncate">
+                  {layoutMode === "pure" ? "切换完整 IDE" : "返回纯净对话"}
+                </span>
+                <kbd className={MENU_KBD_CLASS}>⌘⇧E</kbd>
+              </button>
+
+              <div className="my-1 border-t border-[var(--tone-border-subtle)]" />
+
+              {onToggleDiffDrawer && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  disabled={!activeProject}
+                  className={MENU_ITEM_BASE}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onToggleDiffDrawer();
+                  }}
+                >
+                  <GitBranch size={13} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate">查看 Git 改动</span>
+                </button>
+              )}
+
+              {onOpenHandoff && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  disabled={!activeProject}
+                  className={MENU_ITEM_BASE}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenHandoff();
+                  }}
+                >
+                  <ArrowRightLeft
+                    size={13}
+                    strokeWidth={1.5}
+                    className="shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 flex-1 truncate">上下文接力…</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                disabled={!activeProject}
+                className={MENU_ITEM_BASE}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onReloadViewport();
+                }}
+              >
+                <RefreshCw size={13} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">重新连接当前视图</span>
+              </button>
+
+              <div className="my-1 border-t border-[var(--tone-border-subtle)]" />
+
+              {onManageProviders && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  className={MENU_ITEM_BASE}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onManageProviders();
+                  }}
+                >
+                  <Plug size={13} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate">管理模型供应商…</span>
+                </button>
+              )}
+
+              {onManageAccounts && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  className={MENU_ITEM_BASE}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onManageAccounts();
+                  }}
+                >
+                  <UsersRound size={13} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate">管理 Claude 账号…</span>
+                </button>
+              )}
+
+              {setupProxy && onConfigureProxy && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  className={MENU_ITEM_BASE}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onConfigureProxy();
+                  }}
+                >
+                  <WifiOff size={13} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate">配置代理…</span>
+                </button>
+              )}
+
+              {!setupProxy && isOffline && onOpenSafety && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  className={MENU_ITEM_BASE}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenSafety();
+                  }}
+                >
+                  <ShieldCheck
+                    size={13}
+                    strokeWidth={1.5}
+                    className="shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 flex-1 truncate">查看网络检查</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                aria-label="打开设置 ⌘,"
                 className={MENU_ITEM_BASE}
                 onClick={() => {
                   setMenuOpen(false);
                   onOpenSettings();
                 }}
               >
-                <Settings size={13} strokeWidth={1.5} aria-hidden="true" />
-                <span>打开设置</span>
+                <Settings size={13} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">打开设置</span>
+                <kbd className={MENU_KBD_CLASS}>⌘,</kbd>
               </button>
             </div>
           </TonePopover>

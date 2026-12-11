@@ -216,42 +216,37 @@ describe("7-Feature Claude Interaction Upgrades", () => {
     expect(screen.getByRole("status", { name: "运行中" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "已完成" })).toBeInTheDocument();
 
-    // Gate pulsing animation & mini glass box Animated WebP off when windowVisible becomes false,
-    // or when occluded by Settings or Status (managementPage)
-    const companionImg = () =>
-      screen.getByRole("button", { name: "LadyBox 迷你伴侣" }).querySelector("img");
+    // Gate pulsing animation off when windowVisible becomes false,
+    // or when occluded by Settings or Status (managementPage); duplicate sidebar companion card is removed
+    expect(screen.queryByRole("button", { name: "LadyBox 迷你伴侣" })).toBeNull();
     expect(screen.getByRole("status", { name: "运行中" }).className).toContain("animate-pulse");
-    expect(companionImg()?.getAttribute("src")).not.toContain("-poster");
 
     act(() => {
       useWorkbenchStore.getState().setWindowVisible(false);
     });
     expect(screen.getByRole("status", { name: "运行中" }).className).not.toContain("animate-pulse");
-    expect(companionImg()?.getAttribute("src")).toContain("-poster");
     act(() => {
       useWorkbenchStore.getState().setWindowVisible(true);
     });
-    expect(companionImg()?.getAttribute("src")).not.toContain("-poster");
+    expect(screen.getByRole("status", { name: "运行中" }).className).toContain("animate-pulse");
 
     act(() => {
       useWorkbenchStore.getState().openSettings("network");
     });
     expect(screen.getByRole("status", { name: "运行中" }).className).not.toContain("animate-pulse");
-    expect(companionImg()?.getAttribute("src")).toContain("-poster");
     act(() => {
       useWorkbenchStore.getState().closeSettings();
     });
-    expect(companionImg()?.getAttribute("src")).not.toContain("-poster");
+    expect(screen.getByRole("status", { name: "运行中" }).className).toContain("animate-pulse");
 
     act(() => {
       useWorkbenchStore.getState().setManagementPage("box-status");
     });
     expect(screen.getByRole("status", { name: "运行中" }).className).not.toContain("animate-pulse");
-    expect(companionImg()?.getAttribute("src")).toContain("-poster");
     act(() => {
       useWorkbenchStore.getState().setManagementPage("");
     });
-    expect(companionImg()?.getAttribute("src")).not.toContain("-poster");
+    expect(screen.getByRole("status", { name: "运行中" }).className).toContain("animate-pulse");
 
     // 2. Expand all (> 6 sessions)
     expect(screen.queryByText("Deep Seventh Session")).toBeNull();
@@ -501,6 +496,7 @@ describe("7-Feature Claude Interaction Upgrades", () => {
     });
 
     // 2. Git diff badge in IdeHeader -> opens IdeDiffDrawer -> inline confirm single-file revert
+    expect(screen.queryByRole("button", { name: "贴图" })).toBeNull();
     const diffBtn = await screen.findByRole("button", {
       name: "查看 Git 改动：2 文件 +42 -11",
     });
@@ -518,6 +514,16 @@ describe("7-Feature Claude Interaction Upgrades", () => {
       });
       expect(onNotify).toHaveBeenCalledWith("已还原 src/app.ts");
     });
+
+    // 2b. Attaching via ⋯ workspace menu triggers hidden file input picker
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const fileInputClickSpy = vi.spyOn(fileInput, "click");
+    fireEvent.click(screen.getByRole("button", { name: "工作区菜单" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "附加图片或文件…" }));
+    await waitFor(() => {
+      expect(fileInputClickSpy).toHaveBeenCalledTimes(1);
+    });
+    fileInputClickSpy.mockRestore();
 
     // 3. Drag-enter & drop file over workspace -> uploads to /api/ide/attachments & falls back to clipboard when iframe doesn't ack
     const mainFrame = container.querySelector(".ide-main-frame") as HTMLElement;

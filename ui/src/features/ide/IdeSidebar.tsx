@@ -1,6 +1,5 @@
 import {
   ArrowRightLeft,
-  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronRight,
@@ -14,7 +13,6 @@ import {
   Pin,
   PinOff,
   Plus,
-  Power,
   RefreshCw,
   Search,
   Settings,
@@ -51,14 +49,6 @@ import { useAppearanceStore } from "../../stores/appearance";
 import { useIdeStore } from "../../stores/ide";
 import { useWindowVisibility } from "../../window-visibility";
 import { projectName } from "../../workspace-state";
-import { getBoxTimePhase, getBoxWhisper } from "../box-status/boxAmbiance";
-import { selectSpriteImage } from "../box-status/boxAssets";
-import { playBoxSound } from "../box-status/boxSound";
-import {
-  type LadyBoxPlayfulPose,
-  type LadyBoxSpriteId,
-  pickTapPose,
-} from "../box-status/boxStateMachine";
 import { collectProviderModelCandidates } from "../providers/providerHelpers";
 import { ProviderIconBadge } from "../providers/providerIcons";
 import type {
@@ -201,7 +191,6 @@ export interface IdeSidebarProps {
   onManageAccounts: () => void;
   onManageProviders?: () => void;
   onOpenProjectTerminal?: (project: string) => void;
-  onStopEnvironment?: () => void;
   onOpenSettings: () => void;
 }
 
@@ -240,25 +229,18 @@ export function IdeSidebar({
   onManageAccounts,
   onManageProviders,
   onOpenProjectTerminal,
-  onStopEnvironment,
   onOpenSettings,
 }: IdeSidebarProps) {
   const collapsedProjects = useIdeStore((state) => state.collapsedProjects);
-  const toggleProjectCollapsed = useIdeStore((state) => state.toggleProjectCollapsed);
+  const setProjectCollapsed = useIdeStore((state) => state.setProjectCollapsed);
   const appearance = useAppearanceStore((state) => state.appearance);
   const reducedMotion = useReducedMotionActive(reducedMotionMode(appearance));
   const storeWindowVisible = useWorkbenchStore((state) => state.windowVisible);
   const settingsOpen = useWorkbenchStore((state) => state.settingsOpen);
   const managementPage = useWorkbenchStore((state) => state.managementPage);
-  const openManagementPage = useWorkbenchStore((state) => state.openManagementPage);
   const nativeWindowVisible = useWindowVisibility();
   const allowPulse =
     storeWindowVisible && nativeWindowVisible && !settingsOpen && !managementPage && !reducedMotion;
-
-  const [companionTapCount, setCompanionTapCount] = useState(0);
-  const [companionTapPose, setCompanionTapPose] = useState<LadyBoxPlayfulPose | null>(null);
-  const [companionCelebrating, setCompanionCelebrating] = useState(false);
-  const prevRunningSessionIdsRef = useRef<Set<string> | null>(null);
 
   const [expandedAll, setExpandedAll] = useState<Record<string, boolean>>({});
   const [filterOpen, setFilterOpen] = useState(false);
@@ -280,93 +262,6 @@ export function IdeSidebar({
   const accountTriggerRef = useRef<HTMLButtonElement | null>(null);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const hasDefaultAccountEntry = accounts.some((item) => item.source === "default");
-
-  // Derive live companion mood from active Claude sessions across all authorized projects.
-  let waitingPermissionTarget: { workspace: string; sessionId: string } | null = null;
-  let runningSessionCount = 0;
-  for (const proj of projects) {
-    for (const sess of proj.sessions) {
-      if (sess.activity === "waiting_permission" && !waitingPermissionTarget) {
-        waitingPermissionTarget = { workspace: proj.workspace, sessionId: sess.id };
-      }
-      if (sess.activity === "running") {
-        runningSessionCount += 1;
-      }
-    }
-  }
-
-  useEffect(() => {
-    const currentRunning = new Set<string>();
-    const currentCompleted = new Set<string>();
-    for (const proj of projects) {
-      for (const sess of proj.sessions) {
-        const key = `${proj.workspace}:${sess.id}`;
-        if (sess.activity === "running") currentRunning.add(key);
-        if (sess.activity === "completed") currentCompleted.add(key);
-      }
-    }
-    const prevRunning = prevRunningSessionIdsRef.current;
-    prevRunningSessionIdsRef.current = currentRunning;
-    if (!prevRunning) return undefined;
-    let justCompleted = false;
-    for (const key of prevRunning) {
-      if (!currentRunning.has(key) && currentCompleted.has(key)) {
-        justCompleted = true;
-        break;
-      }
-    }
-    if (!justCompleted) return undefined;
-    setCompanionCelebrating(true);
-    const timer = window.setTimeout(() => setCompanionCelebrating(false), 4500);
-    return () => window.clearTimeout(timer);
-  }, [projects]);
-
-  useEffect(() => {
-    if (!companionTapPose) return undefined;
-    const timer = window.setTimeout(() => setCompanionTapPose(null), 4500);
-    return () => window.clearTimeout(timer);
-  }, [companionTapPose]);
-
-  const companionSprite: LadyBoxSpriteId = waitingPermissionTarget
-    ? "peeking"
-    : runningSessionCount > 0
-      ? "working"
-      : companionCelebrating
-        ? "celebrating"
-        : (companionTapPose ?? "ready_idle");
-
-  const companionDotColor = waitingPermissionTarget
-    ? "var(--tone-warning)"
-    : runningSessionCount > 0 || companionCelebrating
-      ? "var(--tone-success)"
-      : "var(--tone-accent)";
-
-  const companionCaption = waitingPermissionTarget
-    ? "有操作等你确认"
-    : runningSessionCount > 0
-      ? runningSessionCount > 1
-        ? `${runningSessionCount} 个任务进行中`
-        : "正在盒子里干活"
-      : companionCelebrating
-        ? "任务刚完成 ✦"
-        : companionTapPose
-          ? getBoxWhisper(companionTapPose)
-          : getBoxTimePhase() === "night"
-            ? "夜深暖灯守护中"
-            : "盒子待命中";
-
-  const handleCompanionInteract = () => {
-    if (waitingPermissionTarget) {
-      playBoxSound("tap", appearance.soundEffects);
-      onSelectSession(waitingPermissionTarget.workspace, waitingPermissionTarget.sessionId);
-      return;
-    }
-    const nextTap = companionTapCount + 1;
-    setCompanionTapCount(nextTap);
-    setCompanionCelebrating(false);
-    setCompanionTapPose(pickTapPose(nextTap));
-    playBoxSound(nextTap % 5 === 0 ? "combo" : "tap", appearance.soundEffects);
-  };
 
   useEffect(() => {
     if (!renamingSession) return;
@@ -472,16 +367,16 @@ export function IdeSidebar({
           className="absolute inset-x-0 top-0 z-10"
         />
         <div className="tone-scrollbar min-h-0 flex-1 overflow-x-clip overflow-y-auto pt-4 pb-3">
-          <div className="flex h-6 items-center justify-between pr-0.5 pl-2 text-xs font-medium text-[var(--tone-ink-muted)]">
+          <div className="group/projects flex h-6 items-center justify-between pr-0.5 pl-2 text-xs font-medium text-[var(--tone-ink-muted)]">
             <span>项目</span>
             <span className="flex items-center gap-0.5">
               {projects.length > 0 && (
                 <button
                   type="button"
-                  className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] ${
+                  className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] transition-opacity duration-[var(--tone-dur-instant)] ${
                     filterOpen || normalizedFilter
-                      ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)]"
-                      : "text-[var(--tone-ink-muted)]"
+                      ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)] opacity-100"
+                      : "text-[var(--tone-ink-muted)] opacity-0 group-focus-within/projects:opacity-100 group-hover/projects:opacity-100 focus-visible:opacity-100"
                   }`}
                   aria-label="筛选对话"
                   title="筛选对话"
@@ -503,7 +398,11 @@ export function IdeSidebar({
               )}
               <button
                 type="button"
-                className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)]`}
+                className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)] transition-opacity duration-[var(--tone-dur-instant)] ${
+                  sessionsLoading
+                    ? "opacity-100"
+                    : "opacity-0 group-focus-within/projects:opacity-100 group-hover/projects:opacity-100 focus-visible:opacity-100"
+                }`}
                 onClick={onRefreshSessions}
                 disabled={sessionsLoading}
                 aria-label="刷新对话列表"
@@ -518,7 +417,7 @@ export function IdeSidebar({
               </button>
               <button
                 type="button"
-                className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)]`}
+                className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-faint)] group-hover/projects:text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]`}
                 onClick={onCreateProject ?? onOpenProject}
                 disabled={busy}
                 aria-label="添加项目"
@@ -599,9 +498,10 @@ export function IdeSidebar({
                 filteredSessions.length > 0;
               if (!projectMatchesFilter) return null;
 
+              const defaultCollapsed = proj.sessions.length === 0 && !isActiveProject;
               const collapsed = normalizedFilter
                 ? false
-                : Boolean(collapsedProjects[proj.workspace]);
+                : (collapsedProjects[proj.workspace] ?? defaultCollapsed);
               const showAll = Boolean(normalizedFilter || expandedAll[proj.workspace]);
               const visibleSessions = showAll
                 ? filteredSessions
@@ -661,7 +561,7 @@ export function IdeSidebar({
                       className="tone-focus flex h-sidebar-row w-5 items-center justify-center rounded-[var(--tone-radius-sm)] border-0 bg-transparent p-0 text-[var(--tone-ink-muted)]"
                       aria-label={collapsed ? `展开 ${displayName}` : `收起 ${displayName}`}
                       aria-expanded={!collapsed}
-                      onClick={() => toggleProjectCollapsed(proj.workspace)}
+                      onClick={() => setProjectCollapsed(proj.workspace, !collapsed)}
                     >
                       {collapsed ? (
                         <ChevronRight size={13} strokeWidth={1.5} aria-hidden="true" />
@@ -1021,69 +921,8 @@ export function IdeSidebar({
         />
       </div>
 
-      {/* Mini LadyBox desktop companion, account switcher, and settings */}
+      {/* Account/provider switcher and settings */}
       <div className="relative flex-none space-y-0.5 border-t border-[var(--tone-border-subtle)] pt-2 pb-2.5">
-        <div className="group/companion flex items-center gap-2 rounded-[var(--tone-radius-md)] border-0 bg-transparent px-1.5 py-1.5 shadow-none transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)]">
-          <button
-            type="button"
-            className="tone-focus flex min-w-0 flex-1 cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-[var(--tone-radius-sm)] border-0 bg-transparent p-0 text-left"
-            onClick={handleCompanionInteract}
-            aria-label="LadyBox 迷你伴侣"
-            title={waitingPermissionTarget ? "点击跳转至待确认会话" : "轻敲迷你玻璃盒互动"}
-          >
-            <span className="relative flex h-8 w-8 flex-none items-center justify-center overflow-hidden rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-subtle)]/75">
-              <img
-                src={selectSpriteImage(companionSprite, { animated: allowPulse })}
-                alt=""
-                aria-hidden="true"
-                draggable={false}
-                className="h-7 w-7 object-contain select-none"
-              />
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span
-                  className={`inline-block h-1.5 w-1.5 flex-none rounded-full ${
-                    (runningSessionCount > 0 || Boolean(waitingPermissionTarget)) && allowPulse
-                      ? "animate-pulse"
-                      : ""
-                  }`}
-                  style={{ backgroundColor: companionDotColor }}
-                  aria-hidden="true"
-                />
-                <span className="truncate text-xs font-medium text-[var(--tone-ink)]">LadyBox</span>
-              </span>
-              <span className="truncate text-xs leading-tight text-[var(--tone-ink-muted)]">
-                {companionCaption}
-              </span>
-            </span>
-          </button>
-
-          <div className="flex flex-none items-center gap-0.5">
-            <button
-              type="button"
-              className={`${BTN_ICON} h-6 min-h-6 w-6 flex-none text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]`}
-              aria-label="打开 LadyBox 状态与分享"
-              title="环境状态与分享"
-              onClick={() => openManagementPage("box-status")}
-            >
-              <ArrowUpRight size={13} strokeWidth={1.5} aria-hidden="true" />
-            </button>
-            {onStopEnvironment && (
-              <button
-                type="button"
-                className={`${BTN_ICON} h-6 min-h-6 w-6 flex-none text-[var(--tone-ink-muted)] hover:bg-[var(--tone-danger-soft)] hover:text-[var(--tone-danger-ink)]`}
-                aria-label="停止虚拟机"
-                title="手动停止虚拟机"
-                disabled={busy}
-                onClick={onStopEnvironment}
-              >
-                <Power size={12.5} strokeWidth={1.5} aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        </div>
-
         <TonePopover
           open={accountMenuOpen}
           onOpenChange={(next) => {

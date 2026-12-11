@@ -247,8 +247,16 @@ describe("IdeWorkspaceView", () => {
     const ticketsAfter = mockPost.mock.calls.filter(([url]) => url === "/api/ide/ticket").length;
     expect(ticketsAfter).toBe(ticketsBefore);
 
-    // 5. Toggling 切换 IDE posts /api/ide/mode {"mode":"ide"} + /api/ide/command setLayoutMode in-place without invalidating warm pool
-    fireEvent.click(screen.getByRole("button", { name: /切换 IDE/ }));
+    // 5. Pure mode keeps IdeHeader minimal (no flat 贴图/终端/切换 IDE buttons); toggling IDE via ⋯ menu posts /api/ide/mode + setLayoutMode without invalidating warm pool
+    expect(screen.queryByRole("button", { name: "贴图" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "终端" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /切换 IDE/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /纯净对话/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "工作区菜单" }));
+    expect(screen.getByRole("menuitem", { name: "附加图片或文件…" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "终端 ⌘J" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "切换完整 IDE ⌘⇧E" }));
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/api/ide/mode", {
         mode: "ide",
@@ -262,10 +270,14 @@ describe("IdeWorkspaceView", () => {
     });
     expect(container.querySelectorAll("iframe")).toHaveLength(2);
     expect(useIdeStore.getState().layoutMode).toBe("ide");
+    // Contextual return button surfaces only while in IDE mode
+    expect(screen.getByRole("button", { name: /纯净对话/ })).toBeInTheDocument();
 
-    // 6. Unified code-server workspace removes classic terminal mode and routes terminal buttons directly to code-server built-in terminal RPCs
+    // 6. Unified code-server workspace removes classic terminal mode and routes terminal menu items directly to code-server built-in terminal RPCs
     expect(screen.queryByRole("button", { name: "经典终端" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "终端" }));
+    fireEvent.click(screen.getByRole("button", { name: "工作区菜单" }));
+    expect(screen.queryByRole("menuitem", { name: "切换到经典终端模式" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "终端 ⌘J" }));
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/api/ide/command", {
         project: "/host/alpha",
@@ -274,7 +286,6 @@ describe("IdeWorkspaceView", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: "工作区菜单" }));
-    expect(screen.queryByRole("menuitem", { name: "切换到经典终端模式" })).toBeNull();
     fireEvent.click(screen.getByRole("menuitem", { name: "新建内置终端" }));
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/api/ide/command", {
@@ -556,8 +567,18 @@ describe("IdeWorkspaceView", () => {
       expect(container.querySelectorAll("iframe")).toHaveLength(1);
     });
 
-    // Empty-session expanded project shows gentle hint
+    // Inactive empty project stays collapsed at rest (no repeated "暂无历史对话" clutter) until explicitly expanded
+    expect(screen.queryByText("暂无历史对话")).toBeNull();
+    const expandBetaBtn = screen.getByRole("button", { name: "展开 beta" });
+    expect(expandBetaBtn).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(expandBetaBtn);
     expect(screen.getByText("暂无历史对话")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "收起 beta" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "收起 beta" }));
+    expect(screen.queryByText("暂无历史对话")).toBeNull();
 
     // Project row menu triggers onManageProject for edit & remove
     fireEvent.click(screen.getByRole("button", { name: "管理项目 beta" }));
@@ -852,8 +873,9 @@ describe("IdeWorkspaceView", () => {
     expect(onNotify).not.toHaveBeenCalled();
   });
 
-  it("shows dismissible offline onboarding guide, browser drawer offline overlay, new-tab button, and sidebar create-project shortcut", async () => {
+  it("omits top offline onboarding banner, routes provider/proxy/account actions via IdeHeader menu, and keeps browser drawer offline overlay & sidebar create-project shortcut", async () => {
     const onManageProviders = vi.fn();
+    const onManageAccounts = vi.fn();
     const onConfigureProxy = vi.fn();
     const onCreateProject = vi.fn();
     const onNewBrowserTab = vi.fn();
@@ -895,7 +917,7 @@ describe("IdeWorkspaceView", () => {
           activeBrowserTabId="tab-bing"
           onOpenProject={vi.fn()}
           onCreateProject={onCreateProject}
-          onManageAccounts={vi.fn()}
+          onManageAccounts={onManageAccounts}
           onManageProviders={onManageProviders}
           onConfigureProxy={onConfigureProxy}
           onNewBrowserTab={onNewBrowserTab}
@@ -906,16 +928,24 @@ describe("IdeWorkspaceView", () => {
       </QueryClientProvider>,
     );
 
-    // 1. Offline & unsigned onboarding guide renders with both CTAs and dismiss button
-    const guide = await screen.findByRole("region", { name: "首次使用引导" });
-    expect(guide).toHaveTextContent("离线模式 · 未登录");
-    expect(guide).not.toHaveTextContent("Magpie");
-    fireEvent.click(screen.getByRole("button", { name: "配置自定义供应商" }));
-    expect(onManageProviders).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "去配置代理" }));
-    expect(onConfigureProxy).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "关闭引导提示" }));
+    // 1. No 3rd-layer offline onboarding banner stacked above the canvas; actions live in ⋯ menu
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "工作区菜单" })).toBeInTheDocument();
+    });
     expect(screen.queryByRole("region", { name: "首次使用引导" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "配置自定义供应商" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "工作区菜单" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "管理模型供应商…" }));
+    expect(onManageProviders).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "工作区菜单" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "配置代理…" }));
+    expect(onConfigureProxy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "工作区菜单" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "管理 Claude 账号…" }));
+    expect(onManageAccounts).toHaveBeenCalledTimes(1);
 
     // 2. Sidebar "+" button goes directly to create project handler
     fireEvent.click(screen.getByRole("button", { name: "添加项目" }));
@@ -933,7 +963,7 @@ describe("IdeWorkspaceView", () => {
     expect(onConfigureProxy).toHaveBeenCalledTimes(2);
   });
 
-  it("defers onboarding guide until state hydrates and matches secondary CTA across network modes", async () => {
+  it("routes on-demand network safety check through IdeHeader menu only when offline and never renders a 3rd-layer banner", async () => {
     const onOpenSafety = vi.fn();
     const onManageAccounts = vi.fn();
     const client = new QueryClient({
@@ -976,18 +1006,14 @@ describe("IdeWorkspaceView", () => {
 
     const { rerender } = render(
       <QueryClientProvider client={client}>
-        <IdeWorkspaceView {...commonProps} ready accountsLoaded={false} networkMode="open" />
+        <IdeWorkspaceView {...commonProps} ready accountsLoaded networkMode="closed" />
       </QueryClientProvider>,
     );
     expect(screen.queryByRole("region", { name: "首次使用引导" })).toBeNull();
 
-    rerender(
-      <QueryClientProvider client={client}>
-        <IdeWorkspaceView {...commonProps} ready accountsLoaded networkMode="closed" />
-      </QueryClientProvider>,
-    );
-    expect(await screen.findByRole("button", { name: "配置自定义供应商" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "查看网络检查" }));
+    fireEvent.click(screen.getByRole("button", { name: "工作区菜单" }));
+    expect(screen.queryByRole("menuitem", { name: "配置代理…" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "查看网络检查" }));
     expect(onOpenSafety).toHaveBeenCalledTimes(1);
     expect(onManageAccounts).not.toHaveBeenCalled();
 
@@ -996,7 +1022,12 @@ describe("IdeWorkspaceView", () => {
         <IdeWorkspaceView {...commonProps} ready accountsLoaded networkMode="open" />
       </QueryClientProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "管理 Claude 账号" }));
+    expect(screen.queryByRole("region", { name: "首次使用引导" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "工作区菜单" }));
+    expect(screen.queryByRole("menuitem", { name: "查看网络检查" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "配置代理…" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "管理 Claude 账号…" }));
     expect(onManageAccounts).toHaveBeenCalledTimes(1);
   });
 
@@ -1029,25 +1060,31 @@ describe("IdeWorkspaceView", () => {
       expect(container.querySelectorAll("iframe")).toHaveLength(1);
     });
 
-    // Double-clicking 切换 IDE only issues one /api/ide/mode request while in-flight
-    const toggleBtn = screen.getByRole("button", { name: /切换 IDE/ });
-    fireEvent.click(toggleBtn);
-    fireEvent.click(toggleBtn);
+    // Triggering 切换完整 IDE via ⋯ menu disables the item while in-flight so repeat triggers cannot issue a 2nd request
+    const menuTrigger = screen.getByRole("button", { name: "工作区菜单" });
+    fireEvent.click(menuTrigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: "切换完整 IDE ⌘⇧E" }));
     await waitFor(() => {
       expect(mockPost.mock.calls.filter(([url]) => url === "/api/ide/mode")).toHaveLength(1);
     });
-    resolveMode({ ok: true, mode: "ide" });
-    await waitFor(() => {
-      expect(useIdeStore.getState().layoutMode).toBe("ide");
-    });
+
+    fireEvent.click(menuTrigger);
+    const pendingToggleItem = screen.getByRole("menuitem", { name: "切换完整 IDE ⌘⇧E" });
+    expect(pendingToggleItem).toBeDisabled();
+    fireEvent.click(pendingToggleItem);
+    expect(mockPost.mock.calls.filter(([url]) => url === "/api/ide/mode")).toHaveLength(1);
 
     // Menu keyboard navigation & Escape returns focus to trigger
-    const menuTrigger = screen.getByRole("button", { name: "工作区菜单" });
-    fireEvent.click(menuTrigger);
     const menu = screen.getByRole("menu", { name: "工作区菜单" });
     fireEvent.keyDown(menu, { key: "Escape" });
     expect(screen.queryByRole("menu", { name: "工作区菜单" })).toBeNull();
     expect(document.activeElement).toBe(menuTrigger);
+
+    resolveMode({ ok: true, mode: "ide" });
+    await waitFor(() => {
+      expect(useIdeStore.getState().layoutMode).toBe("ide");
+      expect(screen.getByRole("button", { name: /纯净对话/ })).toBeInTheDocument();
+    });
 
     // Breadcrumb labels expose title attributes for truncated project/session names
     const breadcrumb = screen.getByRole("navigation", { name: "当前工作区位置" });
@@ -1667,7 +1704,7 @@ describe("IdeWorkspaceView", () => {
     expect(screen.queryByText("无法打开 Claude 工作区")).not.toBeInTheDocument();
   });
 
-  it("renders sidebar mini LadyBox companion reacting to waiting_permission sessions and jumps on click", async () => {
+  it("omits duplicate bottom LadyBox companion block while keeping inline waiting_permission session badge clickable", async () => {
     mockGet.mockImplementation(async (url: string) => {
       if (url === "/api/ide/projects/sessions") {
         return {
@@ -1712,11 +1749,15 @@ describe("IdeWorkspaceView", () => {
     renderWorkspace();
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "LadyBox 迷你伴侣" })).toBeInTheDocument();
-      expect(screen.getByText("有操作等你确认")).toBeInTheDocument();
+      expect(screen.getByText("需要确认的命令")).toBeInTheDocument();
+      expect(screen.getByText("待确认")).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "LadyBox 迷你伴侣" }));
+    expect(screen.queryByRole("button", { name: "LadyBox 迷你伴侣" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "打开 LadyBox 状态与分享" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "停止虚拟机" })).toBeNull();
+
+    fireEvent.click(screen.getByText("需要确认的命令"));
 
     await waitFor(() => {
       expect(useIdeStore.getState().activeSessionId).toBe("sess-perm");
@@ -1863,7 +1904,7 @@ describe("IdeWorkspaceView", () => {
     expect(zoomInBtn).toBeDisabled();
   });
 
-  it("keeps IdeHeader, onboarding strip, and IdeSidebar borderless without nested boxes or heavy primary buttons", async () => {
+  it("enforces progressive disclosure and borderless minimalism across IdeHeader, workspace canvas, and IdeSidebar", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -1910,47 +1951,71 @@ describe("IdeWorkspaceView", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole("region", { name: "首次使用引导" })).toBeInTheDocument();
+      expect(screen.getByText("Fix sidebar bug")).toBeInTheDocument();
     });
 
-    // 1. IdeHeader toolbar actions are all ghost (no outline boxes or heavy primary fill even when active)
-    const attachBtn = screen.getByRole("button", { name: "贴图" });
-    const termBtn = screen.getByRole("button", { name: "终端" });
-    const layoutBtn = screen.getByRole("button", { name: /切换 IDE/ });
-    expect(attachBtn).toHaveAttribute("data-tone-variant", "ghost");
-    expect(termBtn).toHaveAttribute("data-tone-variant", "ghost");
-    expect(layoutBtn).toHaveAttribute("data-tone-variant", "ghost");
+    // 1. IdeHeader keeps pure mode clean: NO flat 贴图 / 终端 / 切换 IDE buttons, only the single ⋯ trigger
+    expect(screen.queryByRole("button", { name: "贴图" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "终端" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /切换 IDE/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /纯净对话/ })).toBeNull();
 
-    fireEvent.click(layoutBtn);
+    const header = container.querySelector("header.ide-header") as HTMLElement;
+    const headerRightButtons = header.lastElementChild?.querySelectorAll("button") ?? [];
+    expect(headerRightButtons).toHaveLength(1);
+    expect(headerRightButtons[0]).toHaveAttribute("aria-label", "工作区菜单");
+
+    // Opening ⋯ menu exposes all grouped actions with shortcuts; switching to IDE reveals only lightweight ghost 纯净对话 button
+    fireEvent.click(screen.getByRole("button", { name: "工作区菜单" }));
+    expect(screen.getByRole("menuitem", { name: "附加图片或文件…" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "终端 ⌘J" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "查看 Git 改动" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "上下文接力…" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "重新连接当前视图" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "管理模型供应商…" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "管理 Claude 账号…" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "查看网络检查" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "切换完整 IDE ⌘⇧E" }));
+
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /纯净对话/ })).toHaveAttribute(
-        "data-tone-variant",
-        "ghost",
-      );
+      const exitBtn = screen.getByRole("button", { name: /纯净对话/ });
+      expect(exitBtn).toHaveAttribute("data-tone-variant", "ghost");
     });
 
-    // 2. Onboarding guide strip uses lightweight ghost text actions grouped right-aligned with dismiss button
-    const guide = screen.getByRole("region", { name: "首次使用引导" });
-    expect(guide.children).toHaveLength(2);
-    const guideActions = guide.children[1] as HTMLElement;
-    expect(guideActions.className).toContain("ml-auto");
-    expect(guideActions.contains(screen.getByRole("button", { name: "关闭引导提示" }))).toBe(true);
-    for (const btn of guide.querySelectorAll("button[data-tone-variant]")) {
-      expect(btn).toHaveAttribute("data-tone-variant", "ghost");
-    }
+    // 2. No 3rd-layer onboarding banner above workspace canvas
+    expect(screen.queryByRole("region", { name: "首次使用引导" })).toBeNull();
 
-    // 3. IdeSidebar enforces space over nested borders (no .ide-sidebar-selected white card, no .tone-kbd box, no companion card border)
+    // 3. IdeSidebar enforces space over nested borders, hover-revealed project actions, quiet empty projects, and 2-row footer without duplicate LadyBox status card
     const sidebar = container.querySelector("aside.ide-sidebar") as HTMLElement;
     expect(sidebar.querySelector(".ide-sidebar-selected")).toBeNull();
     expect(sidebar.querySelector(".tone-kbd")).toBeNull();
     expect(sidebar.querySelector(".tone-hover-card")).toBeNull();
+    expect(sidebar.querySelector(".group\\/companion")).toBeNull();
+    expect(screen.queryByRole("button", { name: "LadyBox 迷你伴侣" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "停止虚拟机" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "打开 LadyBox 状态与分享" })).toBeNull();
+
     const newConvBtn = screen.getByRole("button", { name: /^新建对话/ });
     expect(newConvBtn.className).toContain("border-0");
     expect(newConvBtn.className).toContain("shadow-none");
-    const companionWrap = screen
-      .getByRole("button", { name: "LadyBox 迷你伴侣" })
-      .closest(".group\\/companion") as HTMLElement;
-    expect(companionWrap.className).toContain("border-0");
-    expect(companionWrap.className).toContain("bg-transparent");
+
+    // Project row header hides filter & refresh at rest via opacity-0 + group-hover/projects:opacity-100
+    const filterBtn = screen.getByRole("button", { name: "筛选对话" });
+    const refreshBtn = screen.getByRole("button", { name: "刷新对话列表" });
+    expect(filterBtn.className).toContain("opacity-0");
+    expect(filterBtn.className).toContain("group-hover/projects:opacity-100");
+    expect(refreshBtn.className).toContain("opacity-0");
+    expect(refreshBtn.className).toContain("group-hover/projects:opacity-100");
+
+    // Inactive empty project beta does not spam "暂无历史对话", selecting beta reveals it
+    expect(screen.queryByText("暂无历史对话")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "beta" }));
+    await waitFor(() => {
+      expect(screen.getByText("暂无历史对话")).toBeInTheDocument();
+    });
+
+    // Minimal 2-row footer: account/provider switcher + settings (⌘,)
+    expect(screen.getByRole("button", { name: "默认账号（未登录）" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "设置" })).toHaveTextContent("⌘,");
   });
 });
