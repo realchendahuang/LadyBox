@@ -119,7 +119,9 @@ const boundaryIcons = [
       <div class="manifesto wrap">
         <div class="manifesto-copy">
           <h2>{c.why}</h2>
-          <p>{c.whyText}</p>
+          <div class="manifesto-paragraphs">
+            {c.whyText.split('\n\n').map(paragraph => <p>{paragraph}</p>)}
+          </div>
           <p class="small-note">{c.whyNote}</p>
         </div>
         {c.keyFeatures.length > 0 && (
@@ -185,7 +187,7 @@ const boundaryIcons = [
           <p>{c.quickText}</p>
           <div class="prompt-panel">
             <div class="prompt-toolbar">
-              <span class="prompt-label" dir="ltr">agent-bootstrap · /agent.md</span>
+              <span class="prompt-label">交给助手的初始化对话 · /agent.md</span>
               <button type="button" class="copy-prompt-btn" data-copy-prompt>复制指令</button>
             </div>
             <pre><code id="agent-prompt-code">{c.prompt}</code></pre>

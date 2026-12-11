@@ -371,10 +371,14 @@ footer a:hover {
   margin-bottom: 16px;
 }
 
-.manifesto-copy > p:first-of-type {
+.manifesto-paragraphs {
+  display: grid;
+  gap: 14px;
+}
+
+.manifesto-paragraphs p {
   font-size: var(--tone-text-base);
   color: var(--tone-ink-secondary);
-  white-space: pre-line;
 }
 
 .small-note {
