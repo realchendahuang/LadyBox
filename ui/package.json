@@ -1,6 +1,6 @@
 {
   "name": "ladybox-workbench",
-  "version": "0.1.10",
+  "version": "0.1.11-rc.1",
   "private": true,
   "type": "module",
   "scripts": {
