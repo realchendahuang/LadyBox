@@ -113,11 +113,11 @@ for (const code of codes) {
     `${code}: manifesto heading missing`,
   );
   assert.ok(
-    html.includes("LadyBox — 把 Claude 关进笼子，专门防封号"),
+    html.includes("LadyBox — 把 Claude 关进笼子，别让她乱晃"),
     `${code}: updated brand title missing`,
   );
   assert.ok(
-    html.includes("把 Claude 关进笼子") && html.includes("专门防封号"),
+    html.includes("把 Claude 关进笼子") && html.includes("别让她乱晃，达里奥盯着呢"),
     `${code}: updated hero headline missing`,
   );
 
