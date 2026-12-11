@@ -208,13 +208,12 @@ func requiredImageCacheBytes(cand ImageCandidate) int64 {
 
 func checkImageCacheDiskSpace(cacheDir string, cand ImageCandidate) error {
 	avail, err := imageCacheAvailBytes(cacheDir)
-	if err != nil {
-		return nil // best-effort when statfs is unsupported
-	}
-	req := requiredImageCacheBytes(cand)
-	if req > 0 && avail < uint64(req) {
-		return fmt.Errorf("%w: 镜像缓存目录 %s 可用空间不足（当前可用 %s，下载并转换镜像至少需要 %s），请清理磁盘空间后重试",
-			errInsufficientDiskSpace, cacheDir, formatByteSize(avail), formatByteSize(uint64(req)))
+	if err == nil {
+		req := requiredImageCacheBytes(cand)
+		if req > 0 && avail < uint64(req) {
+			return fmt.Errorf("%w: 镜像缓存目录 %s 可用空间不足（当前可用 %s，下载并转换镜像至少需要 %s），请清理磁盘空间后重试",
+				errInsufficientDiskSpace, cacheDir, formatByteSize(avail), formatByteSize(uint64(req)))
+		}
 	}
 	return nil
 }
