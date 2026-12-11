@@ -1,7 +1,18 @@
 {
   "schema_version": 1,
   "distro": "debian-13",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "base_build": "20260712-2537",
-  "images": []
+  "images": [
+    {
+      "arch": "aarch64",
+      "location": "https://github.com/realchendahuang/LadyBox/releases/download/guest-image-v0.1.9/ladybox-debian-13-arm64.qcow2.part00",
+      "parts": [
+        "https://github.com/realchendahuang/LadyBox/releases/download/guest-image-v0.1.9/ladybox-debian-13-arm64.qcow2.part00",
+        "https://github.com/realchendahuang/LadyBox/releases/download/guest-image-v0.1.9/ladybox-debian-13-arm64.qcow2.part01"
+      ],
+      "digest": "sha512:58f1372a2b88d5bfec74961aa06e1a0288ff3bb6a74e68e8cb201a952255b3dcd9ab7353715a4fac76d7e24d8c2f021ce9d17d88f5112dbf218e01f1dcc8b69f",
+      "variant": "ladybox-prebaked"
+    }
+  ]
 }

@@ -33,3 +33,16 @@ func TestValidatePrebakedEntryParts(t *testing.T) {
 		t.Fatal("expected insecure http:// part URL to be rejected")
 	}
 }
+
+func TestResolveDebianImagesEmbeddedManifest(t *testing.T) {
+	cands, err := resolveDebianImages()
+	if err != nil {
+		t.Fatalf("resolveDebianImages failed: %v", err)
+	}
+	if len(cands) < 4 {
+		t.Fatalf("expected embedded prebaked candidate plus 3 fallback mirrors, got %d", len(cands))
+	}
+	if cands[0].Variant != "ladybox-prebaked" || len(cands[0].Parts) != 2 {
+		t.Fatalf("expected prebaked multipart candidate first, got %+v", cands[0])
+	}
+}
