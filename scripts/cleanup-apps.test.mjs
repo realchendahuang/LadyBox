@@ -16,6 +16,30 @@ import { execFileSync, spawn } from "node:child_process";
 import { cleanupApps } from "./cleanup-apps.mjs";
 
 const cageID = "io.github.realchendahuang.ladybox";
+async function stopChild(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(forceTimer);
+      clearTimeout(giveUpTimer);
+      resolve();
+    };
+    const forceTimer = setTimeout(() => {
+      try { child.kill("SIGKILL"); } catch {}
+    }, 5000);
+    const giveUpTimer = setTimeout(done, 10000);
+    child.once("exit", done);
+    try {
+      if (!child.kill("SIGTERM")) done();
+    } catch {
+      done();
+    }
+  });
+}
+
 test("cleanup preserves a Cage executable still in use", { skip: process.platform !== "darwin" }, async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "cage-cleanup-running-"));
   let child;
@@ -23,17 +47,17 @@ test("cleanup preserves a Cage executable still in use", { skip: process.platfor
     const latest = await app(path.join(directory, "new.app"));
     const running = await app(path.join(directory, "running.app"));
     const executable = path.join(running, "Contents/MacOS/Cage");
-    child = spawn(executable, ["30"], { stdio: "ignore" });
+    child = spawn(executable, ["300"], { stdio: "ignore" });
     await new Promise((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
     const skipped = [];
     assert.deepEqual(await cleanupApps({ keep: [latest], roots: [directory], onInUse: (bundle) => skipped.push(bundle) }), []);
     assert.deepEqual(skipped, [running]);
     await access(executable);
-    await new Promise((resolve) => { child.once("exit", resolve); child.kill("SIGTERM"); });
+    await stopChild(child);
     child = null;
     assert.deepEqual(await cleanupApps({ keep: [latest], roots: [directory] }), [running]);
   } finally {
-    if (child && child.exitCode === null) await new Promise((resolve) => { child.once("exit", resolve); child.kill("SIGTERM"); });
+    await stopChild(child);
     await rm(directory, { recursive: true, force: true });
   }
 });
@@ -113,12 +137,7 @@ test(
     const locked = path.join(directory, "restricted");
     let child;
     t.after(async () => {
-      if (child && child.exitCode === null) {
-        await new Promise((resolve) => {
-          child.once("exit", resolve);
-          child.kill("SIGTERM");
-        });
-      }
+      await stopChild(child);
       await chmod(locked, 0o755).catch(() => {});
       await rm(directory, { recursive: true, force: true });
     });
@@ -141,7 +160,7 @@ test(
     await chmod(locked, 0o000);
     const tooDeep = await app(path.join(directory, "d1", "d2", "d3", "too-deep.app"));
 
-    child = spawn(path.join(runningMihomo, "Contents/Resources/mihomo"), ["30"], { stdio: "ignore" });
+    child = spawn(path.join(runningMihomo, "Contents/Resources/mihomo"), ["300"], { stdio: "ignore" });
     await new Promise((resolve, reject) => {
       child.once("spawn", resolve);
       child.once("error", reject);

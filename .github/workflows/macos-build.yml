@@ -68,9 +68,14 @@ jobs:
           npm run --prefix ui typecheck
           npm test --prefix ui
           npm run --prefix ui test:scripts
-          node --test internal/cage/*.test.mjs internal/cage/ws-editor-bridge/extension.test.mjs
-          node --test scripts/cleanup-apps.test.mjs scripts/collect-app-licenses.test.mjs
+          echo "::group::Guest and editor-bridge Node tests"
+          node --test --test-timeout=60000 internal/cage/*.test.mjs internal/cage/ws-editor-bridge/extension.test.mjs
+          echo "::endgroup::"
+          echo "::group::Packaging helper Node tests"
+          node --test --test-timeout=60000 scripts/cleanup-apps.test.mjs scripts/collect-app-licenses.test.mjs
+          echo "::endgroup::"
           for f in internal/cage/*.test.py internal/workbench/*_test.py; do
+            echo "Running Python test: $f"
             uv run --no-project "$f"
           done
       - name: OpenAPI schema drift check

@@ -152,6 +152,7 @@ jobs:
           EOF
           node scripts/update-prebaked-manifest.mjs --check --require-images --manifest dist/guest-image/prebaked-debian-13.json
       - uses: actions/attest-build-provenance@v2
+        if: ${{ github.event.repository.private == false }}
         with:
           subject-path: |
             dist/guest-image/ladybox-debian-13-arm64.qcow2
