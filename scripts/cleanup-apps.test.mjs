@@ -9,6 +9,7 @@ import {
   rm,
   copyFile,
 } from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -16,6 +17,48 @@ import { execFileSync, spawn } from "node:child_process";
 import { cleanupApps } from "./cleanup-apps.mjs";
 
 const cageID = "io.github.realchendahuang.ladybox";
+let stubBinaryDir;
+let stubBinaryPath;
+
+function getStubBinary() {
+  if (stubBinaryPath) return stubBinaryPath;
+  stubBinaryDir = mkdtempSync(path.join(os.tmpdir(), "cage-cleanup-stub-"));
+  const candidate = path.join(stubBinaryDir, "stub-bin");
+  try {
+    // Build a tiny native arm64 executable rather than copying /bin/sleep (which is arm64e
+    // Apple-platform-signed and gets SIGKILLed on macOS 15 runners when re-signed ad-hoc).
+    execFileSync(
+      "/usr/bin/cc",
+      ["-x", "c", "-", "-o", candidate],
+      { input: "#include <unistd.h>\nint main(void) { for (;;) pause(); return 0; }\n", stdio: ["pipe", "ignore", "pipe"] },
+    );
+    stubBinaryPath = candidate;
+  } catch {
+    stubBinaryPath = process.execPath;
+  }
+  return stubBinaryPath;
+}
+
+test.after(() => {
+  if (stubBinaryDir) rmSync(stubBinaryDir, { recursive: true, force: true });
+});
+
+function spawnArgsForStub(binPath) {
+  return binPath === process.execPath ? ["-e", "setInterval(() => {}, 60000)"] : [];
+}
+
+async function spawnLiveStub(executable) {
+  const child = spawn(executable, spawnArgsForStub(getStubBinary()), { stdio: "ignore" });
+  await new Promise((resolve, reject) => {
+    child.once("spawn", resolve);
+    child.once("error", reject);
+  });
+  // Give execve/dyld a brief moment so any immediate AMFI/codesign SIGKILL surfaces before cleanupApps runs.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(child.exitCode, null, `stub binary exited prematurely with code ${child.exitCode}`);
+  assert.equal(child.signalCode, null, `stub binary killed prematurely with signal ${child.signalCode}`);
+  return child;
+}
 async function stopChild(child) {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
   await new Promise((resolve) => {
@@ -47,8 +90,7 @@ test("cleanup preserves a Cage executable still in use", { skip: process.platfor
     const latest = await app(path.join(directory, "new.app"));
     const running = await app(path.join(directory, "running.app"));
     const executable = path.join(running, "Contents/MacOS/Cage");
-    child = spawn(executable, ["300"], { stdio: "ignore" });
-    await new Promise((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
+    child = await spawnLiveStub(executable);
     const skipped = [];
     assert.deepEqual(await cleanupApps({ keep: [latest], roots: [directory], onInUse: (bundle) => skipped.push(bundle) }), []);
     assert.deepEqual(skipped, [running]);
@@ -67,7 +109,7 @@ async function app(directory, id = cageID) {
     path.join(directory, "Contents/Info.plist"),
     `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${id}</string><key>CFBundleExecutable</key><string>Cage</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
   );
-  await copyFile('/bin/sleep', path.join(directory, 'Contents/MacOS/Cage'));
+  await copyFile(getStubBinary(), path.join(directory, 'Contents/MacOS/Cage'));
   execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', directory], { stdio: 'ignore' });
   return directory;
 }
@@ -150,8 +192,8 @@ test(
       path.join(runningMihomo, "Contents/Info.plist"),
       `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${cageID}</string><key>CFBundleExecutable</key><string>Cage</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
     );
-    await copyFile("/bin/sleep", path.join(runningMihomo, "Contents/MacOS/Cage"));
-    await copyFile("/bin/sleep", path.join(runningMihomo, "Contents/Resources/mihomo"));
+    await copyFile(getStubBinary(), path.join(runningMihomo, "Contents/MacOS/Cage"));
+    await copyFile(getStubBinary(), path.join(runningMihomo, "Contents/Resources/mihomo"));
     execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", path.join(runningMihomo, "Contents/Resources/mihomo")], { stdio: "ignore" });
     execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", runningMihomo], { stdio: "ignore" });
 
@@ -160,11 +202,7 @@ test(
     await chmod(locked, 0o000);
     const tooDeep = await app(path.join(directory, "d1", "d2", "d3", "too-deep.app"));
 
-    child = spawn(path.join(runningMihomo, "Contents/Resources/mihomo"), ["300"], { stdio: "ignore" });
-    await new Promise((resolve, reject) => {
-      child.once("spawn", resolve);
-      child.once("error", reject);
-    });
+    child = await spawnLiveStub(path.join(runningMihomo, "Contents/Resources/mihomo"));
 
     const skipped = [];
     const removed = await cleanupApps({

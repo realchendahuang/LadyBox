@@ -91,7 +91,7 @@ export async function cleanupApps({ keep, roots, maxDepth = 3, onInUse = () => {
           onModified(directory);
           return;
         }
-        if (inUse(directory)) {
+        if (inUse(canonical)) {
           onInUse(directory);
           return;
         }
