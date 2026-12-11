@@ -28,17 +28,56 @@ import (
 	"unicode/utf8"
 
 	"github.com/sylvinus/agent-vm/internal/version"
+	"golang.org/x/sys/unix"
 )
 
 const (
-	defaultMaxStdout     = 1 << 20
-	maxAllowedStdout     = 16 << 20
-	defaultMaxStderr     = 64 << 10
-	maxAllowedStderr     = 4 << 20
-	defaultExecTimout    = 30 * time.Second
-	maxExecTimeoutSec    = 3600
-	maxStreamConcurrency = 32
+	defaultMaxStdout      = 1 << 20
+	maxAllowedStdout      = 16 << 20
+	defaultMaxStderr      = 64 << 10
+	maxAllowedStderr      = 4 << 20
+	maxUserStateJSONBytes = 1 << 20 // 1 MiB ceiling for user-writable JSON state files
+	defaultExecTimout     = 30 * time.Second
+	maxExecTimeoutSec     = 3600
+	maxStreamConcurrency  = 32
 )
+
+// readRegularFileLimited atomically opens path without following symlinks or
+// blocking on FIFOs/devices, verifies it is a regular file, and caps reads to
+// maxBytes (at most maxUserStateJSONBytes when maxBytes <= 0).
+func readRegularFileLimited(path string, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		maxBytes = maxUserStateJSONBytes
+	}
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), path)
+	if f == nil {
+		_ = unix.Close(fd)
+		return nil, errors.New("failed to wrap file descriptor")
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	if info.Size() > maxBytes {
+		return nil, errors.New("file exceeds maximum allowed size")
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > maxBytes {
+		return nil, errors.New("file exceeds maximum allowed size")
+	}
+	return raw, nil
+}
 
 // ServeStream handles NDJSON RPC requests concurrently on r/w until EOF or ctx cancellation.
 func ServeStream(ctx context.Context, r io.Reader, w io.Writer) error {
@@ -899,11 +938,7 @@ func loadCLIChannelStates(cfgDir string) map[string]cliChannelState {
 			continue
 		}
 		statePath := filepath.Join(root, entry.Name(), "state.json")
-		info, err := os.Lstat(statePath)
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		raw, err := os.ReadFile(statePath)
+		raw, err := readRegularFileLimited(statePath, maxUserStateJSONBytes)
 		if err != nil {
 			continue
 		}

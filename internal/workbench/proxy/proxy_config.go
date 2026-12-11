@@ -2,7 +2,9 @@ package proxy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -777,4 +779,73 @@ func (s *Service) applyProxyLocked(callCtx context.Context, p managedproxy.Store
 	}
 	s.setMessage("节点已应用；启动 LadyBox 环境后完成联网检查")
 	return nil, nil
+}
+
+// SyncDedicatedListeners atomically reconciles "acct-*" dedicated listeners in
+// proxy/sources.json under mutateMu. If Mihomo is currently running, it hot-reloads
+// listeners via ReloadListeners and rolls back sources.json on reload failure so
+// sources.json never diverges from running config.yaml and callers never publish
+// routes to unopened listener ports.
+func (s *Service) SyncDedicatedListeners(ctx context.Context, desired []managedproxy.DedicatedListener) (map[string]managedproxy.DedicatedListener, managedproxy.Store, error) {
+	if ctx == nil {
+		ctx = s.operationContext()
+	}
+	s.mutateMu.Lock()
+	defer s.mutateMu.Unlock()
+
+	profile := s.profile()
+	previous, err := managedproxy.Load(profile)
+	if err != nil {
+		return nil, managedproxy.Store{}, err
+	}
+	store, err := managedproxy.Load(profile)
+	if err != nil {
+		return nil, managedproxy.Store{}, err
+	}
+
+	beforeListeners, _ := json.Marshal(store.Listeners)
+	desiredIDs := make(map[string]bool, len(desired))
+	resolved := make(map[string]managedproxy.DedicatedListener, len(desired))
+	for _, spec := range desired {
+		node, ok := store.FindByIDOrName(spec.NodeID)
+		if !ok {
+			continue
+		}
+		dl, err := store.EnsureDedicatedListener(spec.ID, spec.Label, node.ID, spec.Port)
+		if err != nil {
+			continue
+		}
+		desiredIDs[dl.ID] = true
+		resolved[dl.ID] = dl
+	}
+
+	if len(store.Listeners) > 0 {
+		kept := store.Listeners[:0]
+		for _, l := range store.Listeners {
+			if strings.HasPrefix(l.ID, "acct-") && !desiredIDs[l.ID] {
+				continue
+			}
+			kept = append(kept, l)
+		}
+		store.Listeners = kept
+	}
+
+	afterListeners, _ := json.Marshal(store.Listeners)
+	if string(beforeListeners) != string(afterListeners) {
+		checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		coreRunning := previous.Selected != "" && (proxyCoreRunning(checkCtx, profile, previous) ||
+			managedproxy.API(checkCtx, profile, "GET", "/version", nil, nil) == nil)
+		cancel()
+
+		if err := store.Save(profile); err != nil {
+			return nil, managedproxy.Store{}, fmt.Errorf("save dedicated listeners: %w", err)
+		}
+		if coreRunning {
+			if reloadErr := reloadProxyCoreListeners(ctx, profile, store); reloadErr != nil {
+				_ = previous.Save(profile)
+				return nil, managedproxy.Store{}, fmt.Errorf("reload dedicated listeners: %w", reloadErr)
+			}
+		}
+	}
+	return resolved, store, nil
 }

@@ -66,27 +66,28 @@ func (s *Service) attachGuest() error {
 }
 
 func (s *Service) invokeCage(args ...string) error {
+	return s.invokeCageWithEnv(nil, args...)
+}
+
+func (s *Service) invokeCageWithEnv(extraEnv []string, args ...string) error {
+	if s.runCageEnvHook != nil {
+		return s.runCageEnvHook(extraEnv, args...)
+	}
 	if s.runCageHook != nil {
 		return s.runCageHook(args...)
 	}
-	return s.runCage(args...)
+	return s.runCage(extraEnv, args...)
 }
 
 func (s *Service) invokeCageUpWithVerifiedProbe(token string) error {
-	prev, hadPrev := os.LookupEnv(verifiedExitProbeEnv)
+	var extraEnv []string
 	if token != "" {
-		_ = os.Setenv(verifiedExitProbeEnv, token)
+		extraEnv = []string{verifiedExitProbeEnv + "=" + token}
 	} else {
-		_ = os.Unsetenv(verifiedExitProbeEnv)
+		// Strip any inherited value in child cmd.Env without mutating process os.Environ().
+		extraEnv = []string{verifiedExitProbeEnv}
 	}
-	defer func() {
-		if hadPrev {
-			_ = os.Setenv(verifiedExitProbeEnv, prev)
-		} else {
-			_ = os.Unsetenv(verifiedExitProbeEnv)
-		}
-	}()
-	return s.invokeCage("up")
+	return s.invokeCageWithEnv(extraEnv, "up")
 }
 
 // StartEnvironment starts the configured guest environment, optionally syncing timezone/locale.
@@ -264,6 +265,10 @@ func (s *Service) StartEnvironment(syncTimezone bool) error {
 
 // StopEnvironment stops the running guest environment cleanly.
 func (s *Service) StopEnvironment() (returned error) {
+	return s.stopEnvironmentWithEnv(nil)
+}
+
+func (s *Service) stopEnvironmentWithEnv(extraEnv []string) (returned error) {
 	explicitStop := s.jobs.snapshot().Kind == "stop"
 	defer func() {
 		if explicitStop && returned == nil {
@@ -273,7 +278,7 @@ func (s *Service) StopEnvironment() (returned error) {
 	}()
 	s.SetMessage("正在停止 LadyBox 环境…")
 	if (explicitStop || s.jobs.snapshot().Kind == "storage") && cage.InstanceJobID(filepath.Join(s.profile, "state"), "base-building") != "" {
-		if err := s.invokeCage("stop", "--keep-proxy", "base-building"); err != nil {
+		if err := s.invokeCageWithEnv(extraEnv, "stop", "--keep-proxy", "base-building"); err != nil {
 			return err
 		}
 	}
@@ -321,21 +326,14 @@ func (s *Service) StopEnvironment() (returned error) {
 	}
 	// Internal restarts keep the already validated core alive. Explicit stop
 	// releases it above only after the environment has stopped successfully.
-	return s.invokeCage("stop", "--keep-proxy")
+	return s.invokeCageWithEnv(extraEnv, "stop", "--keep-proxy")
 }
 
 // StopEnvironmentCold forces a clean ACPI cold shutdown and discards any saved
 // VZ suspend image so subsequent starts boot cleanly with updated hardware,
 // timezone/locale config, or restored userdata disks.
 func (s *Service) StopEnvironmentCold() error {
-	prev, hadPrev := os.LookupEnv("LADYBOX_COLD_STOP")
-	_ = os.Setenv("LADYBOX_COLD_STOP", "1")
-	err := s.StopEnvironment()
-	if hadPrev {
-		_ = os.Setenv("LADYBOX_COLD_STOP", prev)
-	} else {
-		_ = os.Unsetenv("LADYBOX_COLD_STOP")
-	}
+	err := s.stopEnvironmentWithEnv([]string{"LADYBOX_COLD_STOP=1"})
 	if instDir := s.InstanceDir(); instDir != "" {
 		_ = os.Remove(filepath.Join(instDir, vzengine.SuspendStateFile))
 		_ = os.Remove(filepath.Join(instDir, vzengine.SuspendMetaFile))

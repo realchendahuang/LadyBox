@@ -27,12 +27,13 @@ import (
 )
 
 var (
-	validateProxyCore    = managedproxy.Validate
-	startProxyCore       = managedproxy.Start
-	stopProxyCore        = managedproxy.Stop
-	reloadProxyCoreNodes = managedproxy.ReloadNodes
-	proxyCoreRunning     = managedproxy.Running
-	fetchProxySource     = managedproxy.Fetch
+	validateProxyCore        = managedproxy.Validate
+	startProxyCore           = managedproxy.Start
+	stopProxyCore            = managedproxy.Stop
+	reloadProxyCoreNodes     = managedproxy.ReloadNodes
+	reloadProxyCoreListeners = managedproxy.ReloadListeners
+	proxyCoreRunning         = managedproxy.Running
+	fetchProxySource         = managedproxy.Fetch
 )
 
 // Deps provides narrow cross-domain interfaces required by the proxy domain service.

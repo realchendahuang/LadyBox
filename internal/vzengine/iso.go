@@ -11,12 +11,24 @@ import (
 	"strconv"
 	"strings"
 
+	"al.essio.dev/pkg/shellescape"
 	"github.com/diskfs/go-diskfs"
 	"github.com/diskfs/go-diskfs/disk"
 	"github.com/diskfs/go-diskfs/filesystem"
 	"github.com/diskfs/go-diskfs/filesystem/iso9660"
 	"golang.org/x/crypto/ssh"
 )
+
+// escapeFstabField escapes a path or tag for /etc/fstab per fstab(5):
+// backslashes (\134), spaces (\040), tabs (\011), and newlines (\012).
+func escapeFstabField(s string) string {
+	return strings.NewReplacer(
+		`\`, `\134`,
+		" ", `\040`,
+		"\t", `\011`,
+		"\n", `\012`,
+	).Replace(s)
+}
 
 // EnsureSSHKeyPair ensures an Ed25519 SSH key pair exists under home/_config/user[.pub],
 // reusing existing keys seamlessly when adopting legacy Lima state directories.
@@ -216,7 +228,7 @@ func buildCloudInitUserData(cfg *InstanceConfig, pubKey, hostname, machineID, ex
 	var run strings.Builder
 	run.WriteString("#!/bin/sh\nset -eu\n")
 	if machineID != "" {
-		run.WriteString("printf '%s\\n' " + strconv.Quote(machineID) + " > /etc/machine-id\n")
+		run.WriteString("printf '%s\\n' " + shellescape.Quote(machineID) + " > /etc/machine-id\n")
 		run.WriteString("chmod 0444 /etc/machine-id\n")
 	}
 	// Strip host.lima.internal if ever present.
@@ -229,15 +241,23 @@ func buildCloudInitUserData(cfg *InstanceConfig, pubKey, hostname, machineID, ex
 		byID := "/dev/disk/by-id/virtio-" + label
 		byLabel := "/dev/disk/by-label/" + label
 		mnt := "/mnt/" + label
+
+		qLabel := shellescape.Quote(label)
+		qByID := shellescape.Quote(byID)
+		qByLabel := shellescape.Quote(byLabel)
+		qMnt := shellescape.Quote(mnt)
+		escapedMnt := escapeFstabField(mnt)
+		fstabLine := fmt.Sprintf("LABEL=%s %s ext4 defaults,discard,noatime,nofail 0 2", escapeFstabField(label), escapedMnt)
+
 		run.WriteString(fmt.Sprintf(`udevadm settle --timeout=2 >/dev/null 2>&1 || true
 dev_path=""
-if mountpoint -q %q 2>/dev/null; then
+if mountpoint -q %s 2>/dev/null; then
   :
-elif [ -b %q ]; then
-  dev_path=%q
-elif [ -b %q ]; then
-  real_dev=$(readlink -f %q 2>/dev/null || printf '%%s' %q)
-  if ls %q-part* >/dev/null 2>&1 || [ -b "${real_dev}1" ] || [ -b "${real_dev}p1" ]; then
+elif [ -b %s ]; then
+  dev_path=%s
+elif [ -b %s ]; then
+  real_dev=$(readlink -f %s 2>/dev/null || printf '%%s' %s)
+  if ls %s-part* >/dev/null 2>&1 || [ -b "${real_dev}1" ] || [ -b "${real_dev}p1" ]; then
     :
   else
     probe_rc=0
@@ -246,33 +266,45 @@ elif [ -b %q ]; then
       fs_type=$(blkid -p -s TYPE -o value "$real_dev" 2>/dev/null || true)
       if [ "$fs_type" = "ext4" ]; then
         cur_lbl=$(blkid -p -s LABEL -o value "$real_dev" 2>/dev/null || true)
-        [ -n "$cur_lbl" ] || e2label "$real_dev" %q >/dev/null 2>&1 || true
+        [ -n "$cur_lbl" ] || e2label "$real_dev" %s >/dev/null 2>&1 || true
         dev_path="$real_dev"
       fi
     elif [ "$probe_rc" -eq 2 ] && [ -z "$probe_out" ]; then
-      mkfs.ext4 -L %q "$real_dev" && dev_path="$real_dev"
+      mkfs.ext4 -L %s "$real_dev" && dev_path="$real_dev"
     fi
   fi
 fi
 if [ -n "$dev_path" ]; then
-  mkdir -p %q
-  mountpoint -q %q || mount -o discard,noatime "$dev_path" %q
-  grep -qF %q /etc/fstab || printf 'LABEL=%%s %%s ext4 defaults,discard,noatime,nofail 0 2\n' %q %q >> /etc/fstab
+  mkdir -p -- %s
+  mountpoint -q %s || mount -o discard,noatime "$dev_path" %s
+  grep -qF -- %s /etc/fstab || printf '%%s\n' %s >> /etc/fstab
 fi
-`, mnt, byLabel, byLabel, byID, byID, byID, byID, label, label, mnt, mnt, mnt, mnt, label, mnt))
+`, qMnt, qByLabel, qByLabel, qByID, qByID, qByID, qByID, qLabel, qLabel, qMnt, qMnt, qMnt, shellescape.Quote(escapedMnt), shellescape.Quote(fstabLine)))
 	}
 
 	// Mount static VirtioFS shares.
 	for _, m := range cfg.Mounts {
-		tag := MountTag(m.Location, m.MountPoint)
+		if strings.TrimSpace(m.Location) == "" {
+			continue
+		}
+		mp := m.MountPoint
+		if mp == "" {
+			mp = m.Location
+		}
+		tag := MountTag(m.Location, mp)
 		opts := "ro,nofail"
 		if m.Writable {
 			opts = "rw,nofail"
 		}
-		run.WriteString(fmt.Sprintf(`mkdir -p %q
-mountpoint -q %q || mount -t virtiofs -o %s %q %q || true
-grep -qF %q /etc/fstab || printf '%%s %%s virtiofs %%s 0 0\n' %q %q %q >> /etc/fstab
-`, m.MountPoint, m.MountPoint, opts, tag, m.MountPoint, tag, tag, m.MountPoint, opts))
+		escapedTag := escapeFstabField(tag)
+		escapedMP := escapeFstabField(mp)
+		fstabLine := fmt.Sprintf("%s %s virtiofs %s 0 0", escapedTag, escapedMP, opts)
+		qMP := shellescape.Quote(mp)
+		qTag := shellescape.Quote(tag)
+		run.WriteString(fmt.Sprintf(`mkdir -p -- %s
+mountpoint -q %s || mount -t virtiofs -o %s %s %s || true
+grep -qF -- %s /etc/fstab || printf '%%s\n' %s >> /etc/fstab
+`, qMP, qMP, opts, qTag, qMP, shellescape.Quote(escapedTag), shellescape.Quote(fstabLine)))
 	}
 
 	// Mount Apple Rosetta 2 for Linux & register binfmt_misc if attached.

@@ -33,7 +33,7 @@ func TestRunCageExplainsCommonFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.svc.exe = exe
-			if _, err := h.svc.SubmitJob("setup", func() error { return h.svc.runCage("-test.run=^TestRunCageExplainsCommonFailure$") }); err != nil {
+			if _, err := h.svc.SubmitJob("setup", func() error { return h.svc.runCage(nil, "-test.run=^TestRunCageExplainsCommonFailure$") }); err != nil {
 				t.Fatal(err)
 			}
 			job := awaitJobIdle(t, &h.svc.jobs)

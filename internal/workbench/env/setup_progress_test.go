@@ -1,9 +1,18 @@
 package env
 
 import (
+	"bytes"
+	"context"
+	"crypto/sha512"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 )
 
 func TestSetupProgressParsesComponentNamesBeforeLogRedaction(t *testing.T) {
@@ -65,5 +74,79 @@ func TestToolProgressUsesOnlyKnownPackageNames(t *testing.T) {
 	}
 	if p := parseSetupProgress("CAGE_TOOL_BYTES chromium.deb 12 10"); p != nil {
 		t.Fatalf("excess bytes entered UI: %+v", p)
+	}
+}
+
+func TestVZEngineImageDownloadProgressIntegratesWithSetupProgress(t *testing.T) {
+	part0 := bytes.Repeat([]byte("RAW-DISK-BLOCK-0-"), 2048)
+	part1 := bytes.Repeat([]byte("RAW-DISK-BLOCK-1-"), 2048)
+	full := append(append([]byte(nil), part0...), part1...)
+	sum := sha512.Sum512(full)
+	wantDigest := "sha512:" + hex.EncodeToString(sum[:])
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/part00":
+			w.Header().Set("Content-Length", strconv.Itoa(len(part0)))
+			w.WriteHeader(http.StatusOK)
+			if r.Method != http.MethodHead {
+				_, _ = w.Write(part0)
+			}
+		case "/part01":
+			w.Header().Set("Content-Length", strconv.Itoa(len(part1)))
+			w.WriteHeader(http.StatusOK)
+			if r.Method != http.MethodHead {
+				_, _ = w.Write(part1)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	home := t.TempDir()
+	instDir := t.TempDir()
+	t.Setenv("LADYBOX_IMAGE_CACHE_DIR", t.TempDir())
+
+	var rawOut bytes.Buffer
+	cand := vzengine.ImageCandidate{
+		Location:  srv.URL + "/part00",
+		Parts:     []string{srv.URL + "/part00", srv.URL + "/part01"},
+		PartSizes: []int64{int64(len(part0)), int64(len(part1))},
+		Digest:    wantDigest,
+	}
+	if err := vzengine.EnsureInstanceDisk(context.Background(), home, instDir, int64(len(full)), []vzengine.ImageCandidate{cand}, &rawOut); err != nil {
+		t.Fatalf("EnsureInstanceDisk failed: %v", err)
+	}
+
+	var sawBytes, sawVerify, sawReady bool
+	var maxReceived, seenTotal int64
+	for _, line := range strings.Split(rawOut.String(), "\n") {
+		p := parseSetupProgress(line)
+		if p == nil {
+			continue
+		}
+		if p.Phase == "image" && p.Received != nil {
+			sawBytes = true
+			if *p.Received > maxReceived {
+				maxReceived = *p.Received
+			}
+			if p.Total > seenTotal {
+				seenTotal = p.Total
+			}
+		}
+		if p.Phase == "image" && p.Label == "正在校验 Debian 镜像" {
+			sawVerify = true
+		}
+		if p.Phase == "image" && p.Label == "正在启动 Linux 基础环境" {
+			sawReady = true
+		}
+	}
+	if !sawBytes || maxReceived != int64(len(full)) || seenTotal != int64(len(full)) {
+		t.Fatalf("expected parsed CAGE_IMAGE_BYTES up to %d/%d, got saw=%v received=%d total=%d\nraw:\n%s",
+			len(full), len(full), sawBytes, maxReceived, seenTotal, rawOut.String())
+	}
+	if !sawVerify || !sawReady {
+		t.Fatalf("expected parsed CAGE_IMAGE_VERIFY (%v) and CAGE_IMAGE_READY (%v)\nraw:\n%s", sawVerify, sawReady, rawOut.String())
 	}
 }

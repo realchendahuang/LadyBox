@@ -146,6 +146,7 @@ type Service struct {
 	// Unexported test seams; nil in production.
 	attachHook       func() error
 	runCageHook      func(...string) error
+	runCageEnvHook   func([]string, ...string) error
 	sshRunner        func(ctx context.Context, maintenance bool, args ...string) *exec.Cmd
 	workUserOverride *string
 }
@@ -1238,7 +1239,38 @@ func (s *Service) monitorEnvironmentTick(timing *monitorTiming) bool {
 	return nowReady != wasReady
 }
 
-func (s *Service) runCage(args ...string) error {
+// mergeChildEnv applies per-command environment overrides onto a copy of baseEnv
+// without mutating process-global os.Environ(). Entries formatted as "KEY=VALUE"
+// replace any existing KEY; entries formatted as "KEY" (without '=') strip KEY.
+func mergeChildEnv(baseEnv, extraEnv []string) []string {
+	if len(extraEnv) == 0 {
+		return append([]string(nil), baseEnv...)
+	}
+	overrideKeys := make(map[string]struct{}, len(extraEnv))
+	var additions []string
+	for _, kv := range extraEnv {
+		if key, _, hasEq := strings.Cut(kv, "="); hasEq {
+			if key != "" {
+				overrideKeys[key] = struct{}{}
+				additions = append(additions, kv)
+			}
+		} else if kv != "" {
+			overrideKeys[kv] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(baseEnv)+len(additions))
+	for _, entry := range baseEnv {
+		if key, _, hasEq := strings.Cut(entry, "="); hasEq {
+			if _, drop := overrideKeys[key]; drop {
+				continue
+			}
+		}
+		out = append(out, entry)
+	}
+	return append(out, additions...)
+}
+
+func (s *Service) runCage(extraEnv []string, args ...string) error {
 	if len(args) > 0 && args[0] == "up" && s.deps.Projects != nil {
 		if err := s.deps.Projects.RequireCurrentLinuxTransferMount(); err != nil {
 			return err
@@ -1276,6 +1308,7 @@ func (s *Service) runCage(args ...string) error {
 		cmd.Env = append(cmd.Env, "CAGE_HEADLESS_VM=1")
 	}
 	cmd.Env = append(cmd.Env, cage.JobEnv+"="+execution.id)
+	cmd.Env = mergeChildEnv(cmd.Env, extraEnv)
 	cmd.Stdout, cmd.Stderr = execution, execution
 	if err := cmd.Run(); err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {

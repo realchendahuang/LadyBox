@@ -307,19 +307,6 @@ func ServeVsockDial(ctx context.Context, port uint32) error {
 	}
 }
 
-func validAccountNetnsID(id string) bool {
-	if len(id) != 24 {
-		return false
-	}
-	for i := 0; i < len(id); i++ {
-		c := id[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return false
-		}
-	}
-	return true
-}
-
 func dialLoopbackInAccountNetns(ctx context.Context, accountID string, port int) (net.Conn, error) {
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	dialer := &net.Dialer{Timeout: 5 * time.Second}

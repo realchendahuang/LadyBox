@@ -26,6 +26,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/sylvinus/agent-vm/internal/guestd"
+	"github.com/sylvinus/agent-vm/internal/mounts/spec"
 )
 
 func TestLegacyLimaYAMLMigrationPreservesExistingInstance(t *testing.T) {
@@ -730,6 +731,25 @@ func TestColdBootInitScriptKernelCmdlineAndBaseKernelBackfill(t *testing.T) {
 	idxByID := strings.Index(script, "[ -b /dev/disk/by-id/virtio-lima-userdata-1a2b3c4d ]")
 	if idxByLabel < 0 || idxByID < 0 || idxByLabel >= idxByID {
 		t.Fatalf("expected by-label check (%d) to strictly precede by-id fallback (%d)", idxByLabel, idxByID)
+	}
+	if !strings.Contains(script, "as_root mkdir -p -- /mnt/lima-userdata-1a2b3c4d") {
+		t.Fatalf("expected mkdir -- for userdata mount in cold-boot script")
+	}
+	// Verify fstab(5) escaping on cold-boot script for mounts with spaces/tabs/backslashes.
+	spaceCfg := &InstanceConfig{
+		Name:     "space-vm",
+		WorkUser: "dev",
+		WorkHome: "/home/dev",
+		Mounts: []spec.Mount{{
+			Location:   "/Users/tester/My Dir",
+			MountPoint: `/home/dev/Projects/My Dir\Sub` + "\t1",
+			Writable:   true,
+		}},
+	}
+	spaceScript := buildColdBootInstanceInitScript(spaceCfg)
+	wantEscaped := `/home/dev/Projects/My\040Dir\134Sub\0111`
+	if !strings.Contains(spaceScript, wantEscaped) {
+		t.Fatalf("expected fstab(5)-escaped mount point %q in cold-boot script:\n%s", wantEscaped, spaceScript)
 	}
 	shCheck := exec.Command("bash", "-n")
 	shCheck.Stdin = strings.NewReader(script)

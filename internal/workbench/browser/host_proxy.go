@@ -472,9 +472,9 @@ func (p *HostBrowserProxy) lookupAllowedLoopback(username string, port int) (acc
 			if callerLoginID != "" && g.loginID != "" && callerLoginID != g.loginID {
 				continue
 			}
-			grantAcct := g.accountID
-			if grantAcct == "default" {
-				grantAcct = ""
+			grantAcct := strings.TrimSpace(g.accountID)
+			if grantAcct == "" {
+				grantAcct = "default"
 			}
 			if callerLoginID != "" && callerLoginID == g.loginID {
 				return grantAcct, true
@@ -544,8 +544,8 @@ func (p *HostBrowserProxy) CloseAccountConnections(accountID string) {
 		return
 	}
 	id := strings.TrimSpace(accountID)
-	if id == "default" {
-		id = ""
+	if id == "" {
+		id = "default"
 	}
 	var conns []*trackedProxyConn
 	p.mu.Lock()
@@ -657,53 +657,53 @@ func (p *HostBrowserProxy) verifyProxyPassword(password string) bool {
 
 func (p *HostBrowserProxy) resolveAccountForProxyUser(username string) string {
 	u := strings.TrimSpace(username)
-	if u == "" || u == "default" || u == "audit" || strings.HasPrefix(u, "audit:") {
+	if u == "" || u == "audit" || strings.HasPrefix(u, "audit:") {
 		return ""
+	}
+	if u == "default" {
+		return "default"
 	}
 	if rest, ok := strings.CutPrefix(u, "login:"); ok {
 		loginID := strings.TrimSpace(rest)
 		p.mu.Lock()
-		mapped := p.loginAccounts[loginID]
-		active := p.activeAccount
+		mapped := strings.TrimSpace(p.loginAccounts[loginID])
+		active := strings.TrimSpace(p.activeAccount)
 		p.mu.Unlock()
 		if mapped != "" {
-			if mapped == "default" {
-				return ""
-			}
 			return mapped
 		}
 		if core.ValidClaudeID(loginID) {
 			return loginID
 		}
-		if active != "" && active != "default" {
+		if active != "" {
 			return active
 		}
-		return ""
+		return "default"
 	}
 	if rest, ok := strings.CutPrefix(u, "incognito:"); ok {
 		acctPart, _, _ := strings.Cut(rest, ":")
 		acctPart = strings.TrimSpace(acctPart)
-		if core.ValidClaudeID(acctPart) {
+		if acctPart == "default" || core.ValidClaudeID(acctPart) {
 			return acctPart
 		}
 		p.mu.Lock()
-		active := p.activeAccount
+		active := strings.TrimSpace(p.activeAccount)
 		p.mu.Unlock()
-		if active != "" && active != "default" {
+		if active != "" {
 			return active
 		}
-		return ""
+		return "default"
 	}
 	if core.ValidClaudeID(u) {
 		return u
 	}
 	p.mu.Lock()
-	active := p.activeAccount
+	active := strings.TrimSpace(p.activeAccount)
 	p.mu.Unlock()
-	if active != "" && active != "default" {
+	if active != "" {
 		return active
 	}
-	return ""
+	return "default"
 }
 
 func isLoopbackHost(host string) bool {

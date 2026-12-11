@@ -283,7 +283,13 @@ func newServer(opts serverOptions) *Server {
 		Safety:      &safetyBridge{s},
 		Events:      s.hub,
 		IDEPort:     opts.idePort,
-		Logger:      domainLogger("browser"),
+		ResolveHostEgressAccount: func(accountID string) string {
+			if s.accountsSvc == nil {
+				return accountID
+			}
+			return s.accountsSvc.ResolveHostBrowserEgressAccount(accountID)
+		},
+		Logger: domainLogger("browser"),
 	})
 	s.filesSvc = files.New(files.Deps{
 		Runtime:          s.envSvc,
@@ -331,6 +337,7 @@ func newServer(opts serverOptions) *Server {
 		Assets:                      assets,
 		ExitSwitcher:                s.proxySvc.SelectExitNode,
 		ExitSwitcherWithBeforeCheck: s.proxySvc.SelectExitNodeWithBeforeCheck,
+		SyncDedicatedListeners:      s.proxySvc.SyncDedicatedListeners,
 		IDEAccountSwitcher: func(ctx context.Context, accountID string) error {
 			if s.ideSvc == nil {
 				return nil

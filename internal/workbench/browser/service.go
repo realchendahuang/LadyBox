@@ -76,8 +76,9 @@ type Deps struct {
 	Safety            core.SafetyController
 	Events            core.EventPublisher
 	Logger            *slog.Logger
-	IDEPort           int
-	DialHostEgress    func(ctx context.Context, accountID, target string) (net.Conn, error)
+	IDEPort                  int
+	ResolveHostEgressAccount func(accountID string) string
+	DialHostEgress           func(ctx context.Context, accountID, target string) (net.Conn, error)
 	DialGuestLoopback func(ctx context.Context, accountID string, port int) (net.Conn, error)
 }
 

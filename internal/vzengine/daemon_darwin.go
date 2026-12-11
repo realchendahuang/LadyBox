@@ -552,7 +552,7 @@ func registerDaemonRoutesWithGates(
 		upstreamConn, err := router.DialAccountHostContext(dialCtx, accountID, "tcp", target)
 		cancel()
 		if err != nil {
-			if errors.Is(err, cage.ErrGateClosed) {
+			if errors.Is(err, cage.ErrGateClosed) || errors.Is(err, cage.ErrAccountRouteNotFound) {
 				writeErr(w, http.StatusServiceUnavailable, err.Error())
 				return
 			}

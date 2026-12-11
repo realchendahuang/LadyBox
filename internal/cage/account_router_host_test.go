@@ -189,4 +189,93 @@ func TestAccountEgressRouterDialAccountHostContextRoutingAndKillSwitch(t *testin
 		t.Fatal("expected bound account host connection severed on SetRoutes(nil)")
 	}
 	_ = cAcct.Close()
+
+	// After route removal, explicit non-default account MUST fail closed (never fall back to primary).
+	if _, err := router.DialAccountHostContext(context.Background(), acctID, "tcp", "claude.ai:443"); !errors.Is(err, ErrAccountRouteNotFound) {
+		t.Fatalf("removed account dial err = %v, want ErrAccountRouteNotFound", err)
+	}
+}
+
+func TestAccountEgressRouterDefaultAdoptedAndUnknownFailClosed(t *testing.T) {
+	primaryURL, primaryTargets, primaryMu, closePrimary := startMockHTTPConnectProxy(t, "primary")
+	defer closePrimary()
+	defURL, _, _, closeDef := startMockHTTPConnectProxy(t, "acct-default")
+	defer closeDef()
+	adoptedURL, _, _, closeAdopted := startMockHTTPConnectProxy(t, "acct-adopted")
+	defer closeAdopted()
+	managedURL, _, _, closeManaged := startMockHTTPConnectProxy(t, "acct-managed")
+	defer closeManaged()
+
+	cfg := DefaultConfig()
+	cfg.ProxyURL = primaryURL
+	gate, err := NewEgressGate(cfg)
+	if err != nil {
+		t.Fatalf("NewEgressGate: %v", err)
+	}
+	defer gate.Close("test complete")
+	fixtureGrant(t, gate)
+
+	router := NewAccountEgressRouter(gate, cfg.DNSURL)
+	defer router.Close()
+
+	defAcctID := "111111111111111111111111"
+	adoptedAcctID := "222222222222222222222222"
+	adoptedProfileID := "333333333333333333333333"
+	managedAcctID := "444444444444444444444444"
+
+	// Duplicate alias collision across routes must be rejected.
+	if err := router.SetRoutes([]AccountRouteSpec{
+		{AccountID: defAcctID, Aliases: []string{"default"}, GuestIP: "192.168.105.100", ProxyURL: defURL},
+		{AccountID: adoptedAcctID, Aliases: []string{"default"}, GuestIP: "192.168.105.101", ProxyURL: adoptedURL},
+	}); err == nil {
+		t.Fatal("expected duplicate alias across routes to be rejected")
+	}
+
+	if err := router.SetRoutes([]AccountRouteSpec{
+		{AccountID: defAcctID, Aliases: []string{"default"}, GuestIP: "192.168.105.100", ProxyURL: defURL},
+		{AccountID: adoptedAcctID, Aliases: []string{adoptedProfileID}, GuestIP: "192.168.105.101", ProxyURL: adoptedURL},
+		{AccountID: managedAcctID, GuestIP: "192.168.105.102", ProxyURL: managedURL},
+	}); err != nil {
+		t.Fatalf("SetRoutes: %v", err)
+	}
+
+	expectBanner := func(accountKey, want string) {
+		t.Helper()
+		c, err := router.DialAccountHostContext(context.Background(), accountKey, "tcp", "claude.ai:443")
+		if err != nil {
+			t.Fatalf("DialAccountHostContext(%q): %v", accountKey, err)
+		}
+		defer c.Close()
+		line, err := bufio.NewReader(c).ReadString('\n')
+		if err != nil || strings.TrimSpace(line) != want {
+			t.Fatalf("DialAccountHostContext(%q) banner = %q (err=%v), want %q", accountKey, strings.TrimSpace(line), err, want)
+		}
+	}
+
+	// Bound default account routes via its dedicated exit whether addressed as "default" or canonical ID.
+	expectBanner("default", "PROXY:acct-default")
+	expectBanner(defAcctID, "PROXY:acct-default")
+
+	// Adopted account routes via its dedicated exit whether addressed by ProfileID or canonical ID.
+	expectBanner(adoptedProfileID, "PROXY:acct-adopted")
+	expectBanner(adoptedAcctID, "PROXY:acct-adopted")
+
+	// Standard managed account routes via its dedicated exit.
+	expectBanner(managedAcctID, "PROXY:acct-managed")
+
+	// Unknown explicit non-empty accounts MUST fail closed and NEVER touch primary.
+	for _, unknown := range []string{"999999999999999999999999", "unknown-account", "stale-profile"} {
+		if _, err := router.DialAccountHostContext(context.Background(), unknown, "tcp", "claude.ai:443"); !errors.Is(err, ErrAccountRouteNotFound) {
+			t.Fatalf("unknown account %q err = %v, want ErrAccountRouteNotFound", unknown, err)
+		}
+	}
+	primaryMu.Lock()
+	leakedToPrimary := len(*primaryTargets)
+	primaryMu.Unlock()
+	if leakedToPrimary != 0 {
+		t.Fatalf("expected 0 dials to primary for bound/unknown accounts, got %d", leakedToPrimary)
+	}
+
+	// Empty accountID (audit/global) explicitly routes via primary.
+	expectBanner("", "PROXY:primary")
 }

@@ -11,6 +11,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -235,5 +236,125 @@ func TestWorkUserHomeResolutionAndCLIChannelsPluralUnderRoot(t *testing.T) {
 	}
 	if _, _, err := buildWorkUserCredential(&user.User{Uid: "0", Gid: "0", Username: "root"}, 0, 0); err == nil {
 		t.Fatal("expected buildWorkUserCredential to refuse remaining root when curUID==0")
+	}
+}
+
+func TestReadRegularFileLimitedRejectsSymlinkFIFOAndOversized(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("LADYBOX_WORK_USER", "")
+	t.Setenv("LADYBOX_WORK_HOME", home)
+	t.Setenv("AGENT_VM_WORK_USER", "")
+	t.Setenv("AGENT_VM_WORK_HOME", home)
+
+	cfgDir := filepath.Join(home, ".claude")
+	now := time.Now().Unix()
+
+	// Target file outside user state dir that symlinks attempt to read.
+	secretTarget := filepath.Join(home, "secret-target.json")
+	validQuota, _ := json.Marshal(map[string]any{
+		"identity":    strings.Repeat("f", 64),
+		"observed_at": now - 5,
+		"five_hour":   map[string]any{"used_percentage": 5.0, "resets_at": now + 1800, "observed_at": now - 5},
+	})
+	if err := os.WriteFile(secretTarget, validQuota, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Symlink quota.json must be rejected by O_NOFOLLOW.
+	symAcct := strings.Repeat("1", 24)
+	symAcctDir := filepath.Join(home, ".local/share/workbench/claude-accounts", symAcct)
+	if err := os.MkdirAll(symAcctDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secretTarget, filepath.Join(symAcctDir, "quota.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Oversized quota.json (> 64 KiB) must be rejected.
+	bigAcct := strings.Repeat("2", 24)
+	bigAcctDir := filepath.Join(home, ".local/share/workbench/claude-accounts", bigAcct)
+	if err := os.MkdirAll(bigAcctDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bigAcctDir, "quota.json"), bytes.Repeat([]byte(" "), 70<<10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Regular valid quota.json succeeds.
+	okAcct := strings.Repeat("3", 24)
+	okAcctDir := filepath.Join(home, ".local/share/workbench/claude-accounts", okAcct)
+	if err := os.MkdirAll(okAcctDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(okAcctDir, "quota.json"), validQuota, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	quotas, err := handleClaudeQuotas(ClaudeQuotasRequest{AccountIDs: []string{symAcct, bigAcct, okAcct}})
+	if err != nil {
+		t.Fatalf("handleClaudeQuotas failed: %v", err)
+	}
+	if _, exists := quotas[symAcct]; exists {
+		t.Fatal("symlink quota.json must be rejected")
+	}
+	if _, exists := quotas[bigAcct]; exists {
+		t.Fatal("oversized quota.json must be rejected")
+	}
+	if _, exists := quotas[okAcct]; !exists {
+		t.Fatal("valid regular quota.json should be returned")
+	}
+
+	// 4. loadCLIChannelStates: reject symlink, FIFO, and >1 MiB state.json; accept regular state.json.
+	validState, _ := json.Marshal(map[string]any{
+		"cli_id": "ok-cli",
+		"config": cfgDir,
+		"pid":    os.Getpid(),
+		"closed": false,
+		"busy":   true,
+	})
+	symTargetState := filepath.Join(home, "target-state.json")
+	symState, _ := json.Marshal(map[string]any{
+		"cli_id": "sym-cli",
+		"config": cfgDir,
+		"pid":    os.Getpid(),
+		"closed": false,
+		"busy":   true,
+	})
+	if err := os.WriteFile(symTargetState, symState, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	chBase := filepath.Join(home, ".local", "share", "workbench", "cli-channels")
+	for _, sub := range []string{"sym", "big", "fifo", "ok"} {
+		if err := os.MkdirAll(filepath.Join(chBase, sub), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(symTargetState, filepath.Join(chBase, "sym", "state.json")); err != nil {
+		t.Fatal(err)
+	}
+	bigState := append([]byte(`{"cli_id":"big-cli","pad":"`), bytes.Repeat([]byte("a"), maxUserStateJSONBytes)...)
+	bigState = append(bigState, []byte(`"}`)...)
+	if err := os.WriteFile(filepath.Join(chBase, "big", "state.json"), bigState, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fifoPath := filepath.Join(chBase, "fifo", "state.json")
+	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(chBase, "ok", "state.json"), validState, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	states := loadCLIChannelStates(cfgDir)
+	if _, exists := states["sym-cli"]; exists {
+		t.Fatal("symlink state.json must be rejected")
+	}
+	if _, exists := states["big-cli"]; exists {
+		t.Fatal(">1 MiB state.json must be rejected")
+	}
+	if st, exists := states["ok-cli"]; !exists || !st.running || !st.active {
+		t.Fatalf("expected valid ok-cli state, got %+v", states)
 	}
 }

@@ -30,6 +30,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/diagnostics"
 	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
 )
@@ -3187,4 +3188,220 @@ func TestHostBridgeProxyAndAutoFailClosedWhenEgressGateClosed(t *testing.T) {
 	if _, err := trHA.DialContext(context.Background(), "tcp", "api.anthropic.com:443"); err == nil || !strings.Contains(err.Error(), "外网安全门控未放行") {
 		t.Fatalf("expected ha.sock ErrGateClosed failure, got %v", err)
 	}
+}
+
+type dynamicInstDirGuest struct {
+	*testGuest
+	instDir string
+}
+
+func (g *dynamicInstDirGuest) InstanceDir() string { return g.instDir }
+
+func TestHostBridgeAutoProxyConfiguredKeepAliveFailClosedAndDynamicHASock(t *testing.T) {
+	var upstreamHits atomic.Int32
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer upstream.Close()
+	upAddr := upstream.Listener.Addr().String()
+
+	socksLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socksLn.Close()
+	go func() {
+		for {
+			c, accErr := socksLn.Accept()
+			if accErr != nil {
+				return
+			}
+			go func(clientConn net.Conn) {
+				defer clientConn.Close()
+				hdr := make([]byte, 3)
+				if _, rErr := io.ReadFull(clientConn, hdr[:2]); rErr != nil || hdr[0] != 0x05 {
+					return
+				}
+				methods := make([]byte, hdr[1])
+				if _, rErr := io.ReadFull(clientConn, methods); rErr != nil {
+					return
+				}
+				_, _ = clientConn.Write([]byte{0x05, 0x00})
+				req := make([]byte, 4)
+				if _, rErr := io.ReadFull(clientConn, req); rErr != nil || req[1] != 0x01 {
+					return
+				}
+				switch req[3] {
+				case 0x01:
+					b := make([]byte, 4)
+					_, _ = io.ReadFull(clientConn, b)
+				case 0x03:
+					l := make([]byte, 1)
+					_, _ = io.ReadFull(clientConn, l)
+					b := make([]byte, l[0])
+					_, _ = io.ReadFull(clientConn, b)
+				default:
+					return
+				}
+				portBuf := make([]byte, 2)
+				_, _ = io.ReadFull(clientConn, portBuf)
+				upConn, dErr := net.DialTimeout("tcp", upAddr, 3*time.Second)
+				if dErr != nil {
+					return
+				}
+				defer upConn.Close()
+				_, _ = clientConn.Write([]byte{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0})
+				done := make(chan struct{})
+				go func() {
+					_, _ = io.Copy(upConn, clientConn)
+					close(done)
+				}()
+				_, _ = io.Copy(clientConn, upConn)
+				<-done
+			}(c)
+		}
+	}()
+
+	proxyURL, _ := url.Parse("socks5://" + socksLn.Addr().String())
+	cloudTarget, err := ParseAndValidateBaseURL("https://api.anthropic.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseTLS := upstream.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	baseTLS.InsecureSkipVerify = true
+
+	// Part 1: Auto mode ServeHTTP closes warm keep-alive connections and fails closed with 503
+	// when ProxyResolver reports ProxyConfigured() == true (e.g. proxy core stopped/reloading),
+	// even if GateClosed() is false and egressGateCheck is nil.
+	t.Run("auto_servehttp_proxy_configured_fail_closed_and_wording", func(t *testing.T) {
+		var proxyUp atomic.Bool
+		proxyUp.Store(true)
+		var directLookups atomic.Int32
+
+		hb := newHostBridge(hostBridgeOptions{
+			ProxyResolver: func(context.Context) (*url.URL, bool, error) {
+				if proxyUp.Load() {
+					return proxyURL, true, nil
+				}
+				return nil, false, managedProxyErr{configured: true, gateClosed: false, msg: "托管代理核心未运行"}
+			},
+			IPLookup: func(context.Context, string) ([]netip.Addr, error) {
+				directLookups.Add(1)
+				return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+			},
+			TLSConfig: baseTLS,
+		})
+		cfg := hb.buildConfig(StoredProvider{
+			ID:          "prov-auto-keepalive",
+			NetworkMode: NetworkModeAuto,
+			AuthMode:    AuthModeAPIKey,
+			APIKey:      "sk-ant-real",
+		}, cloudTarget, "tok-auto-ka", "", nil, 0)
+		defer cfg.transport.CloseIdleConnections()
+		hb.active.Store(cfg)
+
+		// Warm keep-alive pool while proxy is running.
+		before := upstreamHits.Load()
+		req1 := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18970/v1/messages", strings.NewReader(`{"model":"claude"}`))
+		req1.Header.Set("x-api-key", "tok-auto-ka")
+		w1 := httptest.NewRecorder()
+		hb.ServeHTTP(w1, req1)
+		if w1.Code != http.StatusOK || upstreamHits.Load() != before+1 {
+			t.Fatalf("expected 200 while proxy up, got code=%d body=%s", w1.Code, w1.Body.String())
+		}
+
+		// Proxy stops (configured=true, gateClosed=false): ServeHTTP MUST NOT reuse pooled keep-alive conn.
+		proxyUp.Store(false)
+		req2 := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18970/v1/messages", strings.NewReader(`{"model":"claude"}`))
+		req2.Header.Set("x-api-key", "tok-auto-ka")
+		w2 := httptest.NewRecorder()
+		hb.ServeHTTP(w2, req2)
+		if w2.Code != http.StatusServiceUnavailable {
+			t.Fatalf("expected 503 when configured proxy is down, got %d body=%s", w2.Code, w2.Body.String())
+		}
+		if upstreamHits.Load() != before+1 {
+			t.Fatalf("pooled keep-alive connection bypassed stopped proxy!")
+		}
+		if directLookups.Load() != 0 {
+			t.Fatalf("unexpected direct DNS fallback when proxy configured")
+		}
+		body := w2.Body.String()
+		if !strings.Contains(body, "直连该接口") || strings.Contains(body, "强制直连") {
+			t.Fatalf("expected updated wording 「直连该接口」 without 「强制直连」, got body=%s", body)
+		}
+	})
+
+	// Part 2: Dynamic ha.sock probing detects ha.sock appearing AFTER buildConfig (late VM boot / restart)
+	// and switches traffic onto ha.sock (enforcing cage.ErrGateClosed without fallback).
+	t.Run("dynamic_ha_sock_probing_after_buildConfig", func(t *testing.T) {
+		instDir := t.TempDir()
+		guest := &dynamicInstDirGuest{testGuest: &testGuest{}, instDir: instDir}
+
+		var haDialCalls atomic.Int32
+		var haGateClosed atomic.Bool
+		origDialHA := dialEgressViaHASock
+		dialEgressViaHASock = func(ctx context.Context, sockPath, accountID, targetAddr string) (net.Conn, error) {
+			haDialCalls.Add(1)
+			if haGateClosed.Load() {
+				return nil, cage.ErrGateClosed
+			}
+			return net.DialTimeout("tcp", upAddr, 3*time.Second)
+		}
+		defer func() { dialEgressViaHASock = origDialHA }()
+
+		hb := newHostBridge(hostBridgeOptions{
+			Guest:           guest,
+			UseHASockEgress: true,
+			ProxyResolver: func(context.Context) (*url.URL, bool, error) {
+				return proxyURL, true, nil
+			},
+			TLSConfig: baseTLS,
+		})
+		// buildConfig runs BEFORE ha.sock exists on disk!
+		cfg := hb.buildConfig(StoredProvider{
+			ID:          "prov-dyn-ha",
+			NetworkMode: NetworkModeAuto,
+			AuthMode:    AuthModeAPIKey,
+			APIKey:      "sk-ant-real",
+		}, cloudTarget, "tok-dyn-ha", "", nil, 0)
+		defer cfg.transport.CloseIdleConnections()
+		hb.active.Store(cfg)
+
+		// 1st request while ha.sock is absent falls through to SOCKS5 proxy and succeeds.
+		req1 := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18970/v1/messages", strings.NewReader(`{"model":"claude"}`))
+		req1.Header.Set("x-api-key", "tok-dyn-ha")
+		w1 := httptest.NewRecorder()
+		hb.ServeHTTP(w1, req1)
+		if w1.Code != http.StatusOK || haDialCalls.Load() != 0 {
+			t.Fatalf("before ha.sock: code=%d haDialCalls=%d body=%s", w1.Code, haDialCalls.Load(), w1.Body.String())
+		}
+
+		// VM finishes booting and creates ha.sock.
+		haSockPath := filepath.Join(instDir, vzengine.HostAgentSock)
+		if err := os.WriteFile(haSockPath, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		// 2nd request must drop pre-boot idle conn and dial through ha.sock dynamically.
+		req2 := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18970/v1/messages", strings.NewReader(`{"model":"claude"}`))
+		req2.Header.Set("x-api-key", "tok-dyn-ha")
+		w2 := httptest.NewRecorder()
+		hb.ServeHTTP(w2, req2)
+		if w2.Code != http.StatusOK || haDialCalls.Load() != 1 {
+			t.Fatalf("after ha.sock appeared: expected 200 via ha.sock (calls=1), got code=%d calls=%d body=%s", w2.Code, haDialCalls.Load(), w2.Body.String())
+		}
+
+		// 3rd request: when ha.sock returns cage.ErrGateClosed, fail closed (no direct SOCKS5 fallback).
+		cfg.transport.CloseIdleConnections()
+		haGateClosed.Store(true)
+		req3 := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18970/v1/messages", strings.NewReader(`{"model":"claude"}`))
+		req3.Header.Set("x-api-key", "tok-dyn-ha")
+		w3 := httptest.NewRecorder()
+		hb.ServeHTTP(w3, req3)
+		if w3.Code == http.StatusOK || haDialCalls.Load() != 2 {
+			t.Fatalf("when ha.sock gate closed: expected failure via ha.sock (calls=2), got code=%d calls=%d body=%s", w3.Code, haDialCalls.Load(), w3.Body.String())
+		}
+	})
 }

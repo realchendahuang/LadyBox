@@ -599,3 +599,86 @@ func TestRemovedMigrationEntryAndAuthBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncDedicatedListenersMutexAndRollbackOnReloadFailure(t *testing.T) {
+	h := newProxyHarness(t)
+	profile := h.profile
+
+	origRunning := proxyCoreRunning
+	origReload := reloadProxyCoreListeners
+	t.Cleanup(func() {
+		proxyCoreRunning = origRunning
+		reloadProxyCoreListeners = origReload
+	})
+
+	initial := managedproxy.Store{
+		Version:  1,
+		Selected: "node-us",
+		Port:     17890,
+		Auth:     managedproxy.Token(),
+		Sources: []managedproxy.Source{{
+			ID:   "src-1",
+			Name: "initial-name",
+			Nodes: []managedproxy.Node{
+				{ID: "node-us", Name: "US-1", Type: "socks5", Config: map[string]any{"name": "US-1", "type": "socks5", "server": "1.1.1.1", "port": 1080}},
+				{ID: "node-jp", Name: "JP-1", Type: "socks5", Config: map[string]any{"name": "JP-1", "type": "socks5", "server": "2.2.2.2", "port": 1080}},
+			},
+		}},
+	}
+	if err := initial.Save(profile); err != nil {
+		t.Fatalf("save initial store: %v", err)
+	}
+
+	// 1. When Mihomo is running and ReloadListeners fails, sources.json MUST roll back cleanly.
+	proxyCoreRunning = func(context.Context, string, managedproxy.Store) bool { return true }
+	reloadProxyCoreListeners = func(context.Context, string, managedproxy.Store) error {
+		return errors.New("simulated mihomo reload failure")
+	}
+	_, _, err := h.svc.SyncDedicatedListeners(context.Background(), []managedproxy.DedicatedListener{
+		{ID: "acct-aaaaaaaaaaaaaaaaaaaaaaaa", Label: "A", NodeID: "node-jp"},
+	})
+	if err == nil {
+		t.Fatal("expected SyncDedicatedListeners to fail when ReloadListeners fails")
+	}
+	afterRollback, err := managedproxy.Load(profile)
+	if err != nil {
+		t.Fatalf("load store after rollback: %v", err)
+	}
+	if len(afterRollback.Listeners) != 0 {
+		t.Fatalf("expected sources.json listeners rolled back to empty, got %+v", afterRollback.Listeners)
+	}
+
+	// 2. When ReloadListeners succeeds, concurrent SyncDedicatedListeners + changeProxy("edit") share mutateMu with no lost updates.
+	reloadProxyCoreListeners = func(context.Context, string, managedproxy.Store) error { return nil }
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _, syncErr := h.svc.SyncDedicatedListeners(context.Background(), []managedproxy.DedicatedListener{
+			{ID: "acct-aaaaaaaaaaaaaaaaaaaaaaaa", Label: "A", NodeID: "node-jp"},
+		})
+		errs <- syncErr
+	}()
+	go func() {
+		defer wg.Done()
+		errs <- h.svc.changeProxy("edit", ProxyInput{ID: "src-1", Name: "renamed-sub", Interval: 6}, nil)
+	}()
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		if e != nil {
+			t.Fatalf("concurrent proxy mutation failed: %v", e)
+		}
+	}
+	finalStore, err := managedproxy.Load(profile)
+	if err != nil {
+		t.Fatalf("load final store: %v", err)
+	}
+	if len(finalStore.Sources) != 1 || finalStore.Sources[0].Name != "renamed-sub" {
+		t.Fatalf("edit mutation lost during concurrent SyncDedicatedListeners: %+v", finalStore.Sources)
+	}
+	if len(finalStore.Listeners) != 1 || finalStore.Listeners[0].ID != "acct-aaaaaaaaaaaaaaaaaaaaaaaa" {
+		t.Fatalf("dedicated listener lost during concurrent edit: %+v", finalStore.Listeners)
+	}
+}

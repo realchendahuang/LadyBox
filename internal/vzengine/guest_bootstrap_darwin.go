@@ -701,7 +701,8 @@ fi
 			qByID := shellescape.Quote(byID)
 			qByLabel := shellescape.Quote(byLabel)
 			qMnt := shellescape.Quote(mnt)
-			fstabLine := fmt.Sprintf("LABEL=%s %s ext4 defaults,discard,noatime,nofail 0 2", label, mnt)
+			escapedMnt := escapeFstabField(mnt)
+			fstabLine := fmt.Sprintf("LABEL=%s %s ext4 defaults,discard,noatime,nofail 0 2", escapeFstabField(label), escapedMnt)
 
 			b.WriteString(fmt.Sprintf(`as_root udevadm settle --timeout=2 >/dev/null 2>&1 || true
 dev_path=""
@@ -733,13 +734,13 @@ elif [ -b %s ]; then
   fi
 fi
 if [ -n "$dev_path" ]; then
-  as_root mkdir -p %s
-  if ! grep -qF %s /etc/fstab 2>/dev/null; then
+  as_root mkdir -p -- %s
+  if ! grep -qF -- %s /etc/fstab 2>/dev/null; then
     printf '%%s\n' %s | as_root tee -a /etc/fstab >/dev/null
   fi
   mountpoint -q %s || as_root mount -o discard,noatime "$dev_path" %s
 fi
-`, qMnt, qByLabel, qByLabel, qByID, qByID, qByID, qByID, qLabel, qLabel, qMnt, qMnt, shellescape.Quote(fstabLine), qMnt, qMnt))
+`, qMnt, qByLabel, qByLabel, qByID, qByID, qByID, qByID, qLabel, qLabel, qMnt, shellescape.Quote(escapedMnt), shellescape.Quote(fstabLine), qMnt, qMnt))
 
 			// Bind persistent userdata homes (work + browser) before mounting project VirtioFS shares.
 			if idx == 0 && strings.HasPrefix(diskName, "userdata") {
@@ -818,15 +819,17 @@ fi
 			if m.Writable {
 				opts = "rw,nofail"
 			}
-			fstabLine := fmt.Sprintf("%s %s virtiofs %s 0 0", tag, mp, opts)
+			escapedTag := escapeFstabField(tag)
+			escapedMP := escapeFstabField(mp)
+			fstabLine := fmt.Sprintf("%s %s virtiofs %s 0 0", escapedTag, escapedMP, opts)
 			qMP := shellescape.Quote(mp)
 			qTag := shellescape.Quote(tag)
-			b.WriteString(fmt.Sprintf(`as_root mkdir -p %s
-if ! grep -qF %s /etc/fstab 2>/dev/null; then
+			b.WriteString(fmt.Sprintf(`as_root mkdir -p -- %s
+if ! grep -qF -- %s /etc/fstab 2>/dev/null; then
   printf '%%s\n' %s | as_root tee -a /etc/fstab >/dev/null
 fi
 mountpoint -q %s || as_root mount -t virtiofs -o %s %s %s 2>/dev/null || true
-`, qMP, qTag, shellescape.Quote(fstabLine), qMP, opts, qTag, qMP))
+`, qMP, shellescape.Quote(escapedTag), shellescape.Quote(fstabLine), qMP, opts, qTag, qMP))
 		}
 
 		if cfg.Rosetta {

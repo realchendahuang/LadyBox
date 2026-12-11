@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/workbench/controlws"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 	"github.com/sylvinus/agent-vm/internal/workbench/openapi"
@@ -29,6 +30,7 @@ type Deps struct {
 	Assets                      core.EmbeddedAssets
 	ExitSwitcher                func(ctx context.Context, nodeIDOrName string) error
 	ExitSwitcherWithBeforeCheck func(ctx context.Context, nodeIDOrName string, beforeCheck func(context.Context) error) error
+	SyncDedicatedListeners      func(ctx context.Context, desired []managedproxy.DedicatedListener) (map[string]managedproxy.DedicatedListener, managedproxy.Store, error)
 	IDEAccountSwitcher          func(ctx context.Context, accountID string) error
 	Logger                      *slog.Logger
 }

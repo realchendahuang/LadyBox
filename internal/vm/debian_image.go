@@ -25,12 +25,14 @@ type PrebakedImageManifest struct {
 
 // PrebakedImageEntry describes a verified pre-baked golden disk image.
 type PrebakedImageEntry struct {
-	Arch      string   `json:"arch"`
-	Location  string   `json:"location"`
-	Parts     []string `json:"parts,omitempty"`
-	MirrorURL string   `json:"mirror_url,omitempty"`
-	Digest    string   `json:"digest"`
-	Variant   string   `json:"variant,omitempty"`
+	Arch        string   `json:"arch"`
+	Location    string   `json:"location"`
+	Parts       []string `json:"parts,omitempty"`
+	PartDigests []string `json:"part_digests,omitempty"`
+	PartSizes   []int64  `json:"part_sizes,omitempty"`
+	MirrorURL   string   `json:"mirror_url,omitempty"`
+	Digest      string   `json:"digest"`
+	Variant     string   `json:"variant,omitempty"`
 }
 
 func isAllowedImageLocation(loc string, allowLocalFile bool) bool {
@@ -69,15 +71,44 @@ func validatePrebakedEntry(e PrebakedImageEntry, allowLocalFile bool) ([]vzengin
 			parts = append(parts, p)
 		}
 	}
+	var partDigests []string
+	if len(e.PartDigests) > 0 {
+		if len(parts) == 0 || len(e.PartDigests) != len(parts) {
+			return nil, fmt.Errorf("prebaked image part_digests count (%d) must match parts count (%d)", len(e.PartDigests), len(parts))
+		}
+		partDigests = make([]string, 0, len(e.PartDigests))
+		for i, rawDigest := range e.PartDigests {
+			pd := digest.Digest(strings.TrimSpace(rawDigest))
+			if err := pd.Validate(); err != nil || (pd.Algorithm() != "sha256" && pd.Algorithm() != "sha512") {
+				return nil, fmt.Errorf("prebaked image part_digests[%d] requires sha256 or sha512 digest, got %q", i, rawDigest)
+			}
+			partDigests = append(partDigests, string(pd))
+		}
+	}
+	var partSizes []int64
+	if len(e.PartSizes) > 0 {
+		if len(parts) == 0 || len(e.PartSizes) != len(parts) {
+			return nil, fmt.Errorf("prebaked image part_sizes count (%d) must match parts count (%d)", len(e.PartSizes), len(parts))
+		}
+		partSizes = make([]int64, 0, len(e.PartSizes))
+		for i, sz := range e.PartSizes {
+			if sz <= 0 {
+				return nil, fmt.Errorf("prebaked image part_sizes[%d] must be positive, got %d", i, sz)
+			}
+			partSizes = append(partSizes, sz)
+		}
+	}
 	variant := strings.TrimSpace(e.Variant)
 	if variant == "" {
 		variant = "ladybox-prebaked"
 	}
 	out := []vzengine.ImageCandidate{{
-		Location: loc,
-		Parts:    parts,
-		Digest:   string(d),
-		Variant:  variant,
+		Location:    loc,
+		Parts:       parts,
+		PartDigests: partDigests,
+		PartSizes:   partSizes,
+		Digest:      string(d),
+		Variant:     variant,
 	}}
 	if m := strings.TrimSpace(e.MirrorURL); m != "" {
 		if !strings.HasPrefix(m, "https://") {

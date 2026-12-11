@@ -3,6 +3,7 @@ package accounts
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -69,8 +70,12 @@ func (s *locationOverrideSafety) LocationSnapshot() *core.Location {
 
 func extractGuestNetnsJSON(t *testing.T, script string) map[string]guestAccountNetnsEntry {
 	t.Helper()
+	if !strings.Contains(script, "mktemp /etc/workbench/.account-netns.json.") ||
+		!strings.Contains(script, "sudo mv -f -- \"$tmp\" /etc/workbench/account-netns.json") {
+		t.Fatalf("expected atomic mktemp + mv -f write for account-netns.json, got: %s", script)
+	}
 	const prefix = "printf '%s\\n' "
-	const suffix = " | sudo tee /etc/workbench/account-netns.json"
+	const suffix = " | sudo tee \"$tmp\""
 	start := strings.Index(script, prefix)
 	end := strings.Index(script, suffix)
 	if start < 0 || end <= start+len(prefix) {
@@ -511,5 +516,138 @@ func TestSyncConcurrentAccountExitsPersistsStableGuestIPAcrossMutations(t *testi
 	guestMu.Unlock()
 	if netns[acctD.ID].IP != "192.168.105.100" || netns[acctC.ID].IP != "192.168.105.101" || netns[acctA.ID].IP != "192.168.105.102" {
 		t.Fatalf("account-netns.json guest IPs mismatch: %+v", netns)
+	}
+}
+
+func TestSyncConcurrentAccountExitsDefaultAdoptedAliasesAndFailClosedErrors(t *testing.T) {
+	h := newTestHarness(t)
+	profile := h.runtime.Profile()
+
+	store := managedproxy.Store{
+		Version:  1,
+		Selected: "node-us",
+		Port:     17890,
+		Auth:     managedproxy.Token(),
+		Sources: []managedproxy.Source{{
+			ID:   "src-1",
+			Name: "sub",
+			Nodes: []managedproxy.Node{
+				{ID: "node-us", Name: "US-1", Type: "socks5", Config: map[string]any{"name": "US-1", "type": "socks5", "server": "1.1.1.1", "port": 1080}},
+				{ID: "node-jp", Name: "JP-1", Type: "socks5", Config: map[string]any{"name": "JP-1", "type": "socks5", "server": "2.2.2.2", "port": 1080}},
+			},
+		}},
+	}
+	if err := store.Save(profile); err != nil {
+		t.Fatalf("save managedproxy store: %v", err)
+	}
+
+	defAcct := ClaudeAccount{
+		ID:            "111111111111111111111111",
+		Source:        "default",
+		Email:         "default@example.com",
+		Label:         "Default",
+		Enabled:       true,
+		BoundExitNode: "node-jp",
+	}
+	adoptedAcct := ClaudeAccount{
+		ID:            "222222222222222222222222",
+		Source:        "managed",
+		ProfileID:     "333333333333333333333333",
+		Email:         "adopted@example.com",
+		Label:         "Adopted",
+		Enabled:       true,
+		BoundExitNode: "node-us",
+	}
+	unboundAcct := ClaudeAccount{
+		ID:            "444444444444444444444444",
+		Source:        "managed",
+		ProfileID:     "444444444444444444444444",
+		Email:         "unbound@example.com",
+		Label:         "Unbound",
+		Enabled:       true,
+		BoundExitNode: "",
+	}
+	if err := h.svc.saveClaudeAccounts(claudeAccountList{
+		Accounts: []ClaudeAccount{defAcct, adoptedAcct, unboundAcct},
+	}); err != nil {
+		t.Fatalf("save accounts: %v", err)
+	}
+
+	var guestErr error
+	var lastScript string
+	h.svc.deps.Guest = &mockConcurrentGuest{
+		guestFn: func(_ context.Context, cmd string) ([]byte, error) {
+			lastScript = cmd
+			return nil, guestErr
+		},
+	}
+
+	// 1. Default & adopted accounts register aliases ("default" and ProfileID) in AccountRouteSpec.
+	routes, err := h.svc.SyncConcurrentAccountExits(context.Background())
+	if err != nil {
+		t.Fatalf("SyncConcurrentAccountExits: %v", err)
+	}
+	byID := map[string]cage.AccountRouteSpec{}
+	for _, r := range routes {
+		byID[r.AccountID] = r
+	}
+	if len(byID[defAcct.ID].Aliases) != 1 || byID[defAcct.ID].Aliases[0] != "default" {
+		t.Fatalf("default account route missing alias \"default\": %+v", byID[defAcct.ID])
+	}
+	if len(byID[adoptedAcct.ID].Aliases) != 1 || byID[adoptedAcct.ID].Aliases[0] != adoptedAcct.ProfileID {
+		t.Fatalf("adopted account route missing ProfileID alias: %+v", byID[adoptedAcct.ID])
+	}
+	netns := extractGuestNetnsJSON(t, lastScript)
+	if netns["default"].IP != byID[defAcct.ID].GuestIP {
+		t.Fatalf("guest netns default IP = %q, want %q", netns["default"].IP, byID[defAcct.ID].GuestIP)
+	}
+	if netns[adoptedAcct.ProfileID].IP != byID[adoptedAcct.ID].GuestIP {
+		t.Fatalf("guest netns adopted IP = %q, want %q", netns[adoptedAcct.ProfileID].IP, byID[adoptedAcct.ID].GuestIP)
+	}
+
+	// 2. ResolveHostBrowserEgressAccount normalizes default/adopted to canonical ID, unbound to "", unknown left non-empty.
+	if got := h.svc.ResolveHostBrowserEgressAccount("default"); got != defAcct.ID {
+		t.Fatalf("ResolveHostBrowserEgressAccount(default) = %q, want %q", got, defAcct.ID)
+	}
+	if got := h.svc.ResolveHostBrowserEgressAccount(adoptedAcct.ProfileID); got != adoptedAcct.ID {
+		t.Fatalf("ResolveHostBrowserEgressAccount(adopted ProfileID) = %q, want %q", got, adoptedAcct.ID)
+	}
+	if got := h.svc.ResolveHostBrowserEgressAccount(unboundAcct.ID); got != "" {
+		t.Fatalf("ResolveHostBrowserEgressAccount(unbound) = %q, want empty", got)
+	}
+	unknownID := "999999999999999999999999"
+	if got := h.svc.ResolveHostBrowserEgressAccount(unknownID); got != unknownID {
+		t.Fatalf("ResolveHostBrowserEgressAccount(unknown) = %q, want %q", got, unknownID)
+	}
+
+	// 3. GuestQuick failure MUST return error and clear active concurrentExits (fail closed).
+	guestErr = errors.New("guest ssh broken")
+	if _, err := h.svc.SyncConcurrentAccountExits(context.Background()); err == nil {
+		t.Fatal("expected SyncConcurrentAccountExits to fail when GuestQuick fails")
+	}
+	if h.svc.hasActiveConcurrentExit(defAcct.ID, "node-jp") {
+		t.Fatal("expected concurrentExits cleared on GuestQuick failure")
+	}
+	if err := h.svc.claudeExitBindingError(&defAcct); err == nil {
+		t.Fatal("expected claudeExitBindingError to fail closed after failed guest netns sync")
+	}
+
+	// 4. SyncDedicatedListeners failure MUST abort before touching guest or concurrentExits.
+	guestErr = nil
+	guestCalls := 0
+	h.svc.deps.Guest = &mockConcurrentGuest{
+		guestFn: func(_ context.Context, _ string) ([]byte, error) {
+			guestCalls++
+			return nil, nil
+		},
+	}
+	h.svc.deps.SyncDedicatedListeners = func(context.Context, []managedproxy.DedicatedListener) (map[string]managedproxy.DedicatedListener, managedproxy.Store, error) {
+		return nil, managedproxy.Store{}, errors.New("reload failed")
+	}
+	if _, err := h.svc.SyncConcurrentAccountExits(context.Background()); err == nil {
+		t.Fatal("expected SyncConcurrentAccountExits to propagate SyncDedicatedListeners error")
+	}
+	if guestCalls != 0 {
+		t.Fatalf("expected 0 guest calls when SyncDedicatedListeners fails, got %d", guestCalls)
 	}
 }

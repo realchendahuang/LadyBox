@@ -929,3 +929,140 @@ func TestHostBrowserProxyEnforcesMaxProxyHeaderBytes(t *testing.T) {
 		t.Fatalf("unexpected large POST response: status=%d body=%q", resp.StatusCode, string(gotBody))
 	}
 }
+
+func TestHostBrowserProxyPreservesDefaultAccountAndOAuthNetns(t *testing.T) {
+	echoAddr, stopEcho := startEchoServer(t, "OK\n")
+	defer stopEcho()
+	oauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("DEF-OAUTH-OK"))
+	}))
+	defer oauthSrv.Close()
+	oauthAddr := strings.TrimPrefix(oauthSrv.URL, "http://")
+
+	var (
+		mu             sync.Mutex
+		egressAccounts []string
+		loopAccounts   []string
+	)
+	proxy, err := StartHostBrowserProxy(context.Background(), HostBrowserProxyConfig{
+		DialEgress: func(ctx context.Context, accountID, _ string) (net.Conn, error) {
+			mu.Lock()
+			egressAccounts = append(egressAccounts, accountID)
+			mu.Unlock()
+			return net.DialTimeout("tcp", echoAddr, 2*time.Second)
+		},
+		DialGuestLoopback: func(ctx context.Context, accountID string, _ int) (net.Conn, error) {
+			mu.Lock()
+			loopAccounts = append(loopAccounts, accountID)
+			mu.Unlock()
+			return net.DialTimeout("tcp", oauthAddr, 2*time.Second)
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartHostBrowserProxy: %v", err)
+	}
+	defer proxy.Close()
+
+	// 1. Proxy user resolution preserves "default" (never collapses it to ""), while "audit" maps to "".
+	proxy.BindLoginAccount("login-def", "default")
+	cases := []struct {
+		user string
+		want string
+	}{
+		{"default", "default"},
+		{"login:login-def", "default"},
+		{"incognito:default:1700000001", "default"},
+		{"audit", ""},
+		{"audit:default:req-1", ""},
+	}
+	for _, tc := range cases {
+		if got := proxy.resolveAccountForProxyUser(tc.user); got != tc.want {
+			t.Fatalf("resolveAccountForProxyUser(%q) = %q, want %q", tc.user, got, tc.want)
+		}
+	}
+
+	// 2. CONNECT as "default" forwards accountID="default" to DialEgress and is closable via CloseAccountConnections("default").
+	openConnect := func(user string) net.Conn {
+		t.Helper()
+		c, err := net.DialTimeout("tcp", proxy.Addr(), 2*time.Second)
+		if err != nil {
+			t.Fatalf("dial proxy: %v", err)
+		}
+		_, _ = fmt.Fprintf(c, "CONNECT claude.ai:443 HTTP/1.1\r\nHost: claude.ai:443\r\nProxy-Authorization: %s\r\n\r\n",
+			basicProxyHeader(user, proxy.Token()))
+		br := bufio.NewReader(c)
+		resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
+		if err != nil || resp.StatusCode != http.StatusOK {
+			_ = c.Close()
+			t.Fatalf("CONNECT %q failed: err=%v resp=%+v", user, err, resp)
+		}
+		_, _ = br.ReadString('\n')
+		return c
+	}
+	defConn := openConnect("default")
+	defer defConn.Close()
+	otherID := "aaaaaaaaaaaaaaaaaaaaaaaa"
+	otherConn := openConnect(otherID)
+	defer otherConn.Close()
+
+	mu.Lock()
+	gotEgress := append([]string(nil), egressAccounts...)
+	mu.Unlock()
+	if len(gotEgress) != 2 || gotEgress[0] != "default" || gotEgress[1] != otherID {
+		t.Fatalf("DialEgress accountIDs = %v, want [default %s]", gotEgress, otherID)
+	}
+
+	proxy.CloseAccountConnections("default")
+	_ = defConn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	if _, err := defConn.Read(make([]byte, 8)); err == nil {
+		t.Fatal("expected default tunnel closed by CloseAccountConnections(\"default\")")
+	}
+
+	// 3. OAuth callback for "default" passes accountID="default" into DialGuestLoopback for netns:default routing.
+	if err := proxy.AllowOAuthCallback("login-def", "default", 43299, time.Minute); err != nil {
+		t.Fatalf("AllowOAuthCallback: %v", err)
+	}
+	for _, user := range []string{"default", "login:login-def"} {
+		u, _ := url.Parse(fmt.Sprintf("http://%s:%s@%s", user, proxy.Token(), proxy.Addr()))
+		client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u), DisableKeepAlives: true}}
+		resp, err := client.Get("http://localhost:43299/callback?code=ok")
+		if err != nil {
+			t.Fatalf("OAuth GET (%s): %v", user, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("OAuth GET (%s) status = %d, want 200", user, resp.StatusCode)
+		}
+	}
+	mu.Lock()
+	gotLoop := append([]string(nil), loopAccounts...)
+	mu.Unlock()
+	if len(gotLoop) != 2 || gotLoop[0] != "default" || gotLoop[1] != "default" {
+		t.Fatalf("DialGuestLoopback accountIDs = %v, want [default default]", gotLoop)
+	}
+
+	// 4. Service.dialHostBrowserEgress applies ResolveHostEgressAccount before calling DialHostEgress.
+	var resolvedSeen []string
+	svc := New(Deps{
+		ResolveHostEgressAccount: func(id string) string {
+			if id == "default" {
+				return "111111111111111111111111"
+			}
+			return id
+		},
+		DialHostEgress: func(ctx context.Context, accountID, _ string) (net.Conn, error) {
+			resolvedSeen = append(resolvedSeen, accountID)
+			return net.DialTimeout("tcp", echoAddr, 2*time.Second)
+		},
+	})
+	defer svc.Close()
+	c, err := svc.dialHostBrowserEgress(context.Background(), "default", "claude.ai:443")
+	if err != nil {
+		t.Fatalf("dialHostBrowserEgress: %v", err)
+	}
+	_ = c.Close()
+	if len(resolvedSeen) != 1 || resolvedSeen[0] != "111111111111111111111111" {
+		t.Fatalf("resolved accountIDs = %v, want [111111111111111111111111]", resolvedSeen)
+	}
+}

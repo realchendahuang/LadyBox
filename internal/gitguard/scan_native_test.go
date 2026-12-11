@@ -5,10 +5,12 @@ package gitguard
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -139,8 +141,14 @@ func TestScanHookHardLink(t *testing.T) {
 	b.write(b.proj+"/scripts/sample", "#!/bin/sh\n")
 	b.write(b.proj+"/scripts/hidden", "#!/bin/sh\n")
 	for hook, file := range map[string]string{"pre-commit": "pre-commit", "pre-push.sample": "sample", ".dot": "hidden"} {
-		if err := os.Link(b.proj+"/scripts/"+file, b.proj+"/.git/hooks/"+hook); err != nil {
-			t.Skip("no hard links here:", err)
+		dst := b.proj + "/.git/hooks/" + hook
+		// Remove any default sample hook created by `git init` so os.Link does not fail with EEXIST.
+		_ = os.Remove(dst)
+		if err := os.Link(b.proj+"/scripts/"+file, dst); err != nil {
+			if errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EXDEV) {
+				t.Skip("filesystem does not support hard links:", err)
+			}
+			t.Fatalf("os.Link(%s -> %s) failed: %v", file, hook, err)
 		}
 	}
 	got := risksText(b.scan())

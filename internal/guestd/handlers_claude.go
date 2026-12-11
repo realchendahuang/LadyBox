@@ -40,11 +40,7 @@ func handleClaudeQuotas(req ClaudeQuotasRequest) (map[string]json.RawMessage, er
 			return nil, errors.New("invalid account ID")
 		}
 		qPath := filepath.Join(root, id, "quota.json")
-		info, err := os.Lstat(qPath)
-		if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<10 {
-			continue
-		}
-		raw, err := os.ReadFile(qPath)
+		raw, err := readRegularFileLimited(qPath, 64<<10)
 		if err != nil {
 			continue
 		}

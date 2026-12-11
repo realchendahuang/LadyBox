@@ -1196,10 +1196,29 @@ func TestStartEnvironmentPassesShortLivedVerifiedExitProbeOnlyToUp(t *testing.T)
 		return nil
 	}
 
-	h.svc.runCageHook = func(args ...string) error {
+	lookupEnvValue := func(env []string, key string) (string, bool) {
+		prefix := key + "="
+		for _, entry := range env {
+			if val, ok := strings.CutPrefix(entry, prefix); ok {
+				return val, true
+			}
+		}
+		return "", false
+	}
+
+	h.svc.runCageEnvHook = func(extraEnv []string, args ...string) error {
 		if slices.Equal(args, []string{"up"}) {
-			observedEnvDuringUp = os.Getenv(verifiedExitProbeEnv)
-			if err := StartGuestServices(context.Background(), h.svc.configPath, io.Discard, io.Discard); err != nil {
+			// Process-global environment must NEVER be mutated during cage invocation.
+			if got := os.Getenv(verifiedExitProbeEnv); got != "" {
+				t.Errorf("process-global %s mutated during cage up: %q", verifiedExitProbeEnv, got)
+			}
+			childEnv := mergeChildEnv(os.Environ(), extraEnv)
+			observedEnvDuringUp, _ = lookupEnvValue(childEnv, verifiedExitProbeEnv)
+			// Simulate child process reading its own cmd.Env inside StartGuestServices.
+			t.Setenv(verifiedExitProbeEnv, observedEnvDuringUp)
+			err := StartGuestServices(context.Background(), h.svc.configPath, io.Discard, io.Discard)
+			t.Setenv(verifiedExitProbeEnv, "")
+			if err != nil {
 				return err
 			}
 			booted = true
@@ -1217,7 +1236,7 @@ func TestStartEnvironmentPassesShortLivedVerifiedExitProbeOnlyToUp(t *testing.T)
 		t.Fatalf("StartEnvironment failed: %v", err)
 	}
 	if observedEnvDuringUp == "" {
-		t.Fatal("expected LADYBOX_VERIFIED_EXIT_PROBE to be passed to cage up")
+		t.Fatal("expected LADYBOX_VERIFIED_EXIT_PROBE to be passed to cage up via child extraEnv")
 	}
 	if secondProbeTriggered {
 		t.Fatal("StartGuestServices inside cage up should reuse verified exit probe without a second ProbeExitIPWithLoc call")
@@ -1226,14 +1245,19 @@ func TestStartEnvironmentPassesShortLivedVerifiedExitProbeOnlyToUp(t *testing.T)
 		t.Fatalf("LADYBOX_VERIFIED_EXIT_PROBE leaked into controller environment after StartEnvironment: %q", leaked)
 	}
 
-	// When ProbeLocation fails, LADYBOX_VERIFIED_EXIT_PROBE must NOT be set.
+	// When ProbeLocation fails, LADYBOX_VERIFIED_EXIT_PROBE must be stripped from child cmd.Env
+	// while leaving process-global os.Environ() untouched.
 	booted = false
 	observedEnvDuringUp = "stale"
 	t.Setenv(verifiedExitProbeEnv, "stale-inherited-value")
 	h.proxy.probeErr = errors.New("proxy unreachable")
-	h.svc.runCageHook = func(args ...string) error {
+	h.svc.runCageEnvHook = func(extraEnv []string, args ...string) error {
 		if slices.Equal(args, []string{"up"}) {
-			observedEnvDuringUp = os.Getenv(verifiedExitProbeEnv)
+			if got := os.Getenv(verifiedExitProbeEnv); got != "stale-inherited-value" {
+				t.Errorf("process-global %s was mutated instead of scoped to child env: got %q", verifiedExitProbeEnv, got)
+			}
+			childEnv := mergeChildEnv(os.Environ(), extraEnv)
+			observedEnvDuringUp, _ = lookupEnvValue(childEnv, verifiedExitProbeEnv)
 			booted = true
 		}
 		return nil
@@ -1242,6 +1266,31 @@ func TestStartEnvironmentPassesShortLivedVerifiedExitProbeOnlyToUp(t *testing.T)
 		t.Fatalf("StartEnvironment offline fallback failed: %v", err)
 	}
 	if observedEnvDuringUp != "" {
-		t.Fatalf("expected empty verified probe env when ProbeLocation failed, got %q", observedEnvDuringUp)
+		t.Fatalf("expected empty verified probe env in child cmd.Env when ProbeLocation failed, got %q", observedEnvDuringUp)
+	}
+
+	// StopEnvironmentCold must pass LADYBOX_COLD_STOP=1 via child extraEnv without mutating process env.
+	if err := os.MkdirAll(h.svc.InstanceDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.svc.InstanceDir(), "vz.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var observedColdStop string
+	h.svc.runCageEnvHook = func(extraEnv []string, args ...string) error {
+		if len(args) > 0 && args[0] == "stop" {
+			if got := os.Getenv("LADYBOX_COLD_STOP"); got != "" {
+				t.Errorf("process-global LADYBOX_COLD_STOP mutated: %q", got)
+			}
+			childEnv := mergeChildEnv(os.Environ(), extraEnv)
+			observedColdStop, _ = lookupEnvValue(childEnv, "LADYBOX_COLD_STOP")
+		}
+		return nil
+	}
+	if err := h.svc.StopEnvironmentCold(); err != nil {
+		t.Fatalf("StopEnvironmentCold failed: %v", err)
+	}
+	if observedColdStop != "1" {
+		t.Fatalf("expected LADYBOX_COLD_STOP=1 in child cmd.Env, got %q", observedColdStop)
 	}
 }

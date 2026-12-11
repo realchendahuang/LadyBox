@@ -264,14 +264,18 @@ func (s *Service) haSockPath() string {
 }
 
 func (s *Service) dialHostBrowserEgress(ctx context.Context, accountID, target string) (net.Conn, error) {
+	resolvedAcct := accountID
+	if s.deps.ResolveHostEgressAccount != nil && strings.TrimSpace(accountID) != "" {
+		resolvedAcct = s.deps.ResolveHostEgressAccount(accountID)
+	}
 	if s.deps.DialHostEgress != nil {
-		return s.deps.DialHostEgress(ctx, accountID, target)
+		return s.deps.DialHostEgress(ctx, resolvedAcct, target)
 	}
 	haSock := s.haSockPath()
 	if haSock == "" {
 		return nil, cage.ErrGateClosed
 	}
-	return vzengine.DialEgressViaHASock(ctx, haSock, accountID, target)
+	return vzengine.DialEgressViaHASock(ctx, haSock, resolvedAcct, target)
 }
 
 func (s *Service) dialGuestLoopbackForProxy(ctx context.Context, accountID string, port int) (net.Conn, error) {
@@ -282,7 +286,7 @@ func (s *Service) dialGuestLoopbackForProxy(ctx context.Context, accountID strin
 	haSock := s.haSockPath()
 	if haSock != "" {
 		target := fmt.Sprintf("127.0.0.1:%d", port)
-		if core.ValidClaudeID(accountID) {
+		if accountID == "default" || core.ValidClaudeID(accountID) {
 			target = fmt.Sprintf("netns:%s:%s", accountID, target)
 		}
 		return vzengine.DialGuestTCPViaVsock(ctx, haSock, target)

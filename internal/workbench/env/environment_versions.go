@@ -236,7 +236,7 @@ func (s *Service) synchronizeEnvironment() error {
 	s.mu.Unlock()
 	s.publishStatus()
 	s.SetMessage("正在重启浏览器组件，工作台终端保持运行…")
-	if err := s.runCage("up"); err != nil {
+	if err := s.runCage(nil, "up"); err != nil {
 		return err
 	}
 	if err := s.Attach(); err != nil {
@@ -293,7 +293,7 @@ func (s *Service) upgradeEnvironmentTools() error {
 		_ = monitorGroup.Wait()
 	}
 	s.SetMessage("正在更新 Chromium 和开发工具，工作台终端与磁盘保持运行…")
-	err := s.runCage("update-tools")
+	err := s.runCage(nil, "update-tools")
 	finishMonitor()
 	if err != nil {
 		return err

@@ -742,10 +742,6 @@ func (s *Service) SyncConcurrentAccountExits(ctx context.Context) ([]cage.Accoun
 	s.concurrentExitsSyncMu.Lock()
 	defer s.concurrentExitsSyncMu.Unlock()
 
-	store, err := managedproxy.Load(profileDir)
-	if err != nil {
-		return nil, err
-	}
 	list, err := s.loadClaudeAccounts()
 	if err != nil {
 		return nil, err
@@ -753,6 +749,45 @@ func (s *Service) SyncConcurrentAccountExits(ctx context.Context) ([]cage.Accoun
 	sort.Slice(list.Accounts, func(i, j int) bool {
 		return list.Accounts[i].ID < list.Accounts[j].ID
 	})
+
+	knownAccounts := make(map[string]bool, len(list.Accounts))
+	desiredListeners := make([]managedproxy.DedicatedListener, 0, len(list.Accounts))
+	for _, acct := range list.Accounts {
+		knownAccounts[acct.ID] = true
+		bound := strings.TrimSpace(acct.BoundExitNode)
+		if !acct.Enabled || acct.Archived || acct.Banned || bound == "" {
+			continue
+		}
+		listenerID := "acct-" + acct.ID
+		if len(listenerID) > 48 {
+			listenerID = listenerID[:48]
+		}
+		label := acct.Label
+		if label == "" {
+			label = acct.Email
+		}
+		desiredListeners = append(desiredListeners, managedproxy.DedicatedListener{
+			ID:     listenerID,
+			Label:  label,
+			NodeID: bound,
+		})
+	}
+
+	var (
+		resolvedListeners map[string]managedproxy.DedicatedListener
+		store             managedproxy.Store
+	)
+	if s.deps.SyncDedicatedListeners != nil {
+		resolvedListeners, store, err = s.deps.SyncDedicatedListeners(ctx, desiredListeners)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		resolvedListeners, store, err = syncDedicatedListenersFallback(ctx, profileDir, desiredListeners)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	var activeCfg *cage.Config
 	if s.deps.Runtime != nil {
@@ -771,23 +806,30 @@ func (s *Service) SyncConcurrentAccountExits(ctx context.Context) ([]cage.Accoun
 	s.state.mu.Unlock()
 
 	type eligibleAccount struct {
-		acct ClaudeAccount
-		node managedproxy.Node
+		acct     ClaudeAccount
+		node     managedproxy.Node
+		listener managedproxy.DedicatedListener
 	}
-	knownAccounts := make(map[string]bool, len(list.Accounts))
 	eligible := make([]eligibleAccount, 0, len(list.Accounts))
 	eligibleSet := make(map[string]bool, len(list.Accounts))
 	for _, acct := range list.Accounts {
-		knownAccounts[acct.ID] = true
 		bound := strings.TrimSpace(acct.BoundExitNode)
 		if !acct.Enabled || acct.Archived || acct.Banned || bound == "" {
 			continue
 		}
-		node, ok := store.FindByIDOrName(bound)
+		listenerID := "acct-" + acct.ID
+		if len(listenerID) > 48 {
+			listenerID = listenerID[:48]
+		}
+		dl, hasDL := resolvedListeners[listenerID]
+		if !hasDL {
+			continue
+		}
+		node, ok := store.Find(dl.NodeID)
 		if !ok {
 			continue
 		}
-		eligible = append(eligible, eligibleAccount{acct: acct, node: node})
+		eligible = append(eligible, eligibleAccount{acct: acct, node: node, listener: dl})
 		eligibleSet[acct.ID] = true
 	}
 
@@ -844,24 +886,11 @@ func (s *Service) SyncConcurrentAccountExits(ctx context.Context) ([]cage.Accoun
 	routes := make([]cage.AccountRouteSpec, 0, len(eligible))
 	guestNetns := make(map[string]guestAccountNetnsEntry, len(eligible))
 	activeMap := make(map[string]string, len(eligible))
-	desiredListenerIDs := make(map[string]bool, len(eligible))
-	beforeListeners, _ := json.Marshal(store.Listeners)
 
 	for _, item := range eligible {
 		acct := item.acct
 		node := item.node
-		listenerID := "acct-" + acct.ID
-		if len(listenerID) > 48 {
-			listenerID = listenerID[:48]
-		}
-		label := acct.Label
-		if label == "" {
-			label = acct.Email
-		}
-		dl, err := store.EnsureDedicatedListener(listenerID, label, node.ID, 0)
-		if err != nil {
-			continue
-		}
+		dl := item.listener
 		slot, ok := assignStableSlot(acct.ID)
 		if !ok {
 			continue
@@ -870,14 +899,19 @@ func (s *Service) SyncConcurrentAccountExits(ctx context.Context) ([]cage.Accoun
 		if err != nil {
 			continue
 		}
-		desiredListenerIDs[listenerID] = true
 		tz, loc := resolveAccountExitRegion(acct, node, store, activeCfg, activeLoc, ledger)
+		guestID := acct.guestID()
+		var aliases []string
+		if guestID != "" && guestID != acct.ID {
+			aliases = []string{guestID}
+		}
 		routes = append(routes, cage.AccountRouteSpec{
 			AccountID: acct.ID,
+			Aliases:   aliases,
 			GuestIP:   guestIP.String(),
 			ProxyURL:  dl.Endpoint(),
 		})
-		guestNetns[acct.guestID()] = guestAccountNetnsEntry{
+		guestNetns[guestID] = guestAccountNetnsEntry{
 			IP:       guestIP.String(),
 			Gateway:  vzengine.DefaultGatewayIP,
 			Timezone: tz,
@@ -893,45 +927,33 @@ func (s *Service) SyncConcurrentAccountExits(ctx context.Context) ([]cage.Accoun
 		}
 	}
 
-	// Prune stale per-account dedicated listeners whose account was unbound/disabled/removed.
-	if len(store.Listeners) > 0 {
-		kept := store.Listeners[:0]
-		for _, l := range store.Listeners {
-			if strings.HasPrefix(l.ID, "acct-") && !desiredListenerIDs[l.ID] {
-				continue
-			}
-			kept = append(kept, l)
-		}
-		store.Listeners = kept
-	}
-
-	afterListeners, _ := json.Marshal(store.Listeners)
-	if string(beforeListeners) != string(afterListeners) {
-		if err := store.Save(profileDir); err != nil {
-			return nil, fmt.Errorf("save dedicated listeners: %w", err)
-		}
-		// Best-effort hot reload of running Mihomo core so newly bound 17900+ listeners
-		// open immediately; if Mihomo is not running yet, next Start picks them up.
-		_ = managedproxy.ReloadListeners(ctx, profileDir, store)
-	}
-
 	// Push live per-account source-IP egress routes into vz-hostagent via ha.sock.
 	if s.deps.Guest != nil {
 		if instDir := strings.TrimSpace(s.deps.Guest.InstanceDir()); instDir != "" {
 			haSock := filepath.Join(instDir, vzengine.HostAgentSock)
 			if _, statErr := os.Stat(haSock); statErr == nil {
 				if err := vzengine.SyncAccountRoutes(ctx, haSock, routes); err != nil {
+					s.concurrentExitsMu.Lock()
+					s.concurrentExits = nil
+					s.concurrentExitsMu.Unlock()
 					return nil, err
 				}
 			}
 		}
-		// Sync root-owned /etc/workbench/account-netns.json inside the running guest.
-		if raw, err := json.MarshalIndent(guestNetns, "", "  "); err == nil {
-			script := fmt.Sprintf(
-				"sudo install -d -m 0755 /etc/workbench && printf '%%s\\n' %s | sudo tee /etc/workbench/account-netns.json >/dev/null && sudo chmod 0644 /etc/workbench/account-netns.json",
-				shellescape.Quote(string(raw)),
-			)
-			_, _ = s.deps.Guest.GuestQuick(ctx, script)
+		// Atomically sync root-owned /etc/workbench/account-netns.json inside the running guest.
+		raw, marshalErr := json.MarshalIndent(guestNetns, "", "  ")
+		if marshalErr != nil {
+			return nil, fmt.Errorf("marshal guest account-netns.json: %w", marshalErr)
+		}
+		script := fmt.Sprintf(
+			"set -euo pipefail\nsudo install -d -m 0755 /etc/workbench\ntmp=\"$(sudo mktemp /etc/workbench/.account-netns.json.XXXXXX)\"\ntrap 'if [ -n \"${tmp:-}\" ]; then sudo rm -f -- \"$tmp\" 2>/dev/null || true; fi' EXIT\nprintf '%%s\\n' %s | sudo tee \"$tmp\" >/dev/null\nsudo chmod 0644 \"$tmp\"\nsudo mv -f -- \"$tmp\" /etc/workbench/account-netns.json\ntmp=\"\"",
+			shellescape.Quote(string(raw)),
+		)
+		if _, guestErr := s.deps.Guest.GuestQuick(ctx, script); guestErr != nil {
+			s.concurrentExitsMu.Lock()
+			s.concurrentExits = nil
+			s.concurrentExitsMu.Unlock()
+			return nil, fmt.Errorf("sync guest account-netns.json: %w", guestErr)
 		}
 	}
 
@@ -939,4 +961,105 @@ func (s *Service) SyncConcurrentAccountExits(ctx context.Context) ([]cage.Accoun
 	s.concurrentExits = activeMap
 	s.concurrentExitsMu.Unlock()
 	return routes, nil
+}
+
+// syncDedicatedListenersFallback reconciles acct-* listeners when accounts.Service
+// is constructed standalone without a proxy.Service delegate (e.g. unit tests).
+func syncDedicatedListenersFallback(ctx context.Context, profileDir string, desired []managedproxy.DedicatedListener) (map[string]managedproxy.DedicatedListener, managedproxy.Store, error) {
+	previous, err := managedproxy.Load(profileDir)
+	if err != nil {
+		return nil, managedproxy.Store{}, err
+	}
+	store, err := managedproxy.Load(profileDir)
+	if err != nil {
+		return nil, managedproxy.Store{}, err
+	}
+	beforeListeners, _ := json.Marshal(store.Listeners)
+	desiredIDs := make(map[string]bool, len(desired))
+	resolved := make(map[string]managedproxy.DedicatedListener, len(desired))
+	for _, spec := range desired {
+		node, ok := store.FindByIDOrName(spec.NodeID)
+		if !ok {
+			continue
+		}
+		dl, err := store.EnsureDedicatedListener(spec.ID, spec.Label, node.ID, spec.Port)
+		if err != nil {
+			continue
+		}
+		desiredIDs[dl.ID] = true
+		resolved[dl.ID] = dl
+	}
+	if len(store.Listeners) > 0 {
+		kept := store.Listeners[:0]
+		for _, l := range store.Listeners {
+			if strings.HasPrefix(l.ID, "acct-") && !desiredIDs[l.ID] {
+				continue
+			}
+			kept = append(kept, l)
+		}
+		store.Listeners = kept
+	}
+	afterListeners, _ := json.Marshal(store.Listeners)
+	if string(beforeListeners) != string(afterListeners) {
+		checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		coreRunning := previous.Selected != "" && (managedproxy.Running(checkCtx, profileDir, previous) ||
+			managedproxy.API(checkCtx, profileDir, "GET", "/version", nil, nil) == nil)
+		cancel()
+		if err := store.Save(profileDir); err != nil {
+			return nil, managedproxy.Store{}, fmt.Errorf("save dedicated listeners: %w", err)
+		}
+		if coreRunning {
+			if reloadErr := managedproxy.ReloadListeners(ctx, profileDir, store); reloadErr != nil {
+				_ = previous.Save(profileDir)
+				return nil, managedproxy.Store{}, fmt.Errorf("reload dedicated listeners: %w", reloadErr)
+			}
+		}
+	}
+	return resolved, store, nil
+}
+
+// ResolveHostBrowserEgressAccount resolves a host Electron browser proxy account
+// identifier ("default", account ID, or adopted ProfileID) into the canonical
+// account key passed to vz-hostagent's AccountEgressRouter:
+//   - Bound accounts (including bound "default" and adopted accounts) normalize
+//     to their canonical acct.ID so AccountEgressRouter routes via their dedicated
+//     Mihomo listener and fails closed if the route is missing.
+//   - Explicitly unbound enabled managed/draft accounts (BoundExitNode == "")
+//     normalize to "" so they legitimately share the global primary exit.
+//   - Unbound "default" remains "default" (routed via dedicated route if present,
+//     otherwise global primary).
+//   - Unknown, disabled, archived, or banned non-default account IDs are returned
+//     non-empty so AccountEgressRouter fails closed instead of falling back.
+func (s *Service) ResolveHostBrowserEgressAccount(accountID string) string {
+	id := strings.TrimSpace(accountID)
+	if id == "" || s == nil {
+		return id
+	}
+	list, err := s.loadClaudeAccounts()
+	if err != nil {
+		return id
+	}
+	if id == "default" {
+		for i := range list.Accounts {
+			a := &list.Accounts[i]
+			if a.Source == "default" && a.Enabled && !a.Archived && !a.Banned {
+				if strings.TrimSpace(a.BoundExitNode) != "" {
+					return a.ID
+				}
+				return "default"
+			}
+		}
+		return "default"
+	}
+	acct := list.findByIDOrGuestID(id)
+	if acct == nil {
+		return id
+	}
+	if strings.TrimSpace(acct.BoundExitNode) != "" {
+		return acct.ID
+	}
+	if acct.Enabled && !acct.Archived && !acct.Banned {
+		return ""
+	}
+	return acct.ID
 }

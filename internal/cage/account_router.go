@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,7 +20,12 @@ import (
 	"github.com/miekg/dns"
 )
 
-var errAccountRouteRevoked = errors.New("account egress route revoked")
+var (
+	errAccountRouteRevoked = errors.New("account egress route revoked")
+	// ErrAccountRouteNotFound is returned fail-closed when an explicit non-empty
+	// account ID (other than an unbound "default") has no registered egress route.
+	ErrAccountRouteNotFound = errors.New("account egress route not configured")
+)
 
 // proxyRevisionSwitchReason matches the exact reason set by EgressGate.SyncProxyRevision
 // when switching only the global default proxy node. All other GateClosed transitions
@@ -89,21 +95,24 @@ func clockWindowValid(until, anchorWall, anchorRaw time.Time, anchorMono time.Du
 // guest namespace IP (e.g. 192.168.105.101) to a dedicated local Mihomo SOCKS5
 // listener endpoint (e.g. socks5://cage:<auth>@127.0.0.1:17901).
 type AccountRouteSpec struct {
-	AccountID string `json:"account_id"`
-	GuestIP   string `json:"guest_ip"`
-	ProxyURL  string `json:"proxy_url"`
-	DNSURL    string `json:"dns_url,omitempty"`
+	AccountID string   `json:"account_id"`
+	Aliases   []string `json:"aliases,omitempty"`
+	GuestIP   string   `json:"guest_ip"`
+	ProxyURL  string   `json:"proxy_url"`
+	DNSURL    string   `json:"dns_url,omitempty"`
 }
 
 // AccountRouteStatus reports an active per-account concurrent egress route.
 type AccountRouteStatus struct {
-	AccountID string `json:"account_id"`
-	GuestIP   string `json:"guest_ip"`
-	ProxyPort int    `json:"proxy_port"`
+	AccountID string   `json:"account_id"`
+	Aliases   []string `json:"aliases,omitempty"`
+	GuestIP   string   `json:"guest_ip"`
+	ProxyPort int      `json:"proxy_port"`
 }
 
 type accountRouteEntry struct {
 	accountID string
+	aliases   []string
 	guestIP   netip.Addr
 	proxyPort int
 	proxyURL  string
@@ -637,7 +646,7 @@ func (r *AccountEgressRouter) SetRoutes(specs []AccountRouteSpec) error {
 	seenAccounts := make(map[string]netip.Addr, len(specs))
 	for _, spec := range specs {
 		acctID := strings.TrimSpace(spec.AccountID)
-		if acctID == "" || acctID == "default" {
+		if acctID == "" {
 			return fmt.Errorf("invalid account route account_id %q", spec.AccountID)
 		}
 		ip, err := netip.ParseAddr(strings.TrimSpace(spec.GuestIP))
@@ -661,11 +670,27 @@ func (r *AccountEgressRouter) SetRoutes(specs []AccountRouteSpec) error {
 			return fmt.Errorf("duplicate account_id %q in account routes (%s and %s)", acctID, prevIP, ip)
 		}
 		seenAccounts[acctID] = ip
+		var cleanAliases []string
+		if len(spec.Aliases) > 0 {
+			cleanAliases = make([]string, 0, len(spec.Aliases))
+			for _, rawAlias := range spec.Aliases {
+				alias := strings.TrimSpace(rawAlias)
+				if alias == "" || alias == acctID || slices.Contains(cleanAliases, alias) {
+					continue
+				}
+				if prevIP, exists := seenAccounts[alias]; exists {
+					return fmt.Errorf("duplicate account route alias %q in account routes (%s and %s)", alias, prevIP, ip)
+				}
+				seenAccounts[alias] = ip
+				cleanAliases = append(cleanAliases, alias)
+			}
+		}
 		dnsURL := strings.TrimSpace(spec.DNSURL)
 		if dnsURL == "" {
 			dnsURL = r.defaultDNS
 		}
 		spec.AccountID = acctID
+		spec.Aliases = cleanAliases
 		spec.GuestIP = ip.String()
 		spec.ProxyURL = proxyURL
 		spec.DNSURL = dnsURL
@@ -676,6 +701,7 @@ func (r *AccountEgressRouter) SetRoutes(specs []AccountRouteSpec) error {
 	updated := make(map[netip.Addr]*accountRouteEntry, len(next))
 	for ip, spec := range next {
 		if prev, ok := r.routes[ip]; ok && prev.accountID == spec.AccountID && prev.proxyURL == spec.ProxyURL && prev.dnsURL == spec.DNSURL {
+			prev.aliases = slices.Clone(spec.Aliases)
 			updated[ip] = prev
 			continue
 		}
@@ -702,6 +728,7 @@ func (r *AccountEgressRouter) SetRoutes(specs []AccountRouteSpec) error {
 		}
 		updated[ip] = &accountRouteEntry{
 			accountID: spec.AccountID,
+			aliases:   slices.Clone(spec.Aliases),
 			guestIP:   ip,
 			proxyPort: port,
 			proxyURL:  spec.ProxyURL,
@@ -819,6 +846,7 @@ func (r *AccountEgressRouter) Routes() []AccountRouteStatus {
 	for _, entry := range r.routes {
 		out = append(out, AccountRouteStatus{
 			AccountID: entry.accountID,
+			Aliases:   slices.Clone(entry.aliases),
 			GuestIP:   entry.guestIP.String(),
 			ProxyPort: entry.proxyPort,
 		})
@@ -883,13 +911,13 @@ func (r *AccountEgressRouter) lookupByIP(srcIP netip.Addr) *accountRouteEntry {
 
 func (r *AccountEgressRouter) lookupByAccountID(accountID string) *accountRouteEntry {
 	id := strings.TrimSpace(accountID)
-	if id == "" || id == "default" {
+	if id == "" {
 		return nil
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	for _, entry := range r.routes {
-		if entry != nil && entry.accountID == id {
+		if entry != nil && (entry.accountID == id || slices.Contains(entry.aliases, id)) {
 			return entry
 		}
 	}
@@ -1059,9 +1087,21 @@ func (r *AccountEgressRouter) DialAccountHostContext(ctx context.Context, accoun
 		target = net.JoinHostPort(domain, strconv.Itoa(port))
 	}
 
-	entry := r.lookupByAccountID(accountID)
-	if entry == nil {
+	acctID := strings.TrimSpace(accountID)
+	if acctID == "" {
 		return r.primary.DialHostContext(ctx, network, target)
+	}
+	entry := r.lookupByAccountID(acctID)
+	if entry == nil {
+		// Only an explicitly unbound "default" partition (when no route claims
+		// the "default" key or alias) uses the global primary exit. Any other
+		// explicit non-empty account ID missing from the route table MUST fail
+		// closed so bound/adopted/unknown accounts never silently leak over the
+		// global exit IP.
+		if acctID == "default" {
+			return r.primary.DialHostContext(ctx, network, target)
+		}
+		return nil, fmt.Errorf("%w: %s", ErrAccountRouteNotFound, acctID)
 	}
 	if entry.revoked.Load() || entry.ctx.Err() != nil {
 		return nil, errAccountRouteRevoked

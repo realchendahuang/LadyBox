@@ -65,6 +65,11 @@ type EgressDialer func(ctx context.Context, network, addr string) (net.Conn, err
 // IPLookupFunc resolves hostnames to IP addresses for SSRF verification.
 type IPLookupFunc func(ctx context.Context, host string) ([]netip.Addr, error)
 
+var (
+	dialEgressViaHASock  = vzengine.DialEgressViaHASock
+	errHASockUnavailable = errors.New("vz-hostagent ha.sock unavailable")
+)
+
 type bridgeConfig struct {
 	providerID     string
 	target         ParsedTarget
@@ -76,6 +81,7 @@ type bridgeConfig struct {
 	preserveModels map[string]bool
 	transport      *http.Transport
 	proxy          *httputil.ReverseProxy
+	haSockActive   atomic.Bool
 }
 
 type managedProxyErr struct {
@@ -383,19 +389,21 @@ func buildUpstreamTransport(opts transportOptions) (*http.Transport, func() stri
 						if opts.NetworkMode == NetworkModeProxy {
 							return nil, fmt.Errorf("此供应商设置为强制经托管代理访问，但外网安全门控未放行：%s", formatEgressGateClosedMsg(gateErr))
 						}
-						return nil, fmt.Errorf("外网安全门控未放行（%s），为防止意外回退宿主机直连已拦截请求；请完成安全检查或将该供应商设为「强制直连」", formatEgressGateClosedMsg(gateErr))
+						return nil, fmt.Errorf("外网安全门控未放行（%s），为防止意外回退宿主机直连已拦截请求；请完成安全检查或将该供应商设为「直连该接口」", formatEgressGateClosedMsg(gateErr))
 					}
 				}
 				if opts.EgressDialer != nil {
-					lastRoute.Store("proxy")
 					conn, dialErr := opts.EgressDialer(ctx, "tcp", addr)
-					if dialErr != nil {
+					if dialErr == nil {
+						lastRoute.Store("proxy")
+						return conn, nil
+					}
+					if !errors.Is(dialErr, errHASockUnavailable) {
 						if errors.Is(dialErr, cage.ErrGateClosed) {
 							return nil, errors.New("外网安全门控未放行，已拒绝经托管代理转发请求；请先完成安全检查")
 						}
 						return nil, dialErr
 					}
-					return conn, nil
 				}
 				// Do NOT call host plaintext DNS (lookup) before dialing the managed SOCKS5 proxy:
 				// static literal-IP and local/ambiguous-domain SSRF checks above already ran, while
@@ -421,11 +429,11 @@ func buildUpstreamTransport(opts transportOptions) (*http.Transport, func() stri
 				// back to host direct IP.
 				var cfgErr interface{ ProxyConfigured() bool }
 				if proxyErr != nil && errors.As(proxyErr, &cfgErr) && cfgErr.ProxyConfigured() {
-					return nil, fmt.Errorf("已配置托管代理但当前不可用（%s），为防止意外回退宿主机直连已拦截请求；请恢复代理或将该供应商设为「强制直连」", proxyErr.Error())
+					return nil, fmt.Errorf("已配置托管代理但当前不可用（%s），为防止意外回退宿主机直连已拦截请求；请恢复代理或将该供应商设为「直连该接口」", proxyErr.Error())
 				}
 				if opts.ProxyResolver == nil && opts.EgressGateCheck != nil {
 					if gateErr := opts.EgressGateCheck(ctx); gateErr != nil {
-						return nil, fmt.Errorf("外网安全门控未放行（%s），为防止意外回退宿主机直连已拦截请求；请完成安全检查或将该供应商设为「强制直连」", formatEgressGateClosedMsg(gateErr))
+						return nil, fmt.Errorf("外网安全门控未放行（%s），为防止意外回退宿主机直连已拦截请求；请完成安全检查或将该供应商设为「直连该接口」", formatEgressGateClosedMsg(gateErr))
 					}
 				}
 			}
@@ -904,39 +912,84 @@ func (b *HostBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeAnthropicJSONError(w, http.StatusServiceUnavailable, "egress_paused", "当前外网已暂停，已拦截云端供应商请求；请恢复外网或改用本机回环供应商")
 			return
 		}
-		if b.egressGateCheck != nil && (cfg.networkMode == NetworkModeProxy || cfg.networkMode == NetworkModeAuto) {
-			if cfg.networkMode == NetworkModeProxy {
-				if gateErr := b.egressGateCheck(r.Context()); gateErr != nil {
-					if cfg.transport != nil {
+		if cfg.networkMode == NetworkModeProxy || cfg.networkMode == NetworkModeAuto {
+			if b.useHASockEgress && b.guest != nil {
+				haExists := false
+				if instDir := strings.TrimSpace(b.guest.InstanceDir()); instDir != "" {
+					if st, err := os.Stat(filepath.Join(instDir, vzengine.HostAgentSock)); err == nil && !st.IsDir() {
+						haExists = true
+					}
+				}
+				if haExists {
+					if !cfg.haSockActive.Swap(true) && cfg.transport != nil {
 						cfg.transport.CloseIdleConnections()
 					}
-					writeAnthropicJSONError(w, http.StatusServiceUnavailable, "egress_gate_closed", fmt.Sprintf("此供应商设置为强制经托管代理访问，但外网安全门控未放行：%s", formatEgressGateClosedMsg(gateErr)))
-					return
+				} else {
+					cfg.haSockActive.Store(false)
+				}
+			}
+			if cfg.networkMode == NetworkModeProxy {
+				if b.egressGateCheck != nil {
+					if gateErr := b.egressGateCheck(r.Context()); gateErr != nil {
+						if cfg.transport != nil {
+							cfg.transport.CloseIdleConnections()
+						}
+						writeAnthropicJSONError(w, http.StatusServiceUnavailable, "egress_gate_closed", fmt.Sprintf("此供应商设置为强制经托管代理访问，但外网安全门控未放行：%s", formatEgressGateClosedMsg(gateErr)))
+						return
+					}
+				}
+				if b.proxyResolver != nil {
+					if proxyURL, ok, proxyErr := b.proxyResolver(r.Context()); !ok || proxyURL == nil {
+						if cfg.transport != nil {
+							cfg.transport.CloseIdleConnections()
+						}
+						msg := "此供应商设置为强制经托管代理访问，请先配置并启动托管代理"
+						if proxyErr != nil && isCleanUserMessage(proxyErr.Error()) {
+							msg = fmt.Sprintf("此供应商设置为强制经托管代理访问，但当前代理不可用：%s", proxyErr.Error())
+						}
+						writeAnthropicJSONError(w, http.StatusServiceUnavailable, "proxy_unavailable", msg)
+						return
+					}
 				}
 			} else {
 				// Auto mode: fail closed whenever a managed proxy is configured/active
-				// (or no ProxyResolver exists) and EgressGate is not GateOpen.
-				var blockedMsg string
+				// (even if stopped/reloading/unreachable) or EgressGate is not GateOpen,
+				// closing pooled keep-alive connections so they cannot bypass the block.
+				var (
+					blockedType string
+					blockedMsg  string
+				)
 				if b.proxyResolver != nil {
 					proxyURL, ok, proxyErr := b.proxyResolver(r.Context())
 					if ok && proxyURL != nil {
-						if gateErr := b.egressGateCheck(r.Context()); gateErr != nil {
-							blockedMsg = formatEgressGateClosedMsg(gateErr)
+						if b.egressGateCheck != nil {
+							if gateErr := b.egressGateCheck(r.Context()); gateErr != nil {
+								blockedType = "egress_gate_closed"
+								blockedMsg = fmt.Sprintf("外网安全门控未放行（%s），为防止意外回退宿主机直连已拦截请求；请完成安全检查或将该供应商设为「直连该接口」", formatEgressGateClosedMsg(gateErr))
+							}
 						}
-					} else {
+					} else if proxyErr != nil {
 						var gateErr interface{ GateClosed() bool }
-						if proxyErr != nil && errors.As(proxyErr, &gateErr) && gateErr.GateClosed() {
-							blockedMsg = proxyErr.Error()
+						var cfgErr interface{ ProxyConfigured() bool }
+						if errors.As(proxyErr, &gateErr) && gateErr.GateClosed() {
+							blockedType = "egress_gate_closed"
+							blockedMsg = fmt.Sprintf("外网安全门控未放行（%s），为防止意外回退宿主机直连已拦截请求；请完成安全检查或将该供应商设为「直连该接口」", proxyErr.Error())
+						} else if errors.As(proxyErr, &cfgErr) && cfgErr.ProxyConfigured() {
+							blockedType = "proxy_unavailable"
+							blockedMsg = fmt.Sprintf("已配置托管代理但当前不可用（%s），为防止意外回退宿主机直连已拦截请求；请恢复代理或将该供应商设为「直连该接口」", proxyErr.Error())
 						}
 					}
-				} else if gateErr := b.egressGateCheck(r.Context()); gateErr != nil {
-					blockedMsg = formatEgressGateClosedMsg(gateErr)
+				} else if b.egressGateCheck != nil {
+					if gateErr := b.egressGateCheck(r.Context()); gateErr != nil {
+						blockedType = "egress_gate_closed"
+						blockedMsg = fmt.Sprintf("外网安全门控未放行（%s），为防止意外回退宿主机直连已拦截请求；请完成安全检查或将该供应商设为「直连该接口」", formatEgressGateClosedMsg(gateErr))
+					}
 				}
 				if blockedMsg != "" {
 					if cfg.transport != nil {
 						cfg.transport.CloseIdleConnections()
 					}
-					writeAnthropicJSONError(w, http.StatusServiceUnavailable, "egress_gate_closed", fmt.Sprintf("外网安全门控未放行（%s），为防止意外回退宿主机直连已拦截请求；请完成安全检查或将该供应商设为「强制直连」", blockedMsg))
+					writeAnthropicJSONError(w, http.StatusServiceUnavailable, blockedType, blockedMsg)
 					return
 				}
 			}
@@ -993,13 +1046,18 @@ func (b *HostBridge) buildConfig(provider StoredProvider, target ParsedTarget, b
 	}
 	var egressDialer EgressDialer
 	if b.useHASockEgress && b.guest != nil {
-		if instDir := strings.TrimSpace(b.guest.InstanceDir()); instDir != "" {
-			haSock := filepath.Join(instDir, vzengine.HostAgentSock)
-			if st, err := os.Stat(haSock); err == nil && !st.IsDir() {
-				egressDialer = func(ctx context.Context, _ string, addr string) (net.Conn, error) {
-					return vzengine.DialEgressViaHASock(ctx, haSock, "", addr)
-				}
+		guest := b.guest
+		egressDialer = func(ctx context.Context, _ string, addr string) (net.Conn, error) {
+			instDir := strings.TrimSpace(guest.InstanceDir())
+			if instDir == "" {
+				return nil, errHASockUnavailable
 			}
+			haSock := filepath.Join(instDir, vzengine.HostAgentSock)
+			st, err := os.Stat(haSock)
+			if err != nil || st.IsDir() {
+				return nil, errHASockUnavailable
+			}
+			return dialEgressViaHASock(ctx, haSock, "", addr)
 		}
 	}
 	tr, _ := buildUpstreamTransport(transportOptions{
