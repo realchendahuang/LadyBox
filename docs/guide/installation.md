@@ -11,7 +11,7 @@ keywords: 下载 安装 隔离环境 macOS Debian Apple Silicon Virtualization �
 
 | 平台 | 要求与安装方式 |
 | --- | --- |
-| macOS（Apple Silicon） | Apple Silicon（`arm64`）、macOS 14+。打开 `.dmg`，将 **LadyBox** 拖入「应用程序」后从 `/Applications/LadyBox.app` 启动（源码本机安装位于 `~/Applications/LadyBox.app`）。不支持 Intel Mac、Windows 或 Linux 桌面宿主。 |
+| macOS（Apple Silicon） | Apple Silicon（`arm64`）、macOS 14+。先用 `SHA256SUMS` 校验下载文件完整性，再打开 `.dmg` 将 **LadyBox** 拖入「应用程序」并从 `/Applications/LadyBox.app` 启动（源码本机安装位于 `~/Applications/LadyBox.app`）。当前开源直发版本采用 Ad-hoc 本地签名、未附带 Apple Developer ID 公证，首次打开如遇 macOS 安全拦截，在确认 `SHA256SUMS` 校验通过后前往「系统设置 → 隐私与安全性」点击「仍要打开」（或运行 `xattr -dr com.apple.quarantine /Applications/LadyBox.app`）即可。不支持 Intel Mac、Windows 或 Linux 桌面宿主。 |
 
 LadyBox 基于 Apple `Virtualization.framework` 运行精简 **Debian 13（`trixie`）ARM64** 隔离环境（优先自动拉取已发布的 SHA-512 预烘焙镜像，未发布时自动回退经 SHA-512 校验的官方 Debian 13 云镜像），详见 [Debian 13 隔离环境](guest-systems.md)。
 

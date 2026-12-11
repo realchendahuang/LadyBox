@@ -138,9 +138,10 @@ const zhCopy = {
   downloadTitle: "下载与安装",
   downloadText:
     "安装包随附 Electron 桌面壳（内置宿主机原生隔离 Chromium）、Go 工作台后端与 Mihomo 代理核心，无需预先安装 Go、Node.js、Docker 或 Clash。首次创建环境时优先自动拉取已发布的 SHA-512 预烘焙镜像，否则无缝回退至经 SHA-512 校验的官方 Debian 13 ARM64 云镜像并自动准备组件。",
-  downloadNote: "支持 Apple Silicon Mac（macOS 14+）；Intel Mac 及其他桌面平台暂不支持。",
+  downloadNote:
+    "支持 Apple Silicon Mac（macOS 14+）。当前开源发版采用 Ad-hoc 签名（无 Apple 公证），核对 SHA256SUMS 后如遇系统拦截请在「隐私与安全性」点击「仍要打开」。",
   updateNote:
-    "支持应用内自动发现新版本与签名校验升级（正式签名发布版可一键断点续传下载、原子替换并带自动回滚，也可从 GitHub Releases 下载 .dmg 覆盖升级）；更新与卸载均保留全部个人数据与虚拟磁盘。",
+    "支持应用内自动发现新版本（Ad-hoc 开源版引导从 GitHub Releases 下载 .dmg 核验 SHA256SUMS 后覆盖升级；Developer ID 公证版可应用内原子替换与自动回滚）；更新与卸载均保留全部个人数据与虚拟磁盘。",
   docsTitle: "文档与社区",
   communityText:
     "LadyBox 以 MIT 协议开源，欢迎 Star、反馈问题，或通过 Fork & Pull Request 一起改进。",

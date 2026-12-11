@@ -15,6 +15,11 @@ on:
         description: Name of the resulting workflow artifact
         required: true
         type: string
+      signing:
+        description: macOS release signing mode (developer-id or adhoc)
+        required: false
+        type: string
+        default: developer-id
 permissions:
   contents: read
 
@@ -169,6 +174,7 @@ jobs:
             ui/package-lock.json
             desktop-electron/package-lock.json
       - name: Build, sign, notarize and verify using a temporary keychain
+        if: ${{ inputs.signing == 'developer-id' }}
         env:
           CAGE_MACOS_P12_BASE64: ${{ secrets.CAGE_MACOS_P12_BASE64 }}
           CAGE_MACOS_P12_PASSWORD: ${{ secrets.CAGE_MACOS_P12_PASSWORD }}
@@ -178,8 +184,14 @@ jobs:
           CAGE_MACOS_NOTARY_ISSUER_ID: ${{ secrets.CAGE_MACOS_NOTARY_ISSUER_ID }}
         run: bash scripts/ci-macos-signing.sh run
       - name: Remove temporary signing credentials
-        if: ${{ always() }}
+        if: ${{ always() && inputs.signing == 'developer-id' }}
         run: bash scripts/ci-macos-signing.sh cleanup
+      - name: Build and package Ad-hoc macOS release without Apple Developer ID
+        if: ${{ inputs.signing == 'adhoc' }}
+        env:
+          CAGE_SIGNING_IDENTITY: '-'
+          CAGE_SKIP_NOTARIZATION: '1'
+        run: bash scripts/package-macos.sh
       - name: Stage only public release files
         run: |
           version=$(tr -d '\r\n' < VERSION)

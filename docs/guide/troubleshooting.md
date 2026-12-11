@@ -16,7 +16,7 @@ keywords: 错误 失败 白屏 断网 137 OOM 代理 账号 损坏 超时 下载
 | 现象 | 处理方式 |
 | --- | --- |
 | GitHub 404 或没有安装包 | 从[官网下载区](https://ladybox.chendahuang.com/#download)或 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 `LadyBox-<版本>-macos-arm64.dmg` 并核对 `SHA256SUMS`。源码压缩包不能直接安装。 |
-| Mac 提示损坏、无法验证或不支持 | 确认设备为 Apple Silicon（`arm64`）且系统为 macOS 14+，重新下载完整 `.dmg` 并核对校验值；不要盲目关闭系统安全校验。 |
+| Mac 提示无法验证开发者或不支持 | 确认设备为 Apple Silicon（`arm64`）且系统为 macOS 14+，先通过 `SHA256SUMS` 验证安装包完整未被篡改；由于当前开源直发 `.dmg` 采用 Ad-hoc 自签名、未附带 Apple 公证，首次打开被系统拦截属于预期行为——核验 `SHA256SUMS` 通过后，可在「系统设置 → 隐私与安全性」点击「仍要打开」或执行 `xattr -dr com.apple.quarantine /Applications/LadyBox.app` 放行，切勿关闭全局系统安全性。 |
 | 缺少代理核心 | 重新安装完整的 `LadyBox.app` 安装包，不要仅单独复制命令行二进制文件。 |
 
 ## 准备环境卡住或反复下载

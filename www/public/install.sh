@@ -1,6 +1,6 @@
 #!/bin/sh
 # LadyBox desktop release entrypoint (https://ladybox.chendahuang.com/).
-# LadyBox is distributed as a signed Apple Silicon macOS desktop installer (.dmg).
+# LadyBox is distributed as an Apple Silicon macOS desktop installer (.dmg) verified by SHA256SUMS.
 #
 # Usage:
 #   sh install.sh                          # Show download & verification instructions

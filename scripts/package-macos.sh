@@ -1,36 +1,46 @@
 #!/usr/bin/env bash
-# Build, notarize, and package a Developer ID distribution. No installation.
+# Build and package macOS distribution (Developer ID + notarization, or explicit ad-hoc release). No installation.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
   echo 'The supported release target is Apple Silicon macOS 14+.' >&2; exit 1
 fi
 case "${1:-}" in ''|--from-notarized-app) ;; *) echo 'Usage: scripts/package-macos.sh [--from-notarized-app]' >&2; exit 2 ;; esac
-: "${CAGE_SIGNING_IDENTITY:?Set CAGE_SIGNING_IDENTITY to your Developer ID Application identity.}"
-: "${CAGE_NOTARY_PROFILE:?Set CAGE_NOTARY_PROFILE to a notarytool keychain profile.}"
-notary_credentials=(--keychain-profile "$CAGE_NOTARY_PROFILE")
-if [[ -n "${CAGE_NOTARY_KEYCHAIN:-}" ]]; then
-  notary_credentials+=(--keychain "$CAGE_NOTARY_KEYCHAIN")
+: "${CAGE_SIGNING_IDENTITY:?Set CAGE_SIGNING_IDENTITY to your Developer ID Application identity (or - with CAGE_SKIP_NOTARIZATION=1).}"
+skip_notarization="${CAGE_SKIP_NOTARIZATION:-0}"
+if [[ "$CAGE_SIGNING_IDENTITY" == - && "$skip_notarization" != 1 ]]; then
+  echo 'Release packages require a Developer ID identity unless CAGE_SKIP_NOTARIZATION=1 is set explicitly.' >&2; exit 1
 fi
-if [[ "$CAGE_SIGNING_IDENTITY" == - ]]; then echo 'Release packages require a Developer ID identity.' >&2; exit 1; fi
+notary_credentials=()
+if [[ "$skip_notarization" != 1 ]]; then
+  : "${CAGE_NOTARY_PROFILE:?Set CAGE_NOTARY_PROFILE to a notarytool keychain profile.}"
+  notary_credentials=(--keychain-profile "$CAGE_NOTARY_PROFILE")
+  if [[ -n "${CAGE_NOTARY_KEYCHAIN:-}" ]]; then
+    notary_credentials+=(--keychain "$CAGE_NOTARY_KEYCHAIN")
+  fi
+fi
 version="$(tr -d '\n\r' < VERSION)"
 release="$PWD/_output/releases/$version"
 bundle="$PWD/_output/LadyBox.app"
 mkdir -p "$release"
 if [[ "${1:-}" != --from-notarized-app ]]; then
   bash scripts/build-app.sh
-  ditto -c -k --keepParent "$bundle" "$release/LadyBox-notarization.zip"
-  xcrun notarytool submit "$release/LadyBox-notarization.zip" \
-    "${notary_credentials[@]}" --wait --timeout 20m \
-    --output-format json > "$release/app-notarization.json"
-  node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1])); if(r.status!=="Accepted") throw new Error("Apple notarization: " + r.status + "; submission " + r.id)' "$release/app-notarization.json"
-  xcrun stapler staple "$bundle"
+  if [[ "$skip_notarization" != 1 ]]; then
+    ditto -c -k --keepParent "$bundle" "$release/LadyBox-notarization.zip"
+    xcrun notarytool submit "$release/LadyBox-notarization.zip" \
+      "${notary_credentials[@]}" --wait --timeout 20m \
+      --output-format json > "$release/app-notarization.json"
+    node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1])); if(r.status!=="Accepted") throw new Error("Apple notarization: " + r.status + "; submission " + r.id)' "$release/app-notarization.json"
+    xcrun stapler staple "$bundle"
+  fi
 fi
 actual_version="$(/usr/libexec/PlistBuddy -c 'Print :CageVersion' "$bundle/Contents/Info.plist")"
 if [[ "$actual_version" != "$version" ]]; then echo 'App version differs from VERSION; rebuild before packaging.' >&2; exit 1; fi
 codesign --verify --deep --strict --verbose=2 "$bundle"
-xcrun stapler validate "$bundle"
-spctl --assess --type execute --verbose=2 "$bundle"
+if [[ "$skip_notarization" != 1 ]]; then
+  xcrun stapler validate "$bundle"
+  spctl --assess --type execute --verbose=2 "$bundle"
+fi
 
 stage="$(mktemp -d "$PWD/_output/dmg-stage.XXXXXX")"
 dmg_mount=''
@@ -225,13 +235,18 @@ hdiutil detach "$dmg_mount" || hdiutil detach -force "$dmg_mount"
 dmg_mount=''
 
 hdiutil convert "$stage_dmg" -format UDZO -imagekey zlib-level=9 -ov -o "$release/$artifact"
-codesign --force --sign "$CAGE_SIGNING_IDENTITY" --timestamp "$release/$artifact"
-xcrun notarytool submit "$release/$artifact" "${notary_credentials[@]}" \
-  --wait --timeout 20m --output-format json > "$release/dmg-notarization.json"
-node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1])); if(r.status!=="Accepted") throw new Error("Apple notarization: " + r.status + "; submission " + r.id)' "$release/dmg-notarization.json"
-xcrun stapler staple "$release/$artifact"
-xcrun stapler validate "$release/$artifact"
-spctl --assess --type open --context context:primary-signature --verbose=2 "$release/$artifact"
+if [[ "$skip_notarization" == 1 ]]; then
+  codesign --force --sign "$CAGE_SIGNING_IDENTITY" "$release/$artifact"
+  codesign --verify --verbose=2 "$release/$artifact"
+else
+  codesign --force --sign "$CAGE_SIGNING_IDENTITY" --timestamp "$release/$artifact"
+  xcrun notarytool submit "$release/$artifact" "${notary_credentials[@]}" \
+    --wait --timeout 20m --output-format json > "$release/dmg-notarization.json"
+  node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1])); if(r.status!=="Accepted") throw new Error("Apple notarization: " + r.status + "; submission " + r.id)' "$release/dmg-notarization.json"
+  xcrun stapler staple "$release/$artifact"
+  xcrun stapler validate "$release/$artifact"
+  spctl --assess --type open --context context:primary-signature --verbose=2 "$release/$artifact"
+fi
 
 # Distribute the corresponding unmodified Mihomo source beside its executable.
 core_version="$(sed -n 's/^version=//p' scripts/fetch-proxy-core.sh)"

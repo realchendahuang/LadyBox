@@ -40,7 +40,7 @@ node agent-bootstrap.mjs download --platform darwin-arm64 \
 
 | 平台 | 安装与验证 |
 | --- | --- |
-| Apple Silicon macOS (`darwin-arm64`) | 只读挂载 DMG，使用 `codesign` 与 `spctl` 校验应用签名并保留 Gatekeeper 检查，将 `LadyBox.app` 复制到 `/Applications`（或 `~/Applications`）。更新前保存任务并停止旧环境；不要移除隔离属性。安装后运行 `"/Applications/LadyBox.app/Contents/Resources/cage" version` 与 `doctor`。 |
+| Apple Silicon macOS (`darwin-arm64`) | 下载对应版本的 `.dmg` 与 `SHA256SUMS` 并校验 SHA-256 一致；只读挂载 DMG，运行 `codesign --verify --deep --strict` 校验 Ad-hoc 签名结构（若分发包未经 Apple Developer ID 公证，禁止默认绕过未知来源校验；仅在用户明确授权且 `SHA256SUMS` 校验通过后按系统要求放行首次隔离属性），将 `LadyBox.app` 复制到 `/Applications`（或 `~/Applications`）。更新前保存任务并停止旧环境。安装后运行 `"/Applications/LadyBox.app/Contents/Resources/cage" version` 与 `doctor`。 |
 
 安装、更新与卸载只管理应用文件，保留 `~/.ladybox`、用户指定的数据目录、共享项目与持久虚拟磁盘。详见[安装与首次启动](installation.md)。
 

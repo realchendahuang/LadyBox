@@ -16,6 +16,12 @@ on:
         description: Committed Markdown release notes under docs/ (optional; docs/releases/v*.md must match target version)
         required: false
         type: string
+      signing:
+        description: macOS signing mode (adhoc for open-source DMG without Apple cert, or developer-id)
+        required: true
+        default: adhoc
+        type: choice
+        options: [adhoc, developer-id]
 permissions:
   contents: read
 concurrency:
@@ -37,6 +43,7 @@ jobs:
           node-version: 24
       - name: Check release configuration before creating a candidate
         env:
+          CAGE_MACOS_SIGNING_MODE: ${{ inputs.signing }}
           CAGE_MACOS_P12_BASE64: ${{ secrets.CAGE_MACOS_P12_BASE64 }}
           CAGE_MACOS_P12_PASSWORD: ${{ secrets.CAGE_MACOS_P12_PASSWORD }}
           CAGE_MACOS_SIGNING_IDENTITY: ${{ secrets.CAGE_MACOS_SIGNING_IDENTITY }}
@@ -86,6 +93,7 @@ jobs:
       ref: ${{ needs.prepare.outputs.commit_sha }}
       release: true
       artifact_name: release-macos
+      signing: ${{ inputs.signing }}
   publish:
     needs: [prepare, macos]
     runs-on: ubuntu-24.04
