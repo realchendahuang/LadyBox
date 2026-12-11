@@ -206,10 +206,6 @@ func downloadVerifiedCandidateWithIdle(ctx context.Context, cacheDir string, can
 	return downloadVerifiedMultipartWithIdle(ctx, cacheDir, cand.Parts, wantHex, idleTimeout, log)
 }
 
-func downloadVerifiedImage(ctx context.Context, cacheDir, loc, wantSHA512 string, log io.Writer) (string, func(), error) {
-	return downloadVerifiedImageWithIdle(ctx, cacheDir, loc, wantSHA512, defaultImageDownloadIdleTimeout, log)
-}
-
 func downloadVerifiedImageWithIdle(ctx context.Context, cacheDir, loc, wantSHA512 string, idleTimeout time.Duration, log io.Writer) (string, func(), error) {
 	if p, ok, err := resolveLocalVerifiedFile(loc, wantSHA512); ok || err != nil {
 		return p, nil, err
