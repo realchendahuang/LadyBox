@@ -29,7 +29,7 @@ keywords: 更新 升级 卸载 备份 迁移 存储 快照 内存 CPU OOM 资源
 
 入口：**「设置 → 资源与存储」**。
 
-默认启用「自动分配资源上限」（取主机份额与 8 GB 中较小者）；关闭自动分配后，可在允许范围内手动指定内存上限（GB）与 CPU 逻辑核心数。点击「保存配置」后将于下次启动环境生效，也可点击「重启并应用」（请先保存工作，重启会结束运行中的命令）。隔离环境内存在指定上限内按需分配与回收，不会启动即占满宿主机内存。
+默认采用系统推荐配额（内存取主机份额与 8 GB 中较小者，CPU 自动按宿主机核心数推荐）。可直接在「内存上限」与「CPU 核心」卡片中拖动滑块、点选快捷档位或通过底部「精确设定」微调数值，并可随时点击「恢复默认」回到推荐配额。点击「保存」后将于下次启动环境生效；隔离环境运行中时也可点击「保存并重启」一步应用（请先保存工作，重启会结束运行中的命令）。隔离环境内存在指定上限内按需分配与回收，不会启动即占满宿主机内存。
 
 <figure class="guide-shot">
   <a href="../../www/public/docs/screenshots/resources-manual.jpg" target="_blank" rel="noopener" aria-label="查看原图：手动调整内存与 CPU 上限的表单"><img src="../../www/public/docs/screenshots/resources-manual.jpg" alt="手动调整内存与 CPU 上限的表单" width="2560" height="1764" loading="lazy" decoding="async" /></a>

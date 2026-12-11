@@ -27,7 +27,7 @@ export function parseArgs(args) {
     options[flag.slice(2)] = args[++i];
   }
   if (!['plan', 'download'].includes(options.action)) fail('invalid_input', 'Action must be plan or download.');
-  if (options.version && !/^v?\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(options.version)) fail('invalid_input', 'Use an explicit release tag such as v0.1.8.');
+  if (options.version && !/^v?\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(options.version)) fail('invalid_input', 'Use an explicit release tag such as v0.1.9.');
   if (options.version && !options.version.startsWith('v')) options.version = `v${options.version}`;
   if (options.action === 'download' && !isAbsolute(options.destination)) fail('invalid_input', 'download requires --destination with an absolute directory path.');
   if (options.platform !== 'darwin-arm64') fail('unsupported_platform', 'LadyBox currently supports Apple Silicon macOS (darwin-arm64) only. Read https://ladybox.chendahuang.com/docs/installation/');
@@ -99,7 +99,7 @@ export async function makePlan(options, fetchImpl = fetch) {
   const installation = {
     guide: 'https://ladybox.chendahuang.com/docs/installation/',
     steps: [
-      'Check codesign and spctl on the mounted LadyBox.app. Preserve macOS Gatekeeper checks.',
+      'Verify the downloaded DMG against SHA256SUMS, then run codesign --verify --deep --strict on the mounted LadyBox.app. Open-source Ad-hoc releases are not notarized by Apple; never bypass unknown-source checks by default, and only clear quarantine after SHA256SUMS verification with explicit user approval.',
       'For an update, save work and stop LadyBox through its existing UI before replacing app files.',
       'Mount the verified DMG read-only with hdiutil attach -readonly -nobrowse. Copy LadyBox.app to /Applications (or ~/Applications for user-scoped installs) using the installation guide; eject the mounted volume.',
       'Verify the installed CLI with /Applications/LadyBox.app/Contents/Resources/cage version and doctor (or ~/Applications/LadyBox.app/Contents/Resources/cage for user-scoped builds), then launch LadyBox or use real CLI commands (up, stop, status, info, name, list, doctor, serve).',

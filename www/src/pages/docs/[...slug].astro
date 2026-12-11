@@ -17,6 +17,8 @@ const headings = page.content.getHeadings().filter(heading => heading.depth === 
 const html = guideHTML(await page.content.compiledContent());
 const search = guidePages.map(item => ({ title: item.title, description: item.description, url: guideURL(item.slug), text: `${item.keywords || ''} ${item.content.rawContent()}` }));
 const canonical = new URL(guideURL(page.slug), Astro.site);
+const pageTitle = `${page.title} · LadyBox 使用文档`;
+const ogImage = new URL(`${base}ladybox-hero.png`, Astro.site);
 ---
 <!doctype html>
 <html lang="zh-CN">
@@ -28,9 +30,14 @@ const canonical = new URL(guideURL(page.slug), Astro.site);
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#edf1f8" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#06070c" media="(prefers-color-scheme: dark)" />
-  <title>{page.title} · LadyBox 使用文档</title>
+  <title>{pageTitle}</title>
   <link rel="canonical" href={canonical} />
   <link rel="icon" href={`${base}cage-icon.png`} />
+  <meta property="og:type" content="article" /><meta property="og:site_name" content="LadyBox" />
+  <meta property="og:title" content={pageTitle} /><meta property="og:description" content={page.description} />
+  <meta property="og:url" content={canonical} /><meta property="og:image" content={ogImage} />
+  <meta name="twitter:card" content="summary_large_image" /><meta name="twitter:title" content={pageTitle} />
+  <meta name="twitter:description" content={page.description} /><meta name="twitter:image" content={ogImage} />
 </head>
 <body class="guide-page">
   <a class="skip-link" href="#article">跳到正文</a>

@@ -13,7 +13,7 @@ Run Claude Code inside a dedicated Apple Silicon Debian 13 VM with an embedded a
 </p>
 
 <p>
-  <a href="https://github.com/realchendahuang/LadyBox/releases"><img src="https://img.shields.io/github/v/release/realchendahuang/LadyBox?include_prereleases&style=flat-square&color=d97757" alt="Release" /></a>
+  <a href="https://github.com/realchendahuang/LadyBox/releases"><img src="https://img.shields.io/github/v/release/realchendahuang/LadyBox?style=flat-square&color=d97757" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License" /></a>
   <a href="https://github.com/realchendahuang/LadyBox/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/realchendahuang/LadyBox/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-000000?style=flat-square&logo=apple&logoColor=white" alt="Apple Silicon macOS 14+" />
@@ -121,11 +121,17 @@ LadyBox exclusively targets **Apple Silicon Mac (`darwin/arm64`, macOS 14+)**. I
 
 ### Prebuilt Installer
 
-1. Download `LadyBox-<version>-macos-arm64.dmg` and `SHA256SUMS` from the [Website](https://ladybox.chendahuang.com/#download) or [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases).
+1. Download `LadyBox-<version>-macos-arm64.dmg` and `SHA256SUMS` from the [Website](https://ladybox.chendahuang.com/#download) or [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases), and verify the SHA-256 checksum (`shasum -a 256 -c SHA256SUMS`).
 2. Open the `.dmg` and drag **LadyBox.app** into **Applications**.
-3. No preinstalled Go, Node.js, Docker, or Clash is required — the app bundles the Electron desktop shell (with embedded isolated Chromium), Go control plane, and Mihomo proxy core.
+3. **First launch (Ad-hoc signed open-source release)**: Current open-source releases use Ad-hoc signing without Apple Developer ID notarization. After confirming `SHA256SUMS` matches, if macOS Gatekeeper blocks the first launch, open **System Settings → Privacy & Security** and click **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/LadyBox.app` (never disable Gatekeeper globally).
+4. No preinstalled Go, Node.js, Docker, or Clash is required — the app bundles the Electron desktop shell (with embedded isolated Chromium), Go control plane, and Mihomo proxy core.
 
-> **Upgrading**: LadyBox checks for updates automatically in the background (and on demand via **LadyBox → Check for Updates…** or **Settings → About**). On signed Apple Developer ID releases, in-app updates download the release `.dmg`, independently verify SHA-256, Apple code signature, notarization/Gatekeeper (`spctl`), and bundle integrity, then hand off atomic replacement, rollback protection, and relaunch to `CageUpdateInstaller`. Local unsigned dev builds can still check for updates in-app and upgrade manually via [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases). All profiles (`~/.ladybox/`), projects, and VM disks are preserved.
+> **Upgrading**: LadyBox checks for updates automatically in the background (and on demand via **LadyBox → Check for Updates…** or **Settings → About**):
+> - **Developer ID notarized builds**: In-app updates download the release `.dmg`, independently verify SHA-256, Apple code signature, notarization/Gatekeeper (`spctl`), and bundle integrity, then hand off atomic replacement, rollback protection, and relaunch to `CageUpdateInstaller`.
+> - **Open-source Ad-hoc releases**: In-app update discovery alerts you to new versions and directs you to download the new `.dmg` from [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases), verify `SHA256SUMS`, quit LadyBox, and overwrite **LadyBox.app** in **Applications**.
+> - **Local source builds**: In-app update discovery still works; upgrade by rebuilding from source (`bash scripts/build-app.sh --install`) or installing a verified `.dmg` from [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases).
+>
+> All profiles (`~/.ladybox/`), projects, and VM disks are preserved across upgrades.
 
 ### Build from Source (Apple Silicon macOS)
 
@@ -158,6 +164,7 @@ The full user handbook (currently in Simplified Chinese) is published at **[lady
 | First install, offline launch, proxy & projects | [Getting Started](docs/getting-started.md) · [Installation](https://ladybox.chendahuang.com/docs/installation/) |
 | Let an external Agent install & diagnose LadyBox | [AGENT-USE.md](AGENT-USE.md) · [Agent Guide](https://ladybox.chendahuang.com/docs/agent/) |
 | Debian 13 VM, pre-baked fallback & device identity | [Guest Systems](https://ladybox.chendahuang.com/docs/guest-systems/) |
+| Proxy subscriptions, chained proxies, DNS & IP intelligence | [Network & Proxy](docs/guide/network.md) · [Online Guide](https://ladybox.chendahuang.com/docs/network/) |
 | Dual-pane workspace, Diff drawer, terminals & files | [Workbench Guide](https://ladybox.chendahuang.com/docs/workbench/) |
 | Host-native isolated Chromium, incognito & extensions | [Browser Guide](https://ladybox.chendahuang.com/docs/browser/) |
 | Multi-account isolation, quotas & exit binding | [Accounts & Quotas](https://ladybox.chendahuang.com/docs/accounts/) |

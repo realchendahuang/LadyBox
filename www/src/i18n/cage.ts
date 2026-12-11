@@ -179,7 +179,7 @@ const zhCopy = {
   ] as readonly SiteDocLink[],
   licenseTitle: "来源与许可",
   licenseText:
-    "LadyBox 基于 Claude Cage 和 agent-vm 二次开发。\n项目主许可为 MIT。随附组件保留各自许可（含 Electron MIT、Chromium BSD/第三方组件，以及作为独立可执行文件按 GPL-3.0 分发的 Mihomo）；详情参阅仓库内 NOTICE 与 THIRD_PARTY_LICENSES。",
+    "LadyBox 基于 Claude Cage 和 agent-vm 二次开发。\n项目主许可为 MIT。随附组件保留各自许可（含 Electron MIT、Chromium BSD/第三方组件、Geist / Geist Mono 字体 SIL OFL 1.1、noVNC MPL-2.0，以及作为独立可执行文件按 GPL-3.0 分发的 Mihomo）；详情参阅仓库内 NOTICE 与 THIRD_PARTY_LICENSES。",
   independent: "LadyBox 是独立社区项目，与 Anthropic 无隶属关系。",
 };
 

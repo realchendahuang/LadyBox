@@ -49,6 +49,8 @@ const canonical = new URL(pathFor(locale), Astro.site);
   <meta property="og:type" content="website" /><meta property="og:site_name" content="LadyBox" />
   <meta property="og:title" content={c.title} /><meta property="og:description" content={c.description} />
   <meta property="og:url" content={canonical} /><meta property="og:image" content={new URL(heroURL, Astro.site)} />
+  <meta name="twitter:card" content="summary_large_image" /><meta name="twitter:title" content={c.title} />
+  <meta name="twitter:description" content={c.description} /><meta name="twitter:image" content={new URL(heroURL, Astro.site)} />
 </head>
 <body>
   <header class="nav wrap">

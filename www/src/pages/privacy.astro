@@ -4,6 +4,10 @@ import '@fontsource-variable/geist-mono';
 import '../styles/cage.css';
 import GoogleAnalytics from '../components/GoogleAnalytics.astro';
 const base = import.meta.env.BASE_URL;
+const title = '网站统计与隐私 · LadyBox';
+const description = 'LadyBox 官网及使用文档的 Google Analytics 4 统计范围、隐私保护措施与开源字体许可说明。';
+const canonical = new URL(`${base}privacy/`, Astro.site);
+const ogImage = new URL(`${base}ladybox-hero.png`, Astro.site);
 ---
 <!doctype html>
 <html lang="zh-CN">
@@ -11,12 +15,18 @@ const base = import.meta.env.BASE_URL;
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <GoogleAnalytics />
+  <meta name="description" content={description} />
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#edf1f8" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#06070c" media="(prefers-color-scheme: dark)" />
-  <title>网站统计与隐私 · LadyBox</title>
-  <link rel="canonical" href={new URL(`${base}privacy/`, Astro.site)} />
+  <title>{title}</title>
+  <link rel="canonical" href={canonical} />
   <link rel="icon" href={`${base}cage-icon.png`} />
+  <meta property="og:type" content="website" /><meta property="og:site_name" content="LadyBox" />
+  <meta property="og:title" content={title} /><meta property="og:description" content={description} />
+  <meta property="og:url" content={canonical} /><meta property="og:image" content={ogImage} />
+  <meta name="twitter:card" content="summary_large_image" /><meta name="twitter:title" content={title} />
+  <meta name="twitter:description" content={description} /><meta name="twitter:image" content={ogImage} />
 </head>
 <body>
   <header class="nav wrap">
@@ -34,6 +44,10 @@ const base = import.meta.env.BASE_URL;
       <h2>Website analytics and privacy</h2>
       <p>This website and its documentation use Google Analytics 4 to measure active users, page views, referral sites, and basic device and language information. Google uses first-party cookies to distinguish browsers and sessions. User counts are estimates affected by multiple devices, browser restrictions, and blockers.</p>
       <p>Our page-view configuration sends the page origin and path, and the referring origin. Google Signals and advertising personalization are disabled. See <a href="https://policies.google.com/technologies/partner-sites?hl=en">how Google uses information from partner sites</a>. You can restrict cookies in your browser or use the <a href="https://tools.google.com/dlpage/gaoptout/">Google Analytics opt-out add-on</a>.</p>
+    </section>
+    <section>
+      <h2>开源字体与组件归属</h2>
+      <p>本网站及 LadyBox 工作台内嵌使用了 Vercel 发布的 <strong>Geist</strong> 与 <strong>Geist Mono</strong> 开源字体（通过 <code>@fontsource-variable/geist</code> 与 <code>@fontsource-variable/geist-mono</code> 引入），均遵循 <a href="https://scripts.sil.org/OFL">SIL Open Font License 1.1（OFL-1.1）</a> 授权发布。平台图标取自 Font Awesome Free（<a href={`${base}platforms/LICENSE.txt`}>CC BY 4.0</a>）。完整第三方许可清单请参阅仓库根目录的 <a href="https://github.com/realchendahuang/LadyBox/blob/main/NOTICE">NOTICE</a> 与 <a href="https://github.com/realchendahuang/LadyBox/blob/main/THIRD_PARTY_LICENSES">THIRD_PARTY_LICENSES</a>。</p>
     </section>
   </main>
   <script>

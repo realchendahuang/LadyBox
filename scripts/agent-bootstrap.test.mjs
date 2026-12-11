@@ -31,7 +31,7 @@ test('select only exact Apple Silicon macOS artifacts and reject unsupported pla
     assert.throws(() => parseArgs(['plan', '--platform', unsupported]), { code: 'unsupported_platform' });
   }
   assert.throws(() => parseArgs(['download', '--destination', 'relative']), { code: 'invalid_input' });
-  assert.throws(() => parseArgs(['--version', '../../bad']), { code: 'invalid_input' });
+  assert.throws(() => parseArgs(['--version', '../../bad']), { code: 'invalid_input', message: /v0\.1\.9/ });
   assert.throws(() => parseArgs(['plan', '--allow-unsigned']), { code: 'invalid_input' });
   const wrong = release();
   wrong.assets[0].browser_download_url = 'https://example.org/package';
@@ -62,7 +62,13 @@ test('plan pins metadata and sums to one release; downloads are verified and exc
     '/Applications/LadyBox.app/Contents/Resources/cage',
     '~/Applications/LadyBox.app/Contents/Resources/cage',
   ]);
-  assert.ok(!plan.installation.steps.join('\n').includes('agent capabilities'));
+  const stepsText = plan.installation.steps.join('\n');
+  assert.ok(!stepsText.includes('agent capabilities'));
+  assert.ok(stepsText.includes('SHA256SUMS'));
+  assert.ok(stepsText.includes('codesign --verify --deep --strict'));
+  assert.ok(stepsText.includes('Ad-hoc'));
+  assert.ok(stepsText.includes('explicit user approval'));
+  assert.ok(!stepsText.includes('spctl'));
   const directory = await mkdtemp(join(tmpdir(), 'cage-bootstrap-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const result = await downloadPlan(plan, directory, fetchFixture);

@@ -104,6 +104,7 @@ for (const code of codes) {
     `${code}: single-language site must not render language picker`,
   );
   assert.ok(!html.includes("<select"), `${code}: system popup selector remains`);
+  assert.ok(html.includes('name="twitter:card"'), `${code}: twitter:card meta tag missing`);
   assert.ok(html.includes('dir="ltr"'), `${code}: incorrect reading direction`);
   assert.ok(html.includes("/ladybox-hero.png"), `${code}: new hero artwork is missing`);
   assert.ok(!html.includes("claude-cage-character.png"), `${code}: legacy iron-cage hero remains`);
@@ -199,6 +200,8 @@ assert.equal(guideFiles.length, guideSourceFiles.length, "Guide source and route
 for (const relative of guideFiles) {
   const filename = path.join(guideDir, relative);
   const html = fs.readFileSync(filename, "utf8");
+  assert.ok(html.includes('property="og:title"'), `${relative}: missing og:title meta`);
+  assert.ok(html.includes('name="twitter:card"'), `${relative}: missing twitter:card meta`);
   assert.ok(html.includes('id="guide-search"'), `${relative}: missing search`);
   assert.ok(html.includes('id="guide-article"'), `${relative}: missing article`);
   assert.ok(html.includes('aria-label="前后章节"'), `${relative}: missing chapter navigation`);
@@ -305,3 +308,38 @@ for (const shot of screenshotManifest) {
 console.log(
   `Verified ${screenshotManifest.length} screenshots, original dimensions and version captions.`,
 );
+
+const privacyHTML = fs.readFileSync(path.join(dist, "privacy/index.html"), "utf8");
+assert.ok(
+  privacyHTML.includes('<meta name="description"'),
+  "privacy page missing meta description",
+);
+assert.ok(
+  privacyHTML.includes("SIL Open Font License 1.1"),
+  "privacy page missing Geist OFL notice",
+);
+
+const robots = fs.readFileSync(path.join(dist, "robots.txt"), "utf8");
+assert.ok(
+  robots.includes(`Sitemap: ${siteOrigin}/sitemap.xml`),
+  "robots.txt missing Sitemap directive",
+);
+const sitemap = fs.readFileSync(path.join(dist, "sitemap.xml"), "utf8");
+assert.ok(
+  sitemap.startsWith('<?xml version="1.0" encoding="UTF-8"?>') &&
+    sitemap.includes('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'),
+  "sitemap.xml missing XML declaration or urlset root",
+);
+assert.ok(!sitemap.includes("/Users/"), "sitemap.xml leaked local developer path");
+const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1]);
+assert.ok(locs.includes(`${siteOrigin}/`), "sitemap.xml missing homepage URL");
+assert.ok(locs.includes(`${siteOrigin}/privacy/`), "sitemap.xml missing privacy URL");
+for (const relative of guideFiles) {
+  const route = `docs/${relative.replace(/index\.html$/, "").replaceAll(path.sep, "/")}`;
+  assert.ok(locs.includes(`${siteOrigin}/${route}`), `sitemap.xml missing guide URL /${route}`);
+}
+for (const loc of locs) {
+  const parsed = new URL(loc);
+  assert.equal(parsed.origin, siteOrigin, `sitemap.xml unexpected origin: ${loc}`);
+}
+console.log(`Verified sitemap.xml (${locs.length} URLs), robots.txt and page SEO metadata.`);

@@ -13,7 +13,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/realchendahuang/LadyBox/releases"><img src="https://img.shields.io/github/v/release/realchendahuang/LadyBox?include_prereleases&style=flat-square&color=d97757" alt="Release" /></a>
+  <a href="https://github.com/realchendahuang/LadyBox/releases"><img src="https://img.shields.io/github/v/release/realchendahuang/LadyBox?style=flat-square&color=d97757" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License" /></a>
   <a href="https://github.com/realchendahuang/LadyBox/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/realchendahuang/LadyBox/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-000000?style=flat-square&logo=apple&logoColor=white" alt="Apple Silicon macOS 14+" />
@@ -117,11 +117,17 @@ flowchart LR
 
 LadyBox 专精支持 **Apple Silicon Mac（macOS 14+，`arm64`）**，通过 Apple `Virtualization.framework` 运行内置 Debian 13 ARM64 隔离环境。不支持 Intel Mac、Windows 或 Linux 桌面宿主。
 
-1. 从[项目主页下载区](https://ladybox.chendahuang.com/#download)或 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 `LadyBox-<版本>-macos-arm64.dmg` 与 `SHA256SUMS`。
+1. 从[项目主页下载区](https://ladybox.chendahuang.com/#download)或 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载 `LadyBox-<版本>-macos-arm64.dmg` 与 `SHA256SUMS`，并先核对 SHA-256 校验值（`shasum -a 256 -c SHA256SUMS`）。
 2. 打开 `.dmg`，将 **LadyBox** 拖入 **Applications（应用程序）** 后从「应用程序」启动。
-3. 安装包随附 Electron 桌面壳（内置宿主机原生隔离 Chromium）、Go 工作台后端与 Mihomo 代理核心，无需预先安装 Go、Node.js、Docker 或 Clash。首次创建环境时优先自动拉取已发布的 SHA-512 预烘焙镜像，否则无缝回退经 SHA-512 校验的官方 Debian 13 ARM64 云镜像并自动准备组件（[镜像构建说明](deploy/image/README.md)）。
+3. **首次打开（开源 Ad-hoc 签名包）**：当前开源直发版本采用 Ad-hoc 本地自签名、未经 Apple 公证。在核验 `SHA256SUMS` 一致的前提下，首次打开若被 macOS Gatekeeper 拦截，可前往「系统设置 → 隐私与安全性」点击「仍要打开」，或在终端运行 `xattr -dr com.apple.quarantine /Applications/LadyBox.app` 完成首次放行（切勿全局关闭 Gatekeeper）。
+4. 安装包随附 Electron 桌面壳（内置宿主机原生隔离 Chromium）、Go 工作台后端与 Mihomo 代理核心，无需预先安装 Go、Node.js、Docker 或 Clash。首次创建环境时优先自动拉取已发布的 SHA-512 预烘焙镜像，否则无缝回退经 SHA-512 校验的官方 Debian 13 ARM64 云镜像并自动准备组件（[镜像构建说明](deploy/image/README.md)）。
 
-> **升级说明**：LadyBox 支持应用内自动发现更新（定期静默检查，也可通过菜单栏「LadyBox → 检查更新…」或「设置 → 关于」手动触发）。对于正式签名的 Apple Developer ID 发布版，应用内可一键完成断点续传下载、独立 SHA-256 哈希 / Apple 签名与公证（`spctl`）校验，并交由 `CageUpdateInstaller` 执行带自动回滚保护的原子替换与重启；本地源码编译的无签名开发版仍支持应用内版本发现，升级时请前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载最新 `.dmg` 替换。全部个人配置（`~/.ladybox/`）、项目与虚拟磁盘完整保留，详见[维护、资源与数据](docs/guide/maintenance.md)。
+> **升级说明**：LadyBox 支持应用内自动发现更新（定期静默检查，也可通过菜单栏「LadyBox → 检查更新…」或「设置 → 关于」手动触发）：
+> - **Apple Developer ID 公证版**：应用内可一键完成断点续传下载、独立 SHA-256 / Apple 签名与公证（`spctl`）校验，并交由 `CageUpdateInstaller` 执行带自动回滚保护的原子替换与重启；
+> - **开源 Ad-hoc 发行版**：应用内可自动发现新版本，并引导前往 [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases) 下载新 `.dmg`、核对 `SHA256SUMS` 后退出旧应用并覆盖安装到 **Applications**；
+> - **本地源码构建版**：同样支持应用内发现新版本，升级时可重新执行源码构建（`bash scripts/build-app.sh --install`）或下载校验后的 `.dmg` 替换。
+>
+> 全部个人配置（`~/.ladybox/`）、项目与虚拟磁盘在升级期间均完整保留，详见[维护、资源与数据](docs/guide/maintenance.md)。
 
 ### 从源码构建（Apple Silicon macOS）
 
@@ -156,6 +162,7 @@ bash scripts/build-app.sh --install # 编译、验签并安装至 ~/Applications
 | 让自己的 Agent 下载、校验、安装和排查 LadyBox | [Agent 使用指南](https://ladybox.chendahuang.com/docs/agent/) |
 | 第一次安装、一键启动环境、按需配置代理与添加项目 | [安装与首次启动](https://ladybox.chendahuang.com/docs/installation/) |
 | 了解 Debian 13 隔离环境与自动设备身份 | [Debian 13 隔离环境](https://ladybox.chendahuang.com/docs/guest-systems/) |
+| 导入代理订阅、配置链式代理、查看纯净度与出口规则 | [网络与代理](docs/guide/network.md) · [在线文档](https://ladybox.chendahuang.com/docs/network/) |
 | 了解项目目录、双栏工作区、Diff 抽屉、终端与文件 | [项目、终端与文件](https://ladybox.chendahuang.com/docs/workbench/) |
 | 了解原生内嵌隔离浏览器、无痕会话、Cookie 与扩展 | [浏览器与网站数据](https://ladybox.chendahuang.com/docs/browser/) |
 | 添加多个订阅、查看额度与一键切号 | [多账号与额度](https://ladybox.chendahuang.com/docs/accounts/) |

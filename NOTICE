@@ -7,12 +7,16 @@ Copyright (c) 2026 Claude Cage contributors (MIT, see LICENSE)
 Based on agent-vm.
 
 The LadyBox macOS desktop bundle additionally includes Electron (MIT),
-Chromium (BSD-3-Clause and third-party open-source components), React,
-Lucide, noVNC (MPL-2.0, including the local modifications vendored in
-ui/vendor/novnc and distributed under Contents/Resources/licenses/novnc-source),
-and the separately executed Mihomo core (GPL-3.0).
-Their license texts and source notices (including electron/LICENSE and
-electron/LICENSES.chromium.html) are distributed in Contents/Resources/licenses.
+Chromium (BSD-3-Clause and third-party open-source components), React (MIT),
+@base-ui/react (MIT), Motion (MIT), @tanstack/react-query (MIT), Zustand (MIT),
+Lucide (ISC), Geist & Geist Mono fonts (@fontsource-variable/geist and
+@fontsource-variable/geist-mono, SIL OFL 1.1), noVNC (MPL-2.0, including the
+local modifications vendored in ui/vendor/novnc and distributed under
+Contents/Resources/licenses/novnc-source), and the separately executed Mihomo
+core (GPL-3.0).
+Their license texts and source notices (including electron/LICENSE,
+electron/LICENSES.chromium.html, and npm/*) are distributed in
+Contents/Resources/licenses.
 Mihomo's corresponding source is distributed alongside the macOS release.
 The root MIT license does not replace these third-party license terms.
 
