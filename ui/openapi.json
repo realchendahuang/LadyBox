@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LadyBox Workbench API",
-    "version": "0.1.11"
+    "version": "0.1.12"
   },
   "paths": {
     "/api/appearance": {
