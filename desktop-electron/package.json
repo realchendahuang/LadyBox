@@ -1,6 +1,6 @@
 {
   "name": "ladybox-desktop",
-  "version": "0.1.11-rc.1",
+  "version": "0.1.11",
   "private": true,
   "description": "LadyBox macOS Electron desktop shell with embedded isolated Chromium WebContentsView",
   "type": "module",

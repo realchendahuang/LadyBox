@@ -1,6 +1,6 @@
 {
   "name": "ladybox-website",
-  "version": "0.1.11-rc.1",
+  "version": "0.1.11",
   "private": true,
   "description": "LadyBox project website and Apple Silicon macOS downloads",
   "license": "MIT",
