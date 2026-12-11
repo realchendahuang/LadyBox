@@ -108,16 +108,13 @@ for (const code of codes) {
   assert.ok(html.includes('dir="ltr"'), `${code}: incorrect reading direction`);
   assert.ok(html.includes("/ladybox-hero.png"), `${code}: new hero artwork is missing`);
   assert.ok(!html.includes("claude-cage-character.png"), `${code}: legacy iron-cage hero remains`);
+  assert.ok(html.includes("<h2>为什么要把她关起来</h2>"), `${code}: manifesto heading missing`);
   assert.ok(
-    html.includes("<h2>为什么要把 Claude 关起来</h2>"),
-    `${code}: manifesto heading missing`,
-  );
-  assert.ok(
-    html.includes("LadyBox — 把 Claude 关进笼子，别让她乱晃"),
+    html.includes("LadyBox — 把 Claude 姑娘请进笼子"),
     `${code}: updated brand title missing`,
   );
   assert.ok(
-    html.includes("把 Claude 关进笼子") && html.includes("别让她乱晃，达里奥盯着呢"),
+    html.includes("把 Claude 姑娘请进笼子") && html.includes("外面都是达里奥的眼线"),
     `${code}: updated hero headline missing`,
   );
 
