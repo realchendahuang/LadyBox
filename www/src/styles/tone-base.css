@@ -541,6 +541,8 @@ html:lang(zh-CN) {
     pre,
     [class*="tone-"],
     .compare-board,
+    .shot-card,
+    .shot-card img,
     .credits-box,
     .steps article,
     .doc-links li,

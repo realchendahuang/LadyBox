@@ -37,6 +37,17 @@ Running AI coding agents directly on your daily host machine tangles together **
 - **Official subscriptions & custom APIs side-by-side**: switch cleanly between isolated official Claude accounts and 10 custom model provider presets whose API keys never enter the VM.
 - **Built for daily engineering flow**: frameless dual-pane `code-server` + official `anthropic.claude-code`, instant IDE toggle (`⌘⇧E`), Git Diff review & revert drawer, cross-account session handoff, and a global command palette (`⌘K`).
 
+<table>
+  <tr>
+    <td width="50%"><img src="www/public/screenshots/workbench-home.png" alt="LadyBox Workbench" /></td>
+    <td width="50%"><img src="www/public/screenshots/model-providers.png" alt="LadyBox Model Providers" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Isolated Workbench &amp; Offline Guard</sub></td>
+    <td align="center"><sub>Zero-Key Model Provider Presets</sub></td>
+  </tr>
+</table>
+
 ---
 
 ## Core Capabilities

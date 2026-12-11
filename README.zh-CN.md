@@ -32,6 +32,17 @@
 
 在日常重度使用 Claude Code 与网页端时，本机项目文件、SSH/API 密钥、账号会话与网络出口往往互相牵连。LadyBox 专为 Apple Silicon Mac 打造了一套开箱即用的桌面工作台：底层基于 Apple `Virtualization.framework` 运行独立的精简 Debian 13 ARM64 隔离环境，将**无外框双栏 Claude Code 工作区、宿主机原生内嵌防泄露 Chromium 浏览器、零密钥模型供应商桥接、持久终端与受管 Mihomo 代理核心**收拢在同一扇原生窗口里，让模型密钥、账号会话、网络出口与宿主机保持清晰边界。
 
+<table>
+  <tr>
+    <td width="50%"><img src="www/public/screenshots/workbench-home.png" alt="LadyBox 工作台主界面" /></td>
+    <td width="50%"><img src="www/public/screenshots/model-providers.png" alt="LadyBox 模型供应商预设" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>隔离工作台与离线防直连入口</sub></td>
+    <td align="center"><sub>10 种国产 / 本地模型预设（Key 仅留本机）</sub></td>
+  </tr>
+</table>
+
 ---
 
 ## 核心能力

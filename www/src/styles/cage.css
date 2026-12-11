@@ -491,6 +491,39 @@ footer a:hover {
   justify-self: start;
 }
 
+.shot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.shot-card {
+  margin: 0;
+  border-radius: var(--tone-radius-xl);
+  background-color: var(--tone-bg-stage);
+  box-shadow: var(--tone-shadow-border);
+  padding: 12px 12px 14px;
+}
+
+.shot-card a {
+  display: block;
+}
+
+.shot-card img {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 14px;
+}
+
+.shot-card figcaption {
+  margin-top: 10px;
+  padding-inline: 4px;
+  font-size: var(--tone-text-caption);
+  font-weight: var(--tone-weight-medium);
+  color: var(--tone-ink-secondary);
+}
+
 /* Quick Start & Two-Step Stage Band */
 .start-section {
   background-color: var(--tone-bg-stage);
@@ -1036,6 +1069,7 @@ body:has(.download-dialog[open]) {
   }
 
   .steps,
+  .shot-grid,
   .doc-links {
     grid-template-columns: 1fr;
   }

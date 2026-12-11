@@ -137,6 +137,16 @@ const canonical = new URL(pathFor(locale), Astro.site);
           ))}
         </div>
       </div>
+      <div class="shot-grid">
+        {c.shots.map(shot => (
+          <figure class="shot-card">
+            <a href={`${base}screenshots/${shot.file}`} target="_blank" rel="noopener">
+              <img src={`${base}screenshots/${shot.file}`} width="1366" height="941" alt={shot.label} loading="lazy" decoding="async" />
+            </a>
+            <figcaption>{shot.label}</figcaption>
+          </figure>
+        ))}
+      </div>
     </section>
 
     <section id="how" class="start-section">

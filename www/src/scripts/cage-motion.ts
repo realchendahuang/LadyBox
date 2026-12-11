@@ -97,7 +97,7 @@ export function initSiteMotion() {
 
   // Scroll-triggered staggered reveals (only pre-hide when strictly below fold)
   const cascadeContainers = document.querySelectorAll(
-    ".key-features, .compare-rows, .steps, .doc-links",
+    ".key-features, .compare-rows, .shot-grid, .steps, .doc-links",
   );
   cascadeContainers.forEach((container) => {
     const items = Array.from(container.children).filter(

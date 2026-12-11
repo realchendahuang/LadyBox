@@ -14,6 +14,11 @@ export interface CompareRow {
   ours: string;
 }
 
+export interface SiteShot {
+  file: string;
+  label: string;
+}
+
 const zhCopy = {
   ...languages[0],
   title: "LadyBox — 把 Claude 姑娘请进笼子",
@@ -65,6 +70,10 @@ const zhCopy = {
       ours: "专做 Apple Silicon Mac，支持随时增删目录、系统快照秒级恢复与闲置休眠",
     },
   ] as readonly CompareRow[],
+  shots: [
+    { file: "workbench-home.png", label: "工作台主界面" },
+    { file: "model-providers.png", label: "国产与本地模型切换" },
+  ] as readonly SiteShot[],
   quickTitle: "交给 AI 助手安装",
   prompt:
     "请阅读 https://ladybox.chendahuang.com/agent.md ，协助我下载校验、安装并检查 LadyBox。先定位本机 CLI 并通过 version、doctor、info 与 status 确认实际状态，再按需要初始化配置或启动隔离环境；完成后告诉我版本、环境状态，以及需要在桌面工作台中继续完成的模型供应商或代理配置。保留所有现有账户、项目和虚拟机数据。",
