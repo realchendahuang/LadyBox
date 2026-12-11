@@ -176,8 +176,18 @@ export function BrowserSitePopover({
         triggerRef.current?.focus();
       }
     };
+    const onCloseModal = () => {
+      if ([...document.querySelectorAll('[role="dialog"]')].at(-1) === popoverRef.current) {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    document.addEventListener("cage-close-modal", onCloseModal);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("cage-close-modal", onCloseModal);
+    };
   }, [open]);
 
   const iconNode = tab?.login ? (

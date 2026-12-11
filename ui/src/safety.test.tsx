@@ -119,7 +119,7 @@ describe("SafetyPanel & SafetyMessage", () => {
   });
 
   it("runs re-check when button clicked and triggers settings / external page callbacks", async () => {
-    mockApi.mockResolvedValueOnce({});
+    mockApi.mockResolvedValue({});
     const onSettings = vi.fn();
     const onOpenPage = vi.fn();
 

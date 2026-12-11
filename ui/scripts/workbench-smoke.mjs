@@ -208,10 +208,10 @@ try {
   await page.getByRole("button", { name: "添加本机项目…", exact: true }).click();
   await page
     .getByLabel("新项目文件夹", { exact: true })
-    .fill("/Users/shihao/Projects/another-project");
+    .fill("/Users/demo/Projects/another-project");
   await page.getByRole("dialog").getByRole("button", { name: "打开项目", exact: true }).click();
   await page.getByRole("dialog").waitFor({ state: "hidden" });
-  assert.equal(state.settings.workspace, "/Users/shihao/Projects/another-project");
+  assert.equal(state.settings.workspace, "/Users/demo/Projects/another-project");
   assert.ok(state.terminals.length > 0);
   assert.ok(state.tabs.length > 0);
   assert.equal(await page.getByRole("tab", { name: "开发终端", exact: true }).count(), 1);
@@ -221,7 +221,7 @@ try {
     .getByRole("region", { name: "项目 another-project", exact: true })
     .getByRole("tab", { name: "终端 2", exact: true })
     .waitFor();
-  assert.equal(state.terminals[1].workspace, "/Users/shihao/Projects/another-project");
+  assert.equal(state.terminals[1].workspace, "/Users/demo/Projects/another-project");
   await page.getByRole("button", { name: "在 design-lab 新建终端", exact: true }).click();
   await page.getByRole("menuitem", { name: "普通终端", exact: true }).click();
   await page
@@ -229,7 +229,7 @@ try {
     .getByRole("tab", { name: "终端 3", exact: true })
     .waitFor();
   assert.equal(state.terminals[2].workspace, state.chosenFolder);
-  assert.equal(state.settings.workspace, "/Users/shihao/Projects/another-project");
+  assert.equal(state.settings.workspace, "/Users/demo/Projects/another-project");
   await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
   await shot("browser-minimum");
   assert.equal(await page.locator(".workspace-sidebar").getByRole("tab").count(), 3);

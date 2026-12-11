@@ -859,23 +859,66 @@ export function BoxStatusPage({
             </div>
 
             {customProviderActive ? (
-              <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-medium text-strong">
-                    {activeProviderName || "自定义供应商"}
-                  </span>
-                  <span className={`${STATUS_BADGE} shrink-0 text-[var(--tone-success-ink)]`}>
-                    <span
-                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--tone-success)]"
-                      aria-hidden="true"
-                    />
-                    桥接运行中
-                  </span>
-                </div>
-                {activeProviderModel && (
-                  <div className="truncate font-mono text-xs text-muted">{activeProviderModel}</div>
-                )}
-              </div>
+              (() => {
+                const bridgeError = providersState?.bridge_error?.trim() || "";
+                const bridgeRunning = Boolean(providersState?.bridge_running);
+                const bridgeBadge = !running
+                  ? {
+                      label: "待启动生效",
+                      textClass: "text-muted",
+                      dotClass: "bg-[var(--tone-ink-faint)]",
+                    }
+                  : bridgeError
+                    ? {
+                        label: "桥接异常",
+                        textClass: "text-[var(--tone-danger-ink)]",
+                        dotClass: "bg-[var(--tone-danger)]",
+                      }
+                    : bridgeRunning
+                      ? {
+                          label: "桥接运行中",
+                          textClass: "text-[var(--tone-success-ink)]",
+                          dotClass: "bg-[var(--tone-success)]",
+                        }
+                      : {
+                          label: "桥接连接中",
+                          textClass: "text-[var(--tone-warning-ink)]",
+                          dotClass: "bg-[var(--tone-warning)]",
+                        };
+
+                return (
+                  <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-medium text-strong">
+                        {activeProviderName || "自定义供应商"}
+                      </span>
+                      <span
+                        className={`${STATUS_BADGE} shrink-0 ${bridgeBadge.textClass}`}
+                        title={running && bridgeError ? bridgeError : undefined}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${bridgeBadge.dotClass}`}
+                          aria-hidden="true"
+                        />
+                        {bridgeBadge.label}
+                      </span>
+                    </div>
+                    {activeProviderModel && (
+                      <div className="truncate font-mono text-xs text-muted">
+                        {activeProviderModel}
+                      </div>
+                    )}
+                    {running && bridgeError && (
+                      <div
+                        role="alert"
+                        className="text-xs leading-relaxed break-words text-[var(--tone-danger-ink)]"
+                      >
+                        {bridgeError}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()
             ) : (
               <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--tone-glass-nested-border)] bg-[var(--tone-glass-nested-bg)] px-3 py-2.5">
                 <div className="flex items-center justify-between gap-2">

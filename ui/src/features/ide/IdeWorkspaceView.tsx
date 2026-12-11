@@ -147,7 +147,7 @@ export interface IdeWorkspaceViewProps {
   onOpenSettings: () => void;
   onNotify: (message: string) => void;
   onFallbackClipboard: (text: string, message: string) => void;
-  onRegisterActions?: (actions: IdeWorkspaceRegisteredActions) => void;
+  onRegisterActions?: (actions: IdeWorkspaceRegisteredActions | null) => void;
 }
 
 export function IdeWorkspaceView({
@@ -248,6 +248,16 @@ export function IdeWorkspaceView({
     null,
   );
   const drawerRemoteRef = useRef<WorkbenchRemoteHandle | null>(null);
+  const mountedRef = useRef(true);
+  const handoffSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      handoffSeqRef.current += 1;
+    };
+  }, []);
 
   const sessionsQuery = useIdeSessions(Boolean(ideStatus?.available && workspaceVisible));
   const sessionsData = sessionsQuery.data;
@@ -481,6 +491,7 @@ export function IdeWorkspaceView({
       onNotify("请先选择工作项目");
       return;
     }
+    const seq = ++handoffSeqRef.current;
     setHandoffLoading(true);
     setHandoffError("");
     try {
@@ -488,13 +499,25 @@ export function IdeWorkspaceView({
         project: activeProject,
         ...(activeSessionId ? { session_id: activeSessionId } : {}),
       });
+      if (!mountedRef.current || handoffSeqRef.current !== seq) return;
       setHandoffData(res);
     } catch (error) {
+      if (!mountedRef.current || handoffSeqRef.current !== seq) return;
       setHandoffError(error instanceof Error ? error.message : String(error));
     } finally {
-      setHandoffLoading(false);
+      if (mountedRef.current && handoffSeqRef.current === seq) {
+        setHandoffLoading(false);
+      }
     }
   }, [activeProject, activeSessionId, onNotify]);
+
+  useEffect(() => {
+    void activeProject;
+    handoffSeqRef.current += 1;
+    setHandoffData(null);
+    setHandoffError("");
+    setHandoffLoading(false);
+  }, [activeProject]);
 
   const handleOpenHandoff = useCallback(() => {
     if (!activeProject) {
@@ -546,6 +569,9 @@ export function IdeWorkspaceView({
       openHandoff: handleOpenHandoff,
       attachImage: () => void handleAttachImage(),
     });
+    return () => {
+      onRegisterActions?.(null);
+    };
   }, [
     onRegisterActions,
     newConversation,
@@ -892,11 +918,11 @@ export function IdeWorkspaceView({
     ) => {
       setHandoffSwitching(true);
       try {
-        if (target.kind === "account") {
-          await switchAccount(target.id);
-        } else {
-          await switchProvider(target.id);
-        }
+        const switched =
+          target.kind === "account"
+            ? await switchAccount(target.id)
+            : await switchProvider(target.id);
+        if (!switched || !mountedRef.current) return;
         setHandoffOpen(false);
         await deliverPromptToClaude(`${summary.trimEnd()}\n\n`, {
           insertedToast: "已切换来源并注入上下文接力",
@@ -904,7 +930,9 @@ export function IdeWorkspaceView({
           project: activeProject,
         });
       } finally {
-        setHandoffSwitching(false);
+        if (mountedRef.current) {
+          setHandoffSwitching(false);
+        }
       }
     },
     [activeProject, deliverPromptToClaude, switchAccount, switchProvider],
@@ -1143,6 +1171,13 @@ export function IdeWorkspaceView({
                   key="ide-diff-drawer"
                   diff={diffQuery.data}
                   loading={diffQuery.isFetching}
+                  error={
+                    diffQuery.error
+                      ? diffQuery.error instanceof Error
+                        ? diffQuery.error.message
+                        : String(diffQuery.error)
+                      : ""
+                  }
                   revertingPath={revertingDiffPath}
                   onRefresh={() => void diffQuery.refetch()}
                   onRevertFile={handleRevertDiffFile}

@@ -1,5 +1,5 @@
 import { ArrowRightLeft, Check, Copy, LoaderCircle, RefreshCw, Send, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ClaudeAccountProfile } from "../../claude-accounts";
 import { ToneGlassBar, TonePortal } from "../../components/tone";
 import { BTN_ICON, BTN_SM_BASE, BTN_SM_PRIMARY } from "../../panel-ui";
@@ -54,6 +54,7 @@ export function IdeHandoffPopover({
   onClose,
 }: IdeHandoffPopoverProps) {
   const [copied, setCopied] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useNativeOverlayMask(open);
 
@@ -70,8 +71,17 @@ export function IdeHandoffPopover({
         onClose();
       }
     };
+    const onCloseModal = () => {
+      if ([...document.querySelectorAll('[role="dialog"]')].at(-1) === dialogRef.current) {
+        onClose();
+      }
+    };
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    document.addEventListener("cage-close-modal", onCloseModal);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("cage-close-modal", onCloseModal);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -97,6 +107,7 @@ export function IdeHandoffPopover({
         }}
       >
         <div
+          ref={dialogRef}
           role="dialog"
           aria-modal="true"
           aria-label="上下文接力"
@@ -169,10 +180,10 @@ export function IdeHandoffPopover({
             ) : error ? (
               <div
                 role="alert"
-                className="flex items-center justify-between gap-2 rounded-lg border border-[var(--tone-danger-border)] bg-[var(--tone-danger-soft)] px-3 py-2.5 text-xs text-[var(--tone-danger-ink)]"
+                className="flex items-start justify-between gap-2.5 rounded-lg border border-[var(--tone-danger-border)] bg-[var(--tone-danger-soft)] px-3 py-2.5 text-xs text-[var(--tone-danger-ink)]"
               >
-                <span className="truncate">{error}</span>
-                <button type="button" className={BTN_SM_BASE} onClick={onRefresh}>
+                <span className="min-w-0 flex-1 leading-relaxed break-words">{error}</span>
+                <button type="button" className={`${BTN_SM_BASE} shrink-0`} onClick={onRefresh}>
                   重试
                 </button>
               </div>

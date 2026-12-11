@@ -237,4 +237,91 @@ describe("useClaudeNotifications", () => {
     });
     expect(createdNotifications).toHaveLength(1);
   });
+
+  it("fires notifications when window loses focus via Cmd+Tab (blur / cage-window-deactivated) while still visible, and respects iframe focus", () => {
+    const { rerender } = renderHook(
+      ({ sessionsData }: { sessionsData: IdeProjectsSessionsResponse }) =>
+        useClaudeNotifications({
+          sessionsData,
+          windowVisible: true,
+        }),
+      {
+        initialProps: {
+          sessionsData: makeSessions([
+            { id: "sess-cmdtab", title: "后台构建", updated_at: 200, activity: "running" },
+          ]),
+        },
+      },
+    );
+    expect(native).not.toHaveBeenCalled();
+
+    // 1. Clicking inside embedded code-server iframe blurs parent window while activeElement is IFRAME -> stays foreground
+    const iframe = document.createElement("iframe");
+    document.body.appendChild(iframe);
+    iframe.focus();
+    window.dispatchEvent(new Event("blur"));
+    rerender({
+      sessionsData: makeSessions([
+        { id: "sess-cmdtab", title: "后台构建", updated_at: 210, activity: "completed" },
+      ]),
+    });
+    expect(native).not.toHaveBeenCalled();
+
+    // 2. Cmd+Tab away while iframe is focused fires Electron's cage-window-deactivated -> marks background and alerts
+    rerender({
+      sessionsData: makeSessions([
+        { id: "sess-cmdtab", title: "后台构建", updated_at: 220, activity: "running" },
+      ]),
+    });
+    window.dispatchEvent(new Event("cage-window-deactivated"));
+    rerender({
+      sessionsData: makeSessions([
+        { id: "sess-cmdtab", title: "后台构建", updated_at: 230, activity: "completed" },
+      ]),
+    });
+    expect(native).toHaveBeenCalledTimes(1);
+    expect(native).toHaveBeenLastCalledWith(
+      "notify",
+      expect.objectContaining({
+        id: "claude-completed-sess-cmdtab",
+        title: "Claude 已完成 · ladybox",
+      }),
+    );
+
+    // 3. Returning focus suppresses alerts again; plain window blur (non-iframe) alerts on waiting_permission
+    iframe.remove();
+    window.dispatchEvent(new Event("focus"));
+    rerender({
+      sessionsData: makeSessions([
+        { id: "sess-cmdtab", title: "后台构建", updated_at: 240, activity: "waiting_permission" },
+      ]),
+    });
+    expect(native).toHaveBeenCalledTimes(1);
+
+    rerender({
+      sessionsData: makeSessions([
+        { id: "sess-cmdtab", title: "后台构建", updated_at: 250, activity: "running" },
+      ]),
+    });
+    window.dispatchEvent(new Event("blur"));
+    rerender({
+      sessionsData: makeSessions([
+        {
+          id: "sess-cmdtab",
+          title: "后台构建",
+          updated_at: 260,
+          activity: "waiting_permission",
+          activity_summary: "Edit: App.tsx",
+        },
+      ]),
+    });
+    expect(native).toHaveBeenCalledTimes(2);
+    expect(native).toHaveBeenLastCalledWith(
+      "notify",
+      expect.objectContaining({
+        id: "claude-waiting_permission-sess-cmdtab",
+        body: "Edit: App.tsx",
+      }),
+    );
+  });
 });

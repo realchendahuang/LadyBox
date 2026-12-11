@@ -44,7 +44,7 @@ for (const platform of ["darwin"]) {
             {
               id: "error-history",
               title: "保留的历史会话",
-              workspace: "/Users/shihao/.ladybox-workspace",
+              workspace: "/Users/demo/.ladybox-workspace",
             },
           ],
           notice: message,

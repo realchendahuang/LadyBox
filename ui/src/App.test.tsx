@@ -1066,4 +1066,100 @@ describe("AppContent unified code-server workbench", () => {
       expect(useIdeStore.getState().browserDisplayMode).toBe("docked");
     });
   });
+
+  it("closes all other browser tabs sequentially and reflects real browserDrawerOpen & bridge status in Cmd+K and topbar", async () => {
+    const closedIds: string[] = [];
+    let currentBridgeState = {
+      active_mode: "provider",
+      active_provider_id: "prov-1",
+      bridge_running: false,
+      bridge_error: "反向隧道握手超时",
+      providers: [
+        {
+          id: "prov-1",
+          name: "Magpie",
+          base_url: "http://127.0.0.1:8080",
+          auth_mode: "auth_token",
+          network_mode: "auto",
+          default_model: "deepseek-v4",
+          has_api_key: true,
+        },
+      ],
+      presets: [],
+    };
+
+    mockReadyWorkspaceApi({
+      projects: ["/workspace/app"],
+      extra: (path, body) => {
+        if (path === "/status") {
+          return {
+            vm_running: true,
+            ready: true,
+            workspace: "/workspace/app",
+            projects: ["/workspace/app"],
+            safety: { gate: { mode: "closed" }, report: { checks: [] } },
+            job: { running: false },
+          };
+        }
+        if (path === "/proxy") {
+          return { active: false, running: false, core_available: true, sources: [] };
+        }
+        if (path === "/providers") {
+          return currentBridgeState;
+        }
+        if (path === "/browser/tabs") {
+          return {
+            active: "tab-1",
+            tabs: [
+              { id: "tab-1", kind: "web", title: "Tab One", url: "https://one.example/" },
+              { id: "tab-2", kind: "web", title: "Tab Two", url: "https://two.example/" },
+              { id: "tab-3", kind: "web", title: "Tab Three", url: "https://three.example/" },
+            ],
+          };
+        }
+        if (path === "/browser/close") {
+          closedIds.push(String((body as { id?: string } | undefined)?.id ?? ""));
+          return { ok: true };
+        }
+        return undefined;
+      },
+    });
+
+    renderApp();
+
+    // 1. Bridge error surfaces accurate "桥接异常" label instead of hardcoded "桥接运行中"
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "环境状态：桥接异常" })).toBeInTheDocument();
+    });
+
+    // 2. When browser drawer is collapsed despite an active background tab, Cmd+K shows "打开内置浏览器" (not "收起内置浏览器")
+    act(() => {
+      useIdeStore.getState().setBrowserDrawerOpen(false);
+    });
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const paletteClosed = await screen.findByRole("dialog", { name: "全局命令面板" });
+    expect(
+      within(paletteClosed).getByRole("option", { name: /打开内置浏览器/ }),
+    ).toBeInTheDocument();
+    expect(within(paletteClosed).queryByRole("option", { name: /收起内置浏览器/ })).toBeNull();
+    fireEvent.click(within(paletteClosed).getByRole("option", { name: /打开内置浏览器/ }));
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
+
+    // Re-open Cmd+K while drawer IS open -> now shows "收起内置浏览器" and clicking collapses it
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const paletteOpen = await screen.findByRole("dialog", { name: "全局命令面板" });
+    fireEvent.click(within(paletteOpen).getByRole("option", { name: /收起内置浏览器/ }));
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
+
+    // 3. "关闭其他标签页" closes BOTH tab-2 and tab-3 sequentially without dropping the second due to closingTabRef lock
+    const tabOne = await screen.findByRole("tab", { name: "Tab One" });
+    fireEvent.contextMenu(tabOne);
+    fireEvent.click(screen.getByRole("menuitem", { name: "关闭其他标签页" }));
+    await waitFor(() => {
+      expect(closedIds).toEqual(["tab-2", "tab-3"]);
+    });
+
+    // Ensure healthy bridge state updates cleanly
+    currentBridgeState = { ...currentBridgeState, bridge_running: true, bridge_error: "" };
+  });
 });

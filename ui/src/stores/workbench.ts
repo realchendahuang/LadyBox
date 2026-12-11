@@ -38,6 +38,7 @@ export interface WorkbenchStoreState {
   settingsOpen: boolean;
   settingsSection: string;
   settingsIntent: string;
+  settingsNavSeq: number;
   sidebarCollapsed: boolean;
   sidebarWidth: number | null;
   browserTabLayout: BrowserTabLayout;
@@ -80,6 +81,7 @@ const initialState = () => ({
   settingsOpen: false,
   settingsSection: "keyboard",
   settingsIntent: "",
+  settingsNavSeq: 0,
   sidebarCollapsed: readLocalValue("cage-sidebar-collapsed", false),
   sidebarWidth: null as number | null,
   browserTabLayout: readLocalValue<BrowserTabLayout>("cage-browser-tab-layout", "horizontal"),
@@ -114,11 +116,12 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
   goHome: () => set({ managementPage: "", home: true }),
 
   openSettings: (section = "keyboard", intent = "") =>
-    set({
+    set((state) => ({
       settingsSection: section,
       settingsIntent: intent,
       settingsOpen: true,
-    }),
+      settingsNavSeq: state.settingsNavSeq + 1,
+    })),
 
   closeSettings: () => set({ settingsOpen: false, settingsIntent: "" }),
   setSettingsSection: (settingsSection) => set({ settingsSection }),

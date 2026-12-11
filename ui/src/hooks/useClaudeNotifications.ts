@@ -111,8 +111,51 @@ export function useClaudeNotifications({
 }: UseClaudeNotificationsOptions): void {
   const prevActivitiesRef = useRef<Map<string, ClaudeSessionActivity>>(new Map());
   const hydratedRef = useRef(false);
+  const windowFocusedRef = useRef<boolean>(
+    typeof document !== "undefined" && typeof document.hasFocus === "function"
+      ? document.hasFocus()
+      : true,
+  );
   const onFocusSessionRef = useRef(onFocusSession);
   onFocusSessionRef.current = onFocusSession;
+
+  // Track window focus/deactivation so Cmd+Tab backgrounding (without minimizing) triggers alerts.
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onFocus = () => {
+      windowFocusedRef.current = true;
+    };
+    const onBlur = () => {
+      // Clicking into the embedded code-server iframe blurs the parent window while LadyBox stays active.
+      if (typeof document !== "undefined" && document.activeElement?.tagName === "IFRAME") {
+        return;
+      }
+      windowFocusedRef.current = false;
+    };
+    const onDeactivated = () => {
+      windowFocusedRef.current = false;
+    };
+    const onVisibility = () => {
+      if (
+        window.cageWindowVisible === true &&
+        (typeof document === "undefined" ||
+          typeof document.hasFocus !== "function" ||
+          document.hasFocus())
+      ) {
+        windowFocusedRef.current = true;
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("cage-window-deactivated", onDeactivated);
+    window.addEventListener("cage-window-visibility", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("cage-window-deactivated", onDeactivated);
+      window.removeEventListener("cage-window-visibility", onVisibility);
+    };
+  }, []);
 
   // Listen for native macOS / Web notification click events and focus target project & session.
   useEffect(() => {
@@ -146,7 +189,13 @@ export function useClaudeNotifications({
     const wasHydrated = hydratedRef.current;
     const prevMap = prevActivitiesRef.current;
     const documentHidden = typeof document !== "undefined" && document.visibilityState === "hidden";
-    const isBackground = !windowVisible || documentHidden;
+    const documentFocused =
+      typeof document === "undefined" ||
+      typeof document.hasFocus !== "function" ||
+      document.hasFocus() ||
+      document.activeElement?.tagName === "IFRAME";
+    const windowFocused = windowFocusedRef.current && documentFocused;
+    const isBackground = !windowVisible || documentHidden || !windowFocused;
 
     for (const proj of sessionsData.projects) {
       const projLabel = proj.name || projectName(proj.workspace, groups as ProjectGroup[]) || "";

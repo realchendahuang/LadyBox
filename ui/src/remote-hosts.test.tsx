@@ -176,12 +176,16 @@ describe("ClientRoot local gateway", () => {
         </QueryClientProvider>,
       );
 
-      await vi.advanceTimersByTimeAsync(50);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
       expect(screen.getByTestId("workbench-child")).toBeInTheDocument();
       const callsAfterReady = mockApi.mock.calls.filter(([p]) => p === "/client/context").length;
       expect(callsAfterReady).toBe(1);
 
-      await vi.advanceTimersByTimeAsync(12_000);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(12_000);
+      });
       expect(mockApi.mock.calls.filter(([p]) => p === "/client/context").length).toBe(
         callsAfterReady,
       );
@@ -213,7 +217,7 @@ describe("ClientRoot local gateway", () => {
       });
 
       const client = createAppQueryClient();
-      const { rerender } = render(
+      const { rerender, unmount } = render(
         <QueryClientProvider client={client}>
           <ClientRoot>
             <div data-testid="workbench-child">Connected Local</div>
@@ -221,12 +225,16 @@ describe("ClientRoot local gateway", () => {
         </QueryClientProvider>,
       );
 
-      await vi.advanceTimersByTimeAsync(50);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
       expect(screen.getByTestId("workbench-child")).toBeInTheDocument();
       expect(mockApi.mock.calls.filter(([p]) => p === "/client/context")).toHaveLength(1);
 
       // While WS is connected and no connectionError exists, 4s polling stays paused.
-      await vi.advanceTimersByTimeAsync(8_000);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(8_000);
+      });
       expect(mockApi.mock.calls.filter(([p]) => p === "/client/context")).toHaveLength(1);
 
       // ControlWS drops -> immediately probes /client/context and resumes 4s polling.
@@ -238,11 +246,15 @@ describe("ClientRoot local gateway", () => {
           </ClientRoot>
         </QueryClientProvider>,
       );
-      await vi.advanceTimersByTimeAsync(50);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
       const callsAfterDrop = mockApi.mock.calls.filter(([p]) => p === "/client/context").length;
       expect(callsAfterDrop).toBe(2);
 
-      await vi.advanceTimersByTimeAsync(4_050);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4_050);
+      });
       expect(mockApi.mock.calls.filter(([p]) => p === "/client/context").length).toBeGreaterThan(
         callsAfterDrop,
       );
@@ -256,23 +268,31 @@ describe("ClientRoot local gateway", () => {
           </ClientRoot>
         </QueryClientProvider>,
       );
-      await vi.advanceTimersByTimeAsync(50);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
       const callsAfterRestore = mockApi.mock.calls.filter(([p]) => p === "/client/context").length;
-      await vi.advanceTimersByTimeAsync(8_000);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(8_000);
+      });
       expect(mockApi.mock.calls.filter(([p]) => p === "/client/context")).toHaveLength(
         callsAfterRestore,
       );
 
       // Setting connectionError triggers immediate probe and transitions UI when backend reports disconnected.
       connectionState = "disconnected";
-      act(() => {
+      await act(async () => {
         useWorkbenchStore.getState().setConnectionError("backend unreachable");
+        await vi.advanceTimersByTimeAsync(50);
       });
-      await vi.advanceTimersByTimeAsync(50);
-      expect(mockApi.mock.calls.filter(([p]) => p === "/client/context").length).toBeGreaterThan(
-        callsAfterRestore,
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(mockApi.mock.calls.filter(([p]) => p === "/client/context")).toHaveLength(
+        callsAfterRestore + 1,
       );
       expect(screen.getByRole("heading", { name: "重新连接本机工作台" })).toBeInTheDocument();
+      unmount();
     } finally {
       vi.useRealTimers();
     }

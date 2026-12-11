@@ -313,6 +313,9 @@ describe("ProjectDialog", () => {
     );
 
     expect(screen.getByRole("dialog", { name: "编辑项目" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(mockApi).toHaveBeenCalledWith("/projects/git-scan", { path: "/projects/static-app" });
+    });
     expect(screen.getByLabelText("项目名称")).toHaveValue("StaticApp");
     // Direct edit mode hides redundant "返回已有项目" button
     expect(screen.queryByRole("button", { name: "返回已有项目" })).toBeNull();

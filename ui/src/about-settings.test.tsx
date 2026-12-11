@@ -39,6 +39,11 @@ function AppUpdatesHarness() {
   return <AppUpdateButton updates={updates} />;
 }
 
+function IntegratedAboutHarness() {
+  const updates = useAppUpdates();
+  return <AboutSettings appUpdates={updates} />;
+}
+
 describe("AboutSettings & AppUpdates", () => {
   afterEach(() => {
     mockGet.mockReset();
@@ -295,5 +300,82 @@ describe("AboutSettings & AppUpdates", () => {
       "title",
       "更新至 v0.1.9（安装后自动重启）",
     );
+  });
+
+  it("keeps desktop update status row visible during install preflight and exposes cancel button in downloading/verifying phases", async () => {
+    mockNativeAvailable = true;
+    mockGet.mockResolvedValue({ version: "0.1.8", commit: "abcdef1234567890" });
+    mockNative.mockImplementation(async (_action: string, body: { operation: string }) => {
+      if (body.operation === "status" || body.operation === "check") {
+        return { phase: "available", latestVersion: "0.1.9" };
+      }
+      if (body.operation === "install") {
+        return { phase: "checking", latestVersion: "0.1.9" };
+      }
+      if (body.operation === "cancel") {
+        return { phase: "available", latestVersion: "0.1.9", message: "更新已取消，可稍后继续" };
+      }
+      return { phase: "idle" };
+    });
+
+    render(
+      <QueryClientProvider client={makeClient()}>
+        <IntegratedAboutHarness />
+      </QueryClientProvider>,
+    );
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("cage-app-update", {
+          detail: { phase: "available", latestVersion: "0.1.9" },
+        }),
+      );
+    });
+
+    const installBtn = await screen.findByRole("button", { name: "更新至 v0.1.9" });
+    fireEvent.click(installBtn);
+
+    // Install preflight stays visible with dedicated copy and secondary button does NOT say "检查中"
+    expect(await screen.findByText("正在准备下载更新…")).toBeInTheDocument();
+    const checkBtn = screen.getByRole("button", { name: "检查更新" });
+    expect(checkBtn).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "检查中" })).toBeNull();
+
+    // Downloading phase exposes progress bar + cancel button invoking native cancel even during active phase
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("cage-app-update", {
+          detail: {
+            phase: "downloading",
+            latestVersion: "0.1.9",
+            receivedBytes: 40,
+            totalBytes: 100,
+          },
+        }),
+      );
+    });
+    expect(await screen.findByText("正在下载新版本（40%）")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() => {
+      expect(mockNative).toHaveBeenCalledWith("appUpdate", { operation: "cancel" });
+    });
+
+    // Verifying phase also exposes cancel button
+    mockNative.mockClear();
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("cage-app-update", {
+          detail: {
+            phase: "verifying",
+            latestVersion: "0.1.9",
+          },
+        }),
+      );
+    });
+    expect(await screen.findByText("正在校验安装包签名…")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() => {
+      expect(mockNative).toHaveBeenCalledWith("appUpdate", { operation: "cancel" });
+    });
   });
 });

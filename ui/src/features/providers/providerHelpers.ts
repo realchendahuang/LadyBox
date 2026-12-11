@@ -70,7 +70,7 @@ export function formatNetworkModeLabel(
   }
   switch (networkMode) {
     case "direct":
-      return { label: "云端直连", isLocal: false };
+      return { label: "直连该接口", isLocal: false };
     case "proxy":
       return { label: "经代理", isLocal: false };
     default:

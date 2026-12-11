@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MotionRoot } from "../../motion";
 import { resolveInitialSection, SettingsPanel, type SettingsValues } from "../../settings";
 import { useIdeStore } from "../../stores/ide";
 import { IdeWorkspaceView } from "../ide/IdeWorkspaceView";
+import { formatNetworkModeLabel } from "./providerHelpers";
 import { ProviderStudioPanel } from "./ProviderStudioPanel";
 import { ProviderStudioSection } from "./ProviderStudioSection";
 import type {
@@ -1165,8 +1166,10 @@ describe("ProviderStudioSection", () => {
       expect(onDelete).toHaveBeenCalledWith("prov-deepseek");
     });
 
-    resolveCardTest({ ok: true, latency_ms: 555, models: [], message: "ghost" });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await act(async () => {
+      resolveCardTest({ ok: true, latency_ms: 555, models: [], message: "ghost" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
     expect(screen.queryByText("555 ms")).toBeNull();
   });
 
@@ -1452,6 +1455,25 @@ describe("ProviderStudioSection", () => {
       expect(onNotify).toHaveBeenCalledWith(
         "当前处于离线模式，配置并启用代理节点前模型请求将无法连通。",
       );
+    });
+  });
+
+  it("aligns outbound network mode labels with HostBridge wording", () => {
+    expect(formatNetworkModeLabel("direct", "https://api.deepseek.com/anthropic")).toEqual({
+      label: "直连该接口",
+      isLocal: false,
+    });
+    expect(formatNetworkModeLabel("proxy", "https://api.anthropic.com")).toEqual({
+      label: "经代理",
+      isLocal: false,
+    });
+    expect(formatNetworkModeLabel("auto", "https://api.anthropic.com")).toEqual({
+      label: "自动出站",
+      isLocal: false,
+    });
+    expect(formatNetworkModeLabel("direct", "http://127.0.0.1:8080/v1")).toEqual({
+      label: "本机桥接",
+      isLocal: true,
     });
   });
 });

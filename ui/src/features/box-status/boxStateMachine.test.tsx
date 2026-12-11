@@ -615,7 +615,7 @@ describe("SetupProgress & BoxStatusPage regressions", () => {
     const { useWorkbenchStore } = await import("../../stores");
     useWorkbenchStore.getState().reset();
     try {
-      const { container } = render(
+      const { container, unmount } = render(
         <QueryClientProvider client={client}>
           <AppearanceProvider>
             <BoxStatusPage
@@ -669,6 +669,7 @@ describe("SetupProgress & BoxStatusPage regressions", () => {
           ?.getAttribute("src");
         expect(spriteHidden).toContain("-poster");
       });
+      unmount();
     } finally {
       useWorkbenchStore.getState().reset();
     }
@@ -912,5 +913,77 @@ describe("SetupProgress & BoxStatusPage regressions", () => {
       renderSpy.mockRestore();
       downloadSpy.mockRestore();
     }
+  });
+
+  it("renders accurate HostBridge badge states in BoxStatusPage (stopped, error, connecting, running)", () => {
+    const client = createAppQueryClient();
+    const baseProvider = {
+      id: "prov-bridge",
+      name: "Magpie 本机桥接",
+      base_url: "http://127.0.0.1:8080",
+      auth_mode: "auth_token" as const,
+      network_mode: "auto" as const,
+      target_kind: "host_loopback" as const,
+      default_model: "deepseek-v4",
+      has_api_key: true,
+      disable_nonessential_traffic: true,
+    };
+
+    const renderPage = (vmRunning: boolean, bridgeRunning: boolean, bridgeError = "") => (
+      <QueryClientProvider client={client}>
+        <AppearanceProvider>
+          <BoxStatusPage
+            status={makeStatus({ vm_running: vmRunning, ready: vmRunning })}
+            network={{
+              mode: vmRunning ? "closed" : "stopped",
+              label: vmRunning ? "离线" : "已停止",
+            }}
+            runtimeLabel={vmRunning ? "桥接运行中" : "未启动"}
+            setupProxy
+            projects={["/Users/demo/LadyBox"]}
+            projectGroups={[]}
+            browserTabs={[]}
+            claudeProfiles={{ accounts: [] } as never}
+            providersState={{
+              active_mode: "provider",
+              active_provider_id: "prov-bridge",
+              bridge_running: bridgeRunning,
+              bridge_error: bridgeError,
+              providers: [baseProvider],
+              presets: [],
+            }}
+            windowVisible={false}
+            onBackToWorkspace={vi.fn()}
+            onStartEnvironment={vi.fn().mockResolvedValue(undefined)}
+            onStopEnvironment={vi.fn().mockResolvedValue(undefined)}
+            onOpenProject={vi.fn()}
+            onOpenBrowser={vi.fn().mockResolvedValue(undefined)}
+            onOpenSafety={vi.fn()}
+            onOpenSettings={vi.fn()}
+            onOpenAccounts={vi.fn()}
+            onNotify={vi.fn()}
+          />
+        </AppearanceProvider>
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(renderPage(false, false));
+    const bridgeSection = () => {
+      const card = screen.getByText("模型供应商桥接").closest("section");
+      if (!card) throw new Error("missing bridge card");
+      return card;
+    };
+    expect(bridgeSection()).toHaveTextContent("待启动生效");
+    expect(bridgeSection()).not.toHaveTextContent("桥接运行中");
+
+    rerender(renderPage(true, false, "SSH 反向端口转发断开"));
+    expect(bridgeSection()).toHaveTextContent("桥接异常");
+    expect(screen.getByRole("alert")).toHaveTextContent("SSH 反向端口转发断开");
+
+    rerender(renderPage(true, false, ""));
+    expect(bridgeSection()).toHaveTextContent("桥接连接中");
+
+    rerender(renderPage(true, true, ""));
+    expect(bridgeSection()).toHaveTextContent("桥接运行中");
   });
 });

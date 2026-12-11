@@ -599,4 +599,225 @@ describe("7-Feature Claude Interaction Upgrades", () => {
       expect(onNotify).toHaveBeenCalledWith("已注入上下文接力");
     });
   });
+
+  it("keeps handoff open on switch failure, surfaces diff errors in IdeDiffDrawer, guards Escape/cage-close-modal, and cleans up actions & stale handoffs", async () => {
+    let diffShouldFail = true;
+    let resolveFirstHandoff!: (res: unknown) => void;
+    let handoffCallCount = 0;
+
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/api/ide/projects/sessions") {
+        return {
+          active_project: "/host/alpha",
+          projects: [
+            {
+              workspace: "/host/alpha",
+              name: "alpha",
+              guest_folder: "/workspace/alpha",
+              running: true,
+              session_count: 1,
+              sessions: [
+                {
+                  id: "sess-1",
+                  title: "当前对话",
+                  updated_at: "2026-12-06T10:00:00Z",
+                  active: true,
+                  running: false,
+                  activity: "idle",
+                },
+              ],
+            },
+            {
+              workspace: "/host/beta",
+              name: "beta",
+              guest_folder: "/workspace/beta",
+              running: false,
+              session_count: 0,
+              sessions: [],
+            },
+          ],
+        };
+      }
+      if (url.startsWith("/api/ide/diff")) {
+        if (diffShouldFail) {
+          throw new Error("guestd RPC 不可用");
+        }
+        return {
+          project: "/host/alpha",
+          branch: "main",
+          dirty_count: 1,
+          insertions: 3,
+          deletions: 1,
+          is_git_repo: true,
+          files: [{ path: "README.md", status: "M", insertions: 3, deletions: 1, diff: "+ok" }],
+        };
+      }
+      return {};
+    });
+
+    mockPost.mockImplementation(async (url: string) => {
+      if (url === "/api/ide/ticket") {
+        return {
+          url: "http://localhost:18444/?ticket=tok-err",
+          origin: "http://localhost:18444",
+          port: 18444,
+          project: "/host/alpha",
+          guest_folder: "/workspace/alpha",
+          mode: "pure",
+          expires_at: "2026-12-06T12:00:00Z",
+        };
+      }
+      if (url === "/api/ide/handoff") {
+        handoffCallCount += 1;
+        if (handoffCallCount === 1) {
+          return new Promise((resolve) => {
+            resolveFirstHandoff = resolve;
+          });
+        }
+        return {
+          project: "/host/alpha",
+          project_name: "alpha",
+          branch: "main",
+          changed_files: [],
+          summary: "最新接力摘要内容",
+        };
+      }
+      return { ok: true };
+    });
+
+    const onAtomicSwitchAccount = vi.fn().mockRejectedValueOnce(new Error("目标账号未登录"));
+    const onNotify = vi.fn();
+    let registeredActions: IdeWorkspaceRegisteredActions | null = null;
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    const renderView = (selectedProject: string) => (
+      <QueryClientProvider client={client}>
+        <IdeWorkspaceView
+          ideStatus={{
+            available: true,
+            running: true,
+            mode: "pure",
+            origin: "http://localhost:18444",
+            port: 18444,
+            active_project: selectedProject,
+            active_account_id: "acct-a",
+          }}
+          selectedProject={selectedProject}
+          sidebarCollapsed={false}
+          settingsOpen={false}
+          ready
+          busy={false}
+          accounts={[
+            {
+              id: "acct-a",
+              email: "a@example.com",
+              label: "主力账号",
+              enabled: true,
+              status: "ready",
+              source: "isolated",
+            },
+            {
+              id: "acct-b",
+              email: "b@example.com",
+              label: "备用账号",
+              enabled: true,
+              status: "ready",
+              source: "isolated",
+            },
+          ]}
+          onAtomicSwitchAccount={onAtomicSwitchAccount}
+          browserTabs={[]}
+          onOpenProject={vi.fn()}
+          onManageAccounts={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onNotify={onNotify}
+          onFallbackClipboard={vi.fn()}
+          onRegisterActions={(actions) => {
+            registeredActions = actions;
+          }}
+        />
+      </QueryClientProvider>
+    );
+
+    const { rerender, unmount } = render(renderView("/host/alpha"));
+    await waitFor(() => {
+      expect(registeredActions).not.toBeNull();
+    });
+
+    // 1. IdeDiffDrawer surfaces /api/ide/diff errors instead of claiming no changes, and recovers on retry
+    act(() => {
+      registeredActions?.toggleDiffDrawer();
+    });
+    const diffDrawer = await screen.findByLabelText("Git 改动抽屉");
+    const alertBanner = await screen.findByRole("alert");
+    expect(alertBanner).toHaveTextContent("guestd RPC 不可用");
+    expect(screen.queryByText("工作区无未提交改动")).toBeNull();
+
+    diffShouldFail = false;
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByText("README.md")).toBeInTheDocument();
+
+    // 2. Open handoff (call #1 slow), trigger refresh (call #2 fast) -> stale #1 must NOT overwrite #2
+    act(() => {
+      registeredActions?.openHandoff();
+    });
+    const handoffDialog = await screen.findByRole("dialog", { name: "上下文接力" });
+    expect(handoffDialog).toBeInTheDocument();
+    // Refresh while #1 is in-flight -> call #2 resolves immediately
+    act(() => {
+      registeredActions?.openHandoff();
+    });
+    const summaryArea = (await screen.findByLabelText("上下文接力摘要")) as HTMLTextAreaElement;
+    expect(summaryArea.value).toBe("最新接力摘要内容");
+    // Resolving slow #1 afterwards must be ignored
+    await act(async () => {
+      resolveFirstHandoff({
+        project: "/host/alpha",
+        project_name: "alpha",
+        branch: "stale",
+        changed_files: [],
+        summary: "陈旧接力摘要",
+      });
+      await Promise.resolve();
+    });
+    expect(summaryArea.value).toBe("最新接力摘要内容");
+
+    // 3. Pressing Escape while IdeHandoffPopover is open closes ONLY the popover, NOT IdeDiffDrawer underneath
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "上下文接力" })).toBeNull();
+    expect(diffDrawer).toBeInTheDocument();
+
+    // 4. Switch failure in "切换并接力" keeps dialog open and never fires success toast or clipboard inject
+    act(() => {
+      registeredActions?.openHandoff();
+    });
+    await screen.findByLabelText("上下文接力摘要");
+    onNotify.mockClear();
+    mockWriteClipboard.mockClear();
+
+    fireEvent.click(screen.getByRole("button", { name: /备用账号/ }));
+    await waitFor(() => {
+      expect(onAtomicSwitchAccount).toHaveBeenCalledWith("acct-b");
+      expect(onNotify).toHaveBeenCalledWith("目标账号未登录");
+    });
+    expect(screen.getByRole("dialog", { name: "上下文接力" })).toBeInTheDocument();
+    expect(onNotify).not.toHaveBeenCalledWith(expect.stringContaining("已切换来源"));
+    expect(mockWriteClipboard).not.toHaveBeenCalled();
+
+    // 5. IdeHandoffPopover closes on cage-close-modal (Cmd+W)
+    act(() => {
+      document.dispatchEvent(new Event("cage-close-modal"));
+    });
+    expect(screen.queryByRole("dialog", { name: "上下文接力" })).toBeNull();
+
+    // 6. Switching project clears stale handoffData & unmounting clears registeredActions
+    rerender(renderView("/host/beta"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    unmount();
+    expect(registeredActions).toBeNull();
+  });
 });

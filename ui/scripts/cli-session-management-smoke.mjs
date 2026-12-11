@@ -4,10 +4,10 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 
 const base = process.env.CAGE_UI_URL || "http://127.0.0.1:5209";
 const output = process.env.CAGE_TEST_CAPTURE || "../docs/test-reports/2026-11-07-cli-session-sync";
-const workspace = "/Users/shihao/.ladybox-workspace";
+const workspace = "/Users/demo/.ladybox-workspace";
 const id = "12345678-1234-4321-aaaa-123456789abc";
 const otherID = "12345678-1234-4321-aaaa-123456789abd";
-const otherProject = "/Users/shihao/Projects/mobile";
+const otherProject = "/Users/demo/Projects/mobile";
 const sessions = [
   {
     id,

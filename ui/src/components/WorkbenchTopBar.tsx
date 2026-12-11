@@ -385,6 +385,13 @@ export function WorkbenchTopBar({
   const customProviderActive = Boolean(
     resolvedProviderMode === "provider" && (activeProviderName || activeProviderId),
   );
+  const bridgeError = providersState?.bridge_error?.trim() || "";
+  const bridgeRunning = Boolean(providersState?.bridge_running);
+  const bridgeDotColor = bridgeError
+    ? "var(--tone-danger)"
+    : bridgeRunning
+      ? "var(--tone-success)"
+      : "var(--tone-warning)";
 
   const pillLabel = connectionError
     ? "连接中断"
@@ -398,7 +405,11 @@ export function WorkbenchTopBar({
             ? "运行中"
             : setupProxy
               ? customProviderActive
-                ? "桥接运行中"
+                ? bridgeError
+                  ? "桥接异常"
+                  : bridgeRunning
+                    ? "桥接运行中"
+                    : "桥接连接中"
                 : "离线运行中"
               : network.label;
 
@@ -412,7 +423,11 @@ export function WorkbenchTopBar({
           ? "环境运行正常"
           : offlineRunning
             ? customProviderActive
-              ? "自定义模型桥接运行中"
+              ? bridgeError
+                ? "自定义模型桥接异常"
+                : bridgeRunning
+                  ? "自定义模型桥接运行中"
+                  : "自定义模型桥接连接中"
               : "离线运行中"
             : runtimeLabel || moodMeta.label;
 
@@ -426,7 +441,7 @@ export function WorkbenchTopBar({
           ? "隔离虚拟机已就绪"
           : offlineRunning
             ? customProviderActive
-              ? "本机模型桥接就绪"
+              ? bridgeError || (bridgeRunning ? "本机模型桥接就绪" : "正在建立本机模型桥接")
               : "仅本地工作区可用"
             : "等待网络与环境检查";
 
@@ -608,7 +623,7 @@ export function WorkbenchTopBar({
                               ? "var(--tone-danger)"
                               : offlineRunning
                                 ? customProviderActive
-                                  ? "var(--tone-success)"
+                                  ? bridgeDotColor
                                   : "var(--tone-info)"
                                 : moodMeta.auraColor,
                           }}
@@ -1420,7 +1435,7 @@ export function WorkbenchTopBar({
                 ? "var(--tone-danger)"
                 : offlineRunning
                   ? customProviderActive
-                    ? "var(--tone-success)"
+                    ? bridgeDotColor
                     : "var(--tone-info)"
                   : moodMeta.auraColor,
             }}

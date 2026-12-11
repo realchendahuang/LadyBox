@@ -35,12 +35,15 @@ export interface AppUpdateState {
   receivedBytes?: number;
 }
 
+export type AppUpdateOperation = "check" | "install" | "status" | "cancel";
+
 export interface UseAppUpdatesResult {
   state: AppUpdateState;
-  run: (operation: "check" | "install" | "status", options?: { manual?: boolean }) => Promise<void>;
+  run: (operation: AppUpdateOperation, options?: { manual?: boolean }) => Promise<void>;
   available: boolean;
   startupFailure: string;
   coolingDown: boolean;
+  installingPreflight?: boolean;
 }
 
 const ACTIVE_PHASES = new Set(["checking", "downloading", "downloaded", "verifying", "installing"]);
@@ -64,8 +67,10 @@ export function useAppUpdates(): UseAppUpdatesResult {
   const activeQueryClient = useActiveQueryClient();
   const available = nativeAvailable();
   const [startupFailure, setStartupFailure] = useState("");
+  const [installingPreflight, setInstallingPreflight] = useState(false);
   const [retryClock, setRetryClock] = useState<number>(Date.now);
   const requestPending = useRef(false);
+  const cancelPending = useRef(false);
   const lastCheck = useRef(0);
   const initialChecked = useRef(false);
 
@@ -94,18 +99,22 @@ export function useAppUpdates(): UseAppUpdatesResult {
   const updateMutation = useMutation<
     AppUpdateState | undefined,
     Error,
-    { operation: "check" | "install" | "status"; manual?: boolean }
+    { operation: AppUpdateOperation; manual?: boolean }
   >(
     {
       mutationFn: ({ operation, manual }) =>
         native<AppUpdateState>("appUpdate", manual ? { operation, manual: true } : { operation }),
       onSuccess: (next) => {
         if (next?.phase) {
+          if (next.phase !== "checking") {
+            setInstallingPreflight(false);
+          }
           current.current = next;
           activeQueryClient.setQueryData(queryKeys.appUpdates.all(), next);
         }
       },
       onError: (error) => {
+        setInstallingPreflight(false);
         const next: AppUpdateState = {
           ...current.current,
           phase: "failed",
@@ -123,8 +132,24 @@ export function useAppUpdates(): UseAppUpdatesResult {
   mutateRef.current = updateMutation.mutateAsync;
 
   const run = useCallback(
-    async (operation: "check" | "install" | "status", options?: { manual?: boolean }) => {
-      if (!available || requestPending.current || ACTIVE_PHASES.has(current.current.phase)) {
+    async (operation: AppUpdateOperation, options?: { manual?: boolean }) => {
+      if (!available) return;
+      if (operation === "cancel") {
+        if (cancelPending.current || current.current.phase === "installing") {
+          return;
+        }
+        cancelPending.current = true;
+        setInstallingPreflight(false);
+        try {
+          await mutateRef.current({ operation: "cancel" });
+        } catch {
+          // Handled by mutation onError.
+        } finally {
+          cancelPending.current = false;
+        }
+        return;
+      }
+      if (requestPending.current || ACTIVE_PHASES.has(current.current.phase)) {
         return;
       }
       if (
@@ -135,8 +160,12 @@ export function useAppUpdates(): UseAppUpdatesResult {
         return;
       }
       requestPending.current = true;
-      if (operation === "check") lastCheck.current = Date.now();
+      if (operation === "check") {
+        lastCheck.current = Date.now();
+        setInstallingPreflight(false);
+      }
       if (operation === "install") {
+        setInstallingPreflight(true);
         const optimistic: AppUpdateState = { ...current.current, phase: "checking" };
         current.current = optimistic;
         activeQueryClient.setQueryData(queryKeys.appUpdates.all(), optimistic);
@@ -203,6 +232,9 @@ export function useAppUpdates(): UseAppUpdatesResult {
     const receive = (event: Event) => {
       const detail = (event as CustomEvent<AppUpdateState | undefined>).detail;
       if (detail?.phase) {
+        if (detail.phase !== "checking") {
+          setInstallingPreflight(false);
+        }
         current.current = detail;
         activeQueryClient.setQueryData(queryKeys.appUpdates.all(), detail);
       }
@@ -243,7 +275,7 @@ export function useAppUpdates(): UseAppUpdatesResult {
     return () => clearTimeout(timer);
   }, [startupFailure]);
 
-  return { state, run, available, startupFailure, coolingDown };
+  return { state, run, available, startupFailure, coolingDown, installingPreflight };
 }
 
 export interface AppUpdateButtonProps {

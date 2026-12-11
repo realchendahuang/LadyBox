@@ -119,6 +119,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
   const [result, setResult] = useState<AboutCheckResult | null>(null);
   const [actionError, setActionError] = useState("");
   const [clock, setClock] = useState<number>(Date.now);
+  const [localInstallPreflight, setLocalInstallPreflight] = useState(false);
 
   const buildQuery = useQuery<AboutBuildInfo>(
     {
@@ -185,13 +186,40 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
 
   const check = () => {
     if (busy) return;
+    setLocalInstallPreflight(false);
     checkMutation.mutate();
     if (appUpdates?.available) {
       void appUpdates.run("check", { manual: true });
     }
   };
 
+  const triggerInstall = () => {
+    if (!appUpdates) return;
+    setLocalInstallPreflight(true);
+    void appUpdates.run("install", { manual: true });
+  };
+
   const nativeUpdateState = appUpdates?.available ? appUpdates.state : null;
+  const nativePhase = nativeUpdateState?.phase;
+  useEffect(() => {
+    if (nativePhase !== "checking") {
+      setLocalInstallPreflight(false);
+    }
+  }, [nativePhase]);
+
+  const nativeInstallPreflight = Boolean(
+    nativeUpdateState?.phase === "checking" &&
+    (appUpdates?.installingPreflight !== undefined
+      ? appUpdates.installingPreflight
+      : localInstallPreflight || Boolean(nativeUpdateState.latestVersion && !busy)),
+  );
+  const nativeCheckingOnly = Boolean(
+    nativeUpdateState?.phase === "checking" && !nativeInstallPreflight,
+  );
+  const nativeUpdateCancelable = Boolean(
+    appUpdates &&
+    (nativeUpdateState?.phase === "downloading" || nativeUpdateState?.phase === "verifying"),
+  );
   const nativeUpdateActive = Boolean(
     nativeUpdateState && NATIVE_UPDATE_ACTIVE_PHASES.has(nativeUpdateState.phase),
   );
@@ -260,7 +288,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
                 type="button"
                 className={`${BTN_PRIMARY} h-8 px-3 text-xs`}
                 disabled={nativeUpdateActive}
-                onClick={() => void appUpdates.run("install", { manual: true })}
+                onClick={triggerInstall}
               >
                 <ArrowDownToLine size={13} strokeWidth={1.5} aria-hidden="true" />
                 {nativeUpdateState?.latestVersion
@@ -274,7 +302,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
               onClick={check}
               disabled={busy || nativeUpdateActive}
             >
-              {busy || nativeUpdateState?.phase === "checking" ? (
+              {busy || nativeCheckingOnly ? (
                 <LoaderCircle
                   size={13}
                   strokeWidth={1.5}
@@ -283,50 +311,69 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
               ) : (
                 <RefreshCw size={13} strokeWidth={1.5} />
               )}
-              {busy || nativeUpdateState?.phase === "checking"
-                ? "检查中"
-                : coolingDown
-                  ? "重试检查"
-                  : "检查更新"}
+              {busy || nativeCheckingOnly ? "检查中" : coolingDown ? "重试检查" : "检查更新"}
             </button>
           </div>
         </div>
 
         {nativeUpdateState &&
           nativeUpdateState.phase !== "idle" &&
-          nativeUpdateState.phase !== "checking" && (
+          (nativeUpdateState.phase !== "checking" || nativeInstallPreflight) && (
             <SettingsRow
               label="桌面应用更新"
               meta={
-                nativeUpdateState.phase === "downloading"
-                  ? `正在下载新版本${nativeDownloadPct !== null ? `（${nativeDownloadPct}%）` : "…"}`
-                  : nativeUpdateState.phase === "downloaded"
-                    ? "安装包已下载，正在准备校验…"
-                    : nativeUpdateState.phase === "verifying"
-                      ? "正在校验安装包签名…"
-                      : nativeUpdateState.phase === "installing"
-                        ? "正在安装更新，即将自动重启…"
-                        : nativeUpdateState.phase === "current"
-                          ? "当前已是最新桌面版本"
-                          : nativeUpdateState.phase === "available" ||
-                              nativeUpdateState.phase === "ready"
-                            ? `发现新版本${nativeUpdateState.latestVersion ? ` ${formatUpdateVersion(nativeUpdateState.latestVersion)}` : ""}，可一键安装并重启`
-                            : nativeUpdateState.message || "更新检查暂不可用"
+                nativeInstallPreflight
+                  ? "正在准备下载更新…"
+                  : nativeUpdateState.phase === "downloading"
+                    ? `正在下载新版本${nativeDownloadPct !== null ? `（${nativeDownloadPct}%）` : "…"}`
+                    : nativeUpdateState.phase === "downloaded"
+                      ? "安装包已下载，正在准备校验…"
+                      : nativeUpdateState.phase === "verifying"
+                        ? "正在校验安装包签名…"
+                        : nativeUpdateState.phase === "installing"
+                          ? "正在安装更新，即将自动重启…"
+                          : nativeUpdateState.phase === "current"
+                            ? "当前已是最新桌面版本"
+                            : nativeUpdateState.phase === "available" ||
+                                nativeUpdateState.phase === "ready"
+                              ? `发现新版本${nativeUpdateState.latestVersion ? ` ${formatUpdateVersion(nativeUpdateState.latestVersion)}` : ""}，可一键安装并重启`
+                              : nativeUpdateState.message || "更新检查暂不可用"
               }
             >
-              {nativeUpdateState.phase === "downloading" && nativeDownloadPct !== null ? (
-                <div className="h-1.5 w-32 overflow-hidden rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))]">
-                  <div
-                    className="h-full rounded-full bg-[var(--tone-accent,var(--dh-accent))] transition-[width] duration-150"
-                    style={{ width: `${nativeDownloadPct}%` }}
-                  />
+              {nativeUpdateState.phase === "downloading" ? (
+                <div className="flex items-center gap-2">
+                  {nativeDownloadPct !== null && (
+                    <div className="h-1.5 w-32 overflow-hidden rounded-full bg-[var(--tone-bg-muted,var(--dh-bg-muted))]">
+                      <div
+                        className="h-full rounded-full bg-[var(--tone-accent,var(--dh-accent))] transition-[width] duration-150"
+                        style={{ width: `${nativeDownloadPct}%` }}
+                      />
+                    </div>
+                  )}
+                  {nativeUpdateCancelable && (
+                    <button
+                      type="button"
+                      className={`${BTN_QUIET} h-7 px-2.5 text-xs`}
+                      onClick={() => void appUpdates?.run("cancel")}
+                    >
+                      取消
+                    </button>
+                  )}
                 </div>
+              ) : nativeUpdateState.phase === "verifying" && nativeUpdateCancelable ? (
+                <button
+                  type="button"
+                  className={`${BTN_QUIET} h-7 px-2.5 text-xs`}
+                  onClick={() => void appUpdates?.run("cancel")}
+                >
+                  取消
+                </button>
               ) : nativeUpdateState.phase === "failed" && appUpdates ? (
                 nativeUpdateState.latestVersion ? (
                   <button
                     type="button"
                     className={`${BTN_QUIET} h-7 px-2.5 text-xs`}
-                    onClick={() => void appUpdates.run("install", { manual: true })}
+                    onClick={triggerInstall}
                   >
                     重试安装
                   </button>

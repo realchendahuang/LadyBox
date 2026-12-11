@@ -54,27 +54,29 @@ describe("BrowserDownloads", () => {
     };
     client.setQueryData(queryKeys.browser.downloads(), wsPayload);
 
-    render(
-      <QueryClientProvider client={client}>
-        <BrowserDownloads ready onStatus={onStatus} />
-      </QueryClientProvider>,
-    );
+    await act(async () => {
+      render(
+        <QueryClientProvider client={client}>
+          <BrowserDownloads ready onStatus={onStatus} />
+        </QueryClientProvider>,
+      );
+    });
 
     const trigger = screen.getByRole("button", { name: "浏览器下载" });
     expect(trigger).toHaveAttribute("title", "有下载需要处理，点击查看");
-    await waitFor(() => {
-      expect(mockApi).toHaveBeenCalledWith("/browser/files/saved");
-    });
+    expect(mockApi).toHaveBeenCalledWith("/browser/files/saved");
 
-    fireEvent.click(trigger);
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
     expect(screen.getByRole("dialog", { name: "下载文件" })).toBeInTheDocument();
     expect(screen.getByText("report.pdf")).toBeInTheDocument();
     expect(screen.getByText(/保存失败/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "重试保存" }));
-    await waitFor(() => {
-      expect(mockApi).toHaveBeenCalledWith("/browser/download-retry", { id: "dl-1" });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "重试保存" }));
     });
+    expect(mockApi).toHaveBeenCalledWith("/browser/download-retry", { id: "dl-1" });
 
     act(() => {
       client.setQueryData(queryKeys.browser.downloads(), {
@@ -99,16 +101,18 @@ describe("BrowserDownloads", () => {
     mockApi.mockResolvedValue([]);
     const client = createAppQueryClient();
 
-    render(
-      <QueryClientProvider client={client}>
-        <BrowserDownloads ready onStatus={vi.fn()} />
-      </QueryClientProvider>,
-    );
-
-    await waitFor(() => {
-      expect(mockApi).toHaveBeenCalledWith("/browser/files/saved");
+    await act(async () => {
+      render(
+        <QueryClientProvider client={client}>
+          <BrowserDownloads ready onStatus={vi.fn()} />
+        </QueryClientProvider>,
+      );
     });
-    fireEvent.click(screen.getByRole("button", { name: "浏览器下载" }));
+
+    expect(mockApi).toHaveBeenCalledWith("/browser/files/saved");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "浏览器下载" }));
+    });
     expect(screen.getByText("暂无下载")).toBeInTheDocument();
 
     act(() => {
@@ -260,13 +264,17 @@ describe("BrowserDownloads", () => {
     const client = createAppQueryClient();
     client.setQueryData(queryKeys.browser.downloads(), { downloads: [] });
 
-    render(
-      <QueryClientProvider client={client}>
-        <BrowserDownloads ready onStatus={vi.fn()} />
-      </QueryClientProvider>,
-    );
+    await act(async () => {
+      render(
+        <QueryClientProvider client={client}>
+          <BrowserDownloads ready onStatus={vi.fn()} />
+        </QueryClientProvider>,
+      );
+    });
 
-    fireEvent.click(screen.getByRole("button", { name: "浏览器下载" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "浏览器下载" }));
+    });
     expect(screen.getByText("暂无下载")).toBeInTheDocument();
     expect(screen.queryByText("stale.txt")).not.toBeInTheDocument();
 

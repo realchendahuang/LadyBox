@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getPresetDisplayName } from "./appearance-presets";
 import { DiagnosticBoundary, DiagnosticSettings } from "./diagnostic-settings";
@@ -943,7 +943,7 @@ describe("SettingsPanel", () => {
     expect(screen.queryByText(/当前为离线模式（未配置托管代理），无法在线更新工具/)).toBeNull();
   });
 
-  it("renders DiagnosticBoundary crash fallback inside a full-screen opaque scrollable container", () => {
+  it("renders DiagnosticBoundary crash fallback inside a full-screen opaque scrollable container", async () => {
     const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     mockApi.mockResolvedValue({ bytes: 1024, files: 1 });
     try {
@@ -960,6 +960,9 @@ describe("SettingsPanel", () => {
       expect(viewport?.className).toContain("overflow-y-auto");
       expect(viewport?.className).toContain("fixed");
       expect(screen.getByRole("heading", { name: "工作台显示遇到异常" })).toBeInTheDocument();
+      await act(async () => {
+        await Promise.resolve();
+      });
     } finally {
       consoleErrorSpy.mockRestore();
     }
@@ -1429,7 +1432,7 @@ describe("SettingsPanel", () => {
   it("renders extended resident project limit choices with clear contextual descriptions and search jump", async () => {
     useIdeStore.getState().reset();
     const client = makeTestClient();
-    const { container } = render(
+    const { container, unmount } = render(
       <QueryClientProvider client={client}>
         <MotionRoot reducedMotion="always">
           <SettingsPanel
@@ -1471,6 +1474,7 @@ describe("SettingsPanel", () => {
       expect(targetRow).toHaveAttribute("data-settings-search-highlighted", "true");
     });
 
+    unmount();
     useIdeStore.getState().reset();
   });
 
@@ -1606,5 +1610,82 @@ describe("SettingsPanel", () => {
     const installBtn = await screen.findByRole("button", { name: "更新至 v0.2.0" });
     fireEvent.click(installBtn);
     expect(appUpdateRun).toHaveBeenCalledWith("install", { manual: true });
+  });
+
+  it("re-navigates back to initialSection via navigationSeq and enforces dirty-state confirmation on cross-section jumps", async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/proxy") {
+        return {
+          active: false,
+          running: false,
+          core_available: true,
+          port: 17896,
+          selected: "node-1",
+          sources: [
+            {
+              id: "src-1",
+              name: "节点源",
+              nodes: [
+                { id: "node-1", name: "日本 01", type: "ss", server: "1.1.1.1", port: 443 },
+                { id: "node-2", name: "新加坡 01", type: "ss", server: "2.2.2.2", port: 443 },
+              ],
+            },
+          ],
+        };
+      }
+      if (path === "/projects/git-override") return { configured: false };
+      return {};
+    });
+
+    const onConfirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const client = makeTestClient();
+    const renderPanel = (section: string, intent: string, seq: number) => (
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <SettingsPanel
+            current={makeCurrentSettings()}
+            status={{ ready: true, vm_running: true }}
+            initialSection={section}
+            initialIntent={intent}
+            navigationSeq={seq}
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onConfirm={onConfirm}
+          />
+        </MotionRoot>
+      </QueryClientProvider>
+    );
+
+    const { container, rerender } = render(renderPanel("general", "", 1));
+    expect(screen.getByRole("heading", { level: 2, name: "通用" })).toBeInTheDocument();
+
+    // User manually switches sidebar to Network & marks proxy dirty by choosing another node
+    fireEvent.click(screen.getByRole("button", { name: "网络与代理" }));
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "网络与代理" }),
+    ).toBeInTheDocument();
+    const sgBtn = await screen.findByRole("button", { name: "选择节点 新加坡 01" });
+    fireEvent.click(sgBtn);
+    expect(await screen.findByText("代理修改待应用")).toBeInTheDocument();
+
+    // 1. External Cmd+K jump back to original initialSection="general" with incremented navigationSeq:
+    // Canceling dirty confirmation keeps the user on "网络与代理".
+    rerender(renderPanel("general", "general.defaultIdeMode", 2));
+    await waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByRole("heading", { level: 2, name: "网络与代理" })).toBeInTheDocument();
+
+    // 2. Confirming dirty prompt jumps back to "general", highlights target, and clears stale proxyDirty bar.
+    rerender(renderPanel("general", "general.defaultIdeMode", 3));
+    await waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("heading", { level: 2, name: "通用" })).toBeInTheDocument();
+    });
+    await waitFor(() => {
+      const target = container.querySelector('[data-settings-search-id="general.defaultIdeMode"]');
+      expect(target).toHaveAttribute("data-settings-search-highlighted", "true");
+    });
+    expect(screen.queryByRole("button", { name: "定位到代理" })).toBeNull();
   });
 });

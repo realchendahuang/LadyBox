@@ -1,10 +1,11 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAppQueryClient } from "../../api/query-client";
 import { WorkbenchTabStrip } from "../../components/WorkbenchTabStrip";
 import { useIdeStore, useWorkbenchStore, useWorkspaceStore } from "../../stores";
 import { BrowserSettingsSection } from "./BrowserSettingsSection";
+import { BrowserSitePopover } from "./BrowserSitePopover";
 import { BrowserStartPage } from "./BrowserStartPage";
 import { BrowserTabFavicon, isSafeFaviconUrl } from "./BrowserTabFavicon";
 
@@ -217,6 +218,9 @@ describe("Unified browser experience (topbar tabs, start page, unified browser s
 
     await waitFor(() => {
       expect(screen.getByText("session_id")).toBeInTheDocument();
+      expect(screen.getAllByText("Chrome/134.0.0.0").length).toBeGreaterThan(0);
+      expect(screen.getByText("已安装 0 个扩展")).toBeInTheDocument();
+      expect(client.isFetching()).toBe(0);
     });
 
     // Regression guard: session-scoped cookie fetch MUST use __session__:normal and NEVER pass a synthetic ladybox://settings URL
@@ -233,11 +237,11 @@ describe("Unified browser experience (topbar tabs, start page, unified browser s
 
     // Quick preset + save updates home URL
     fireEvent.click(screen.getByRole("button", { name: "Claude" }));
-    fireEvent.click(screen.getByRole("button", { name: "保存地址" }));
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledWith({ browser_home_url: "https://claude.ai/" });
-      expect(screen.getByText("已保存")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存地址" }));
     });
+    expect(onSaved).toHaveBeenCalledWith({ browser_home_url: "https://claude.ai/" });
+    expect(screen.getByText("已保存")).toBeInTheDocument();
   });
 
   it("renders calm BrowserStartPage and routes URL input & quick tiles", () => {
@@ -251,5 +255,30 @@ describe("Unified browser experience (topbar tabs, start page, unified browser s
     fireEvent.change(input, { target: { value: "http://localhost:5173" } });
     fireEvent.submit(input.closest("form") as HTMLFormElement);
     expect(onNavigate).toHaveBeenCalledWith("http://localhost:5173");
+  });
+
+  it("closes BrowserSitePopover when cage-close-modal (Cmd+W) is dispatched", async () => {
+    mockApi.mockResolvedValue({ total: 2, hostname: "claude.ai" });
+    const client = createAppQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <BrowserSitePopover
+          ready
+          tab={{ id: "tab-site", kind: "web", url: "https://claude.ai/chats", title: "Claude" }}
+        />
+      </QueryClientProvider>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "查看网站信息与隔离状态" });
+    fireEvent.click(trigger);
+    expect(await screen.findByRole("dialog", { name: "网站信息" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText("2 条")).toBeInTheDocument();
+    });
+
+    act(() => {
+      document.dispatchEvent(new Event("cage-close-modal"));
+    });
+    expect(screen.queryByRole("dialog", { name: "网站信息" })).toBeNull();
   });
 });

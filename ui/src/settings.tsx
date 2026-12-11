@@ -185,6 +185,7 @@ export interface SettingsPanelProps {
   onConfirm: (options: ConfirmDialogOptions) => Promise<ConfirmDialogResult | boolean>;
   initialSection?: SettingsSectionId | (string & {});
   initialIntent?: string;
+  navigationSeq?: number;
 }
 
 const SECTION_GROUPS: ReadonlyArray<{
@@ -458,6 +459,7 @@ export function SettingsPanel({
   onConfirm,
   initialSection = "general",
   initialIntent = "",
+  navigationSeq,
 }: SettingsPanelProps) {
   const activeQueryClient = useActiveQueryClient();
   const lruLimit = useIdeStore((state) => state.lruLimit);
@@ -471,14 +473,13 @@ export function SettingsPanel({
   const [section, setSection] = useState<SettingsSectionId>(() =>
     resolveInitialSection(initialSection, status),
   );
-  const prevInitialSectionRef = useRef(initialSection);
-
-  useEffect(() => {
-    if (prevInitialSectionRef.current !== initialSection) {
-      prevInitialSectionRef.current = initialSection;
-      setSection(resolveInitialSection(initialSection, status));
-    }
-  }, [initialSection, status]);
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const prevNavRef = useRef({
+    section: initialSection,
+    intent: initialIntent,
+    seq: navigationSeq,
+  });
 
   useEffect(() => {
     if (autoOpenAddSource) setProxyAutoAdd(true);
@@ -619,9 +620,15 @@ export function SettingsPanel({
     ) {
       return false;
     }
+    if (nextId !== section) {
+      setProxyDirty(false);
+      setResourceDirty(false);
+    }
     setSection(nextId);
     return true;
   };
+  const selectSectionRef = useRef(selectSection);
+  selectSectionRef.current = selectSection;
 
   useEffect(() => {
     if (!jobId) return;
@@ -754,21 +761,52 @@ export function SettingsPanel({
   );
   const searchTimerRef = useRef<number | null>(null);
 
+  const initialMountIntentRef = useRef(initialIntent);
   useEffect(() => {
-    if (!initialIntent?.includes(".")) return;
-    setSearchTarget(initialIntent);
-    if (searchTimerRef.current !== null) window.clearTimeout(searchTimerRef.current);
-    searchTimerRef.current = window.setTimeout(() => {
-      setSearchTarget(null);
-    }, 2200);
-  }, [initialIntent]);
-
-  useEffect(
-    () => () => {
+    if (initialMountIntentRef.current?.includes(".")) {
+      searchTimerRef.current = window.setTimeout(() => {
+        setSearchTarget(null);
+      }, 2200);
+    }
+    return () => {
       if (searchTimerRef.current !== null) window.clearTimeout(searchTimerRef.current);
-    },
-    [],
-  );
+    };
+  }, []);
+
+  useEffect(() => {
+    const prev = prevNavRef.current;
+    const seqChanged = navigationSeq !== undefined && prev.seq !== navigationSeq;
+    const sectionChanged = prev.section !== initialSection;
+    const intentChanged = prev.intent !== initialIntent;
+    if (!seqChanged && !sectionChanged && !intentChanged) return undefined;
+    prevNavRef.current = { section: initialSection, intent: initialIntent, seq: navigationSeq };
+
+    const targetSection = resolveInitialSection(initialSection, statusRef.current);
+    const nextTarget = initialIntent?.includes(".") ? initialIntent : null;
+    let canceled = false;
+
+    void (async () => {
+      if (nextTarget) skipScrollTopRef.current = true;
+      const moved = await selectSectionRef.current(targetSection);
+      if (canceled || !moved) {
+        skipScrollTopRef.current = false;
+        return;
+      }
+      if (searchTimerRef.current !== null) window.clearTimeout(searchTimerRef.current);
+      if (nextTarget) {
+        setSearchTarget(nextTarget);
+        searchTimerRef.current = window.setTimeout(() => {
+          setSearchTarget(null);
+        }, 2200);
+      } else {
+        setSearchTarget(null);
+      }
+    })();
+
+    return () => {
+      canceled = true;
+    };
+  }, [initialSection, initialIntent, navigationSeq]);
 
   useEffect(() => {
     if (!section) return;

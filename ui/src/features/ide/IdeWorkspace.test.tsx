@@ -660,36 +660,48 @@ describe("IdeWorkspaceView", () => {
     expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
 
     // Close drawer, then dispatch cage-open-external-url from macOS native shell
-    useIdeStore.getState().setBrowserDrawerOpen(false);
-    window.dispatchEvent(
-      new CustomEvent("cage-open-external-url", { detail: { url: "javascript:alert(1)" } }),
-    );
+    act(() => {
+      useIdeStore.getState().setBrowserDrawerOpen(false);
+    });
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("cage-open-external-url", { detail: { url: "javascript:alert(1)" } }),
+      );
+    });
     expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
     expect(onBrowserAction).not.toHaveBeenCalled();
 
-    window.dispatchEvent(
-      new CustomEvent("cage-open-external-url", {
-        detail: { url: "http://localhost:5173/preview" },
-      }),
-    );
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("cage-open-external-url", {
+          detail: { url: "http://localhost:5173/preview" },
+        }),
+      );
+    });
     expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
     expect(onBrowserAction).toHaveBeenCalledWith("/browser/new", {
       url: "http://localhost:5173/preview",
       incognito: false,
+    });
+    await act(async () => {
+      await Promise.resolve();
     });
   });
 
   it("syncs host semantic theme colors (surface/chrome/border/accent) to guest immediately on ready", async () => {
     vi.useFakeTimers();
     try {
-      const { container } = renderWorkspace();
-      await vi.waitFor(() => {
-        expect(container.querySelectorAll("iframe")).toHaveLength(1);
+      const { container, unmount } = renderWorkspace();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
       });
+      expect(container.querySelectorAll("iframe")).toHaveLength(1);
       fireEvent.load(container.querySelector("iframe") as HTMLIFrameElement);
 
       // Fires immediately (0ms timer) with semantic theme colors
-      await vi.advanceTimersByTimeAsync(10);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
       expect(mockPost).toHaveBeenCalledWith(
         "/api/ide/command",
         expect.objectContaining({
@@ -707,6 +719,7 @@ describe("IdeWorkspaceView", () => {
           }),
         }),
       );
+      unmount();
     } finally {
       vi.useRealTimers();
     }

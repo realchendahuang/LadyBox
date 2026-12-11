@@ -180,29 +180,25 @@ export function useIdeProjectDiff(project: string, enabled: boolean) {
     refetchInterval: enabled && project ? 12_000 : false,
     queryFn: async ({ signal }) => {
       if (!project) return null;
-      try {
-        const raw = await api<Partial<IdeDiffResponse>>(
-          `/ide/diff?project=${encodeURIComponent(project)}`,
-          undefined,
-          "GET",
-          {},
-          { signal },
-        );
-        if (!raw || typeof raw !== "object" || typeof raw.dirty_count !== "number") {
-          return null;
-        }
-        return {
-          project: raw.project ?? project,
-          branch: raw.branch ?? "",
-          dirty_count: raw.dirty_count,
-          insertions: typeof raw.insertions === "number" ? raw.insertions : 0,
-          deletions: typeof raw.deletions === "number" ? raw.deletions : 0,
-          is_git_repo: raw.is_git_repo !== false,
-          files: Array.isArray(raw.files) ? raw.files : [],
-        };
-      } catch {
+      const raw = await api<Partial<IdeDiffResponse>>(
+        `/ide/diff?project=${encodeURIComponent(project)}`,
+        undefined,
+        "GET",
+        {},
+        { signal },
+      );
+      if (!raw || typeof raw !== "object" || typeof raw.dirty_count !== "number") {
         return null;
       }
+      return {
+        project: raw.project ?? project,
+        branch: raw.branch ?? "",
+        dirty_count: raw.dirty_count,
+        insertions: typeof raw.insertions === "number" ? raw.insertions : 0,
+        deletions: typeof raw.deletions === "number" ? raw.deletions : 0,
+        is_git_repo: raw.is_git_repo !== false,
+        files: Array.isArray(raw.files) ? raw.files : [],
+      };
     },
   });
 }
@@ -1175,13 +1171,13 @@ export function useIdeWorkspace({
   );
 
   const switchAccount = useCallback(
-    async (accountId: string) => {
-      if (switchingSourceRef.current) return;
+    async (accountId: string): Promise<boolean> => {
+      if (switchingSourceRef.current) return false;
       switchingSourceRef.current = true;
       const seq = ++selectionSeqRef.current;
       try {
         await mutateAccount(accountId);
-        if (!mountedRef.current) return;
+        if (!mountedRef.current) return false;
         invalidatePool();
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: queryKeys.ide.all() }),
@@ -1191,7 +1187,7 @@ export function useIdeWorkspace({
           queryClient.invalidateQueries({ queryKey: queryKeys.proxy() }),
           queryClient.invalidateQueries({ queryKey: queryKeys.status() }),
         ]);
-        if (!mountedRef.current || selectionSeqRef.current !== seq) return;
+        if (!mountedRef.current || selectionSeqRef.current !== seq) return false;
         const target =
           useIdeStore.getState().activeProject ||
           activeProject ||
@@ -1200,9 +1196,10 @@ export function useIdeWorkspace({
         if (target) {
           setTicketError("");
           const ticket = await requestTicket(target);
-          if (!mountedRef.current || selectionSeqRef.current !== seq) return;
+          if (!mountedRef.current || selectionSeqRef.current !== seq) return false;
           ensurePoolEntry(ticket.project || target, ticket.guest_folder, ticket.url);
         }
+        return true;
       } catch (error) {
         if (mountedRef.current) {
           const message = error instanceof Error ? error.message : String(error);
@@ -1211,6 +1208,7 @@ export function useIdeWorkspace({
           }
           onNotify?.(message);
         }
+        return false;
       } finally {
         switchingSourceRef.current = false;
       }
@@ -1228,13 +1226,13 @@ export function useIdeWorkspace({
   );
 
   const switchProvider = useCallback(
-    async (providerId: string) => {
-      if (switchingSourceRef.current) return;
+    async (providerId: string): Promise<boolean> => {
+      if (switchingSourceRef.current) return false;
       switchingSourceRef.current = true;
       const seq = ++selectionSeqRef.current;
       try {
         const activateRes = await mutateProvider(providerId);
-        if (!mountedRef.current) return;
+        if (!mountedRef.current) return false;
         const warning =
           typeof activateRes?.warning === "string" && activateRes.warning.trim()
             ? activateRes.warning.trim()
@@ -1253,7 +1251,7 @@ export function useIdeWorkspace({
           queryClient.invalidateQueries({ queryKey: queryKeys.proxy() }),
           queryClient.invalidateQueries({ queryKey: queryKeys.status() }),
         ]);
-        if (!mountedRef.current || selectionSeqRef.current !== seq) return;
+        if (!mountedRef.current || selectionSeqRef.current !== seq) return false;
         const target =
           useIdeStore.getState().activeProject ||
           activeProject ||
@@ -1262,9 +1260,10 @@ export function useIdeWorkspace({
         if (target) {
           setTicketError("");
           const ticket = await requestTicket(target);
-          if (!mountedRef.current || selectionSeqRef.current !== seq) return;
+          if (!mountedRef.current || selectionSeqRef.current !== seq) return false;
           ensurePoolEntry(ticket.project || target, ticket.guest_folder, ticket.url);
         }
+        return true;
       } catch (error) {
         if (mountedRef.current) {
           const message = error instanceof Error ? error.message : String(error);
@@ -1273,6 +1272,7 @@ export function useIdeWorkspace({
           }
           onNotify?.(message);
         }
+        return false;
       } finally {
         switchingSourceRef.current = false;
       }

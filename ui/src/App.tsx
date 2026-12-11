@@ -103,6 +103,7 @@ export function AppContent() {
   const settingsOpen = useWorkbenchStore((state) => state.settingsOpen);
   const settingsSection = useWorkbenchStore((state) => state.settingsSection);
   const settingsIntent = useWorkbenchStore((state) => state.settingsIntent);
+  const settingsNavSeq = useWorkbenchStore((state) => state.settingsNavSeq);
   const sidebarCollapsed = useWorkbenchStore((state) => state.sidebarCollapsed);
   const browserTabLayout = useWorkbenchStore((state) => state.browserTabLayout);
   const selectedProject = useWorkbenchStore((state) => state.selectedProject);
@@ -237,6 +238,8 @@ export function AppContent() {
   const customProviderActive = Boolean(
     resolvedProviderMode === "provider" && (activeProviderName || activeProviderId),
   );
+  const bridgeError = claudeProviders.state?.bridge_error?.trim() || "";
+  const bridgeRunning = Boolean(claudeProviders.state?.bridge_running);
   const accountSignedIn = Boolean(
     claudeProfiles.detectionStatus === "signed_in" ||
     claudeProfiles.detected?.email ||
@@ -263,7 +266,11 @@ export function AppContent() {
           ? "运行中"
           : setupProxy
             ? customProviderActive
-              ? "桥接运行中"
+              ? bridgeError
+                ? "桥接异常"
+                : bridgeRunning
+                  ? "桥接运行中"
+                  : "桥接连接中"
               : "离线运行中"
             : "离线可用"
         : running
@@ -382,7 +389,7 @@ export function AppContent() {
     onOpenSettingsSection: setBrowserSettingsSection,
   });
 
-  const { startEnvironment, closeTab, stop, cancelAutomaticExit, stopAndQuit } =
+  const { startEnvironment, closeTab, closeTabs, stop, cancelAutomaticExit, stopAndQuit } =
     useEnvironmentActions({
       queryClient,
       setupProgress: Boolean(setupProgress),
@@ -448,11 +455,9 @@ export function AppContent() {
   const handleCloseOtherBrowserTabs = useCallback(
     (keepTabId: string) => {
       const others = browserTabs.filter((item) => item.id !== keepTabId);
-      for (const tab of others) {
-        void closeTab(tab);
-      }
+      void closeTabs(others);
     },
-    [browserTabs, closeTab],
+    [browserTabs, closeTabs],
   );
 
   const handleCopyBrowserUrl = useCallback(
@@ -1415,6 +1420,7 @@ export function AppContent() {
                   onNotify={notify}
                   initialSection={settingsSection}
                   initialIntent={settingsIntent}
+                  navigationSeq={settingsNavSeq}
                   onClose={closeSettings}
                   onSaved={refreshSettings}
                   onConfirm={confirm}
@@ -1516,7 +1522,7 @@ export function AppContent() {
           busy={busy}
           workspaceReady={Boolean(running && status.ready && ideAvailable && !storageRecovery)}
           ideLayoutMode={ideLayoutMode}
-          browserDrawerOpen={Boolean(browserActive && !settingsOpen)}
+          browserDrawerOpen={Boolean(browserDrawerOpen && !settingsOpen && !managementPage)}
           hostNativeBrowser={isHostNativeBrowserMode(status, browser.capabilities)}
           activeProject={ideActiveProject || selectedProject || status.workspace || ""}
           activeSessionId={ideActiveSessionId}
@@ -1622,14 +1628,6 @@ export function AppContent() {
           }}
           onSelectSetting={({ section, setting }) => {
             openSettings(section, setting || "");
-            if (setting) {
-              window.setTimeout(() => {
-                const target = Array.from(
-                  document.querySelectorAll<HTMLElement>("[data-settings-search-id]"),
-                ).find((el) => el.dataset.settingsSearchId === setting);
-                target?.scrollIntoView?.({ block: "center" });
-              }, 90);
-            }
           }}
         />
 

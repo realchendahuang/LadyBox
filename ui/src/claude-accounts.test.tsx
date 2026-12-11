@@ -563,7 +563,7 @@ describe("ClaudeAccountsPanel & useClaudeAccounts", () => {
     mockApi.mockResolvedValue(makeRegistry({ accounts: [], detected: undefined }));
     const onStartEnvironment = vi.fn();
 
-    render(
+    const { unmount } = render(
       <QueryClientProvider client={makeTestClient()}>
         <MotionRoot reducedMotion="always">
           <AccountsHarness tabs={[]} running={false} onStartEnvironment={onStartEnvironment} />
@@ -590,6 +590,7 @@ describe("ClaudeAccountsPanel & useClaudeAccounts", () => {
       await vi.advanceTimersByTimeAsync(25_000);
     });
     expect(mockApi.mock.calls.length).toBe(callsBefore);
+    unmount();
   });
 
   it("gates 2s/12s polling and 1s QuotaClock countdown on native cageWindowVisible, !running, and visible prop", async () => {
@@ -624,7 +625,7 @@ describe("ClaudeAccountsPanel & useClaudeAccounts", () => {
     window.cageWindowVisible = true;
     const client = makeTestClient();
     try {
-      const { rerender } = render(
+      const { rerender, unmount } = render(
         <QueryClientProvider client={client}>
           <MotionRoot reducedMotion="always">
             <AccountsHarness tabs={[]} running={true} visible={true} />
@@ -673,6 +674,7 @@ describe("ClaudeAccountsPanel & useClaudeAccounts", () => {
         await vi.advanceTimersByTimeAsync(25_000);
       });
       expect(mockApi.mock.calls.length).toBe(callsAfterStop);
+      unmount();
     } finally {
       window.cageWindowVisible = prevCageVisible;
       window.dispatchEvent(new Event("cage-window-visibility"));

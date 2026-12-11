@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { apiClient } from "../../api";
 import { createAppQueryClient } from "../../api/query-client";
@@ -324,6 +324,9 @@ describe("ArmorCenterModal (Safety Center Overview) & Network Radar", () => {
       fireEvent.click(screen.getByRole("button", { name: "启动并实测" }));
       expect(onClose).toHaveBeenCalledTimes(1);
       expect(onStartEnvironment).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await Promise.resolve();
+      });
     } finally {
       postSpy.mockRestore();
     }

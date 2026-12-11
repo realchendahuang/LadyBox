@@ -439,7 +439,7 @@ describe("NativeBrowserView", () => {
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
 
-    render(
+    const { unmount: unmountWorkspace } = render(
       <QueryClientProvider client={client}>
         <MotionRoot reducedMotion="always">
           <IdeWorkspaceView
@@ -499,6 +499,7 @@ describe("NativeBrowserView", () => {
     fireEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /开发者工具/ }));
     expect(mockCtrl.openDevTools).toHaveBeenCalledTimes(1);
+    unmountWorkspace();
 
     // SettingsPanel hides VNC-only display switches in host-native mode.
     const currentSettings: SettingsValues = {

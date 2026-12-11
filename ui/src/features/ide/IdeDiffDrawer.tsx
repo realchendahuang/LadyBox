@@ -16,6 +16,7 @@ import type { IdeDiffFile, IdeDiffResponse } from "./useIdeWorkspace";
 export interface IdeDiffDrawerProps {
   diff: IdeDiffResponse | null | undefined;
   loading?: boolean;
+  error?: string;
   revertingPath?: string;
   onRefresh: () => void;
   onRevertFile: (path: string) => unknown;
@@ -89,6 +90,7 @@ function renderDiffLines(rawDiff: string | undefined) {
 export function IdeDiffDrawer({
   diff,
   loading = false,
+  error = "",
   revertingPath = "",
   onRefresh,
   onRevertFile,
@@ -101,6 +103,9 @@ export function IdeDiffDrawer({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
+        if (event.defaultPrevented || document.querySelector('[role="dialog"], .settings-page')) {
+          return;
+        }
         if (confirmPath) {
           event.preventDefault();
           setConfirmPath(null);
@@ -178,6 +183,22 @@ export function IdeDiffDrawer({
 
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
         <div className="tone-scrollbar min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
+          {error && (
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-2.5 rounded-lg border border-[var(--tone-danger-border)] bg-[var(--tone-danger-soft)] px-3 py-2.5 text-xs text-[var(--tone-danger-ink)]"
+            >
+              <span className="min-w-0 flex-1 leading-relaxed break-words">{error}</span>
+              <button
+                type="button"
+                className={`${BTN_SM_BASE} shrink-0`}
+                disabled={loading}
+                onClick={onRefresh}
+              >
+                重试
+              </button>
+            </div>
+          )}
           {!diff && loading ? (
             <div
               className="flex items-center justify-center gap-2 py-10 text-xs text-muted"
@@ -186,7 +207,7 @@ export function IdeDiffDrawer({
               <LoaderCircle size={14} strokeWidth={1.5} className="spin" aria-hidden="true" />
               <span>正在读取改动…</span>
             </div>
-          ) : diff?.is_git_repo === false ? (
+          ) : !diff && error ? null : diff?.is_git_repo === false ? (
             <div className="py-10 text-center text-xs text-muted">当前项目不是 Git 仓库</div>
           ) : files.length === 0 ? (
             <div className="py-10 text-center text-xs text-muted">工作区无未提交改动</div>

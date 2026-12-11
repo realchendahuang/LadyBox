@@ -80,27 +80,31 @@ export function useEnvironmentActions({
     [startingRef, queryClient, action, refreshStatus, setStartRequest],
   );
 
-  const closeTab = useCallback(
-    async (tab: WorkspaceTab) => {
-      if (closingTabRef.current) return;
+  const closeTabs = useCallback(
+    async (targetTabs: readonly WorkspaceTab[]) => {
+      if (closingTabRef.current || targetTabs.length === 0) return;
       closingTabRef.current = true;
       try {
-        if (!(await action("/browser/close", { id: tab.id }))) return;
-        setTabs((previous) => previous.filter((item) => item.id !== tab.id));
-        setBrowser((previous) => {
-          const nextTabs = (previous.tabs ?? []).filter((item) => item.id !== tab.id);
-          return {
-            ...previous,
-            tabs: nextTabs,
-            active: previous.active === tab.id ? nextTabs.at(-1)?.id || "" : previous.active,
-          };
-        });
+        for (const tab of targetTabs) {
+          if (!(await action("/browser/close", { id: tab.id }))) continue;
+          setTabs((previous) => previous.filter((item) => item.id !== tab.id));
+          setBrowser((previous) => {
+            const nextTabs = (previous.tabs ?? []).filter((item) => item.id !== tab.id);
+            return {
+              ...previous,
+              tabs: nextTabs,
+              active: previous.active === tab.id ? nextTabs.at(-1)?.id || "" : previous.active,
+            };
+          });
+        }
       } finally {
         closingTabRef.current = false;
       }
     },
     [action, setTabs, setBrowser],
   );
+
+  const closeTab = useCallback((tab: WorkspaceTab) => closeTabs([tab]), [closeTabs]);
 
   const stop = useCallback(async (): Promise<boolean> => {
     if (stoppingRef.current) return false;
@@ -167,6 +171,7 @@ export function useEnvironmentActions({
   return {
     startEnvironment,
     closeTab,
+    closeTabs,
     stop,
     cancelAutomaticExit,
     stopAndQuit,

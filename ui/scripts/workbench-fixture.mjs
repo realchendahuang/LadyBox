@@ -38,7 +38,7 @@ export async function createWorkbench({
   const state = {
     appearance: structuredClone(defaultAppearance),
     failAppearance: false,
-    chosenFolder: "/Users/shihao/Projects/design-lab",
+    chosenFolder: "/Users/demo/Projects/design-lab",
     failSave: false,
     failJob: false,
     saves: [],
@@ -46,7 +46,7 @@ export async function createWorkbench({
     terminalConnections: 0,
     initialization: structuredClone(initialization),
     settings: {
-      workspace: "/Users/shihao/.ladybox-workspace",
+      workspace: "/Users/demo/.ladybox-workspace",
       browser_home_url: "https://www.bing.com/",
       dns_url: "https://cloudflare-dns.com/dns-query",
       timezone: "Asia/Shanghai",
@@ -57,9 +57,9 @@ export async function createWorkbench({
       exit_policy: { mode: "dynamic", scope: "country", country_code: "US" },
     },
     status: {
-      environment_directory: "/Users/shihao/.ladybox-workspace",
+      environment_directory: "/Users/demo/.ladybox-workspace",
       environment_workspace: true,
-      projects: ["/Users/shihao/.ladybox-workspace"],
+      projects: ["/Users/demo/.ladybox-workspace"],
       ready: false,
       vm_running: false,
       keyboard: "mac",
@@ -272,7 +272,7 @@ export async function createWorkbench({
       result = { id };
     } else if (path === "/start") {
       state.status.job = { id: "start", kind: "start", running: false };
-      state.settings.workspace = "/Users/shihao/.ladybox-workspace";
+      state.settings.workspace = "/Users/demo/.ladybox-workspace";
       state.status.environment_workspace = true;
       state.status.ready = true;
       state.status.vm_running = true;
