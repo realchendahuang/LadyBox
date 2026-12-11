@@ -8,7 +8,16 @@ set -euo pipefail
 
 ARCH="${1:-$(dpkg --print-architecture)}"
 OUT_DIR="${2:-${PWD}/dist/guest-image}"
-RELEASE_TAG="${LADYBOX_IMAGE_VERSION:-0.1.8}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+DEFAULT_IMAGE_VERSION="0.1.8"
+if [[ -f "${REPO_ROOT}/VERSION" ]]; then
+  repo_version="$(tr -d ' \t\r\n' < "${REPO_ROOT}/VERSION")"
+  if [[ -n "$repo_version" ]]; then
+    DEFAULT_IMAGE_VERSION="$repo_version"
+  fi
+fi
+RELEASE_TAG="${LADYBOX_IMAGE_VERSION:-${DEFAULT_IMAGE_VERSION}}"
 BASE_BUILD="20260712-2537"
 
 case "$ARCH" in
@@ -23,8 +32,6 @@ case "$ARCH" in
     ;;
 esac
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 # shellcheck disable=SC1091
 . "${REPO_ROOT}/internal/cage/tool-versions.env"
 

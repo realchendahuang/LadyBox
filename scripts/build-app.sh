@@ -40,7 +40,7 @@ check_destination() {
   done
   if (( ${#check_files[@]} > 0 )); then
     local running_pids
-    running_pids="$(/usr/sbin/lsof -t "${check_files[@]}" 2>/dev/null || true)"
+    running_pids="$(/usr/sbin/lsof -n -P -t "${check_files[@]}" 2>/dev/null || true)"
     if [[ -n "$running_pids" ]]; then
       echo 'LadyBox is running from this destination. Quit it before replacing the App.' >&2; exit 1
     fi
@@ -60,7 +60,7 @@ export CAGE_SIGNING_IDENTITY="$identity"
 
 # Locate or install the arm64 Electron runtime bundle.
 electron_app="${CAGE_ELECTRON_APP:-$PWD/desktop-electron/node_modules/electron/dist/Electron.app}"
-if [[ ! -d "$electron_app" ]]; then
+if [[ ! -d "$electron_app" || ( -z "${CAGE_ELECTRON_APP:-}" && ( ! -f desktop-electron/node_modules/.package-lock.json || desktop-electron/package-lock.json -nt desktop-electron/node_modules/.package-lock.json ) ) ]]; then
   if [[ -n "${CAGE_ELECTRON_APP:-}" ]]; then
     echo "CAGE_ELECTRON_APP not found: $electron_app" >&2
     exit 1

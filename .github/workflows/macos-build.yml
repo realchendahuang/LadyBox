@@ -40,10 +40,12 @@ jobs:
         env:
           BUILD_REF: ${{ inputs.ref }}
           RELEASE_BUILD: ${{ inputs.release }}
+          SIGNING_MODE: ${{ inputs.signing }}
         run: |
           [[ "$BUILD_REF" =~ ^[0-9a-f]{40}$ ]] || { echo 'Pass an exact commit SHA.' >&2; exit 1; }
           [[ "$(git rev-parse HEAD)" == "$BUILD_REF" ]]
           [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]]
+          [[ "$SIGNING_MODE" == developer-id || "$SIGNING_MODE" == adhoc ]] || { echo "Unsupported signing mode: $SIGNING_MODE" >&2; exit 1; }
           if [[ "$RELEASE_BUILD" == true && "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
             echo 'Release candidates require an explicit release dispatch.' >&2
             exit 1
@@ -159,10 +161,12 @@ jobs:
       - name: Verify the exact source and Apple Silicon runner
         env:
           BUILD_REF: ${{ inputs.ref }}
+          SIGNING_MODE: ${{ inputs.signing }}
         run: |
           [[ "$BUILD_REF" =~ ^[0-9a-f]{40}$ ]]
           [[ "$(git rev-parse HEAD)" == "$BUILD_REF" ]]
           [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]]
+          [[ "$SIGNING_MODE" == developer-id || "$SIGNING_MODE" == adhoc ]] || { echo "Unsupported signing mode: $SIGNING_MODE" >&2; exit 1; }
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod

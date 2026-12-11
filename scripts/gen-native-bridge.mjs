@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const schemaPath = join(root, "desktop", "native-bridge.schema.json");
@@ -93,7 +93,7 @@ export function generateArtifacts(schema) {
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const checkOnly = process.argv.includes("--check");
   const schema = JSON.parse(readFileSync(schemaPath, "utf8"));
   const outputs = generateArtifacts(schema);

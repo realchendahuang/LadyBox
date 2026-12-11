@@ -120,7 +120,7 @@ export function versionFiles(root, version) {
   const current = original.trim();
   parseVersion(current);
   const result = new Map([[versionPath, original.replace(current, version)]]);
-  for (const directory of ['ui', 'www']) {
+  for (const directory of ['ui', 'www', 'desktop-electron']) {
     for (const filename of ['package.json', 'package-lock.json']) {
       const path = resolve(root, directory, filename);
       const text = readFileSync(path, 'utf8');
@@ -133,13 +133,6 @@ export function versionFiles(root, version) {
       result.set(path, replaceVersions(text, paths, version));
     }
   }
-  const desktopPkgPath = resolve(root, 'desktop-electron', 'package.json');
-  const desktopPkgText = readFileSync(desktopPkgPath, 'utf8');
-  const desktopPkg = JSON.parse(desktopPkgText);
-  if (desktopPkg?.version !== current) {
-    throw new Error(`desktop-electron/package.json: version fields must match VERSION (${current})`);
-  }
-  result.set(desktopPkgPath, replaceVersions(desktopPkgText, [['version']], version));
   const openapiPath = resolve(root, 'ui', 'openapi.json');
   const openapiText = readFileSync(openapiPath, 'utf8');
   const openapi = JSON.parse(openapiText);

@@ -205,6 +205,17 @@ export async function runHostBrowserAudit({
   });
 
   const wc = win.webContents;
+  wc.setWindowOpenHandler(() => ({ action: "deny" }));
+  wc.on("will-navigate", (event, navUrl) => {
+    if (navUrl === "about:blank") return;
+    try {
+      const parsed = new URL(navUrl);
+      if (parsed.protocol === "http:" && DIAGNOSTIC_PROBE_HOSTS.has(parsed.hostname)) {
+        return;
+      }
+    } catch {}
+    event.preventDefault();
+  });
   browserManager.registerAuditWebContents(wc, meta);
 
   try {

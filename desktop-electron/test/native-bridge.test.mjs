@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { applyQuarantineAttr, HostDownloadManager } from "../src/downloads.mjs";
+import { crc32 as zlibCrc32, deflateRawSync } from "node:zlib";
+import {
+  applyQuarantineAttr,
+  copyQuarantinedFileAtomic,
+  finalizeQuarantinedFile,
+  HostDownloadManager,
+} from "../src/downloads.mjs";
 import { extractExtensionZip } from "../src/extensions.mjs";
 import { setupApplicationMenus } from "../src/menu.mjs";
 import {
@@ -392,71 +398,235 @@ test("HostDownloadManager deduplicates attachSession, applies quarantine synchro
     }).trim();
     assert.match(saveAsAttr, /^0081;[0-9a-f]+;LadyBox;$/);
   }
+
+  // 4. Save-As fallback cleans up temp file and never leaves unquarantined destination if applyQuarantine fails
+  const failedDir = join(root, "quarantine-fail-dir");
+  mkdirSync(failedDir, { recursive: true });
+  const failedDest = join(failedDir, "must-not-exist.txt");
+  const failingBridge = new NativeBridgeController({
+    stateDir,
+    getMainWindow: () => ({ isDestroyed: () => false }),
+    getExpectedPort: () => 17777,
+    browserManager: { downloads: dm, masked: false, setMasked: async () => {} },
+    applyQuarantine: () => {
+      throw new Error("xattr failed");
+    },
+    electron: {
+      dialog: {
+        showSaveDialog: async () => ({ canceled: false, filePath: failedDest }),
+      },
+      clipboard: { readText: () => "", writeText() {} },
+    },
+  });
+  failingBridge.runFileCommand = async () => {
+    throw new Error("guest unavailable");
+  };
+  await assert.rejects(
+    () =>
+      failingBridge.handle(validEvent, {
+        action: "saveBrowserDownload",
+        id: rec.id,
+        name: "must-not-exist.txt",
+      }),
+    /xattr failed/,
+  );
+  assert.equal(existsSync(failedDest), false, "destination file must not be left behind if quarantine fails");
+  assert.deepEqual(readdirSync(failedDir), [], "temp file must be cleaned up after quarantine failure");
+
+  // 5. Workbench download finalization applies quarantine and removes destination on failure
+  const wbStageDir = join(root, "wb-stage");
+  const wbDestDir = join(root, "wb-dest");
+  mkdirSync(wbStageDir, { recursive: true });
+  mkdirSync(wbDestDir, { recursive: true });
+  const wbStageFile = join(wbStageDir, "artifact.sh");
+  const wbDestFile = join(wbDestDir, "artifact.sh");
+  writeFileSync(wbStageFile, "#!/bin/sh\necho hi\n");
+  finalizeQuarantinedFile(wbStageFile, wbDestFile);
+  assert.equal(existsSync(wbDestFile), true);
+  if (process.platform === "darwin") {
+    const wbAttr = execFileSync("/usr/bin/xattr", ["-p", "com.apple.quarantine", "--", wbDestFile], {
+      encoding: "utf8",
+    }).trim();
+    assert.match(wbAttr, /^0081;[0-9a-f]+;LadyBox;$/);
+  }
+  const wbStageFail = join(wbStageDir, "bad.sh");
+  const wbDestFail = join(wbDestDir, "bad.sh");
+  writeFileSync(wbStageFail, "payload");
+  assert.throws(
+    () =>
+      finalizeQuarantinedFile(wbStageFail, wbDestFail, {
+        applyQuarantine: () => {
+          throw new Error("quarantine denied");
+        },
+      }),
+    /quarantine denied/,
+  );
+  assert.equal(existsSync(wbDestFail), false);
+  assert.throws(
+    () =>
+      copyQuarantinedFileAtomic(wbDestFile, wbDestFail, {
+        applyQuarantine: () => {
+          throw new Error("quarantine denied");
+        },
+      }),
+    /quarantine denied/,
+  );
+  assert.equal(existsSync(wbDestFail), false);
 });
 
-test("extractExtensionZip enforces streaming decompressed size limit even when ZIP header file_size is forged", async (t) => {
+function buildSyntheticZip(entries) {
+  const localParts = [];
+  const cdParts = [];
+  let offset = 0;
+  for (const item of entries) {
+    const nameBuf = Buffer.from(item.name, "utf8");
+    const raw = Buffer.isBuffer(item.data) ? item.data : Buffer.from(item.data ?? "", "utf8");
+    const method = item.method ?? 8;
+    const payload = method === 8 ? deflateRawSync(raw) : raw;
+    const crc = (item.crc32 !== undefined ? item.crc32 : zlibCrc32(raw)) >>> 0;
+    const uncompressedSize = item.claimedUncompressedSize ?? raw.length;
+    const externalAttr = item.externalAttr ?? (item.name.endsWith("/") ? 0o040755 << 16 : 0o100644 << 16);
+    const flags = item.flags ?? 0;
+
+    const lfh = Buffer.alloc(30);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(flags, 6);
+    lfh.writeUInt16LE(method, 8);
+    lfh.writeUInt32LE(crc, 14);
+    lfh.writeUInt32LE(payload.length, 18);
+    lfh.writeUInt32LE(uncompressedSize, 22);
+    lfh.writeUInt16LE(nameBuf.length, 26);
+    lfh.writeUInt16LE(0, 28);
+    localParts.push(lfh, nameBuf, payload);
+
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(0x0314, 4);
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt16LE(flags, 8);
+    cd.writeUInt16LE(method, 10);
+    cd.writeUInt32LE(crc, 16);
+    cd.writeUInt32LE(payload.length, 20);
+    cd.writeUInt32LE(uncompressedSize, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt16LE(0, 30);
+    cd.writeUInt16LE(0, 32);
+    cd.writeUInt32LE(externalAttr >>> 0, 38);
+    cd.writeUInt32LE(offset, 42);
+    cdParts.push(cd, nameBuf);
+
+    offset += lfh.length + nameBuf.length + payload.length;
+  }
+  const cdBuf = Buffer.concat(cdParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+  return Buffer.concat([...localParts, cdBuf, eocd]);
+}
+
+test("extractExtensionZip natively extracts Store/Deflate ZIPs via node:zlib and blocks zip-bomb, zip-slip, symlinks, special files, and corrupt archives", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "ladybox-ext-zip-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
-  // 1. Valid extension ZIP extracts cleanly
+  // 1. Valid extension ZIP (mixed Store + Deflate + nested folder) extracts cleanly
   const validZip = join(root, "valid.zip");
   const validOut = join(root, "valid-out");
   mkdirSync(validOut, { recursive: true });
-  execFileSync("/usr/bin/python3", [
-    "-c",
-    `
-import sys, zipfile
-with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as zf:
-    zf.writestr("manifest.json", '{"manifest_version":3,"name":"TestExt","version":"1.0.0"}')
-    zf.writestr("bg.js", "console.log('ok');")
-`,
+  writeFileSync(
     validZip,
-  ]);
+    buildSyntheticZip([
+      { name: "ext-root/", data: "", method: 0 },
+      {
+        name: "ext-root/manifest.json",
+        data: JSON.stringify({
+          manifest_version: 3,
+          name: "TestExt",
+          version: "1.0.0",
+          description: "Native zlib test",
+          permissions: ["storage"],
+          host_permissions: ["https://example.com/*"],
+        }),
+        method: 8,
+      },
+      { name: "ext-root/bg.js", data: "console.log('ok');", method: 0 },
+    ]),
+  );
   const meta = await extractExtensionZip(validZip, validOut, { maxExtractedBytes: 64 * 1024 });
   assert.equal(meta.name, "TestExt");
-  assert.equal(existsSync(join(validOut, "bg.js")), true);
+  assert.equal(meta.relative, "ext-root");
+  assert.deepEqual(meta.permissions, ["storage"]);
+  assert.equal(readFileSync(join(validOut, "ext-root", "bg.js"), "utf8"), "console.log('ok');");
 
   // 2. Forged-header Zip Bomb: actual deflate stream expands to 256 KiB while header claims 16 bytes
   const bombZip = join(root, "bomb.zip");
   const bombOut = join(root, "bomb-out");
   mkdirSync(bombOut, { recursive: true });
-  execFileSync("/usr/bin/python3", [
-    "-c",
-    `
-import struct, sys, zipfile
-p = sys.argv[1]
-with zipfile.ZipFile(p, "w", zipfile.ZIP_DEFLATED) as zf:
-    zf.writestr("manifest.json", '{"manifest_version":3,"name":"Bomb","version":"1.0.0"}')
-    zf.writestr("bomb.bin", b"\\x00" * (256 * 1024))
-data = bytearray(open(p, "rb").read())
-# Patch uncompressed file_size (262144 = 0x00040000) in local header and central directory to 16 bytes
-needle = struct.pack("<I", 256 * 1024)
-patched = struct.pack("<I", 16)
-count = data.count(needle)
-assert count >= 2, f"expected >=2 size headers, got {count}"
-data = data.replace(needle, patched)
-open(p, "wb").write(data)
-`,
+  writeFileSync(
     bombZip,
-  ]);
-
+    buildSyntheticZip([
+      { name: "manifest.json", data: '{"manifest_version":3,"name":"Bomb","version":"1.0.0"}', method: 8 },
+      { name: "bomb.bin", data: Buffer.alloc(256 * 1024, 0), method: 8, claimedUncompressedSize: 16 },
+    ]),
+  );
   await assert.rejects(
     () => extractExtensionZip(bombZip, bombOut, { maxExtractedBytes: 64 * 1024 }),
     /128 MB/,
   );
 
-  // 3. Backslash path traversal rejected
-  const bsZip = join(root, "bs.zip");
-  const bsOut = join(root, "bs-out");
-  mkdirSync(bsOut, { recursive: true });
-  execFileSync("/usr/bin/python3", [
-    "-c",
-    `
-import sys, zipfile
-with zipfile.ZipFile(sys.argv[1], "w") as zf:
-    zf.writestr("..\\\\escape.txt", "nope")
-`,
-    bsZip,
-  ]);
-  await assert.rejects(() => extractExtensionZip(bsZip, bsOut), /非法路径/);
+  // 3. Zip-slip path traversal (../, ..\, and leading /) rejected
+  for (const [idx, badName] of ["../escape.txt", "..\\escape.txt", "/etc/passwd", "sub/../../escape.txt"].entries()) {
+    const zPath = join(root, `slip-${idx}.zip`);
+    const zOut = join(root, `slip-out-${idx}`);
+    mkdirSync(zOut, { recursive: true });
+    writeFileSync(zPath, buildSyntheticZip([{ name: badName, data: "nope", method: 0 }]));
+    await assert.rejects(() => extractExtensionZip(zPath, zOut), /非法路径/);
+  }
+
+  // 4. Symlink entry rejected
+  const linkZip = join(root, "symlink.zip");
+  const linkOut = join(root, "symlink-out");
+  mkdirSync(linkOut, { recursive: true });
+  writeFileSync(
+    linkZip,
+    buildSyntheticZip([
+      { name: "manifest.json", data: '{"manifest_version":3,"name":"Sym","version":"1.0.0"}', method: 0 },
+      { name: "evil-link", data: "/etc/passwd", method: 0, externalAttr: (0o120777 << 16) >>> 0 },
+    ]),
+  );
+  await assert.rejects(() => extractExtensionZip(linkZip, linkOut), /符号链接/);
+
+  // 5. Special UNIX file type (FIFO) rejected
+  const fifoZip = join(root, "fifo.zip");
+  const fifoOut = join(root, "fifo-out");
+  mkdirSync(fifoOut, { recursive: true });
+  writeFileSync(
+    fifoZip,
+    buildSyntheticZip([{ name: "pipe", data: "", method: 0, externalAttr: (0o010644 << 16) >>> 0 }]),
+  );
+  await assert.rejects(() => extractExtensionZip(fifoZip, fifoOut), /不支持的文件类型/);
+
+  // 6. Corrupted CRC-32 and truncated/invalid ZIP rejected
+  const badCrcZip = join(root, "bad-crc.zip");
+  const badCrcOut = join(root, "bad-crc-out");
+  mkdirSync(badCrcOut, { recursive: true });
+  writeFileSync(
+    badCrcZip,
+    buildSyntheticZip([
+      { name: "manifest.json", data: '{"manifest_version":3,"name":"Crc","version":"1.0.0"}', method: 8, crc32: 0xdeadbeef },
+    ]),
+  );
+  await assert.rejects(() => extractExtensionZip(badCrcZip, badCrcOut), /校验失败|已损坏/);
+
+  const corruptZip = join(root, "corrupt.zip");
+  const corruptOut = join(root, "corrupt-out");
+  mkdirSync(corruptOut, { recursive: true });
+  writeFileSync(corruptZip, Buffer.from("not a zip archive at all"));
+  await assert.rejects(() => extractExtensionZip(corruptZip, corruptOut), /格式无效|已损坏/);
 });

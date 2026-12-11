@@ -13,11 +13,12 @@ import {
 } from "electron";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import { basename, join } from "node:path";
 import { HostBrowserManager } from "./browser-manager.mjs";
 import { HostControlServer } from "./control-server.mjs";
+import { finalizeQuarantinedFile } from "./downloads.mjs";
 import { setupApplicationMenus } from "./menu.mjs";
 import {
   applyWindowAppearance,
@@ -512,7 +513,7 @@ function rebuildMenus() {
           detail:
             state.phase === "ready"
               ? "新版本已下载并通过签名验证，点击即可停止隔离环境并自动完成安装与重启。您的配置与项目文件会完整保留。"
-              : `当前运行 v${state.currentVersion}，可立即自动下载、校验签名并平滑更新；也可以前往 GitHub Releases 手动下载安装包。`,
+              : `当前运行 v${state.currentVersion}；正式公证版本支持自动下载、校验签名并平滑更新，开源自签名版本请前往 GitHub Releases 下载最新安装包覆盖升级。`,
           buttons: [state.phase === "ready" ? "立即安装并重启" : "立即下载并安装", "查看 Releases", "稍后"],
           defaultId: 0,
           cancelId: 2,
@@ -689,11 +690,7 @@ function setupWorkbenchDownloads() {
         activeWorkbenchDownloads.delete(item);
         if (state === "completed") {
           try {
-            try {
-              renameSync(stagingPath, finalPath);
-            } catch {
-              copyFileSync(stagingPath, finalPath);
-            }
+            finalizeQuarantinedFile(stagingPath, finalPath);
             dispatchNativeDownloadEvent({
               status: "saved",
               filename: basename(finalPath),
@@ -705,7 +702,7 @@ function setupWorkbenchDownloads() {
               status: "failed",
               filename: basename(finalPath),
               suggestedFilename: suggested,
-              error: "文件写入目标位置失败，请检查目录权限或磁盘空间。",
+              error: "文件写入目标位置或设置隔离属性失败，请检查目录权限或磁盘空间。",
             });
           }
         } else if (state !== "cancelled") {

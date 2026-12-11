@@ -184,6 +184,10 @@ test("CLI --check exits 0 when manifest matches and exits non-zero without mutat
     execFileSync(process.execPath, [scriptPath, "--check", "--manifest", repoManifest], {
       stdio: "pipe",
     });
+
+    // Default version falls back dynamically to repository VERSION
+    const repoVersion = readFileSync(resolve(scriptPath, "../../VERSION"), "utf8").trim();
+    assert.equal(buildUpdatedManifest({}, {}).version, repoVersion);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

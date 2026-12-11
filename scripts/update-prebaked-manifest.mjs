@@ -1,6 +1,18 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+function readDefaultRepoVersion() {
+  try {
+    const versionPath = resolve(dirname(fileURLToPath(import.meta.url)), "..", "VERSION");
+    const value = readFileSync(versionPath, "utf8").trim();
+    if (value) return value;
+  } catch {
+    // Fall back when VERSION is unavailable outside the repository layout.
+  }
+  return "0.1.8";
+}
 
 const ARCH_MAP = {
   arm64: "aarch64",
@@ -85,7 +97,7 @@ export function buildUpdatedManifest(existing, options) {
   const next = {
     schema_version: 1,
     distro: existing.distro || "debian-13",
-    version: options.version || existing.version || "0.1.8",
+    version: options.version || existing.version || readDefaultRepoVersion(),
     base_build: options.baseBuild || existing.base_build || "20260712-2537",
     images: Array.isArray(existing.images) ? [...existing.images] : [],
   };
@@ -198,7 +210,7 @@ function parseCliArgs(argv) {
   return out;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const opts = parseCliArgs(process.argv.slice(2));
   const manifestPath = resolve(opts.manifest);
   const raw = readFileSync(manifestPath, "utf8");

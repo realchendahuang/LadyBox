@@ -11,7 +11,7 @@ function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'cage-release-version-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(root, 'VERSION'), '1.2.3-alpha.9\r\n');
-  for (const directory of ['ui', 'www']) {
+  for (const directory of ['ui', 'www', 'desktop-electron']) {
     mkdirSync(join(root, directory));
     writeFileSync(join(root, directory, 'package.json'), '{\r\n\t"name" : "fixture",\r\n\t"version": "1.2.3-alpha.9",\r\n\t"dependencies": {"same-version": "1.2.3-alpha.9"},\r\n\t"number": 900719925474099312345\r\n}\r\n');
     writeFileSync(join(root, directory, 'package-lock.json'), JSON.stringify({
@@ -23,8 +23,6 @@ function fixture(t) {
       metadata: [{ version: '1.2.3-alpha.9' }, true, null, 1.2e-3],
     }, null, 4) + '\n');
   }
-  mkdirSync(join(root, 'desktop-electron'));
-  writeFileSync(join(root, 'desktop-electron', 'package.json'), '{\n  "name": "ladybox-desktop",\n  "version": "1.2.3-alpha.9",\n  "private": true\n}\n');
   writeFileSync(join(root, 'ui', 'openapi.json'), '{\n  "openapi": "3.1.0",\n  "info": {\n    "title": "LadyBox Workbench API",\n    "version": "1.2.3-alpha.9"\n  },\n  "paths": {}\n}\n');
   return root;
 }
@@ -80,12 +78,12 @@ test('reserves existing tags including future draft tags and ignores noncanonica
   assert.equal(nextVersion('0.1.0', 'major', ['v2.4.9-rc.3']), '3.0.0');
 });
 
-test('returns seven edits without writing files or changing dependency data and formatting', t => {
+test('returns eight edits without writing files or changing dependency data and formatting', t => {
   const root = fixture(t);
-  const paths = ['VERSION', 'ui/package.json', 'ui/package-lock.json', 'www/package.json', 'www/package-lock.json', 'desktop-electron/package.json', 'ui/openapi.json'];
+  const paths = ['VERSION', 'ui/package.json', 'ui/package-lock.json', 'www/package.json', 'www/package-lock.json', 'desktop-electron/package.json', 'desktop-electron/package-lock.json', 'ui/openapi.json'];
   const before = new Map(paths.map(path => [join(root, path), readFileSync(join(root, path), 'utf8')]));
   const edits = versionFiles(root, '1.2.3');
-  assert.equal(edits.size, 7);
+  assert.equal(edits.size, 8);
   assert.deepEqual([...edits.keys()], [...before.keys()]);
   assert.equal(edits.get(join(root, 'VERSION')), '1.2.3\r\n');
   for (const [path, original] of before) {
@@ -103,7 +101,7 @@ test('returns seven edits without writing files or changing dependency data and 
 });
 
 test('rejects inconsistent versions in any package, lockfile, or OpenAPI manifest without writing', t => {
-  for (const path of ['ui/package.json', 'ui/package-lock.json', 'www/package.json', 'www/package-lock.json', 'desktop-electron/package.json', 'ui/openapi.json']) {
+  for (const path of ['ui/package.json', 'ui/package-lock.json', 'www/package.json', 'www/package-lock.json', 'desktop-electron/package.json', 'desktop-electron/package-lock.json', 'ui/openapi.json']) {
     const root = fixture(t);
     const file = join(root, path);
     const original = readFileSync(file, 'utf8');

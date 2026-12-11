@@ -28,6 +28,7 @@ import {
   isVersionAtLeast,
   readCurrentBundleVersion,
   validateAppTree,
+  verifyArm64MachO,
 } from "../src/updater.mjs";
 
 function makeFakeChild() {
@@ -283,6 +284,21 @@ test("install fails fast before download on unsigned/dev build or /Volumes bundl
   assert.equal(spawnCount, 0);
   assert.equal(volState.phase, "failed");
   assert.match(volState.message, /应用程序目录/);
+
+  // Running unpackaged from source must distinguish dev build from ad-hoc signed release
+  const devCtrl = new AppUpdateController({
+    configPath,
+    bundlePath: "",
+    spawnProcess: () => {
+      spawnCount += 1;
+      return makeFakeChild();
+    },
+  });
+  devCtrl.handle("install", { manual: true });
+  const devState = await devCtrl.waitForSettled(2000);
+  assert.equal(spawnCount, 0);
+  assert.equal(devState.phase, "failed");
+  assert.match(devState.message, /开发构建/);
 });
 
 test("full install lifecycle: download -> verify -> installer handshake -> stop confirmation (decline then confirm) -> COMMIT", async (t) => {
@@ -781,8 +797,137 @@ test("updater waits for COMMIT flush before calling onCommitQuit and handles ins
   ctrlB.prepared = { directory: stagedB, appPath: candB, version: "0.1.9", team: "TEAM123456" };
   ctrlB.handle("install", { manual: true });
   const failedState = await ctrlB.waitForSettled(3000);
+  assert.equal(existsSync(stagedB), true);
   assert.equal(quitCalls, 0);
   assert.equal(reconnectCalls, 1);
   assert.equal(failedState.phase, "failed");
   assert.equal(ctrlB.installationCommitted, false);
+});
+
+test("AppUpdateController preserves active verified-* rollback backup during CAGE_UPDATE_CONFIRMATION window and prunes stale dirs on normal launch", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ladybox-upd-rollback-guard-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const configPath = join(root, "config.json");
+  const updatesRoot = join(root, "updates");
+  const activeDir = join(updatesRoot, "verified-active-installer");
+  const activeBackup = join(activeDir, "previous.app");
+  mkdirSync(activeBackup, { recursive: true });
+  writeFileSync(join(activeBackup, "marker"), "previous-working-app");
+
+  const appPath = makeFakeAppBundle(root, { version: "0.1.9" });
+  const token = randomUUID();
+
+  // 1. Launch with valid CAGE_UPDATE_CONFIRMATION: MUST NOT delete active verified-* dir
+  const confirmCtrl = new AppUpdateController({
+    configPath,
+    bundlePath: appPath,
+    env: { ...process.env, CAGE_UPDATE_CONFIRMATION: token },
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(confirmCtrl.awaitingInitialWorkbench, true);
+  assert.equal(existsSync(activeDir), true, "active verified-* directory must survive post-update startup");
+  assert.equal(existsSync(join(activeBackup, "marker")), true, "previous.app rollback backup must remain intact");
+
+  // 2. Normal launch without CAGE_UPDATE_CONFIRMATION: stale verified-* dir IS pruned
+  const normalCtrl = new AppUpdateController({
+    configPath,
+    bundlePath: appPath,
+    env: { ...process.env, CAGE_UPDATE_CONFIRMATION: "" },
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(normalCtrl.awaitingInitialWorkbench, false);
+  assert.equal(existsSync(activeDir), false, "unreferenced verified-* directory should be pruned on normal startup");
+});
+
+test("verifyArm64MachO natively accepts arm64 thin/fat binaries and rejects x86_64 or non-Mach-O files without /usr/bin/lipo", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ladybox-macho-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const makeThinMachO64 = (cpuType, bigEndian = false) => {
+    const buf = Buffer.alloc(32);
+    if (bigEndian) {
+      buf.writeUInt32BE(0xfeedfacf, 0);
+      buf.writeUInt32BE(cpuType, 4);
+    } else {
+      buf.writeUInt32LE(0xfeedfacf, 0);
+      buf.writeUInt32LE(cpuType, 4);
+    }
+    return buf;
+  };
+
+  // 1. Thin arm64 little-endian accepted
+  const thinArm64 = join(root, "thin-arm64");
+  writeFileSync(thinArm64, makeThinMachO64(0x0100000c, false));
+  assert.equal(verifyArm64MachO(thinArm64), true);
+
+  // 2. Thin x86_64 rejected
+  const thinX86 = join(root, "thin-x86_64");
+  writeFileSync(thinX86, makeThinMachO64(0x01000007, false));
+  assert.throws(() => verifyArm64MachO(thinX86), /arm64/);
+
+  // 3. Universal Fat32 (x86_64 + arm64) accepted
+  const fat32Header = Buffer.alloc(8 + 2 * 20);
+  fat32Header.writeUInt32BE(0xcafebabe, 0);
+  fat32Header.writeUInt32BE(2, 4);
+  // x86_64 slice at offset 48, size 32
+  fat32Header.writeUInt32BE(0x01000007, 8);
+  fat32Header.writeUInt32BE(3, 12);
+  fat32Header.writeUInt32BE(48, 16);
+  fat32Header.writeUInt32BE(32, 20);
+  fat32Header.writeUInt32BE(12, 24);
+  // arm64 slice at offset 80, size 32
+  fat32Header.writeUInt32BE(0x0100000c, 28);
+  fat32Header.writeUInt32BE(0, 32);
+  fat32Header.writeUInt32BE(80, 36);
+  fat32Header.writeUInt32BE(32, 40);
+  fat32Header.writeUInt32BE(14, 44);
+  const fat32Path = join(root, "universal-fat32");
+  writeFileSync(fat32Path, Buffer.concat([fat32Header, makeThinMachO64(0x01000007), makeThinMachO64(0x0100000c)]));
+  assert.equal(verifyArm64MachO(fat32Path), true);
+
+  // 4. Universal Fat64 (x86_64 + arm64) accepted
+  const fat64Header = Buffer.alloc(8 + 2 * 32);
+  fat64Header.writeUInt32BE(0xcafebabf, 0);
+  fat64Header.writeUInt32BE(2, 4);
+  fat64Header.writeUInt32BE(0x01000007, 8);
+  fat64Header.writeUInt32BE(3, 12);
+  fat64Header.writeBigUInt64BE(72n, 16);
+  fat64Header.writeBigUInt64BE(32n, 24);
+  fat64Header.writeUInt32BE(0x0100000c, 40);
+  fat64Header.writeUInt32BE(0, 44);
+  fat64Header.writeBigUInt64BE(104n, 48);
+  fat64Header.writeBigUInt64BE(32n, 56);
+  const fat64Path = join(root, "universal-fat64");
+  writeFileSync(fat64Path, Buffer.concat([fat64Header, makeThinMachO64(0x01000007), makeThinMachO64(0x0100000c)]));
+  assert.equal(verifyArm64MachO(fat64Path), true);
+
+  // 5. Fat32 containing only x86_64 rejected
+  const x86FatHeader = Buffer.alloc(8 + 20);
+  x86FatHeader.writeUInt32BE(0xcafebabe, 0);
+  x86FatHeader.writeUInt32BE(1, 4);
+  x86FatHeader.writeUInt32BE(0x01000007, 8);
+  x86FatHeader.writeUInt32BE(28, 16);
+  x86FatHeader.writeUInt32BE(32, 20);
+  const x86FatPath = join(root, "x86-only-fat");
+  writeFileSync(x86FatPath, Buffer.concat([x86FatHeader, makeThinMachO64(0x01000007)]));
+  assert.throws(() => verifyArm64MachO(x86FatPath), /arm64/);
+
+  // 6. Java .class file sharing 0xCAFEBABE magic & plain text rejected
+  const javaClass = Buffer.alloc(64);
+  javaClass.writeUInt32BE(0xcafebabe, 0);
+  javaClass.writeUInt32BE(0x0000003d, 4);
+  const javaPath = join(root, "Fake.class");
+  writeFileSync(javaPath, javaClass);
+  assert.throws(() => verifyArm64MachO(javaPath), /arm64/);
+
+  const textPath = join(root, "script.sh");
+  writeFileSync(textPath, "#!/bin/sh\necho hello\n");
+  assert.throws(() => verifyArm64MachO(textPath), /arm64/);
+
+  // 7. Real host binary check on Apple Silicon macOS
+  if (process.platform === "darwin" && process.arch === "arm64") {
+    assert.equal(verifyArm64MachO(process.execPath), true);
+    assert.equal(verifyArm64MachO("/bin/ls"), true);
+  }
 });

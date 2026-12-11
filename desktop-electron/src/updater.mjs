@@ -2,13 +2,18 @@ import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
+  constants,
   copyFileSync,
   createReadStream,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -44,6 +49,116 @@ const MAX_STDOUT_BYTES = 1024 * 1024;
 const MAX_JSONL_BUFFER = 65_536;
 const MAX_RESULT_JSON_BYTES = 16_384;
 const MAX_INSTALLER_LINE_BYTES = 16_384;
+const MH_MAGIC_64 = 0xfeedfacf;
+const FAT_MAGIC = 0xcafebabe;
+const FAT_CIGAM = 0xbebafeca;
+const FAT_MAGIC_64 = 0xcafebabf;
+const FAT_CIGAM_64 = 0xbfbafeca;
+const CPU_TYPE_ARM64 = 0x0100000c;
+const MAX_FAT_ARCHES = 64;
+
+function isArm64MachO64Header(buf, offset = 0) {
+  if (!Buffer.isBuffer(buf) || offset + 32 > buf.length) return false;
+  if (buf.readUInt32LE(offset) === MH_MAGIC_64) {
+    return buf.readUInt32LE(offset + 4) === CPU_TYPE_ARM64;
+  }
+  if (buf.readUInt32BE(offset) === MH_MAGIC_64) {
+    return buf.readUInt32BE(offset + 4) === CPU_TYPE_ARM64;
+  }
+  return false;
+}
+
+/**
+ * Verifies natively (without spawning `/usr/bin/lipo`, which is an Xcode CLT shim
+ * on clean macOS installs) that `executablePath` is a valid 64-bit arm64 Mach-O
+ * binary or universal Fat/Fat64 binary containing an arm64 slice.
+ */
+export function verifyArm64MachO(executablePath, signal = null) {
+  if (signal?.aborted) throw new AppUpdateError("更新验证已取消");
+  let fd = -1;
+  try {
+    fd = openSync(executablePath, constants.O_RDONLY);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size < 32) {
+      throw new AppUpdateError("更新包可执行文件架构无效（需要 Apple Silicon arm64）");
+    }
+    const fileSize = st.size;
+    const head = Buffer.alloc(32);
+    const headRead = readSync(fd, head, 0, 32, 0);
+    if (headRead < 32) {
+      throw new AppUpdateError("更新包可执行文件架构无效（需要 Apple Silicon arm64）");
+    }
+
+    if (isArm64MachO64Header(head, 0)) {
+      return true;
+    }
+
+    const magicBE = head.readUInt32BE(0);
+    const isFat32 = magicBE === FAT_MAGIC || magicBE === FAT_CIGAM;
+    const isFat64 = magicBE === FAT_MAGIC_64 || magicBE === FAT_CIGAM_64;
+    if (!isFat32 && !isFat64) {
+      throw new AppUpdateError("更新包可执行文件架构无效（需要 Apple Silicon arm64）");
+    }
+
+    const isBigEndian = magicBE === FAT_MAGIC || magicBE === FAT_MAGIC_64;
+    const nfatArch = isBigEndian ? head.readUInt32BE(4) : head.readUInt32LE(4);
+    if (nfatArch < 1 || nfatArch > MAX_FAT_ARCHES) {
+      throw new AppUpdateError("更新包可执行文件架构无效（需要 Apple Silicon arm64）");
+    }
+
+    const entrySize = isFat64 ? 32 : 20;
+    const tableEnd = 8 + nfatArch * entrySize;
+    if (tableEnd > fileSize) {
+      throw new AppUpdateError("更新包可执行文件架构无效（需要 Apple Silicon arm64）");
+    }
+
+    const tableBuf = Buffer.alloc(tableEnd);
+    const tableRead = readSync(fd, tableBuf, 0, tableEnd, 0);
+    if (tableRead < tableEnd) {
+      throw new AppUpdateError("更新包可执行文件架构无效（需要 Apple Silicon arm64）");
+    }
+
+    const sliceHead = Buffer.alloc(32);
+    for (let i = 0; i < nfatArch; i += 1) {
+      if (signal?.aborted) throw new AppUpdateError("更新验证已取消");
+      const base = 8 + i * entrySize;
+      const cpuType = isBigEndian ? tableBuf.readUInt32BE(base) : tableBuf.readUInt32LE(base);
+      let sliceOffset;
+      let sliceSize;
+      if (isFat64) {
+        const offBig = isBigEndian ? tableBuf.readBigUInt64BE(base + 8) : tableBuf.readBigUInt64LE(base + 8);
+        const sizeBig = isBigEndian ? tableBuf.readBigUInt64BE(base + 16) : tableBuf.readBigUInt64LE(base + 16);
+        if (offBig > BigInt(Number.MAX_SAFE_INTEGER) || sizeBig > BigInt(Number.MAX_SAFE_INTEGER)) {
+          continue;
+        }
+        sliceOffset = Number(offBig);
+        sliceSize = Number(sizeBig);
+      } else {
+        sliceOffset = isBigEndian ? tableBuf.readUInt32BE(base + 8) : tableBuf.readUInt32LE(base + 8);
+        sliceSize = isBigEndian ? tableBuf.readUInt32BE(base + 12) : tableBuf.readUInt32LE(base + 12);
+      }
+      if (sliceOffset < tableEnd || sliceSize < 32 || sliceOffset + sliceSize > fileSize) {
+        continue;
+      }
+      if (cpuType === CPU_TYPE_ARM64) {
+        const got = readSync(fd, sliceHead, 0, 32, sliceOffset);
+        if (got === 32 && isArm64MachO64Header(sliceHead, 0)) {
+          return true;
+        }
+      }
+    }
+    throw new AppUpdateError("更新包可执行文件架构无效（需要 Apple Silicon arm64）");
+  } catch (err) {
+    if (err instanceof AppUpdateError) throw err;
+    throw new AppUpdateError("更新包可执行文件架构无效（需要 Apple Silicon arm64）");
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {}
+    }
+  }
+}
 
 export class AppUpdateError extends Error {
   constructor(message) {
@@ -356,7 +471,7 @@ export async function inspectSigningInfo(
         stderr.includes("adhoc"))
     ) {
       throw new AppUpdateError(
-        "当前为开发构建（无 Apple Developer ID 发布者签名），无法自动覆盖安装；请前往 GitHub Releases 下载正式安装包。",
+        "当前为开源自签名版本（无 Apple Developer ID 签名），请前往 GitHub Releases 下载新版安装包覆盖升级。",
       );
     }
     throw new AppUpdateError("更新应用的 Apple 签名无效或发布者不匹配");
@@ -377,12 +492,12 @@ export async function inspectSigningInfo(
   const teamMatch = /^TeamIdentifier=([A-Z0-9]{10})$/m.exec(details);
   if (!teamMatch) {
     throw new AppUpdateError(
-      "当前为开发构建（无 Apple Developer ID 发布者签名），无法自动覆盖安装；请前往 GitHub Releases 下载正式安装包。",
+      "当前为开源自签名版本或本地构建（无 Apple Developer ID 签名），不支持应用内自动覆盖安装；请前往 GitHub Releases 下载新版安装包覆盖升级。",
     );
   }
   const actualTeam = teamMatch[1];
   if (!TEAM_ID_RE.test(actualTeam)) {
-    throw new AppUpdateError("当前开发构建没有可验证的发布者，无法自动安装更新");
+    throw new AppUpdateError("当前版本没有可验证的 Apple Developer ID 发布者，请前往 GitHub Releases 手动下载更新");
   }
   if (expectedTeam && actualTeam !== expectedTeam) {
     throw new AppUpdateError("更新应用的发布者不匹配");
@@ -482,10 +597,7 @@ export async function verifyAppBundle(
   }
 
   await inspectSigning(appPath, { isBundle: true, expectedTeam: team, runCommand, signal });
-  await runCommand("/usr/bin/lipo", [join(appPath, "Contents", "MacOS", "Cage"), "-verify_arch", "arm64"], {
-    timeoutMs: 30_000,
-    signal,
-  });
+  verifyArm64MachO(join(appPath, "Contents", "MacOS", "Cage"), signal);
 
   for (const name of ["cage", "mihomo", "CageUpdateInstaller"]) {
     const nested = join(appPath, "Contents", "Resources", name);
@@ -588,7 +700,7 @@ export function readCurrentBundleVersion(bundlePath, fallback = "dev") {
  * Parity with desktop/Updates.swift (CageAppUpdater):
  * - Discovers and downloads verified releases via `cage app-update check|download`
  * - Performs independent SHA-256, DMG mount, tree traversal, Apple Developer ID codesign,
- *   lipo arm64, nested binary, and Gatekeeper spctl verification
+ *   native arm64 Mach-O header, nested binary, and Gatekeeper spctl verification
  * - Hands off atomic replacement, rollback, and relaunch to `CageUpdateInstaller`
  * - Writes `launch-<token>.json` confirmation on `markLaunchReady()` to complete handshake
  */
@@ -684,15 +796,19 @@ export class AppUpdateController {
       }
     } catch {}
 
-    const staleDirs = findStaleVerifiedDirectories(this.updatesRoot, preservingHint);
-    if (staleDirs.length > 0) {
-      queueMicrotask(() => {
-        for (const dir of staleDirs) {
-          try {
-            rmSync(dir, { recursive: true, force: true });
-          } catch {}
-        }
-      });
+    // During post-update confirmation window, CageUpdateInstaller is still running out of
+    // its active verified-* directory and relies on previous.app for rollback; never prune it.
+    if (!isValidUuid(this.env?.CAGE_UPDATE_CONFIRMATION)) {
+      const staleDirs = findStaleVerifiedDirectories(this.updatesRoot, preservingHint);
+      if (staleDirs.length > 0) {
+        queueMicrotask(() => {
+          for (const dir of staleDirs) {
+            try {
+              rmSync(dir, { recursive: true, force: true });
+            } catch {}
+          }
+        });
+      }
     }
   }
 
@@ -972,8 +1088,14 @@ export class AppUpdateController {
   }
 
   async _startDownloadWithPreflight() {
-    if (!this.bundlePath || this.bundlePath.startsWith("/Volumes/") || !this.bundlePath.endsWith(".app")) {
+    if (this.bundlePath?.startsWith("/Volumes/")) {
       this._failure("请先将 LadyBox 安装到应用程序目录，再自动更新");
+      return;
+    }
+    if (!this.bundlePath || !this.bundlePath.endsWith(".app")) {
+      this._failure(
+        "当前为本地开发构建（非打包应用），不支持应用内自动覆盖安装；请前往 GitHub Releases 下载新版安装包。",
+      );
       return;
     }
     this.generation += 1;

@@ -143,6 +143,49 @@ if let cgImage = ctx.makeImage() {
 }
 SWIFT
 
+if [[ "$skip_notarization" == 1 ]]; then
+cat > "$dmg_root/安装说明 - Read Me.txt" <<'EOF'
+LadyBox — 独立、安全的本机 Claude 隔离工作台（开源 Ad-hoc 自签名直发版）
+
+1. 下载本安装包后，请先使用随发 `SHA256SUMS` 校验 `.dmg` 文件完整性（例如 `shasum -a 256 -c SHA256SUMS`）。
+2. 将 LadyBox.app 拖入 Applications（应用程序）。
+3. 首次打开（Ad-hoc 签名放行）：本开源分发包采用本地 Ad-hoc 自签名、未经 Apple Developer ID 公证。首次打开若遇 macOS Gatekeeper 安全拦截，请在确认 `SHA256SUMS` 校验一致后，前往「系统设置 → 隐私与安全性」点击「仍要打开」，或在终端运行：
+   xattr -dr com.apple.quarantine /Applications/LadyBox.app
+4. 打开 LadyBox 并确认存储位置后，无需先配代理即可一键启动内置 Debian 13 隔离环境（未配置代理时外网保持关闭、绝不回退宿主机直连）。首次启动会优先拉取经 SHA-512 校验的预烘焙镜像（未发布或不可用时自动回退官方 Debian 13 云镜像并准备组件），请保持宿主机网络连接。
+5. 按需选择模型接入方式：
+   - 自定义模型供应商（无需官方订阅）：前往「设置 → 模型供应商」，可直接启用 Magpie 本机路由（免外网代理直连），或配置 DeepSeek、智谱 GLM、MiniMax、Kimi、OpenRouter 等 10 项预设；真实 API Key 仅留存宿主机，经单端口安全桥接转发并与官方订阅物理隔离。
+   - 官方 Claude 订阅或隔离上网：前往「设置 → 网络与代理」添加 Clash/Mihomo 订阅、本地配置或手动节点，选择最终出口并应用代理，通过三路网络检查后即可登录账户。
+6. 在工作台添加本机项目（macOS 原生支持零重启热插拔）即可在无外框双栏工作区或终端中使用 Claude Code；也可以直接将项目文件夹拖到程序坞中的 LadyBox 图标打开。
+
+运行要求：Apple Silicon Mac、macOS 14 或更新版本。无需在本机预装 Go、Node.js 或 Clash。
+LadyBox 不提供代理服务、模型额度或 Claude 账户。仅您明确共享的项目目录会挂载到隔离环境，请定期备份重要项目。
+升级方式：应用支持自动发现新版本与菜单栏「检查应用更新…」。开源 Ad-hoc 自签名版本不支持应用内一键覆盖安装；发现新版本后请先保存工作并退出 LadyBox，从 GitHub Releases 下载最新 `.dmg` 并核对 `SHA256SUMS` 后覆盖安装到 Applications 即可（配置、登录状态、项目授权与虚拟机持久化磁盘都会完整保留）。
+
+---
+
+LadyBox — Isolated local Claude workbench (Open-source Ad-hoc signed release)
+
+1. Verify the downloaded `.dmg` against `SHA256SUMS` (`shasum -a 256 -c SHA256SUMS`).
+2. Drag LadyBox.app into Applications.
+3. First launch (macOS Gatekeeper for Ad-hoc builds): this open-source build is Ad-hoc signed without Apple notarization. After confirming `SHA256SUMS` matches, if macOS blocks the first launch, go to System Settings > Privacy & Security and click "Open Anyway", or run:
+   xattr -dr com.apple.quarantine /Applications/LadyBox.app
+4. Launch LadyBox from Applications, confirm your storage folder, and start the built-in Debian 13 isolated environment—no proxy is required for local offline use (external internet stays closed with no direct host fallback).
+
+Choose how to connect Claude Code as needed:
+- Custom model providers (Settings > Model Providers): enable Magpie local routing without an external proxy, or configure presets such as DeepSeek, GLM, MiniMax, Kimi, and OpenRouter. API keys stay strictly on the host.
+- Official Claude subscription or external browsing (Settings > Network & Proxy): import your Clash/Mihomo subscription or proxy node, select an exit node, and apply it to run network checks.
+
+Upgrading: Ad-hoc builds check for updates automatically but do not overwrite themselves in place. Quit LadyBox, download the latest `.dmg` from GitHub Releases, verify `SHA256SUMS`, and replace LadyBox.app in Applications (your settings, accounts, and VM disk are preserved).
+
+You can also drag any project folder onto the LadyBox Dock icon (or run `open -a LadyBox <dir>`) to open it.
+Requires Apple Silicon and macOS 14+. Bring your own proxy, API key, or Claude account.
+
+入门文档 / Getting started:
+https://github.com/realchendahuang/LadyBox/blob/main/docs/getting-started.md
+问题反馈 / Issues:
+https://github.com/realchendahuang/LadyBox/issues
+EOF
+else
 cat > "$dmg_root/安装说明 - Read Me.txt" <<'EOF'
 LadyBox — 独立、安全的本机 Claude 隔离工作台
 
@@ -182,6 +225,7 @@ https://github.com/realchendahuang/LadyBox/blob/main/docs/getting-started.md
 问题反馈 / Issues:
 https://github.com/realchendahuang/LadyBox/issues
 EOF
+fi
 
 artifact="LadyBox-$version-macos-arm64.dmg"
 stage_dmg="$stage/LadyBox-rw.dmg"
@@ -256,7 +300,7 @@ if [[ -z "$core_version" || ! "$core_source_checksum" =~ ^[a-f0-9]{64}$ ]]; then
   exit 1
 fi
 core_source="mihomo-$core_version-source.tar.gz"
-curl --fail --location --retry 2 --connect-timeout 15 --max-time 180 \
+curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --retry 2 --connect-timeout 15 --max-time 180 \
   "https://github.com/MetaCubeX/mihomo/archive/refs/tags/$core_version.tar.gz" \
   -o "$release/$core_source.part"
 actual_core_source_checksum="$(shasum -a 256 "$release/$core_source.part" | cut -d ' ' -f 1)"

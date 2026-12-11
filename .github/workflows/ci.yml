@@ -37,6 +37,7 @@ jobs:
         run: |
           node scripts/check-repository-files.mjs
           node scripts/check-version.mjs
+          node scripts/update-prebaked-manifest.mjs --check
           node --test scripts/release-version.test.mjs scripts/release-control.test.mjs scripts/prepare-release-assets.test.mjs scripts/update-prebaked-manifest.test.mjs
       - name: Validate workflow syntax
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.11 -color
@@ -53,7 +54,7 @@ jobs:
           node --test scripts/cleanup-apps.test.mjs scripts/collect-app-licenses.test.mjs
           npm --prefix desktop-electron test
       - name: Shell script lint
-        run: shellcheck agent-vm.sh agent-vm.setup.sh internal/cage/*.sh scripts/*.sh deploy/image/bake-debian13.sh
+        run: shellcheck agent-vm.sh agent-vm.setup.sh internal/cage/*.sh scripts/*.sh scripts/licenses deploy/image/bake-debian13.sh tests/*.sh www/public/install.sh
   lint-and-ui:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

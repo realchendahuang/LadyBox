@@ -1,10 +1,10 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { applyQuarantineAttr } from "./downloads.mjs";
+import { applyQuarantineAttr, copyQuarantinedFileAtomic } from "./downloads.mjs";
 import {
   fileCommandProtectsQuit,
   isControlledMainFrameURL,
@@ -667,8 +667,7 @@ export class NativeBridgeController {
           // Fallback to host download manager staging if record lives locally in Electron.
           const src = this.browserManager?.downloads?.sourceFile?.(id);
           if (src) {
-            copyFileSync(src, res.filePath);
-            this.applyQuarantine(res.filePath);
+            copyQuarantinedFileAtomic(src, res.filePath, { applyQuarantine: this.applyQuarantine });
             return { ok: true, path: res.filePath };
           }
           throw err;

@@ -1,20 +1,62 @@
 import {
+  closeSync,
+  constants,
   existsSync,
+  lstatSync,
   mkdirSync,
+  openSync,
+  readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
-import { join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import * as zlib from "node:zlib";
 
-const runFile = promisify(execFile);
 const EXTENSION_ID_RE = /^[a-p]{32}$/;
 export const EXTENSION_UPLOAD_LIMIT = 32 << 20;
 export const EXTENSION_EXTRACTED_LIMIT = 128 << 20;
+const MAX_EXTENSION_ENTRIES = 4000;
+const MAX_MANIFEST_BYTES = 1 * 1024 * 1024;
+const ZIP_EOCD_SIG = 0x06054b50;
+const ZIP_CD_SIG = 0x02014b50;
+const ZIP_LFH_SIG = 0x04034b50;
+const ZIP_FLAG_ENCRYPTED = 0x0001;
+const ZIP_METHOD_STORE = 0;
+const ZIP_METHOD_DEFLATE = 8;
+const ZIP_FEED_CHUNK = 16 * 1024;
+const UNIX_IFMT = 0o170000;
+const UNIX_IFLNK = 0o120000;
+const UNIX_IFREG = 0o100000;
+const UNIX_IFDIR = 0o040000;
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let c = i;
+    for (let k = 0; k < 8; k += 1) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function updateCrc32(buf, prev = 0) {
+  if (typeof zlib.crc32 === "function") {
+    return zlib.crc32(buf, prev) >>> 0;
+  }
+  let crc = (prev ^ 0xffffffff) >>> 0;
+  for (let i = 0; i < buf.length; i += 1) {
+    crc = CRC32_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
 
 function idForBuffer(buf) {
   return createHash("sha256")
@@ -24,93 +66,347 @@ function idForBuffer(buf) {
     .replace(/./g, (ch) => String.fromCharCode(97 + Number.parseInt(ch, 16)));
 }
 
+function findZipEocd(buf) {
+  if (buf.length < 22) {
+    throw new Error("扩展压缩包格式无效或已损坏");
+  }
+  const minPos = Math.max(0, buf.length - 65557);
+  for (let pos = buf.length - 22; pos >= minPos; pos -= 1) {
+    if (buf.readUInt32LE(pos) === ZIP_EOCD_SIG) {
+      const commentLen = buf.readUInt16LE(pos + 20);
+      if (pos + 22 + commentLen === buf.length) {
+        return pos;
+      }
+    }
+  }
+  throw new Error("扩展压缩包格式无效或已损坏");
+}
+
+function parseZipEntries(buf) {
+  const eocdPos = findZipEocd(buf);
+  const diskNum = buf.readUInt16LE(eocdPos + 4);
+  const cdStartDisk = buf.readUInt16LE(eocdPos + 6);
+  const entriesOnDisk = buf.readUInt16LE(eocdPos + 8);
+  const totalEntries = buf.readUInt16LE(eocdPos + 10);
+  const cdSize = buf.readUInt32LE(eocdPos + 12);
+  const cdOffset = buf.readUInt32LE(eocdPos + 16);
+
+  if (
+    diskNum !== 0 ||
+    cdStartDisk !== 0 ||
+    entriesOnDisk !== totalEntries ||
+    totalEntries === 0xffff ||
+    cdSize === 0xffffffff ||
+    cdOffset === 0xffffffff
+  ) {
+    throw new Error("不支持分卷或 ZIP64 扩展压缩包");
+  }
+  if (totalEntries > MAX_EXTENSION_ENTRIES) {
+    throw new Error("扩展包内文件数量过多");
+  }
+  if (cdOffset + cdSize > eocdPos) {
+    throw new Error("扩展压缩包目录索引已损坏");
+  }
+
+  const entries = [];
+  let cursor = cdOffset;
+  const cdEnd = cdOffset + cdSize;
+  for (let i = 0; i < totalEntries; i += 1) {
+    if (cursor + 46 > cdEnd || buf.readUInt32LE(cursor) !== ZIP_CD_SIG) {
+      throw new Error("扩展压缩包目录索引已损坏");
+    }
+    const flags = buf.readUInt16LE(cursor + 8);
+    const method = buf.readUInt16LE(cursor + 10);
+    const crc32 = buf.readUInt32LE(cursor + 16);
+    const compressedSize = buf.readUInt32LE(cursor + 20);
+    const uncompressedSize = buf.readUInt32LE(cursor + 24);
+    const nameLen = buf.readUInt16LE(cursor + 28);
+    const extraLen = buf.readUInt16LE(cursor + 30);
+    const commentLen = buf.readUInt16LE(cursor + 32);
+    const externalAttr = buf.readUInt32LE(cursor + 38);
+    const localHeaderOffset = buf.readUInt32LE(cursor + 42);
+    const recordEnd = cursor + 46 + nameLen + extraLen + commentLen;
+    if (recordEnd > cdEnd) {
+      throw new Error("扩展压缩包目录索引已损坏");
+    }
+    if (
+      compressedSize === 0xffffffff ||
+      uncompressedSize === 0xffffffff ||
+      localHeaderOffset === 0xffffffff
+    ) {
+      throw new Error("不支持 ZIP64 扩展压缩包");
+    }
+    if ((flags & ZIP_FLAG_ENCRYPTED) !== 0) {
+      throw new Error("不支持加密的扩展压缩包");
+    }
+    if (method !== ZIP_METHOD_STORE && method !== ZIP_METHOD_DEFLATE) {
+      throw new Error("扩展压缩包包含不支持的压缩方式");
+    }
+
+    const name = buf.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8");
+    cursor = recordEnd;
+
+    if (
+      !name ||
+      name.includes("\0") ||
+      name.startsWith("/") ||
+      name.includes("\\") ||
+      name.split("/").some((part) => part === ".." || part === ".")
+    ) {
+      throw new Error("扩展压缩包包含非法路径");
+    }
+
+    const unixType = (externalAttr >>> 16) & UNIX_IFMT;
+    if (unixType === UNIX_IFLNK) {
+      throw new Error("扩展压缩包不支持符号链接");
+    }
+    if (unixType !== 0 && unixType !== UNIX_IFREG && unixType !== UNIX_IFDIR) {
+      throw new Error("扩展压缩包包含不支持的文件类型");
+    }
+    const isDir = name.endsWith("/") || unixType === UNIX_IFDIR;
+
+    if (localHeaderOffset + 30 > cdOffset || buf.readUInt32LE(localHeaderOffset) !== ZIP_LFH_SIG) {
+      throw new Error("扩展压缩包文件头已损坏");
+    }
+    const lfhNameLen = buf.readUInt16LE(localHeaderOffset + 26);
+    const lfhExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
+    const dataOffset = localHeaderOffset + 30 + lfhNameLen + lfhExtraLen;
+    if (dataOffset + compressedSize > cdOffset) {
+      throw new Error("扩展压缩包文件数据越界或已损坏");
+    }
+
+    entries.push({
+      name,
+      isDir,
+      method,
+      crc32,
+      compressedSize,
+      uncompressedSize,
+      dataOffset,
+    });
+  }
+  return entries;
+}
+
+function inflateBoundedToFd(compressed, fd, { maxRemainingBytes, expectedCrc32, expectedSize }) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const inflater = zlib.createInflateRaw({ chunkSize: ZIP_FEED_CHUNK });
+    let entryBytes = 0;
+    let actualCrc = 0;
+    let settled = false;
+    let feedOffset = 0;
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      inflater.destroy();
+      rejectPromise(err);
+    };
+
+    inflater.on("data", (chunk) => {
+      if (settled) return;
+      entryBytes += chunk.length;
+      if (entryBytes > maxRemainingBytes) {
+        fail(new Error("扩展解压后体积不能超过 128 MB"));
+        return;
+      }
+      try {
+        actualCrc = updateCrc32(chunk, actualCrc);
+        writeSync(fd, chunk);
+      } catch (err) {
+        fail(err);
+      }
+    });
+
+    inflater.on("error", (err) => {
+      if (settled) return;
+      fail(new Error(err?.message?.includes("128 MB") ? err.message : "扩展压缩包解压失败或已损坏"));
+    });
+
+    inflater.on("end", () => {
+      if (settled) return;
+      if ((actualCrc >>> 0) !== (expectedCrc32 >>> 0) || entryBytes !== expectedSize) {
+        fail(new Error("扩展压缩包校验失败或已损坏"));
+        return;
+      }
+      settled = true;
+      resolvePromise(entryBytes);
+    });
+
+    const pump = () => {
+      while (!settled && feedOffset < compressed.length) {
+        const end = Math.min(feedOffset + ZIP_FEED_CHUNK, compressed.length);
+        const slice = compressed.subarray(feedOffset, end);
+        feedOffset = end;
+        const ok = inflater.write(slice);
+        if (!ok) {
+          inflater.once("drain", pump);
+          return;
+        }
+      }
+      if (!settled) {
+        inflater.end();
+      }
+    };
+    pump();
+  });
+}
+
+function findExtensionManifest(realDest) {
+  const candidates = [];
+  const walk = (dir, depth) => {
+    if (depth > 2) return;
+    let entries = [];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      return;
+    }
+    entries.sort();
+    for (const name of entries) {
+      const full = join(dir, name);
+      const lst = lstatSync(full);
+      if (lst.isSymbolicLink()) continue;
+      if (lst.isFile() && name === "manifest.json") {
+        const rel = relative(realDest, dir) || ".";
+        candidates.push({ depth, rel, path: full, size: lst.size });
+      } else if (lst.isDirectory() && depth < 2) {
+        walk(full, depth + 1);
+      }
+    }
+  };
+  walk(realDest, 0);
+  if (candidates.length === 0) {
+    throw new Error("未找到 manifest.json，请确认上传的是有效的 Chrome 扩展 ZIP");
+  }
+  candidates.sort((a, b) => a.depth - b.depth || a.rel.localeCompare(b.rel));
+  return candidates[0];
+}
+
 /**
- * Extracts and validates a Chrome extension ZIP safely (anti zip-slip, streaming
- * bounded decompression against Zip Bombs, validates manifest.json).
+ * Extracts and validates a Chrome extension ZIP natively using `node:zlib`
+ * (zero external tools — no `/usr/bin/python3` CLT shim dependency; enforces
+ * anti zip-slip, no symlinks/special files, CRC-32 integrity, streaming bounded
+ * decompression against Zip Bombs, and manifest.json validation).
  */
 export async function extractExtensionZip(
   archivePath,
   destinationDir,
   { maxExtractedBytes = EXTENSION_EXTRACTED_LIMIT } = {},
 ) {
-  const pyScript = `
-import json, os, sys, zipfile
-archive, dest = sys.argv[1], os.path.realpath(sys.argv[2])
-max_total = int(sys.argv[3])
-max_manifest = 1 * 1024 * 1024
-chunk_size = 64 * 1024
-written_total = 0
-with zipfile.ZipFile(archive, "r") as zf:
-    infos = zf.infolist()
-    if len(infos) > 4000:
-        raise ValueError("扩展包内文件数量过多")
-    for info in infos:
-        name = info.filename
-        if not name or name.startswith("/") or "\\\\" in name or ".." in name.split("/"):
-            raise ValueError("扩展压缩包包含非法路径")
-        mode = (info.external_attr >> 16) & 0o170000
-        if mode == 0o120000:
-            raise ValueError("扩展压缩包不支持符号链接")
-        # Fast-fail on obviously oversized header, but enforce actual decompressed byte count below.
-        if info.file_size > max_total or written_total + info.file_size > max_total:
-            raise ValueError("扩展解压后体积不能超过 128 MB")
-        target = os.path.realpath(os.path.join(dest, name))
-        if target != dest and not target.startswith(dest + os.sep):
-            raise ValueError("扩展压缩包路径越界")
-        if info.is_dir():
-            os.makedirs(target, exist_ok=True)
-        else:
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            with zf.open(info, "r") as src, open(target, "wb") as dst:
-                while True:
-                    remaining = max_total - written_total
-                    chunk = src.read(min(chunk_size, remaining + 1))
-                    if not chunk:
-                        break
-                    written_total += len(chunk)
-                    if written_total > max_total:
-                        raise ValueError("扩展解压后体积不能超过 128 MB")
-                    dst.write(chunk)
+  const archiveStat = statSync(archivePath);
+  if (!archiveStat.isFile() || archiveStat.size > Math.max(EXTENSION_UPLOAD_LIMIT, maxExtractedBytes)) {
+    throw new Error("扩展 ZIP 不能超过 32 MB");
+  }
 
-candidates = []
-for root, dirs, files in os.walk(dest):
-    rel = os.path.relpath(root, dest)
-    depth = 0 if rel == "." else rel.count(os.sep) + 1
-    if depth > 2:
-        dirs[:] = []
-        continue
-    if "manifest.json" in files:
-        candidates.append((depth, rel, os.path.join(root, "manifest.json")))
-if not candidates:
-    raise ValueError("未找到 manifest.json，请确认上传的是有效的 Chrome 扩展 ZIP")
-candidates.sort(key=lambda item: item[0])
-_, rel, manifest_path = candidates[0]
-if os.path.getsize(manifest_path) > max_manifest:
-    raise ValueError("manifest.json 文件过大")
-with open(manifest_path, "r", encoding="utf-8") as fh:
-    manifest = json.load(fh)
-if not isinstance(manifest, dict) or not manifest.get("name") or not manifest.get("version"):
-    raise ValueError("manifest.json 缺少有效的 name 或 version 字段")
-out = {
-    "relative": "." if rel == "." else rel,
-    "name": str(manifest.get("name", ""))[:120],
-    "version": str(manifest.get("version", ""))[:40],
-    "description": str(manifest.get("description", ""))[:300],
-    "permissions": [str(p)[:100] for p in (manifest.get("permissions") or []) if isinstance(p, str)][:40],
-    "hostPermissions": [str(p)[:200] for p in (manifest.get("host_permissions") or []) if isinstance(p, str)][:40],
-    "key": manifest.get("key") if isinstance(manifest.get("key"), str) else "",
-}
-print(json.dumps(out))
-`;
-  const { stdout } = await runFile(
-    "/usr/bin/python3",
-    ["-c", pyScript, archivePath, destinationDir, String(maxExtractedBytes)],
-    {
-      maxBuffer: 1 << 20,
-      timeout: 15000,
-    },
-  );
-  return JSON.parse(stdout);
+  const realDest = realpathSync(destinationDir);
+  const destPrefix = realDest.endsWith(sep) ? realDest : `${realDest}${sep}`;
+  const buf = readFileSync(archivePath);
+  const entries = parseZipEntries(buf);
+
+  let writtenTotal = 0;
+  for (const entry of entries) {
+    if (entry.uncompressedSize > maxExtractedBytes || writtenTotal + entry.uncompressedSize > maxExtractedBytes) {
+      throw new Error("扩展解压后体积不能超过 128 MB");
+    }
+    const trimmed = entry.name.replace(/\/+$/, "");
+    if (!trimmed) {
+      if (entry.isDir) continue;
+      throw new Error("扩展压缩包包含非法路径");
+    }
+    const target = resolve(realDest, trimmed);
+    if (target !== realDest && !target.startsWith(destPrefix)) {
+      throw new Error("扩展压缩包路径越界");
+    }
+
+    if (entry.isDir) {
+      mkdirSync(target, { recursive: true, mode: 0o700 });
+      const resolvedDir = realpathSync(target);
+      if (resolvedDir !== realDest && !resolvedDir.startsWith(destPrefix)) {
+        throw new Error("扩展压缩包路径越界");
+      }
+      continue;
+    }
+
+    const parentDir = dirname(target);
+    mkdirSync(parentDir, { recursive: true, mode: 0o700 });
+    const resolvedParent = realpathSync(parentDir);
+    if (resolvedParent !== realDest && !resolvedParent.startsWith(destPrefix)) {
+      throw new Error("扩展压缩包路径越界");
+    }
+
+    const compressed = buf.subarray(entry.dataOffset, entry.dataOffset + entry.compressedSize);
+    let fd = -1;
+    try {
+      fd = openSync(
+        target,
+        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0),
+        0o600,
+      );
+      if (entry.method === ZIP_METHOD_STORE) {
+        if (entry.compressedSize !== entry.uncompressedSize) {
+          throw new Error("扩展压缩包校验失败或已损坏");
+        }
+        if (writtenTotal + compressed.length > maxExtractedBytes) {
+          throw new Error("扩展解压后体积不能超过 128 MB");
+        }
+        if (updateCrc32(compressed, 0) !== (entry.crc32 >>> 0)) {
+          throw new Error("扩展压缩包校验失败或已损坏");
+        }
+        if (compressed.length > 0) {
+          writeSync(fd, compressed);
+        }
+        writtenTotal += compressed.length;
+      } else {
+        const entryWritten = await inflateBoundedToFd(compressed, fd, {
+          maxRemainingBytes: maxExtractedBytes - writtenTotal,
+          expectedCrc32: entry.crc32,
+          expectedSize: entry.uncompressedSize,
+        });
+        writtenTotal += entryWritten;
+      }
+    } catch (err) {
+      if (err?.code === "EEXIST") {
+        throw new Error("扩展压缩包包含重复文件路径");
+      }
+      throw err;
+    } finally {
+      if (fd >= 0) {
+        try {
+          closeSync(fd);
+        } catch {}
+      }
+    }
+  }
+
+  const found = findExtensionManifest(realDest);
+  if (found.size > MAX_MANIFEST_BYTES) {
+    throw new Error("manifest.json 文件过大");
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(found.path, "utf8"));
+  } catch {
+    throw new Error("manifest.json 不是有效的 UTF-8 JSON 文件");
+  }
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest) || !manifest.name || !manifest.version) {
+    throw new Error("manifest.json 缺少有效的 name 或 version 字段");
+  }
+  return {
+    relative: found.rel === "." ? "." : found.rel.replace(/\\/g, "/"),
+    name: String(manifest.name || "").slice(0, 120),
+    version: String(manifest.version || "").slice(0, 40),
+    description: String(manifest.description || "").slice(0, 300),
+    permissions: (Array.isArray(manifest.permissions) ? manifest.permissions : [])
+      .filter((p) => typeof p === "string")
+      .slice(0, 40)
+      .map((p) => p.slice(0, 100)),
+    hostPermissions: (Array.isArray(manifest.host_permissions) ? manifest.host_permissions : [])
+      .filter((p) => typeof p === "string")
+      .slice(0, 40)
+      .map((p) => p.slice(0, 200)),
+    key: typeof manifest.key === "string" ? manifest.key : "",
+  };
 }
 
 function getExtensionsApi(ses) {
@@ -150,7 +446,9 @@ export class HostExtensionsManager {
           EXTENSION_ID_RE.test(entry.id) &&
           /^[a-f0-9-]{36}$/.test(entry.package) &&
           typeof entry.relative === "string" &&
-          entry.relative !== ".."
+          !isAbsolute(entry.relative) &&
+          !entry.relative.includes("\\") &&
+          !entry.relative.split("/").includes("..")
         ) {
           this.records.set(entry.id, entry);
         }
@@ -165,7 +463,12 @@ export class HostExtensionsManager {
   }
 
   _packagePath(entry) {
-    return resolve(join(this.root, "packages", entry.package, entry.relative || "."));
+    const pkgRoot = resolve(join(this.root, "packages", entry.package));
+    const resolved = resolve(join(pkgRoot, entry.relative || "."));
+    if (resolved !== pkgRoot && !resolved.startsWith(`${pkgRoot}${sep}`)) {
+      throw new Error("扩展目录路径越界");
+    }
+    return resolved;
   }
 
   async restoreForSession(ses) {

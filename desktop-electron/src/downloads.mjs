@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { basename, extname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import os from "node:os";
 import { isValidDownloadName, sanitizeDownloadName } from "./policy.mjs";
 
@@ -27,6 +27,57 @@ export function applyQuarantineAttr(filePath, { runSync = execFileSync } = {}) {
     stdio: "ignore",
     timeout: 5000,
   });
+}
+
+/**
+ * Copies `sourcePath` to `destPath` atomically via a same-directory temp file
+ * that is quarantined BEFORE replacing `destPath`. On any failure (including
+ * xattr failure), removes the temp file so an unquarantined file is never left
+ * behind at `destPath`.
+ */
+export function copyQuarantinedFileAtomic(
+  sourcePath,
+  destPath,
+  { applyQuarantine = applyQuarantineAttr } = {},
+) {
+  const tmpPath = join(dirname(destPath), `.ladybox-dl-${randomUUID()}.tmp`);
+  try {
+    copyFileSync(sourcePath, tmpPath);
+    applyQuarantine(tmpPath);
+    renameSync(tmpPath, destPath);
+  } catch (err) {
+    try {
+      unlinkSync(tmpPath);
+    } catch {}
+    throw err;
+  }
+}
+
+/**
+ * Moves a staged workbench/IDE download to its user-selected destination while
+ * guaranteeing macOS `com.apple.quarantine` is applied before the file is
+ * exposed at `finalPath` (falling back to atomic quarantined copy across volumes).
+ */
+export function finalizeQuarantinedFile(
+  stagingPath,
+  finalPath,
+  { applyQuarantine = applyQuarantineAttr } = {},
+) {
+  applyQuarantine(stagingPath);
+  try {
+    renameSync(stagingPath, finalPath);
+  } catch {
+    copyQuarantinedFileAtomic(stagingPath, finalPath, { applyQuarantine });
+    return;
+  }
+  try {
+    applyQuarantine(finalPath);
+  } catch (err) {
+    try {
+      unlinkSync(finalPath);
+    } catch {}
+    throw err;
+  }
 }
 
 function uniqueDestPath(dir, filename) {

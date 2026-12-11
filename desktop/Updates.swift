@@ -190,8 +190,102 @@ enum CageUpdateFiles {
         if let expectedTeam, actual != expectedTeam { throw CageUpdateError("更新应用的发布者不匹配") }
         return actual
     }
+    private static let machOMagic64: UInt32 = 0xfeedfacf
+    private static let fatMagic: UInt32 = 0xcafebabe
+    private static let fatCigam: UInt32 = 0xbebafeca
+    private static let fatMagic64: UInt32 = 0xcafebabf
+    private static let fatCigam64: UInt32 = 0xbfbafeca
+    private static let cpuTypeArm64: UInt32 = 0x0100000c
+    private static let maxFatArches: UInt32 = 64
+
+    private static func readUInt32(_ data: Data, at offset: Int, bigEndian: Bool) -> UInt32 {
+        let b0 = UInt32(data[offset])
+        let b1 = UInt32(data[offset + 1])
+        let b2 = UInt32(data[offset + 2])
+        let b3 = UInt32(data[offset + 3])
+        if bigEndian {
+            return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+        }
+        return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+    }
+
+    private static func readUInt64(_ data: Data, at offset: Int, bigEndian: Bool) -> UInt64 {
+        let hi = UInt64(readUInt32(data, at: offset, bigEndian: bigEndian))
+        let lo = UInt64(readUInt32(data, at: offset + 4, bigEndian: bigEndian))
+        return bigEndian ? ((hi << 32) | lo) : ((lo << 32) | hi)
+    }
+
+    private static func isArm64MachO64Header(_ data: Data) -> Bool {
+        guard data.count >= 32 else { return false }
+        if readUInt32(data, at: 0, bigEndian: false) == machOMagic64 {
+            return readUInt32(data, at: 4, bigEndian: false) == cpuTypeArm64
+        }
+        if readUInt32(data, at: 0, bigEndian: true) == machOMagic64 {
+            return readUInt32(data, at: 4, bigEndian: true) == cpuTypeArm64
+        }
+        return false
+    }
+
     static func verifyArchitecture(_ executable: URL, validation: CageUpdateValidation? = nil) throws {
-        _ = try run("/usr/bin/lipo", [executable.path, "-verify_arch", "arm64"], validation: validation)
+        try validation?.checkCancellation()
+        let values = try executable.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true, let fileSize = values.fileSize, fileSize >= 32 else {
+            throw CageUpdateError("更新包可执行文件架构无效（需要 Apple Silicon arm64）")
+        }
+        let handle = try FileHandle(forReadingFrom: executable)
+        defer { try? handle.close() }
+        guard let head = try handle.read(upToCount: 32), head.count >= 32 else {
+            throw CageUpdateError("更新包可执行文件架构无效（需要 Apple Silicon arm64）")
+        }
+        if isArm64MachO64Header(head) {
+            return
+        }
+        let magicBE = readUInt32(head, at: 0, bigEndian: true)
+        let isFat32 = magicBE == fatMagic || magicBE == fatCigam
+        let isFat64 = magicBE == fatMagic64 || magicBE == fatCigam64
+        guard isFat32 || isFat64 else {
+            throw CageUpdateError("更新包可执行文件架构无效（需要 Apple Silicon arm64）")
+        }
+        let isBigEndian = magicBE == fatMagic || magicBE == fatMagic64
+        let nfatArch = readUInt32(head, at: 4, bigEndian: isBigEndian)
+        guard nfatArch >= 1, nfatArch <= maxFatArches else {
+            throw CageUpdateError("更新包可执行文件架构无效（需要 Apple Silicon arm64）")
+        }
+        let entrySize = isFat64 ? 32 : 20
+        let tableEnd = 8 + Int(nfatArch) * entrySize
+        guard tableEnd <= fileSize else {
+            throw CageUpdateError("更新包可执行文件架构无效（需要 Apple Silicon arm64）")
+        }
+        try handle.seek(toOffset: 0)
+        guard let table = try handle.read(upToCount: tableEnd), table.count == tableEnd else {
+            throw CageUpdateError("更新包可执行文件架构无效（需要 Apple Silicon arm64）")
+        }
+        let totalSize = UInt64(fileSize)
+        for i in 0..<Int(nfatArch) {
+            try validation?.checkCancellation()
+            let base = 8 + i * entrySize
+            let cpuType = readUInt32(table, at: base, bigEndian: isBigEndian)
+            let sliceOffset: UInt64
+            let sliceSize: UInt64
+            if isFat64 {
+                sliceOffset = readUInt64(table, at: base + 8, bigEndian: isBigEndian)
+                sliceSize = readUInt64(table, at: base + 16, bigEndian: isBigEndian)
+            } else {
+                sliceOffset = UInt64(readUInt32(table, at: base + 8, bigEndian: isBigEndian))
+                sliceSize = UInt64(readUInt32(table, at: base + 12, bigEndian: isBigEndian))
+            }
+            guard sliceOffset >= UInt64(tableEnd), sliceSize >= 32,
+                  sliceOffset <= totalSize, sliceSize <= totalSize - sliceOffset else {
+                continue
+            }
+            if cpuType == cpuTypeArm64 {
+                try handle.seek(toOffset: sliceOffset)
+                if let sliceHead = try handle.read(upToCount: 32), isArm64MachO64Header(sliceHead) {
+                    return
+                }
+            }
+        }
+        throw CageUpdateError("更新包可执行文件架构无效（需要 Apple Silicon arm64）")
     }
     static func verifyApp(_ url: URL, version: String, team: String, gatekeeper: Bool = true, validation: CageUpdateValidation? = nil) throws {
         try validation?.checkCancellation()
@@ -213,6 +307,12 @@ enum CageUpdateFiles {
             let nested = url.appendingPathComponent("Contents/Resources/\(name)")
             guard FileManager.default.fileExists(atPath: nested.path) else { throw CageUpdateError("更新包缺少必要的应用组件") }
             _ = try signingInfo(nested, bundle: false, expectedTeam: team)
+        }
+        let electronEntry = url.appendingPathComponent("Contents/Resources/app/src/main.mjs")
+        let electronHelper = url.appendingPathComponent("Contents/Frameworks/LadyBox Helper.app/Contents/MacOS/LadyBox Helper")
+        guard FileManager.default.fileExists(atPath: electronEntry.path),
+              FileManager.default.isExecutableFile(atPath: electronHelper.path) else {
+            throw CageUpdateError("更新包缺少桌面运行时组件")
         }
         if gatekeeper { _ = try run("/usr/sbin/spctl", ["--assess", "--type", "execute", "--verbose=2", url.path], validation: validation) }
         try validation?.checkCancellation()
@@ -374,11 +474,14 @@ final class CageAppUpdater {
                 state["message"] = resultMessage
             }
         }
-        let staleVerified = CageUpdateFiles.staleVerifiedDirectories(in: root, preservingPathHint: preservingHint)
-        if !staleVerified.isEmpty {
-            DispatchQueue.global(qos: .utility).async {
-                for dir in staleVerified {
-                    try? FileManager.default.removeItem(at: dir)
+        let hasUpdateConfirmation = ProcessInfo.processInfo.environment["CAGE_UPDATE_CONFIRMATION"].flatMap(UUID.init(uuidString:)) != nil
+        if !hasUpdateConfirmation {
+            let staleVerified = CageUpdateFiles.staleVerifiedDirectories(in: root, preservingPathHint: preservingHint)
+            if !staleVerified.isEmpty {
+                DispatchQueue.global(qos: .utility).async {
+                    for dir in staleVerified {
+                        try? FileManager.default.removeItem(at: dir)
+                    }
                 }
             }
         }

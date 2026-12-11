@@ -62,12 +62,92 @@ enum UpdatesTests {
                 try expect(actual == expected, "application replacement or rollback changed personal data: \(name)")
             }
         }
-        // Exercise the production lipo invocation against a real Mach-O binary.
-        // lipo consumes every argument after -verify_arch as an architecture.
+        // Exercise native Mach-O header verification (without /usr/bin/lipo) on real and synthetic binaries.
         try CageUpdateFiles.verifyArchitecture(URL(fileURLWithPath: CommandLine.arguments[0]))
         let hashFile = root.appendingPathComponent("content")
         try CageUpdateFiles.write(Data("abc".utf8), to: hashFile)
         try rejects("non-Mach-O executable refused") { try CageUpdateFiles.verifyArchitecture(hashFile) }
+        do {
+            func appendU32(_ data: inout Data, _ value: UInt32, bigEndian: Bool) {
+                var v = bigEndian ? value.bigEndian : value.littleEndian
+                withUnsafeBytes(of: &v) { data.append(contentsOf: $0) }
+            }
+            func appendU64(_ data: inout Data, _ value: UInt64, bigEndian: Bool) {
+                var v = bigEndian ? value.bigEndian : value.littleEndian
+                withUnsafeBytes(of: &v) { data.append(contentsOf: $0) }
+            }
+            func makeThinMachO64(cpuType: UInt32) -> Data {
+                var d = Data()
+                appendU32(&d, 0xfeedfacf, bigEndian: false)
+                appendU32(&d, cpuType, bigEndian: false)
+                d.append(Data(repeating: 0, count: 24))
+                return d
+            }
+            let thinArm64 = root.appendingPathComponent("thin-arm64")
+            try makeThinMachO64(cpuType: 0x0100000c).write(to: thinArm64)
+            try CageUpdateFiles.verifyArchitecture(thinArm64)
+
+            let thinX86 = root.appendingPathComponent("thin-x86_64")
+            try makeThinMachO64(cpuType: 0x01000007).write(to: thinX86)
+            try rejects("thin x86_64 binary refused") { try CageUpdateFiles.verifyArchitecture(thinX86) }
+
+            // Universal fat32 (x86_64 + arm64) accepted
+            var fat32 = Data()
+            appendU32(&fat32, 0xcafebabe, bigEndian: true)
+            appendU32(&fat32, 2, bigEndian: true)
+            let slice1Offset: UInt32 = 8 + 2 * 20
+            let slice2Offset: UInt32 = slice1Offset + 32
+            // x86_64 entry
+            appendU32(&fat32, 0x01000007, bigEndian: true)
+            appendU32(&fat32, 3, bigEndian: true)
+            appendU32(&fat32, slice1Offset, bigEndian: true)
+            appendU32(&fat32, 32, bigEndian: true)
+            appendU32(&fat32, 12, bigEndian: true)
+            // arm64 entry
+            appendU32(&fat32, 0x0100000c, bigEndian: true)
+            appendU32(&fat32, 0, bigEndian: true)
+            appendU32(&fat32, slice2Offset, bigEndian: true)
+            appendU32(&fat32, 32, bigEndian: true)
+            appendU32(&fat32, 14, bigEndian: true)
+            fat32.append(makeThinMachO64(cpuType: 0x01000007))
+            fat32.append(makeThinMachO64(cpuType: 0x0100000c))
+            let fat32URL = root.appendingPathComponent("universal-fat32")
+            try fat32.write(to: fat32URL)
+            try CageUpdateFiles.verifyArchitecture(fat32URL)
+
+            // Universal fat64 (x86_64 + arm64) accepted
+            var fat64 = Data()
+            appendU32(&fat64, 0xcafebabf, bigEndian: true)
+            appendU32(&fat64, 2, bigEndian: true)
+            let f64Slice1: UInt64 = 8 + 2 * 32
+            let f64Slice2: UInt64 = f64Slice1 + 32
+            appendU32(&fat64, 0x01000007, bigEndian: true)
+            appendU32(&fat64, 3, bigEndian: true)
+            appendU64(&fat64, f64Slice1, bigEndian: true)
+            appendU64(&fat64, 32, bigEndian: true)
+            appendU32(&fat64, 12, bigEndian: true)
+            appendU32(&fat64, 0, bigEndian: true)
+            appendU32(&fat64, 0x0100000c, bigEndian: true)
+            appendU32(&fat64, 0, bigEndian: true)
+            appendU64(&fat64, f64Slice2, bigEndian: true)
+            appendU64(&fat64, 32, bigEndian: true)
+            appendU32(&fat64, 14, bigEndian: true)
+            appendU32(&fat64, 0, bigEndian: true)
+            fat64.append(makeThinMachO64(cpuType: 0x01000007))
+            fat64.append(makeThinMachO64(cpuType: 0x0100000c))
+            let fat64URL = root.appendingPathComponent("universal-fat64")
+            try fat64.write(to: fat64URL)
+            try CageUpdateFiles.verifyArchitecture(fat64URL)
+
+            // Java .class file sharing 0xCAFEBABE magic must be rejected
+            var javaClass = Data()
+            appendU32(&javaClass, 0xcafebabe, bigEndian: true)
+            appendU32(&javaClass, 0x0000003d, bigEndian: true) // Java 17 classfile version
+            javaClass.append(Data(repeating: 0, count: 64))
+            let javaURL = root.appendingPathComponent("Fake.class")
+            try javaClass.write(to: javaURL)
+            try rejects("Java class file sharing 0xCAFEBABE magic refused") { try CageUpdateFiles.verifyArchitecture(javaURL) }
+        }
         let hash = try CageUpdateFiles.digest(hashFile)
         try expect(hash == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "stream digest")
         let permissions = try FileManager.default.attributesOfItem(atPath: hashFile.path)
@@ -184,20 +264,30 @@ enum UpdatesTests {
 
         // A just-installed instance can be rolled back natively until the
         // trusted workbench explicitly confirms its API initialization.
+        // During this confirmation window, startup MUST preserve active verified-* rollback backups.
         let savedEnvironment = ProcessInfo.processInfo.environment
         let confirmation = UUID().uuidString
-        setenv("CAGE_UPDATE_CONFIRMATION", confirmation, 1)
         setenv("LADYBOX_CONFIG", root.appendingPathComponent("profile/config.json").path, 1)
         defer {
             for key in ["CAGE_UPDATE_CONFIRMATION", "LADYBOX_CONFIG"] {
                 if let value = savedEnvironment[key] { setenv(key, value, 1) } else { unsetenv(key) }
             }
         }
-        let updater = CageAppUpdater(bundleURL: old, onChange: { _ in }, quit: {}, reconnect: {})
-        try expect(updater.awaitingInitialWorkbench, "newly installed uninitialized window permits native rollback termination")
-        updater.markLaunchReady()
-        try expect(!updater.awaitingInitialWorkbench, "initialized workbench keeps ordinary quit confirmation")
-        try expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("profile/updates/launch-\(confirmation).json").path), "explicit workbench readiness writes installer acknowledgement")
+        do {
+            let activeRollbackDir = root.appendingPathComponent("profile/updates/verified-active-rollback", isDirectory: true)
+            let activeRollbackBackup = activeRollbackDir.appendingPathComponent("previous.app", isDirectory: true)
+            try CageUpdateFiles.privateDirectory(activeRollbackBackup)
+            setenv("CAGE_UPDATE_CONFIRMATION", confirmation, 1)
+            defer { unsetenv("CAGE_UPDATE_CONFIRMATION") }
+            let updater = CageAppUpdater(bundleURL: old, onChange: { _ in }, quit: {}, reconnect: {})
+            Thread.sleep(forTimeInterval: 0.1)
+            try expect(FileManager.default.fileExists(atPath: activeRollbackBackup.path), "active verified-* rollback backup preserved during CAGE_UPDATE_CONFIRMATION window")
+            try expect(updater.awaitingInitialWorkbench, "newly installed uninitialized window permits native rollback termination")
+            updater.markLaunchReady()
+            try expect(!updater.awaitingInitialWorkbench, "initialized workbench keeps ordinary quit confirmation")
+            try expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("profile/updates/launch-\(confirmation).json").path), "explicit workbench readiness writes installer acknowledgement")
+            try? FileManager.default.removeItem(at: activeRollbackDir)
+        }
 
         let probeBundle = root.appendingPathComponent("retry-protocol.app")
         let resources = probeBundle.appendingPathComponent("Contents/Resources")

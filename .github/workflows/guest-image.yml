@@ -205,23 +205,107 @@ jobs:
           pattern: guest-image-*
           path: dist/guest-image
           merge-multiple: true
-      - name: Upload to release when explicitly requested
+      - name: Verify checksums and upload atomically to release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.build.outputs.tag }}
         run: |
-          gh release view "$RELEASE_TAG" >/dev/null 2>&1 || \
-            gh release create "$RELEASE_TAG" --latest=false \
-              --title "Guest Image ${RELEASE_TAG}" \
-              --notes "Pre-baked Debian 13 (trixie) ARM64 guest image with SHA-512 checksums."
+          set -euo pipefail
+          shopt -s nullglob
+          export LC_ALL=C
+
+          # 1. Verify downloaded artifact integrity against SHA512SUMS and prebaked-debian-13.json before upload.
+          (
+            cd dist/guest-image
+            expected_full="$(awk '$2 == "ladybox-debian-13-arm64.qcow2" { print $1; exit }' SHA512SUMS)"
+            if [[ ! "$expected_full" =~ ^[0-9a-f]{128}$ ]]; then
+              echo "Invalid full-image SHA-512 entry in SHA512SUMS" >&2
+              exit 1
+            fi
+            manifest_digest="$(jq -r '.images[0].digest // ""' prebaked-debian-13.json)"
+            if [[ "$manifest_digest" != "sha512:${expected_full}" ]]; then
+              echo "prebaked-debian-13.json digest (${manifest_digest}) disagrees with SHA512SUMS (sha512:${expected_full})" >&2
+              exit 1
+            fi
+            parts=(ladybox-debian-13-arm64.qcow2.part[0-9]*)
+            if (( ${#parts[@]} > 0 )); then
+              grep -E '  ladybox-debian-13-arm64\.qcow2\.part[0-9]+$' SHA512SUMS | sha512sum --check --status
+              actual_full="$(cat "${parts[@]}" | sha512sum | awk '{ print $1 }')"
+              if [[ "$actual_full" != "$expected_full" ]]; then
+                echo "Concatenated multipart SHA-512 (${actual_full}) disagrees with SHA512SUMS (${expected_full})" >&2
+                exit 1
+              fi
+              expected_parts="$(jq -r '(.images[0].parts // [])[] | split("/")[-1]' prebaked-debian-13.json)"
+              actual_parts="$(printf '%s\n' "${parts[@]}")"
+              if [[ "$expected_parts" != "$actual_parts" ]]; then
+                echo "prebaked-debian-13.json parts list disagrees with downloaded part files" >&2
+                exit 1
+              fi
+            else
+              sha512sum --check --status SHA512SUMS
+            fi
+          )
+
+          # 2. Build exact upload asset list.
           assets=()
+          asset_names=()
           for candidate in \
             dist/guest-image/ladybox-debian-13-arm64.qcow2 \
-            dist/guest-image/ladybox-debian-13-arm64.qcow2.part* \
+            dist/guest-image/ladybox-debian-13-arm64.qcow2.part[0-9]* \
             dist/guest-image/SHA256SUMS \
             dist/guest-image/SHA512SUMS \
             dist/guest-image/prebaked-debian-13.json; do
-            [[ -f "$candidate" ]] && assets+=("$candidate")
+            if [[ -f "$candidate" ]]; then
+              assets+=("$candidate")
+              asset_names+=("$(basename "$candidate")")
+            fi
           done
+          if (( ${#assets[@]} < 4 )); then
+            echo "Incomplete guest image release assets" >&2
+            exit 1
+          fi
+
+          # 3. Create as a draft pinned to GITHUB_SHA so partial uploads are never exposed publicly.
+          is_draft="false"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            is_draft="$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')"
+            while IFS= read -r remote_name; do
+              [[ -n "$remote_name" ]] || continue
+              case "$remote_name" in
+                ladybox-debian-13-arm64.qcow2*)
+                  keep="false"
+                  for want in "${asset_names[@]}"; do
+                    if [[ "$remote_name" == "$want" ]]; then
+                      keep="true"
+                      break
+                    fi
+                  done
+                  if [[ "$keep" == "false" ]]; then
+                    gh release delete-asset "$RELEASE_TAG" "$remote_name" --yes
+                  fi
+                  ;;
+              esac
+            done < <(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+          else
+            gh release create "$RELEASE_TAG" \
+              --draft \
+              --target "$GITHUB_SHA" \
+              --latest=false \
+              --title "Guest Image ${RELEASE_TAG}" \
+              --notes "Pre-baked Debian 13 (trixie) ARM64 guest image with SHA-512 checksums."
+            is_draft="true"
+          fi
+
+          # 4. Upload verified assets, confirm remote completeness, then publish atomically.
           gh release upload "$RELEASE_TAG" --clobber "${assets[@]}"
+          remote_assets="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')"
+          for want in "${asset_names[@]}"; do
+            if ! printf '%s\n' "$remote_assets" | grep -qxF "$want"; then
+              echo "Missing uploaded guest image asset on release ${RELEASE_TAG}: ${want}" >&2
+              exit 1
+            fi
+          done
+          if [[ "$is_draft" == "true" ]]; then
+            gh release edit "$RELEASE_TAG" --draft=false --latest=false
+          fi

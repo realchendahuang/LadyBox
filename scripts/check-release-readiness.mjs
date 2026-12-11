@@ -12,8 +12,9 @@ if (signingMode === 'adhoc') {
     console.error(`Configure these cage-release environment secrets/variables before requesting a release:\n${missing.join('\n')}`);
     process.exitCode = 1;
   } else {
-    if (!process.env.CAGE_MACOS_SIGNING_IDENTITY.startsWith('Developer ID Application:')) {
-      throw new Error('macOS releases require a Developer ID Application identity.');
+    const signingIdentity = process.env.CAGE_MACOS_SIGNING_IDENTITY.trim();
+    if (!signingIdentity.startsWith('Developer ID Application:') && !/^[0-9a-f]{40}$/i.test(signingIdentity)) {
+      throw new Error('macOS releases require a Developer ID Application identity or 40-character hex certificate fingerprint.');
     }
     console.log('macOS release configuration is present. The build job will verify signing, notarization and corresponding sources.');
   }

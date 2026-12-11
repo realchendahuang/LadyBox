@@ -37,15 +37,13 @@ async function repositoryFixture(t) {
   }).trimEnd();
   git(['init', '--quiet', '--initial-branch=main']);
   await writeFile(join(root, 'VERSION'), currentVersion + '\n');
-  for (const directory of ['ui', 'www']) {
+  for (const directory of ['ui', 'www', 'desktop-electron']) {
     await mkdir(join(root, directory));
     const manifest = { name: directory, version: currentVersion, dependencies: { fixture: '1.0.0' } };
     const lock = { ...manifest, lockfileVersion: 3, packages: { '': manifest, 'node_modules/fixture': { version: '1.0.0', integrity: 'keep-this-integrity' } } };
     await writeFile(join(root, directory, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
     await writeFile(join(root, directory, 'package-lock.json'), JSON.stringify(lock, null, 2) + '\n');
   }
-  await mkdir(join(root, 'desktop-electron'));
-  await writeFile(join(root, 'desktop-electron', 'package.json'), JSON.stringify({ name: 'ladybox-desktop', version: currentVersion, private: true }, null, 2) + '\n');
   await writeFile(join(root, 'ui', 'openapi.json'), JSON.stringify({ openapi: '3.1.0', info: { title: 'Fixture API', version: currentVersion }, paths: {} }, null, 2) + '\n');
   git(['add', '--', ...versionPaths]);
   git(['commit', '--quiet', '-m', 'Fixture source']);
@@ -308,7 +306,7 @@ test('candidate verification rejects extra files and dependency edits hidden in 
     const treeSha = await f.tree(f.git(['rev-parse', `${candidate.sourceSha}^{tree}`]), [...changed].map(([path, content]) => ({ path, content })));
     const message = f.git(['show', '-s', '--format=%B', candidate.commitSha]);
     const commitSha = f.git(['commit-tree', treeSha, '-p', candidate.sourceSha], { input: message });
-    await assert.rejects(verifyCandidate(f.api, { ...candidate, commitSha }, expected), /only the 7|unexpected change/);
+    await assert.rejects(verifyCandidate(f.api, { ...candidate, commitSha }, expected), /only the 8|unexpected change/);
   });
 });
 

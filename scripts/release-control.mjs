@@ -16,6 +16,7 @@ export const versionPaths = [
   'www/package.json',
   'www/package-lock.json',
   'desktop-electron/package.json',
+  'desktop-electron/package-lock.json',
   'ui/openapi.json',
 ];
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
