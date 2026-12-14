@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/user"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/sylvinus/agent-vm/internal/guestd"
 	"github.com/sylvinus/agent-vm/internal/mounts/spec"
+	"github.com/sylvinus/agent-vm/internal/netguard"
 )
 
 func TestLegacyLimaYAMLMigrationPreservesExistingInstance(t *testing.T) {
@@ -1091,5 +1093,39 @@ exit 0
 	}
 	if !readyCalled.Load() {
 		t.Fatal("expected onReady called after SSH fallback init completed")
+	}
+}
+
+func TestBaseBuildingOfflinePolicyClonesWithoutMutatingBase(t *testing.T) {
+	// 1. Nil base produces a valid policy containing the fake-IP allow rules.
+	nilPolicy := baseBuildingOfflinePolicy(nil)
+	if nilPolicy == nil || nilPolicy.Open {
+		t.Fatalf("unexpected nil base policy: %+v", nilPolicy)
+	}
+	if len(nilPolicy.Allow) != len(baseBuildingFakeIPRules) {
+		t.Fatalf("nil base Allow len = %d, want %d", len(nilPolicy.Allow), len(baseBuildingFakeIPRules))
+	}
+
+	// 2. Non-nil base is cloned without mutating base slices or sharing mutex/resolved state.
+	origRule := netguard.Rule{Net: netip.MustParsePrefix("10.1.2.3/32"), Port: 8080}
+	base := &netguard.Policy{
+		Open:    false,
+		Allow:   []netguard.Rule{origRule},
+		Domains: []string{"example.com"},
+	}
+	base.Answered("example.com", []net.IP{net.ParseIP("93.184.216.34")})
+
+	got := baseBuildingOfflinePolicy(base)
+	if len(base.Allow) != 1 {
+		t.Fatalf("base.Allow was mutated: len=%d, want 1", len(base.Allow))
+	}
+	if len(got.Allow) != 1+len(baseBuildingFakeIPRules) {
+		t.Fatalf("got.Allow len = %d, want %d", len(got.Allow), 1+len(baseBuildingFakeIPRules))
+	}
+	if len(got.Domains) != 1 || got.Domains[0] != "example.com" {
+		t.Fatalf("got.Domains = %v, want [example.com]", got.Domains)
+	}
+	if !got.Allows("tcp", netip.MustParseAddrPort("93.184.216.34:443")) {
+		t.Fatal("expected cloned policy to preserve resolved domain addresses")
 	}
 }

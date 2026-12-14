@@ -141,13 +141,12 @@ func (s *fakeSafety) RunSafetyCheck() error {
 	}
 	return nil
 }
-func (s *fakeSafety) MonitorSafety()                 {}
-func (s *fakeSafety) CancelMonitor()                 { s.mu.Lock(); s.cancelCount++; s.mu.Unlock() }
-func (s *fakeSafety) MonitorNetwork(context.Context) {}
-func (s *fakeSafety) MonitorNetworkTick()            {}
-func (s *fakeSafety) CheckNetworkIfWanted() error    { return nil }
-func (s *fakeSafety) CurrentExitIP() string          { s.mu.Lock(); defer s.mu.Unlock(); return s.exitIP }
-func (s *fakeSafety) SetExitIP(ip string)            { s.mu.Lock(); s.exitIP = ip; s.mu.Unlock() }
+func (s *fakeSafety) MonitorSafety()              {}
+func (s *fakeSafety) CancelMonitor()              { s.mu.Lock(); s.cancelCount++; s.mu.Unlock() }
+func (s *fakeSafety) MonitorNetworkTick()         {}
+func (s *fakeSafety) CheckNetworkIfWanted() error { return nil }
+func (s *fakeSafety) CurrentExitIP() string       { s.mu.Lock(); defer s.mu.Unlock(); return s.exitIP }
+func (s *fakeSafety) SetExitIP(ip string)         { s.mu.Lock(); s.exitIP = ip; s.mu.Unlock() }
 func (s *fakeSafety) LocationSnapshot() *core.Location {
 	s.mu.Lock()
 	defer s.mu.Unlock()

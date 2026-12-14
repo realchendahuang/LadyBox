@@ -9,9 +9,11 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +48,33 @@ type Policy struct {
 type Rule struct {
 	Net  netip.Prefix
 	Port uint16
+}
+
+// PublicOnly returns a new default Policy that permits only public internet
+// destinations (Open=false, no Allow exceptions, no Domain restrictions).
+func PublicOnly() *Policy {
+	return &Policy{}
+}
+
+// Clone returns an independent copy of p with its own mutex and deep-copied
+// slices and resolved-address cache, avoiding unsafe struct value copies and
+// error-prone manual field copying across packages. A nil receiver returns a
+// new default public-only Policy.
+func (p *Policy) Clone() *Policy {
+	if p == nil {
+		return PublicOnly()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := &Policy{
+		Open:    p.Open,
+		Allow:   slices.Clone(p.Allow),
+		Domains: slices.Clone(p.Domains),
+	}
+	if len(p.resolved) > 0 {
+		out.resolved = maps.Clone(p.resolved)
+	}
+	return out
 }
 
 // Load reads the policy from the state folder's network file (none: the

@@ -285,9 +285,13 @@ func (s *Service) dialGuestLoopbackForProxy(ctx context.Context, accountID strin
 	// Strictly dial into the Linux VM via AF_VSOCK:9002 (never fall back to host loopback!).
 	haSock := s.haSockPath()
 	if haSock != "" {
+		acct := strings.TrimSpace(accountID)
 		target := fmt.Sprintf("127.0.0.1:%d", port)
-		if accountID == "default" || core.ValidClaudeID(accountID) {
-			target = fmt.Sprintf("netns:%s:%s", accountID, target)
+		if acct != "" {
+			if acct != "default" && !core.ValidClaudeID(acct) {
+				return nil, fmt.Errorf("invalid guest loopback account %q", acct)
+			}
+			target = fmt.Sprintf("netns:%s:%s", acct, target)
 		}
 		return vzengine.DialGuestTCPViaVsock(ctx, haSock, target)
 	}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -307,23 +308,76 @@ func ServeVsockDial(ctx context.Context, port uint32) error {
 	}
 }
 
+var (
+	accountNetnsDir      = "/run/netns"
+	accountNetnsMapPath  = "/etc/workbench/account-netns.json"
+	accountNetnsOpenFn   = unix.Open
+	accountNetnsCloseFn  = unix.Close
+	accountNetnsSetnsFn  = unix.Setns
+	accountNetnsGettidFn = unix.Gettid
+	accountNetnsDialFn   = func(ctx context.Context, addr string) (net.Conn, error) {
+		dialer := &net.Dialer{Timeout: 5 * time.Second}
+		return dialer.DialContext(ctx, "tcp", addr)
+	}
+)
+
+type accountNetnsMapEntry struct {
+	IP string `json:"ip"`
+}
+
+func accountRequiresDedicatedNetns(accountID string) (bool, error) {
+	if accountNetnsMapPath == "" {
+		return false, nil
+	}
+	raw, err := os.ReadFile(accountNetnsMapPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	var entries map[string]accountNetnsMapEntry
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return false, err
+	}
+	entry, ok := entries[accountID]
+	return ok && strings.TrimSpace(entry.IP) != "", nil
+}
+
 func dialLoopbackInAccountNetns(ctx context.Context, accountID string, port int) (net.Conn, error) {
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	if !validAccountNetnsID(accountID) {
-		return dialer.DialContext(ctx, "tcp", addr)
+		fmt.Fprintf(os.Stderr, "ws-sessiond: rejected loopback netns dial for invalid account %q port=%d\n", accountID, port)
+		return nil, fmt.Errorf("invalid account netns id %q", accountID)
 	}
 	sum := sha256.Sum256([]byte(accountID))
-	nsPath := filepath.Join("/run/netns", "ws-"+hex.EncodeToString(sum[:])[:10])
-	nsFD, err := unix.Open(nsPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	nsName := "ws-" + hex.EncodeToString(sum[:])[:10]
+	nsPath := filepath.Join(accountNetnsDir, nsName)
+	nsFD, err := accountNetnsOpenFn(nsPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		// Account may not have a dedicated netns (e.g. during initial login); fall back to root netns.
-		return dialer.DialContext(ctx, "tcp", addr)
+		if errors.Is(err, unix.ENOENT) || os.IsNotExist(err) {
+			// Only allow root netns compatibility fallback when the account genuinely
+			// has no dedicated netns configured yet (e.g. default/unbound/initial login).
+			required, cfgErr := accountRequiresDedicatedNetns(accountID)
+			if cfgErr != nil {
+				fmt.Fprintf(os.Stderr, "ws-sessiond: failed to read %s while netns %s missing for account %s (refusing root fallback): %v\n", accountNetnsMapPath, nsName, accountID, cfgErr)
+				return nil, fmt.Errorf("inspect account netns map for %s: %w", accountID, cfgErr)
+			}
+			if required {
+				fmt.Fprintf(os.Stderr, "ws-sessiond: dedicated netns %s missing for configured account %s (refusing root fallback): %v\n", nsName, accountID, err)
+				return nil, fmt.Errorf("account netns %s missing for configured account %s: %w", nsName, accountID, err)
+			}
+			return accountNetnsDialFn(ctx, addr)
+		}
+		fmt.Fprintf(os.Stderr, "ws-sessiond: open account netns %s failed (refusing root fallback): %v\n", nsPath, err)
+		return nil, fmt.Errorf("open account netns %s: %w", nsName, err)
 	}
-	defer unix.Close(nsFD)
+	defer accountNetnsCloseFn(nsFD)
 
 	// Switch only a locked OS thread to the account's netns for the dial, then
 	// restore its original network namespace immediately before unlocking.
+	// Once /run/netns/ws-<hash> exists, NEVER silently fall back to root netns
+	// on origFD open, setns, or in-namespace dial failure.
 	type dialRes struct {
 		conn net.Conn
 		err  error
@@ -331,37 +385,41 @@ func dialLoopbackInAccountNetns(ctx context.Context, accountID string, port int)
 	ch := make(chan dialRes, 1)
 	go func() {
 		runtime.LockOSThread()
-		origPath := fmt.Sprintf("/proc/self/task/%d/ns/net", unix.Gettid())
-		origFD, origErr := unix.Open(origPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		origPath := fmt.Sprintf("/proc/self/task/%d/ns/net", accountNetnsGettidFn())
+		origFD, origErr := accountNetnsOpenFn(origPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 		if origErr != nil {
 			runtime.UnlockOSThread()
-			c, e := dialer.DialContext(ctx, "tcp", addr)
-			ch <- dialRes{conn: c, err: e}
+			fmt.Fprintf(os.Stderr, "ws-sessiond: open original netns %s for account %s failed (refusing root fallback): %v\n", origPath, accountID, origErr)
+			ch <- dialRes{err: fmt.Errorf("open original netns %s: %w", origPath, origErr)}
 			return
 		}
-		defer unix.Close(origFD)
-		if err := unix.Setns(nsFD, unix.CLONE_NEWNET); err != nil {
+		defer accountNetnsCloseFn(origFD)
+		if setnsErr := accountNetnsSetnsFn(nsFD, unix.CLONE_NEWNET); setnsErr != nil {
 			runtime.UnlockOSThread()
-			c, e := dialer.DialContext(ctx, "tcp", addr)
-			ch <- dialRes{conn: c, err: e}
+			fmt.Fprintf(os.Stderr, "ws-sessiond: enter account netns %s for account %s failed (refusing root fallback): %v\n", nsName, accountID, setnsErr)
+			ch <- dialRes{err: fmt.Errorf("enter account netns %s: %w", nsName, setnsErr)}
 			return
 		}
-		c, e := dialer.DialContext(ctx, "tcp", addr)
-		if restoreErr := unix.Setns(origFD, unix.CLONE_NEWNET); restoreErr != nil {
+		c, dialErr := accountNetnsDialFn(ctx, addr)
+		if restoreErr := accountNetnsSetnsFn(origFD, unix.CLONE_NEWNET); restoreErr != nil {
 			// Never return a mis-namespaced OS thread to the Go runtime pool.
-			ch <- dialRes{conn: c, err: e}
+			fmt.Fprintf(os.Stderr, "ws-sessiond: restore original netns after account %s (%s) dial failed: %v\n", accountID, nsName, restoreErr)
+			if dialErr != nil {
+				ch <- dialRes{err: fmt.Errorf("dial %s in account netns %s: %w", addr, nsName, dialErr)}
+				return
+			}
+			ch <- dialRes{conn: c}
 			return
 		}
 		runtime.UnlockOSThread()
-		ch <- dialRes{conn: c, err: e}
+		if dialErr != nil {
+			fmt.Fprintf(os.Stderr, "ws-sessiond: dial %s in account netns %s (%s) failed (refusing root fallback): %v\n", addr, nsName, accountID, dialErr)
+			ch <- dialRes{err: fmt.Errorf("dial %s in account netns %s: %w", addr, nsName, dialErr)}
+			return
+		}
+		ch <- dialRes{conn: c}
 	}()
 	res := <-ch
-	if res.err != nil {
-		// Fallback to root netns in case the listener bound in root namespace.
-		if rootConn, rootErr := dialer.DialContext(ctx, "tcp", addr); rootErr == nil {
-			return rootConn, nil
-		}
-	}
 	return res.conn, res.err
 }
 

@@ -188,6 +188,25 @@ func hops(p string) []string {
 // config program waiting on a prompt) must not stall the start.
 var gitTimeout = 15 * time.Second
 
+// scanTimeout bounds an entire Scan across all shares and repositories so a
+// share containing many slow or hostile repositories cannot stall VM startup.
+var scanTimeout = 20 * time.Second
+
+func (s *scan) timedOut() bool {
+	return s.ctx != nil && s.ctx.Err() != nil
+}
+
+func (s *scan) recordBudgetExceeded() {
+	if s.ctx == nil {
+		return
+	}
+	if errors.Is(s.ctx.Err(), context.DeadlineExceeded) {
+		s.risk(risk{text: "git safety scan timed out before checking all repositories: remaining repositories were not checked"})
+	} else if s.ctx.Err() != nil {
+		s.risk(risk{text: "git safety scan stopped before checking all repositories: remaining repositories were not checked"})
+	}
+}
+
 // gitError is a failed call to git: its exit status (-1 when it did not run
 // to the end) and the first line it said on stderr.
 type gitError struct {
@@ -217,6 +236,9 @@ func unset(err error) bool {
 // repository (named explicitly, as safe.bareRepository=explicit allows), G
 // none, for git's own global and system config. The output is git's as is.
 func (s *scan) git(kind, at string, args ...string) ([]byte, error) {
+	if s.timedOut() {
+		return nil, &gitError{-1, "git did not answer in time"}
+	}
 	switch kind {
 	case "W":
 		args = append([]string{"-C", at}, args...)
@@ -289,6 +311,9 @@ func (s *scan) repos(dir string) []repo {
 	} else if !notRepo(err) {
 		s.unchecked("the repository", dir, err)
 	}
+	if s.timedOut() {
+		return out
+	}
 	n, folders := 0, 0
 	found := func(g string) bool {
 		if n++; n > maxRepos {
@@ -307,6 +332,9 @@ func (s *scan) repos(dir string) []repo {
 	// and no .git entered.
 	var walk func(d string, depth int) bool
 	walk = func(d string, depth int) bool {
+		if s.timedOut() {
+			return false
+		}
 		if folders++; folders > maxFolders {
 			s.risk(risk{text: fmt.Sprintf("repositories in %s: stopped looking after %d folders", s.name(dir), maxFolders)})
 			return false
@@ -678,10 +706,27 @@ func Scan(ctx context.Context, shares []string, home string) *Result {
 	if !gitx.Have() || len(shares) == 0 {
 		return &Result{}
 	}
-	s := &scan{ctx: ctx, shares: shares, proj: shares[0], home: filepath.ToSlash(home), seen: map[string]bool{}}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	scanCtx := ctx
+	var cancel context.CancelFunc
+	if scanTimeout > 0 {
+		scanCtx, cancel = context.WithTimeout(ctx, scanTimeout)
+		defer cancel()
+	}
+	s := &scan{ctx: scanCtx, shares: shares, proj: shares[0], home: filepath.ToSlash(home), seen: map[string]bool{}}
 	var all []repo
 	for _, sh := range shares {
+		if s.timedOut() {
+			s.recordBudgetExceeded()
+			return &Result{Hooks: s.hooks, risks: s.risks}
+		}
 		all = append(all, s.repos(sh)...)
+		if s.timedOut() {
+			s.recordBudgetExceeded()
+			return &Result{Hooks: s.hooks, risks: s.risks}
+		}
 	}
 	all = append(all, repo{"G", "/"})
 	var rs []repo
@@ -703,11 +748,23 @@ func Scan(ctx context.Context, shares []string, home string) *Result {
 	hookss := make([]string, len(rs))
 	tops := make([]string, len(rs))
 	for i, r := range rs {
+		if s.timedOut() {
+			s.recordBudgetExceeded()
+			return &Result{Hooks: s.hooks, risks: s.risks}
+		}
 		top, hooks, ok := s.hooksDir(r.kind, r.at)
+		if s.timedOut() {
+			s.recordBudgetExceeded()
+			return &Result{Hooks: s.hooks, risks: s.risks}
+		}
 		if !ok && r.kind == "W" {
 			if out, err := s.git("W", r.at, "rev-parse", "--show-toplevel"); err == nil {
 				top = line(out)
 			}
+		}
+		if s.timedOut() {
+			s.recordBudgetExceeded()
+			return &Result{Hooks: s.hooks, risks: s.risks}
 		}
 		hookss[i], tops[i] = hooks, top
 		if hooks == "" {
@@ -743,7 +800,15 @@ func Scan(ctx context.Context, shares []string, home string) *Result {
 		}
 	}
 	for i, r := range rs {
+		if s.timedOut() {
+			s.recordBudgetExceeded()
+			return &Result{Hooks: s.hooks, risks: s.risks}
+		}
 		s.config(r.kind, r.at, tops[i])
+		if s.timedOut() {
+			s.recordBudgetExceeded()
+			return &Result{Hooks: s.hooks, risks: s.risks}
+		}
 		// A hook linked to a file a share holds: git runs that file, which
 		// may be outside every name.
 		if hookss[i] == "" {

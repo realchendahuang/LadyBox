@@ -61,20 +61,19 @@ func (a *serverAuth) ConsumeTicket(token string) bool {
 
 type safetyBridge struct{ s *Server }
 
-func (b *safetyBridge) RunSafetyCheck() error              { return b.s.safetySvc.RunSafetyCheck() }
-func (b *safetyBridge) MonitorSafety()                     { b.s.safetySvc.MonitorSafety() }
-func (b *safetyBridge) CancelMonitor()                     { b.s.safetySvc.CancelMonitor() }
-func (b *safetyBridge) MonitorNetwork(ctx context.Context) { b.s.safetySvc.MonitorNetwork(ctx) }
-func (b *safetyBridge) MonitorNetworkTick()                { b.s.safetySvc.MonitorNetworkTick() }
-func (b *safetyBridge) CheckNetworkIfWanted() error        { return b.s.safetySvc.CheckNetworkIfWanted() }
-func (b *safetyBridge) CurrentExitIP() string              { return b.s.safetySvc.CurrentExitIP() }
-func (b *safetyBridge) LocationSnapshot() *core.Location   { return b.s.safetySvc.LocationSnapshot() }
-func (b *safetyBridge) NetworkPaused() bool                { return b.s.safetySvc.NetworkPaused() }
-func (b *safetyBridge) ProxyNetworkLost() bool             { return b.s.safetySvc.ProxyNetworkLost() }
-func (b *safetyBridge) PauseVersion() uint64               { return b.s.safetySvc.PauseVersion() }
-func (b *safetyBridge) CurrentNetworkError() string        { return b.s.safetySvc.CurrentNetworkError() }
-func (b *safetyBridge) ClearExitObservations()             { b.s.safetySvc.ClearExitObservations() }
-func (b *safetyBridge) SetMonitorError(err string)         { b.s.safetySvc.SetMonitorError(err) }
+func (b *safetyBridge) RunSafetyCheck() error            { return b.s.safetySvc.RunSafetyCheck() }
+func (b *safetyBridge) MonitorSafety()                   { b.s.safetySvc.MonitorSafety() }
+func (b *safetyBridge) CancelMonitor()                   { b.s.safetySvc.CancelMonitor() }
+func (b *safetyBridge) MonitorNetworkTick()              { b.s.safetySvc.MonitorNetworkTick() }
+func (b *safetyBridge) CheckNetworkIfWanted() error      { return b.s.safetySvc.CheckNetworkIfWanted() }
+func (b *safetyBridge) CurrentExitIP() string            { return b.s.safetySvc.CurrentExitIP() }
+func (b *safetyBridge) LocationSnapshot() *core.Location { return b.s.safetySvc.LocationSnapshot() }
+func (b *safetyBridge) NetworkPaused() bool              { return b.s.safetySvc.NetworkPaused() }
+func (b *safetyBridge) ProxyNetworkLost() bool           { return b.s.safetySvc.ProxyNetworkLost() }
+func (b *safetyBridge) PauseVersion() uint64             { return b.s.safetySvc.PauseVersion() }
+func (b *safetyBridge) CurrentNetworkError() string      { return b.s.safetySvc.CurrentNetworkError() }
+func (b *safetyBridge) ClearExitObservations()           { b.s.safetySvc.ClearExitObservations() }
+func (b *safetyBridge) SetMonitorError(err string)       { b.s.safetySvc.SetMonitorError(err) }
 func (b *safetyBridge) PauseNetworkNow(reason string) error {
 	return b.s.safetySvc.PauseNetworkNow(reason)
 }

@@ -298,7 +298,6 @@ func (f *fakeSafety) RunSafetyCheck() error {
 }
 func (f *fakeSafety) MonitorSafety()                   {}
 func (f *fakeSafety) CancelMonitor()                   {}
-func (f *fakeSafety) MonitorNetwork(context.Context)   {}
 func (f *fakeSafety) MonitorNetworkTick()              {}
 func (f *fakeSafety) CheckNetworkIfWanted() error      { return nil }
 func (f *fakeSafety) CurrentExitIP() string            { return "" }

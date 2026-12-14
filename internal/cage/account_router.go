@@ -964,6 +964,22 @@ func (r *AccountEgressRouter) DialContext(ctx context.Context, network, addr str
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, ErrGateClosed
 	}
+	trimmedAddr := strings.TrimSpace(addr)
+	// Synthetic diagnostic targets (192.0.2.254:80 / legacy 198.18.0.254:80) must never
+	// escape to an external upstream proxy and must NOT be tracked in r.activeConns:
+	// their lifetime is strictly owned by primary EgressGate (open only during GateChecking
+	// and revoked on any primary epoch transition). Tracking them in r.activeConns caused
+	// syncPrimaryGate() — invoked immediately by gvisor-tap-vsock's post-dial
+	// policy.Allows() recheck — to close the just-opened diagnostic pipe during GateChecking.
+	if isDiagnosticAddress(trimmedAddr) {
+		r.mu.RLock()
+		closed := r.closed
+		r.mu.RUnlock()
+		if closed || r.primary == nil {
+			return nil, ErrGateClosed
+		}
+		return r.primary.DialContext(ctx, network, trimmedAddr)
+	}
 	srcIP, hasSrcIP := types.SourceIPFromContext(ctx)
 	if hasSrcIP {
 		srcIP = srcIP.Unmap()
@@ -971,15 +987,7 @@ func (r *AccountEgressRouter) DialContext(ctx context.Context, network, addr str
 			if entry.revoked.Load() || entry.ctx.Err() != nil {
 				return nil, errAccountRouteRevoked
 			}
-			// Synthetic diagnostic targets (192.0.2.254:80) must never escape to an
-			// external upstream proxy; delegate strictly to the primary EgressGate.
-			if isDiagnosticAddress(addr) {
-				if r.primary == nil {
-					return nil, ErrGateClosed
-				}
-				return r.primary.DialContext(ctx, network, addr)
-			}
-			dst, parseErr := netip.ParseAddrPort(strings.TrimSpace(addr))
+			dst, parseErr := netip.ParseAddrPort(trimmedAddr)
 			if parseErr != nil || !entry.egress.Allows("tcp", dst) {
 				if r.primary != nil {
 					r.primary.mu.Lock()

@@ -142,3 +142,79 @@ func TestCredentialLocation(t *testing.T) {
 		t.Error("~/.SSH let through where case is ignored")
 	}
 }
+
+func TestCredentialLocationSingleFilesAndSymlinks(t *testing.T) {
+	s := newSandbox(t)
+	if err := os.MkdirAll(filepath.Join(s.home, ".gem"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	singleFiles := []string{
+		".netrc",
+		".git-credentials",
+		".npmrc",
+		".pypirc",
+		".pgpass",
+		".my.cnf",
+		".gem/credentials",
+		".yarnrc.yml",
+		".bash_history",
+		".zsh_history",
+	}
+	for _, rel := range singleFiles {
+		if err := os.WriteFile(filepath.Join(s.home, rel), []byte("secret\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Symlink to existing credential file.
+	linkToNetrc := filepath.Join(s.proj, "netrc-link")
+	if err := os.Symlink(filepath.Join(s.home, ".netrc"), linkToNetrc); err != nil {
+		t.Fatal(err)
+	}
+	// Dangling symlink pointing to a non-existent credential file (~/.s3cfg).
+	danglingS3 := filepath.Join(s.proj, "s3cfg-dangling")
+	if err := os.Symlink(filepath.Join(s.home, ".s3cfg"), danglingS3); err != nil {
+		t.Fatal(err)
+	}
+	// Symlink directory pointing to home, used to access a credential file.
+	homeLink := filepath.Join(s.root, "home-link")
+	if err := os.Symlink(s.home, homeLink); err != nil {
+		t.Fatal(err)
+	}
+
+	refs := s.refs()
+	for _, rel := range singleFiles {
+		p := filepath.Join(s.home, rel)
+		if why, bad := CredentialLocation(p, refs); !bad || !strings.Contains(why, "~/"+rel) {
+			t.Errorf("CredentialLocation(%s) = %q, %v; want blocked mentioning ~/%s", p, why, bad, rel)
+		}
+	}
+	for _, p := range []string{
+		linkToNetrc,
+		danglingS3,
+		filepath.Join(homeLink, ".pgpass"),
+		filepath.Join(homeLink, ".zsh_history"),
+		filepath.Join(s.home, ".gem"),
+	} {
+		if _, bad := CredentialLocation(p, refs); !bad {
+			t.Errorf("CredentialLocation(%s) was not blocked", p)
+		}
+	}
+	// Unrelated files in home or project with similar names remain allowed.
+	for _, p := range []string{
+		filepath.Join(s.home, ".netrc.example"),
+		filepath.Join(s.proj, ".npmrc"),
+		filepath.Join(s.proj, ".env"),
+	} {
+		if why, bad := CredentialLocation(p, refs); bad {
+			t.Errorf("CredentialLocation(%s) unexpectedly blocked: %q", p, why)
+		}
+	}
+	// Case-insensitive match on macOS APFS.
+	old := paths.NoCase
+	paths.NoCase = func() bool { return true }
+	t.Cleanup(func() { paths.NoCase = old })
+	refs = s.refs()
+	if _, bad := CredentialLocation(strings.ToUpper(s.home)+"/.GIT-CREDENTIALS", refs); !bad {
+		t.Error("~/.GIT-CREDENTIALS let through where case is ignored")
+	}
+}

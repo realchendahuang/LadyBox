@@ -4,7 +4,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
 )
 
 // Public product names, not device serial numbers or claims of USB passthrough.
@@ -21,16 +23,26 @@ type AudioModel struct {
 	Source string `json:"source"`
 }
 
-func AudioModels() []AudioModel {
+var loadAudioModels = sync.OnceValue(func() []AudioModel {
 	var models []AudioModel
 	if json.Unmarshal(audioModelsJSON, &models) != nil {
 		return nil
 	}
 	return models
+})
+
+// AudioModels returns a copy of the embedded audio model catalog so callers
+// cannot mutate shared state while avoiding repeated JSON unmarshaling.
+func AudioModels() []AudioModel {
+	models := loadAudioModels()
+	if len(models) == 0 {
+		return nil
+	}
+	return slices.Clone(models)
 }
 
 func findAudioModel(id string) (AudioModel, bool) {
-	for _, m := range AudioModels() {
+	for _, m := range loadAudioModels() {
 		if m.ID == id {
 			return m, true
 		}
@@ -39,7 +51,7 @@ func findAudioModel(id string) (AudioModel, bool) {
 }
 
 func chooseAudio(o *Options) error {
-	models := AudioModels()
+	models := loadAudioModels()
 	if len(models) == 0 {
 		return errors.New("音频型号库不可用")
 	}

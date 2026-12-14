@@ -562,25 +562,41 @@ func TestFileWriteAtomicAllowlistAndSymlinkRejection(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := os.MkdirAll(filepath.Join(root, "etc/workbench/existing-dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
 	rejected := []FileWriteAtomicRequest{
 		{Path: "", Data: []byte("x")},
 		{Path: "etc/workbench/rel", Data: []byte("x")},
 		{Path: "/etc/workbench/", Data: []byte("x")},
+		{Path: "/etc/workbench//double-slash.json", Data: []byte("x")},
+		{Path: "/etc/workbench/.hidden", Data: []byte("x")},
 		{Path: "/etc/workbench/nested/sub.json", Data: []byte("x")},
 		{Path: "/etc/workbench/../shadow", Data: []byte("x")},
 		{Path: "/etc/workbench/./foo", Data: []byte("x")},
 		{Path: "/etc/workbench/bad\x00name", Data: []byte("x")},
+		{Path: "/etc/workbench/bad\nname", Data: []byte("x")},
+		{Path: "/etc/workbench/back\\slash", Data: []byte("x")},
 		{Path: "/etc/passwd", Data: []byte("x")},
 		{Path: "/usr/local/libexec/other-bin", Data: []byte("x")},
 		{Path: "/etc/systemd/system/sshd.service", Data: []byte("x")},
 		{Path: "/etc/systemd/system/ws-.service", Data: []byte("x")},
 		{Path: "/etc/systemd/system/ws-foo.timer", Data: []byte("x")},
 		{Path: "/etc/workbench/setuid", Data: []byte("x"), Mode: 0o4755},
+		{Path: "/etc/workbench/setgid", Data: []byte("x"), Mode: 0o2644},
+		{Path: "/etc/workbench/sticky", Data: []byte("x"), Mode: 0o1644},
+		{Path: "/etc/workbench/world-writable", Data: []byte("x"), Mode: 0o666},
+		{Path: "/etc/workbench/group-writable", Data: []byte("x"), Mode: 0o664},
+		{Path: "/etc/workbench/exec-config", Data: []byte("x"), Mode: 0o755},
+		{Path: "/etc/systemd/system/ws-exec.service", Data: []byte("x"), Mode: 0o755},
+		{Path: "/usr/local/libexec/ws-sessiond", Data: []byte("x"), Mode: 0o777},
 		{Path: "/etc/workbench/evil-link", Data: []byte("overwrite-attempt")},
+		{Path: "/etc/workbench/existing-dir", Data: []byte("overwrite-dir")},
 	}
 	for _, req := range rejected {
 		if res, err := handleFileWriteAtomicWithRoot(root, req); err == nil {
-			t.Fatalf("expected forbidden write %+v to fail, got %+v", req.Path, res)
+			t.Fatalf("expected forbidden write %+v (mode=%#o) to fail, got %+v", req.Path, req.Mode, res)
 		}
 	}
 	if gotShadow, _ := os.ReadFile(outside); string(gotShadow) != "secret" {
@@ -599,5 +615,18 @@ func TestFileWriteAtomicAllowlistAndSymlinkRejection(t *testing.T) {
 		Data: []byte("bad"),
 	}); err == nil {
 		t.Fatal("expected parent directory symlink escape to be rejected")
+	}
+
+	// 4. Reject ancestor directory symlink escape (/etc -> /tmp/escape).
+	root3 := t.TempDir()
+	escapeEtc := t.TempDir()
+	if err := os.Symlink(escapeEtc, filepath.Join(root3, "etc")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handleFileWriteAtomicWithRoot(root3, FileWriteAtomicRequest{
+		Path: "/etc/workbench/escaped-ancestor.json",
+		Data: []byte("bad"),
+	}); err == nil {
+		t.Fatal("expected ancestor directory symlink escape to be rejected")
 	}
 }

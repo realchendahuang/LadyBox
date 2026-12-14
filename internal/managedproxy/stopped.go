@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"strconv"
 )
 
@@ -18,10 +17,8 @@ func ConfirmStopped(ctx context.Context, profile string) error {
 		return err
 	}
 	name := "gui/" + strconv.Itoa(os.Getuid()) + "/" + label(profile)
-	err := exec.CommandContext(ctx, "/bin/launchctl", "print", name).Run()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 113 {
-		return nil
-	} // service not found
+	if isLaunchctlServiceNotFound(runLaunchctl(ctx, "print", name)) {
+		return nil // service not found
+	}
 	return errors.New("无法确认此配置的代理进程已经退出")
 }

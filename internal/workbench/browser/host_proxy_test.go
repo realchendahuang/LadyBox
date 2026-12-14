@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 	"time"
 
 	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -1064,5 +1067,102 @@ func TestHostBrowserProxyPreservesDefaultAccountAndOAuthNetns(t *testing.T) {
 	_ = c.Close()
 	if len(resolvedSeen) != 1 || resolvedSeen[0] != "111111111111111111111111" {
 		t.Fatalf("resolved accountIDs = %v, want [111111111111111111111111]", resolvedSeen)
+	}
+}
+
+type stubGuestInstanceDir struct {
+	core.GuestExecutor
+	dir string
+}
+
+func (s *stubGuestInstanceDir) InstanceDir() string { return s.dir }
+
+func TestDialGuestLoopbackForProxyStrictAccountValidation(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "lb-hb-netns-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	haSock := filepath.Join(dir, vzengine.HostAgentSock)
+	ln, err := net.Listen("unix", haSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var (
+		mu      sync.Mutex
+		targets []string
+	)
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				http.Error(w, "no hijack", http.StatusInternalServerError)
+				return
+			}
+			conn, rw, hjErr := hj.Hijack()
+			if hjErr != nil {
+				return
+			}
+			_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ladybox-vsock\r\n\r\n")
+			_ = rw.Flush()
+			go func() {
+				defer conn.Close()
+				line, _ := bufio.NewReader(conn).ReadString('\n')
+				mu.Lock()
+				targets = append(targets, strings.TrimSpace(line))
+				mu.Unlock()
+				_, _ = io.WriteString(conn, "OK\n")
+			}()
+		}),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	svc := New(Deps{Guest: &stubGuestInstanceDir{dir: dir}})
+	defer svc.Close()
+
+	// Invalid non-empty account ID must fail closed and NEVER silently strip netns:<id>.
+	if _, err := svc.dialGuestLoopbackForProxy(context.Background(), "../bad-acct", 43210); err == nil {
+		t.Fatal("expected invalid accountID to be rejected")
+	}
+	mu.Lock()
+	if len(targets) != 0 {
+		mu.Unlock()
+		t.Fatalf("invalid accountID unexpectedly dialed ha.sock: %v", targets)
+	}
+	mu.Unlock()
+
+	// Valid "default" and 24-hex account IDs must send netns:<id>:127.0.0.1:<port>.
+	for _, tc := range []struct {
+		acct string
+		want string
+	}{
+		{"default", "netns:default:127.0.0.1:43210"},
+		{"aaaaaaaaaaaaaaaaaaaaaaaa", "netns:aaaaaaaaaaaaaaaaaaaaaaaa:127.0.0.1:43210"},
+		{"", "127.0.0.1:43210"},
+	} {
+		c, dialErr := svc.dialGuestLoopbackForProxy(context.Background(), tc.acct, 43210)
+		if dialErr != nil {
+			t.Fatalf("dialGuestLoopbackForProxy(%q): %v", tc.acct, dialErr)
+		}
+		_ = c.Close()
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	wantTargets := []string{
+		"netns:default:127.0.0.1:43210",
+		"netns:aaaaaaaaaaaaaaaaaaaaaaaa:127.0.0.1:43210",
+		"127.0.0.1:43210",
+	}
+	if len(targets) != len(wantTargets) {
+		t.Fatalf("targets = %v, want %v", targets, wantTargets)
+	}
+	for i := range wantTargets {
+		if targets[i] != wantTargets[i] {
+			t.Fatalf("targets[%d] = %q, want %q", i, targets[i], wantTargets[i])
+		}
 	}
 }

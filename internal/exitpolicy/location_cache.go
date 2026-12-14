@@ -71,7 +71,7 @@ func (c *locationCache) lookup(
 	ch := c.flight.DoChan(key, func() (any, error) {
 		// Detach cancellation from an individual impatient caller so one aborted
 		// UI poll does not fail a concurrent safety check sharing the flight.
-		bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 42*time.Second)
+		bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
 		loc, err := fetch(bgCtx, client, address)
 		if err == nil {

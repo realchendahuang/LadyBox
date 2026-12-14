@@ -18,7 +18,6 @@ import (
 )
 
 const (
-	networkMonitorInterval        = 5 * time.Second
 	exitProbeMinInterval          = 45 * time.Second
 	exitProbeJitterWindow         = 15 * time.Second
 	edgeTraceMinInterval          = 20 * time.Minute
@@ -648,20 +647,6 @@ func (s *Service) CancelMonitor() {
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
-	}
-}
-
-// MonitorNetwork runs periodic network safety verification ticks until ctx is canceled.
-func (s *Service) MonitorNetwork(ctx context.Context) {
-	ticker := time.NewTicker(networkMonitorInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			s.MonitorNetworkTick()
-		}
 	}
 }
 

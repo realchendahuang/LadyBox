@@ -485,10 +485,16 @@ elif [[ "${CLAUDE_CAGE:-}" == "1" ]]; then
 fi
 
 if [[ "$INSTALL_OPENCODE" == "1" || "$INSTALL_CODE_OPENCODE" == "1" ]]; then
-  echo "Installing OpenCode..."
-  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://opencode.ai/install | bash
-  # shellcheck disable=SC2016
-  append_unique_line ~/.zshenv 'export PATH=$HOME/.opencode/bin:$PATH'
+  if [[ "${CLAUDE_CAGE:-}" == "1" ]]; then
+    # LadyBox mode (CLAUDE_CAGE=1) restricts third-party binaries to hash-verified
+    # cage_install_tool packages and refuses unverified remote curl|bash installers.
+    echo "Skipping OpenCode under CLAUDE_CAGE=1: unverified remote installer is disabled in LadyBox mode." >&2
+  else
+    echo "Installing OpenCode..."
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://opencode.ai/install | bash
+    # shellcheck disable=SC2016
+    append_unique_line ~/.zshenv 'export PATH=$HOME/.opencode/bin:$PATH'
+  fi
 fi
 
 if [[ "$INSTALL_CODEX" == "1" ]]; then
@@ -501,11 +507,16 @@ if [[ "$INSTALL_CODEX" == "1" ]]; then
 fi
 
 if [[ "$INSTALL_VIBE" == "1" ]]; then
-  # Vibe installs `uv` and the `vibe`/`vibe-acp` commands into ~/.local/bin.
-  # PATH was already exported at the top of this script so the installer
-  # doesn't abort on its own PATH check.
-  echo "Installing Mistral Vibe..."
-  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -LsSf https://mistral.ai/vibe/install.sh | bash
+  if [[ "${CLAUDE_CAGE:-}" == "1" ]]; then
+    # LadyBox mode (CLAUDE_CAGE=1) refuses unverified remote curl|bash installers.
+    echo "Skipping Mistral Vibe under CLAUDE_CAGE=1: unverified remote installer is disabled in LadyBox mode." >&2
+  else
+    # Vibe installs `uv` and the `vibe`/`vibe-acp` commands into ~/.local/bin.
+    # PATH was already exported at the top of this script so the installer
+    # doesn't abort on its own PATH check.
+    echo "Installing Mistral Vibe..."
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -LsSf https://mistral.ai/vibe/install.sh | bash
+  fi
 fi
 
 if [[ "$INSTALL_PI" == "1" ]]; then
@@ -594,51 +605,77 @@ schema_url_resolve() {
 # be replaced by this one, not added to (VS Code merges objects across
 # settings, not arrays). A schema of your own goes in a workspace's settings.
 code_server_schemas() {
-  local ext_dir="$1" out="$2" dir u f r base i n=0
-  local -a level next fetch
-  local -A seen urls
-  dir="$(mktemp -d)"
-  : > "$dir/entries"
-  mapfile -t level < <(jq -r '.contributes.jsonValidation[]?.url | select(test("^https?://"))' \
-    "$ext_dir"/*/package.json | sort -u)
-  while [[ ${#level[@]} -gt 0 ]]; do
-    fetch=() urls=() next=()
-    for u in "${level[@]}"; do
-      u="${u%%#*}"
-      [[ -z "${seen[$u]:-}" ]] || continue
-      seen[$u]=1
-      n=$((n + 1))
-      urls[$n]="$u"
-      # Fetched where json.schemastore.org redirects to, stored under the URL
-      # the editor asks for.
-      fetch+=(-o "$dir/$n.json" "${u/#https:\/\/json.schemastore.org\//https://www.schemastore.org/}")
-    done
-    # Each file checked below: one failed download fails curl as a whole.
-    [[ ${#fetch[@]} -eq 0 ]] || curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --max-time 30 --parallel --parallel-max 8 "${fetch[@]}" </dev/null || true
-    for i in "${!urls[@]}"; do
-      u="${urls[$i]}"
-      f="$dir/$i.json"
-      if ! jq -c --arg u "$u" '{url: $u, schema: .}' "$f" > "$f.entry" 2>/dev/null; then
-        echo "Warning: could not download the JSON schema $u: files using it are not validated." >&2
-        continue
+  local ext_dir="$1" out="$2"
+  local max_urls="${CODE_SERVER_SCHEMAS_MAX_URLS:-64}"
+  local max_depth="${CODE_SERVER_SCHEMAS_MAX_DEPTH:-4}"
+  (
+    local u f r base i n=0 depth=0 limit_reached=0
+    local -a level next fetch
+    local -A seen urls
+    dir="$(mktemp -d)"
+    trap 'rm -rf "$dir"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    : > "$dir/entries"
+    mapfile -t level < <(jq -r '.contributes.jsonValidation[]?.url | select(test("^https?://"))' \
+      "$ext_dir"/*/package.json | sort -u)
+    while [[ ${#level[@]} -gt 0 ]]; do
+      if (( depth >= max_depth )); then
+        echo "Warning: reached code-server JSON schema depth limit ($max_depth); skipping deeper references." >&2
+        break
       fi
-      cat "$f.entry" >> "$dir/entries"
-      # A schema may be true or false, which has no $id to read.
-      base="$(jq -r 'objects | (."$id" // .id // empty) | strings | select(test("^https?://"))' "$f")"
-      [[ -n "$base" ]] || base="$u"
-      while IFS= read -r r; do
-        r="$(schema_url_resolve "$base" "$r")" && next+=("$r")
-      done < <(jq -r '[.. | objects | ."$ref"? | strings | select(startswith("#") | not)] | unique[]' "$f")
+      fetch=() urls=() next=()
+      for u in "${level[@]}"; do
+        u="${u%%#*}"
+        [[ -z "${seen[$u]:-}" ]] || continue
+        if (( n >= max_urls )); then
+          echo "Warning: reached code-server JSON schema fetch limit ($max_urls); skipping remaining schemas." >&2
+          limit_reached=1
+          break
+        fi
+        seen[$u]=1
+        n=$((n + 1))
+        urls[$n]="$u"
+        # Fetched where json.schemastore.org redirects to, stored under the URL
+        # the editor asks for.
+        fetch+=(-o "$dir/$n.json" "${u/#https:\/\/json.schemastore.org\//https://www.schemastore.org/}")
+      done
+      # Each file checked below: one failed download fails curl as a whole.
+      [[ ${#fetch[@]} -eq 0 ]] || curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --max-time 30 --parallel --parallel-max 8 "${fetch[@]}" </dev/null || true
+      for i in "${!urls[@]}"; do
+        u="${urls[$i]}"
+        f="$dir/$i.json"
+        if ! jq -c --arg u "$u" '{url: $u, schema: .}' "$f" > "$f.entry" 2>/dev/null; then
+          echo "Warning: could not download the JSON schema $u: files using it are not validated." >&2
+          continue
+        fi
+        cat "$f.entry" >> "$dir/entries"
+        if (( limit_reached == 1 )); then
+          continue
+        fi
+        # A schema may be true or false, which has no $id to read.
+        base="$(jq -r 'objects | (."$id" // .id // empty) | strings | select(test("^https?://"))' "$f")"
+        [[ -n "$base" ]] || base="$u"
+        while IFS= read -r r; do
+          r="$(schema_url_resolve "$base" "$r")" || continue
+          if [[ -z "${seen[${r%%#*}]:-}" ]]; then
+            next+=("$r")
+          fi
+        done < <(jq -r '[.. | objects | ."$ref"? | strings | select(startswith("#") | not)] | unique[]' "$f")
+      done
+      if (( limit_reached == 1 )); then
+        break
+      fi
+      depth=$((depth + 1))
+      level=(${next[@]+"${next[@]}"})
     done
-    level=(${next[@]+"${next[@]}"})
-  done
-  mkdir -p "$(dirname "$out")"
-  if [[ ! -s "$dir/entries" ]] && [[ -s "$out" ]] && jq -e '.["json.schemas"]? | length > 0' "$out" >/dev/null 2>&1; then
-    echo "Keeping existing code-server JSON schemas."
-  else
-    jq -sc '{"json.schemas": .}' "$dir/entries" > "$out"
-  fi
-  rm -rf "$dir"
+    mkdir -p "$(dirname "$out")"
+    if [[ ! -s "$dir/entries" ]] && [[ -s "$out" ]] && jq -e '.["json.schemas"]? | length > 0' "$out" >/dev/null 2>&1; then
+      echo "Keeping existing code-server JSON schemas."
+    else
+      jq -sc '{"json.schemas": .}' "$dir/entries" > "$out"
+    fi
+  )
 }
 
 if [[ "$INSTALL_CODE_SERVER" == "1" ]]; then

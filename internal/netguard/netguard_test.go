@@ -238,3 +238,50 @@ func TestHostAddressDiscoveryFollowsChangesAndFailsClosed(t *testing.T) {
 		t.Fatal("did not recover after address removal and successful discovery")
 	}
 }
+
+func TestPolicyPublicOnlyAndClone(t *testing.T) {
+	pub := PublicOnly()
+	if pub.Open || len(pub.Allow) != 0 || len(pub.Domains) != 0 {
+		t.Fatalf("PublicOnly returned non-default policy: %+v", pub)
+	}
+	if !pub.Allows("tcp", ap("1.1.1.1:443")) || pub.Allows("tcp", ap("127.0.0.1:80")) {
+		t.Fatal("PublicOnly did not enforce public-only boundary")
+	}
+
+	var nilPolicy *Policy
+	nilClone := nilPolicy.Clone()
+	if nilClone == nil || nilClone.Open || nilClone.Allows("tcp", ap("127.0.0.1:80")) {
+		t.Fatalf("nil Clone did not return default public-only policy: %+v", nilClone)
+	}
+
+	orig := &Policy{
+		Open:    false,
+		Allow:   []Rule{{Net: netip.MustParsePrefix("10.0.0.5/32"), Port: 8080}},
+		Domains: []string{"github.com"},
+	}
+	orig.Answered("github.com", []net.IP{net.ParseIP("140.82.112.3")})
+
+	cloned := orig.Clone()
+	if !cloned.Allows("tcp", ap("10.0.0.5:8080")) || !cloned.Allows("tcp", ap("140.82.112.3:443")) {
+		t.Fatal("Clone lost Allow rules or resolved domain cache")
+	}
+
+	// Mutating the clone must never mutate the original.
+	cloned.Open = true
+	cloned.Allow[0].Port = 9090
+	cloned.Domains[0] = "example.com"
+	cloned.Answered("example.com", []net.IP{net.ParseIP("93.184.216.34")})
+
+	if orig.Open {
+		t.Fatal("mutating clone.Open affected original")
+	}
+	if orig.Allow[0].Port != 8080 {
+		t.Fatal("mutating clone.Allow affected original")
+	}
+	if orig.Domains[0] != "github.com" {
+		t.Fatal("mutating clone.Domains affected original")
+	}
+	if orig.Allows("tcp", ap("93.184.216.34:443")) {
+		t.Fatal("mutating clone resolved map affected original")
+	}
+}

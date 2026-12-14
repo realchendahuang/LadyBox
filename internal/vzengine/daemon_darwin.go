@@ -674,12 +674,7 @@ func registerDaemonRoutesWithGates(
 }
 
 func baseBuildingOfflinePolicy(base *netguard.Policy) *netguard.Policy {
-	p := &netguard.Policy{}
-	if base != nil {
-		p.Open = base.Open
-		p.Allow = append(p.Allow, base.Allow...)
-		p.Domains = append(p.Domains, base.Domains...)
-	}
+	p := base.Clone()
 	p.Allow = append(p.Allow, baseBuildingFakeIPRules...)
 	return p
 }

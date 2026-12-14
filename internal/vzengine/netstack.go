@@ -334,20 +334,42 @@ func (n *Netstack) Close() {
 	}
 }
 
+const (
+	sshForwarderAcceptInitialBackoff = 5 * time.Millisecond
+	sshForwarderAcceptMaxBackoff     = 100 * time.Millisecond
+)
+
 func (n *Netstack) serveSSHForwarder(ctx context.Context, ln net.Listener) {
-	go func() {
-		<-ctx.Done()
+	stop := context.AfterFunc(ctx, func() {
 		_ = ln.Close()
-	}()
+	})
+	defer stop()
 	target := net.JoinHostPort(DefaultGuestIP, "22")
+	var backoff time.Duration
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
 				return
 			}
+			if backoff == 0 {
+				backoff = sshForwarderAcceptInitialBackoff
+			} else {
+				backoff *= 2
+				if backoff > sshForwarderAcceptMaxBackoff {
+					backoff = sshForwarderAcceptMaxBackoff
+				}
+			}
+			timer := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 			continue
 		}
+		backoff = 0
 		p := tcpproxy.DialProxy{
 			DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
 				return n.vn.DialContextTCP(dialCtx, target)

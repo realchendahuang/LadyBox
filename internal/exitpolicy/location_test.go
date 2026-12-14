@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -31,12 +33,14 @@ func TestLocationTimeouts(t *testing.T) {
 		wantCalls   int
 		wantError   error
 	}{
-		{name: "last provider succeeds after four timeouts", lastWorks: true, wantElapsed: 39 * time.Second, wantCalls: 5},
-		{name: "all providers time out", wantElapsed: 40 * time.Second, wantCalls: 5},
-		{name: "caller deadline stops further providers", deadline: 20 * time.Second, wantElapsed: 20 * time.Second, wantCalls: 3, wantError: context.DeadlineExceeded},
-		// A monitoring round also spends its 45-second budget on exit sampling
-		// and environment checks; the last provider cannot extend that deadline.
-		{name: "spent monitoring budget interrupts available last provider", deadline: 45 * time.Second, before: 9 * time.Second, lastWorks: true, wantElapsed: 45 * time.Second, wantCalls: 5, wantError: context.DeadlineExceeded},
+		// Staggered concurrent racing launches providers at 0s, 1s, 2s, 3s, 4s
+		// with an 8s per-provider timeout and 12s overall budget.
+		{name: "last provider succeeds after four stalled providers", lastWorks: true, wantElapsed: 11 * time.Second, wantCalls: 5},
+		{name: "all providers time out within overall budget", wantElapsed: 12 * time.Second, wantCalls: 5},
+		{name: "caller deadline stops further providers", deadline: 2500 * time.Millisecond, wantElapsed: 2500 * time.Millisecond, wantCalls: 3, wantError: context.DeadlineExceeded},
+		// A monitoring round also spends part of its budget on exit sampling;
+		// the last provider cannot extend the caller deadline.
+		{name: "spent monitoring budget interrupts available last provider", deadline: 15 * time.Second, before: 9 * time.Second, lastWorks: true, wantElapsed: 15 * time.Second, wantCalls: 5, wantError: context.DeadlineExceeded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -48,9 +52,12 @@ func TestLocationTimeouts(t *testing.T) {
 					defer cancel()
 				}
 				time.Sleep(tc.before)
+				var mu sync.Mutex
 				var hosts []string
 				client := &http.Client{Timeout: 8 * time.Second, Transport: locationTransport(func(r *http.Request) (*http.Response, error) {
+					mu.Lock()
 					hosts = append(hosts, r.URL.Host)
+					mu.Unlock()
 					if tc.lastWorks && r.URL.Host == "ipapi.co" {
 						select {
 						case <-time.After(7 * time.Second):
@@ -64,8 +71,11 @@ func TestLocationTimeouts(t *testing.T) {
 				})}
 				loc, err := Lookup(ctx, client, net.ParseIP("8.8.8.8"))
 				wantHosts := []string{"ipwho.is", "api.ip.sb", "ipwhois.app", "get.geojs.io", "ipapi.co"}
-				if !slices.Equal(hosts, wantHosts[:tc.wantCalls]) {
-					t.Fatalf("unexpected fallback requests: %v", hosts)
+				mu.Lock()
+				gotHosts := append([]string(nil), hosts...)
+				mu.Unlock()
+				if !slices.Equal(gotHosts, wantHosts[:tc.wantCalls]) {
+					t.Fatalf("unexpected fallback requests: %v, want %v", gotHosts, wantHosts[:tc.wantCalls])
 				}
 				if elapsed := time.Since(started); elapsed != tc.wantElapsed {
 					t.Fatalf("lookup used %v, want %v", elapsed, tc.wantElapsed)
@@ -91,6 +101,92 @@ func TestLocationTimeouts(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestLocationConcurrentRaceCancelsRemainingProviders(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		var firstCanceled atomic.Bool
+		var callCount atomic.Int32
+		client := &http.Client{Transport: locationTransport(func(r *http.Request) (*http.Response, error) {
+			callCount.Add(1)
+			if r.URL.Host == "api.ip.sb" {
+				// Second provider answers shortly after stagger launch.
+				select {
+				case <-time.After(150 * time.Millisecond):
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(validLocationJSON))}, nil
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				}
+			}
+			// First provider stalls indefinitely until canceled.
+			<-r.Context().Done()
+			if r.URL.Host == "ipwho.is" {
+				firstCanceled.Store(true)
+			}
+			return nil, r.Context().Err()
+		})}
+		loc, err := Lookup(context.Background(), client, net.ParseIP("8.8.8.8"))
+		if err != nil || loc.CountryCode != "US" {
+			t.Fatalf("concurrent race failed: loc=%+v err=%v", loc, err)
+		}
+		if elapsed := time.Since(started); elapsed != 1150*time.Millisecond {
+			t.Fatalf("expected race to complete at 1150ms, took %v", elapsed)
+		}
+		if !firstCanceled.Load() {
+			t.Fatal("stalled first provider was not canceled after second provider succeeded")
+		}
+		if got := callCount.Load(); got != 2 {
+			t.Fatalf("expected only 2 providers launched before success, got %d", got)
+		}
+	})
+}
+
+func TestLocationFastFailureAdvancesImmediatelyWithoutStaggerWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		client := &http.Client{Transport: locationTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "ipapi.co" {
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(validLocationJSON))}, nil
+			}
+			return &http.Response{StatusCode: http.StatusTooManyRequests, Body: io.NopCloser(strings.NewReader("rate-limited-raw-secret"))}, nil
+		})}
+		loc, err := Lookup(context.Background(), client, net.ParseIP("8.8.8.8"))
+		if err != nil || loc.CountryCode != "US" {
+			t.Fatalf("expected fast failover to ipapi.co, got loc=%+v err=%v", loc, err)
+		}
+		if elapsed := time.Since(started); elapsed >= lookupStaggerDelay {
+			t.Fatalf("fast failures waited for stagger delay: %v", elapsed)
+		}
+	})
+}
+
+func TestLocationAllFailedSanitizesBodiesAndRefusesDirectFallback(t *testing.T) {
+	client := &http.Client{Transport: locationTransport(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Host {
+		case "ipwho.is":
+			return &http.Response{StatusCode: http.StatusTooManyRequests, Body: io.NopCloser(strings.NewReader("secret-body-429"))}, nil
+		case "api.ip.sb":
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"ip":"1.1.1.1","raw":"secret-body-mismatch"}`))}, nil
+		default:
+			return nil, errors.New("secret-transport-detail-192.168.1.5")
+		}
+	})}
+	_, err := Lookup(context.Background(), client, net.ParseIP("8.8.8.8"))
+	if err == nil {
+		t.Fatal("expected failure when all providers fail")
+	}
+	msg := err.Error()
+	for _, want := range []string{"ipwho.is：HTTP 429", "IP.SB：响应无效或 IP 不匹配", "ipwhois.app：连接失败或超时", "GeoJS：连接失败或超时", "ipapi.co：连接失败或超时", "未使用直连回退"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("error missing %q: %s", want, msg)
+		}
+	}
+	for _, secret := range []string{"secret-body", "secret-transport", "192.168.1.5"} {
+		if strings.Contains(msg, secret) {
+			t.Fatalf("error leaked untrusted detail %q: %s", secret, msg)
+		}
 	}
 }
 

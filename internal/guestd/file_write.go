@@ -20,8 +20,14 @@ func isAllowedAtomicWritePath(cleanPath string) bool {
 	}
 	dir := filepath.Dir(cleanPath)
 	base := filepath.Base(cleanPath)
-	if base == "" || base == "." || base == ".." {
+	if base == "" || base == "." || base == ".." || strings.HasPrefix(base, ".") {
 		return false
+	}
+	for i := 0; i < len(base); i++ {
+		c := base[i]
+		if c < 0x20 || c == 0x7f || c == '\\' {
+			return false
+		}
 	}
 	switch dir {
 	case "/etc/workbench":
@@ -37,7 +43,7 @@ func isAllowedAtomicWritePath(cleanPath string) bool {
 
 func handleFileWriteAtomicWithRoot(rootDir string, req FileWriteAtomicRequest) (FileWriteAtomicResult, error) {
 	rawPath := req.Path
-	if rawPath == "" || strings.ContainsRune(rawPath, 0) || !strings.HasPrefix(rawPath, "/") || strings.HasSuffix(rawPath, "/") {
+	if rawPath == "" || strings.ContainsRune(rawPath, 0) || strings.ContainsRune(rawPath, '\\') || !strings.HasPrefix(rawPath, "/") || strings.HasSuffix(rawPath, "/") {
 		return FileWriteAtomicResult{}, errors.New("path not allowed")
 	}
 	for _, seg := range strings.Split(rawPath, "/") {
@@ -46,13 +52,19 @@ func handleFileWriteAtomicWithRoot(rootDir string, req FileWriteAtomicRequest) (
 		}
 	}
 	cleanReq := filepath.Clean(rawPath)
+	if cleanReq != rawPath {
+		return FileWriteAtomicResult{}, errors.New("path not allowed")
+	}
 	if !isAllowedAtomicWritePath(cleanReq) {
 		return FileWriteAtomicResult{}, errors.New("path not allowed")
 	}
 	if len(req.Data) > FileWriteAtomicMaxBytes {
 		return FileWriteAtomicResult{}, errors.New("payload exceeds maximum atomic write size")
 	}
-	if req.Mode&^0o777 != 0 {
+	if req.Mode&^0o777 != 0 || req.Mode&0o022 != 0 {
+		return FileWriteAtomicResult{}, errors.New("invalid file mode")
+	}
+	if cleanReq != "/usr/local/libexec/ws-sessiond" && req.Mode&0o111 != 0 {
 		return FileWriteAtomicResult{}, errors.New("invalid file mode")
 	}
 	perm := os.FileMode(req.Mode) & 0o777

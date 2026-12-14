@@ -469,7 +469,6 @@ func (s *fakeSafety) GateClient() (*cage.GateClient, error) {
 func (s *fakeSafety) RunSafetyCheck() error                                       { return nil }
 func (s *fakeSafety) MonitorSafety()                                              {}
 func (s *fakeSafety) CancelMonitor()                                              {}
-func (s *fakeSafety) MonitorNetwork(context.Context)                              {}
 func (s *fakeSafety) MonitorNetworkTick()                                         {}
 func (s *fakeSafety) CheckNetworkIfWanted() error                                 { return nil }
 func (s *fakeSafety) CurrentExitIP() string                                       { return "" }
@@ -502,7 +501,7 @@ func (b *fakeBrowser) SetTransport(rt http.RoundTripper) {
 	b.mu.Unlock()
 }
 
-func (b *fakeBrowser) Audit(context.Context) ([]byte, error) { return nil, nil }
+func (b *fakeBrowser) Audit(context.Context) ([]byte, error)                      { return nil, nil }
 func (b *fakeBrowser) BrowserAction(context.Context, string, any) ([]byte, error) { return nil, nil }
 func (b *fakeBrowser) SetBrowserHome(context.Context, string) error               { return nil }
 func (b *fakeBrowser) Close()                                                     {}
@@ -810,7 +809,7 @@ func (a *fakeAccounts) DefaultManagedShellAccount(string) core.ClaudeSelection {
 func (a *fakeAccounts) DefaultAccountBindingError() error                { return nil }
 func (a *fakeAccounts) NoteClaudeSelection(string, string)               {}
 func (a *fakeAccounts) ConfirmClaudeLogin(context.Context, string) error { return nil }
-func (a *fakeAccounts) ClaudeExitBindingErrorByID(string) error { return nil }
+func (a *fakeAccounts) ClaudeExitBindingErrorByID(string) error          { return nil }
 func (a *fakeAccounts) ResolveActiveGuestAccount(id string) (string, error) {
 	if id == "" {
 		return "default", nil

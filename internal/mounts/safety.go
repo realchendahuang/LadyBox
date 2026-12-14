@@ -138,14 +138,44 @@ var credentialRel = []string{
 	"Library",
 }
 
+// credentialFileRel are single-file credentials, package-registry tokens,
+// database password files, and shell/REPL history files under the home folder
+// that must never be shared with a VM, directly or through symlinks.
+var credentialFileRel = []string{
+	".netrc",
+	".git-credentials",
+	".npmrc",
+	".pypirc",
+	".pgpass",
+	".my.cnf",
+	".gem/credentials",
+	".yarnrc.yml",
+	".yarnrc",
+	".bash_history",
+	".zsh_history",
+	".python_history",
+	".node_repl_history",
+	".psql_history",
+	".mysql_history",
+	".rediscli_history",
+	".vault-token",
+	".s3cfg",
+	".boto",
+	".claude.json",
+	".cargo/credentials",
+	".cargo/credentials.toml",
+	".m2/settings.xml",
+	".gradle/gradle.properties",
+}
+
 // credentialAbs are the environment variables naming a folder of that kind
 // outside the home folder's defaults.
 var credentialAbs = []string{"XDG_CONFIG_HOME"}
 
 // CredentialLocation says why dir must not be shared with a VM: it is,
-// contains or is inside a folder of credentials or applications' data under
-// the home folder (see credentialRel), found in refs. Those folders resolved
-// through their links count too, as dir does.
+// contains or is inside a folder or file of credentials or applications' data
+// under the home folder (see credentialRel and credentialFileRel), found in
+// refs. Those locations resolved through their links count too, as dir does.
 func CredentialLocation(dir string, refs []Ref) (string, bool) {
 	home := ""
 	for _, r := range refs {
@@ -156,21 +186,26 @@ func CredentialLocation(dir string, refs []Ref) (string, bool) {
 	if home == "" {
 		return "", false
 	}
-	if p, err := paths.Real(dir); err == nil {
-		dir = p
-	}
-	d := strings.TrimSuffix(paths.Fold(dir), "/") + "/"
+	dirCandidates := pathCandidates(dir)
 	check := func(shown, p string) (string, bool) {
-		for _, c := range []string{p, realOr(p)} {
-			c = strings.TrimSuffix(paths.Fold(c), "/") + "/"
-			if strings.HasPrefix(d, c) || strings.HasPrefix(c, d) {
-				return "is, contains or is inside " + shown + ", which holds credentials or applications' data", true
+		credCandidates := pathCandidates(p)
+		for _, d := range dirCandidates {
+			for _, c := range credCandidates {
+				if strings.HasPrefix(d, c) || strings.HasPrefix(c, d) {
+					return "is, contains or is inside " + shown + ", which holds credentials or applications' data", true
+				}
 			}
 		}
 		return "", false
 	}
+	homeBase := strings.TrimSuffix(home, "/")
 	for _, rel := range credentialRel {
-		if why, ok := check("~/"+rel, strings.TrimSuffix(home, "/")+"/"+rel); ok {
+		if why, ok := check("~/"+rel, homeBase+"/"+rel); ok {
+			return why, true
+		}
+	}
+	for _, rel := range credentialFileRel {
+		if why, ok := check("~/"+rel, homeBase+"/"+rel); ok {
 			return why, true
 		}
 	}
@@ -184,12 +219,72 @@ func CredentialLocation(dir string, refs []Ref) (string, bool) {
 	return "", false
 }
 
-// realOr is p with its links resolved when it exists, else p.
-func realOr(p string) string {
-	if r, err := paths.Real(p); err == nil {
+func pathCandidates(p string) []string {
+	clean := cleanPath(p)
+	resolved := resolveSymlinkTarget(p)
+	first := strings.TrimSuffix(paths.Fold(clean), "/") + "/"
+	second := strings.TrimSuffix(paths.Fold(resolved), "/") + "/"
+	if second == first {
+		return []string{first}
+	}
+	return []string{first, second}
+}
+
+func cleanPath(p string) string {
+	if paths.IsAbs(p) {
+		return paths.Join("/", p)
+	}
+	return strings.TrimSuffix(p, "/")
+}
+
+func splitParent(p string) (parent, base string) {
+	p = strings.TrimSuffix(p, "/")
+	if p == "" || p == "/" {
+		return "/", ""
+	}
+	i := strings.LastIndexByte(p, '/')
+	if i < 0 {
+		return "", p
+	}
+	if i == 0 {
+		return "/", p[1:]
+	}
+	return p[:i], p[i+1:]
+}
+
+// resolveSymlinkTarget resolves p through symlinks (up to 40 hops), even when
+// the final target does not exist yet.
+func resolveSymlinkTarget(p string) string {
+	if r, err := paths.Real(p); err == nil && r != "" {
 		return r
 	}
-	return p
+	cur := cleanPath(p)
+	for hops := 0; hops < 40; hops++ {
+		if r, err := paths.Real(cur); err == nil && r != "" {
+			return r
+		}
+		fi, err := os.Lstat(cur)
+		if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			parent, base := splitParent(cur)
+			if parent != "" && parent != cur && base != "" {
+				if rp, perr := paths.Real(parent); perr == nil && rp != "" {
+					return paths.Join(rp, base)
+				}
+			}
+			return cur
+		}
+		target, err := os.Readlink(cur)
+		if err != nil {
+			return cur
+		}
+		if paths.IsAbs(target) {
+			cur = paths.Join("/", target)
+		} else {
+			parent, _ := splitParent(cur)
+			cur = paths.Join(parent, target)
+		}
+	}
+	return cur
 }
 
 // UnsafeProject says why the project dir must not be shared: see

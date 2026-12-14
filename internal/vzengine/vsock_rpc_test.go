@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1469,5 +1470,280 @@ func TestVsockBridgeConcurrentDialBindAndCloseNoHandleUAF(t *testing.T) {
 		}
 		tornDownMu.Unlock()
 		boundMu.Unlock()
+	}
+}
+
+type syncLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestVsockBridgeReverseConcurrencyLimitAndCloseTeardown(t *testing.T) {
+	hostLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hostLn.Close()
+
+	var (
+		hostConnsMu sync.Mutex
+		hostConns   []net.Conn
+		acceptedCh  = make(chan struct{}, 16)
+	)
+	go func() {
+		for {
+			c, aErr := hostLn.Accept()
+			if aErr != nil {
+				return
+			}
+			hostConnsMu.Lock()
+			hostConns = append(hostConns, c)
+			hostConnsMu.Unlock()
+			acceptedCh <- struct{}{}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				_, _ = io.Copy(io.Discard, conn)
+			}(c)
+		}
+	}()
+	t.Cleanup(func() {
+		hostConnsMu.Lock()
+		for _, c := range hostConns {
+			_ = c.Close()
+		}
+		hostConnsMu.Unlock()
+	})
+
+	var logBuf syncLogBuffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	bridge := NewVsockBridge(nil, logger)
+	bridge.maxReverseConnsOverride = 3
+	if err := bridge.SetReverseTarget(hostLn.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+
+	openGuestPair := func() (net.Conn, int) {
+		t.Helper()
+		sp, spErr := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+		if spErr != nil {
+			t.Fatal(spErr)
+		}
+		f := os.NewFile(uintptr(sp[0]), "guest-side")
+		c, fcErr := net.FileConn(f)
+		_ = f.Close()
+		if fcErr != nil {
+			_ = unix.Close(sp[1])
+			t.Fatal(fcErr)
+		}
+		return c, sp[1]
+	}
+
+	// 1. Open 3 concurrent reverse connections up to the cap; all 3 connect cleanly.
+	var activeGuest []net.Conn
+	for i := 0; i < 3; i++ {
+		gc, hostSideFD := openGuestPair()
+		activeGuest = append(activeGuest, gc)
+		bridge.acceptReverseFD(VsockPortHostBridge, hostSideFD)
+		select {
+		case <-acceptedCh:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for reverse conn %d to connect", i)
+		}
+	}
+	t.Cleanup(func() {
+		for _, c := range activeGuest {
+			_ = c.Close()
+		}
+	})
+
+	// 2. Exceeding maxReverseConns must immediately close incoming FDs and log rate-limited warnings.
+	for i := 0; i < 3; i++ {
+		gc, hostSideFD := openGuestPair()
+		bridge.acceptReverseFD(VsockPortHostBridge, hostSideFD)
+		_ = gc.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		buf := make([]byte, 1)
+		if _, rErr := gc.Read(buf); !errors.Is(rErr, io.EOF) {
+			_ = gc.Close()
+			t.Fatalf("over-limit conn %d expected immediate EOF, got %v", i, rErr)
+		}
+		_ = gc.Close()
+	}
+	logs := logBuf.String()
+	if got := strings.Count(logs, "vsock reverse connection limit reached"); got != 1 {
+		t.Fatalf("expected 1 rate-limited warning for 3 rapid over-limit rejections, got %d (logs=%q)", got, logs)
+	}
+
+	// 3. Closing VsockBridge must cancel ctx and close all active reverse connections promptly.
+	bridge.Close()
+	for i, gc := range activeGuest {
+		_ = gc.SetReadDeadline(time.Now().Add(time.Second))
+		buf := make([]byte, 1)
+		if _, rErr := gc.Read(buf); rErr == nil {
+			t.Fatalf("active reverse conn %d still open after VsockBridge.Close()", i)
+		}
+	}
+
+	// Wait briefly for reverse goroutines to finish releasing slots.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		bridge.mu.RLock()
+		slots := bridge.activeReverseSlots
+		conns := len(bridge.activeReverseConns)
+		bridge.mu.RUnlock()
+		if slots == 0 && conns == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	bridge.mu.RLock()
+	t.Fatalf("expected 0 active reverse slots/conns after Close, got slots=%d conns=%d", bridge.activeReverseSlots, len(bridge.activeReverseConns))
+	bridge.mu.RUnlock()
+}
+
+func TestVsockDialRegistryCancelLateCallbackAndConcurrentRace(t *testing.T) {
+	newPair := func() (peer net.Conn, dupFD int) {
+		t.Helper()
+		sp, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := os.NewFile(uintptr(sp[0]), "peer")
+		c, err := net.FileConn(f)
+		_ = f.Close()
+		if err != nil {
+			_ = unix.Close(sp[1])
+			t.Fatal(err)
+		}
+		return c, sp[1]
+	}
+
+	reg := &vsockDialRegistry{pending: make(map[uintptr]*vsockDialState)}
+
+	// 1. Normal completion delivers FD and clears registry.
+	st1 := &vsockDialState{ch: make(chan vsockFDResult, 1)}
+	tok1 := reg.register(st1)
+	peer1, fd1 := newPair()
+	defer peer1.Close()
+	completeVsockConnectToken(reg, tok1, fd1, 0, "")
+	gotFD, err := waitVsockDialState(context.Background(), st1)
+	if err != nil || gotFD != fd1 {
+		t.Fatalf("normal wait = (%d, %v), want (%d, nil)", gotFD, err, fd1)
+	}
+	_ = unix.Close(gotFD)
+	if reg.len() != 0 {
+		t.Fatalf("expected empty registry after normal completion, got %d", reg.len())
+	}
+
+	// 2. Abandoned dial (C callback never fires) reclaims entry immediately on ctx cancel.
+	st2 := &vsockDialState{ch: make(chan vsockFDResult, 1)}
+	tok2 := reg.register(st2)
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	cancel2()
+	if fd, wErr := waitVsockDialState(ctx2, st2); !errors.Is(wErr, context.Canceled) || fd != -1 {
+		t.Fatalf("canceled wait = (%d, %v), want (-1, context.Canceled)", fd, wErr)
+	}
+	if reg.len() != 0 {
+		t.Fatalf("expected registry reclaimed immediately on cancel, got %d", reg.len())
+	}
+
+	// 3. Late and duplicate C callbacks after abandon must NOT panic and MUST close the late FD.
+	for attempt := 0; attempt < 2; attempt++ {
+		latePeer, lateFD := newPair()
+		completeVsockConnectToken(reg, tok2, lateFD, 0, "")
+		_ = latePeer.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		if _, rErr := latePeer.Read(make([]byte, 1)); !errors.Is(rErr, io.EOF) {
+			_ = latePeer.Close()
+			t.Fatalf("late callback %d did not close late FD: read err=%v", attempt, rErr)
+		}
+		_ = latePeer.Close()
+	}
+
+	// 4. Bridge Close() unblocks waiting DialFD immediately and reclaims its registry token.
+	var dummyVM, dummyQueue int
+	b := NewVsockBridge(nil, nil)
+	b.vmPtr = unsafe.Pointer(&dummyVM)
+	b.queuePtr = unsafe.Pointer(&dummyQueue)
+	b.releaseHandlesFn = func(_, _ unsafe.Pointer) {}
+	var tok4 atomic.Uint64
+	b.startConnectFn = func(_, _ unsafe.Pointer, _ uint32) *vsockDialState {
+		st := &vsockDialState{ch: make(chan vsockFDResult, 1)}
+		tok4.Store(uint64(reg.register(st)))
+		return st
+	}
+	dialErrCh := make(chan error, 1)
+	go func() {
+		_, dErr := b.DialFD(context.Background(), 9001)
+		dialErrCh <- dErr
+	}()
+	deadline := time.Now().Add(time.Second)
+	for tok4.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if tok4.Load() == 0 {
+		t.Fatal("timed out waiting for DialFD to register token")
+	}
+	b.Close()
+	select {
+	case dErr := <-dialErrCh:
+		if dErr == nil {
+			t.Fatal("expected DialFD error on VsockBridge.Close()")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("DialFD remained blocked after VsockBridge.Close()")
+	}
+	if reg.len() != 0 {
+		t.Fatalf("expected bridge Close() to reclaim dial token, got len=%d", reg.len())
+	}
+
+	// 5. Concurrent cancel vs C callback race under -race: no panic, no leak, every FD closed.
+	for iter := 0; iter < 100; iter++ {
+		st := &vsockDialState{ch: make(chan vsockFDResult, 1)}
+		tok := reg.register(st)
+		peer, fd := newPair()
+		ctx, cancel := context.WithCancel(context.Background())
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			got, wErr := waitVsockDialState(ctx, st)
+			if wErr == nil && got >= 0 {
+				_ = unix.Close(got)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if iter%2 == 0 {
+				cancel()
+				completeVsockConnectToken(reg, tok, fd, 0, "")
+			} else {
+				completeVsockConnectToken(reg, tok, fd, 0, "")
+				cancel()
+			}
+		}()
+		wg.Wait()
+		cancel()
+
+		_ = peer.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		if _, rErr := peer.Read(make([]byte, 1)); !errors.Is(rErr, io.EOF) {
+			_ = peer.Close()
+			t.Fatalf("iter %d: socketpair FD was leaked (peer read err=%v)", iter, rErr)
+		}
+		_ = peer.Close()
+	}
+	if reg.len() != 0 {
+		t.Fatalf("expected 0 remaining tokens after concurrent race test, got %d", reg.len())
 	}
 }

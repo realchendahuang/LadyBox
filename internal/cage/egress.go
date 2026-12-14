@@ -69,6 +69,19 @@ func releaseConnectReader(br *bufio.Reader) {
 	connectReaderPool.Put(br)
 }
 
+// defaultPublicEgressPolicy is an immutable public-internet-only netguard
+// policy (Open=false, no Allow exceptions, no Domain restrictions) used as a
+// safe fallback for zero-value Egress helpers (such as AccountEgressRouter.Allows).
+var defaultPublicEgressPolicy = netguard.PublicOnly()
+
+// newPublicEgressPolicy explicitly constructs the default public-internet-only
+// egress policy (blocking loopback, RFC1918, link-local, metadata, CGNAT, host
+// interfaces, and other reserved ranges) instead of relying on an embedded
+// zero-value netguard.Policy struct.
+func newPublicEgressPolicy() *netguard.Policy {
+	return netguard.PublicOnly()
+}
+
 // Egress has one upstream and no direct fallback. It lives in the hostagent,
 // outside the VM. The guest never receives the upstream credentials.
 type Egress struct {
@@ -76,12 +89,19 @@ type Egress struct {
 	dnsURL    string
 	dnsHostIP netip.Addr
 	client    *http.Client
-	public    netguard.Policy
+	public    *netguard.Policy
 	connect   proxy.ContextDialer
 	dnsMu     sync.Mutex
 	dnsHosts  map[netip.Addr]dnsHostEntry
 	dnsCache  map[dnsCacheKey]dnsCacheEntry
 	dnsNow    func() time.Time
+}
+
+func (e *Egress) publicPolicy() *netguard.Policy {
+	if e != nil && e.public != nil {
+		return e.public
+	}
+	return defaultPublicEgressPolicy
 }
 
 // The SOCKS handshake runs on our socket so TCP half-close remains available
@@ -103,6 +123,7 @@ func NewEgress(c Config) (*Egress, error) {
 		upstream:  u,
 		dnsURL:    c.DNSURL,
 		dnsHostIP: dnsHostIP,
+		public:    newPublicEgressPolicy(),
 		connect:   &net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second},
 		dnsHosts:  make(map[netip.Addr]dnsHostEntry),
 		dnsCache:  make(map[dnsCacheKey]dnsCacheEntry),
@@ -212,7 +233,7 @@ func (e *Egress) isAllowedDNSIP(ip netip.Addr) bool {
 	if !unmapped.IsValid() {
 		return false
 	}
-	return e.public.Allows("tcp", netip.AddrPortFrom(unmapped, 443))
+	return e.publicPolicy().Allows("tcp", netip.AddrPortFrom(unmapped, 443))
 }
 
 func (e *Egress) filterDNSRecords(records []dns.RR) (filtered []dns.RR, blockedAddr bool) {
@@ -380,7 +401,7 @@ func (e *Egress) Allows(network string, dst netip.AddrPort) bool {
 	if !addr.Is4() {
 		return false
 	}
-	return e.public.Allows(network, dst)
+	return e.publicPolicy().Allows(network, dst)
 }
 
 type bufferedConn struct {

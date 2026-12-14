@@ -229,6 +229,20 @@ case "$oc_cmd_ext" in
   *) fail "opencode: installed for the extension alone ($oc_cmd_ext)" ;;
 esac
 check "opencode: not installed for neither" "$(run_oc_block 0 0)" ""
+check "opencode: skipped under CLAUDE_CAGE=1 (no unverified curl|bash)" \
+  "$(CLAUDE_CAGE=1 run_oc_block 1 1)" ""
+
+vibe_block="$(awk '/^if \[\[ "\$INSTALL_VIBE" == "1" \]\]; then/,/^fi$/' "$SETUP_SH")"
+# shellcheck disable=SC2034,SC2329 # read and invoked by the eval'd block
+run_vibe_block() {
+  ( HOME="$SB/vibe-home"; mkdir -p "$HOME"; rm -f "$HOME/curl.log"
+    INSTALL_VIBE="$1" CLAUDE_CAGE="$2"
+    curl() { echo "curl $*" >> "$HOME/curl.log"; }
+    eval "$vibe_block" ) >/dev/null 2>&1
+  cat "$SB/vibe-home/curl.log" 2>/dev/null
+}
+check "vibe: skipped under CLAUDE_CAGE=1 (no unverified curl|bash)" \
+  "$(run_vibe_block 1 1)" ""
 
 # =============================================================================
 section "code-server JSON schemas"
@@ -302,6 +316,46 @@ JSON
   case "$out" in
     *"could not download the JSON schema https://h.test/gone"*"rc=0") pass "a failed download is a warning, not a failure" ;;
     *) fail "failed download: $out" ;;
+  esac
+
+  # Depth and URL count caps prevent unbounded recursive schema fetching.
+  SCH_CAP="$SB/schemas-cap"; mkdir -p "$SCH_CAP/ext/a" "$SCH_CAP/web"
+  echo '{"contributes":{"jsonValidation":[{"fileMatch":"a.json","url":"https://h.test/d0.json"}]}}' > "$SCH_CAP/ext/a/package.json"
+  # shellcheck disable=SC2016
+  echo '{"$ref":"https://h.test/d1.json"}' > "$SCH_CAP/web/$(web https://h.test/d0.json)"
+  # shellcheck disable=SC2016
+  echo '{"$ref":"https://h.test/d2.json"}' > "$SCH_CAP/web/$(web https://h.test/d1.json)"
+  # shellcheck disable=SC2016
+  echo '{"$ref":"https://h.test/d3.json"}' > "$SCH_CAP/web/$(web https://h.test/d2.json)"
+  echo '{"type":"string"}' > "$SCH_CAP/web/$(web https://h.test/d3.json)"
+  # shellcheck disable=SC2329 # invoked by evaluated code_server_schemas
+  cap_out="$( ( curl() {
+                  local o="" st=0
+                  while [ $# -gt 0 ]; do
+                    case "$1" in
+                      -o) o="$2"; shift 2 ;;
+                      --parallel-max|--max-time|--proto|--proto-redir) shift 2 ;;
+                      -*) shift ;;
+                      *)
+                        if [ -f "$SCH_CAP/web/$(web "$1")" ]; then cp "$SCH_CAP/web/$(web "$1")" "$o"; else st=22; fi
+                        shift ;;
+                    esac
+                  done
+                  return "$st"
+                }
+                set -euo pipefail
+                eval "$(awk '/^(code_server_schemas|schema_url_resolve)\(\) \{/,/^\}/' "$SETUP_SH")"
+                CODE_SERVER_SCHEMAS_MAX_DEPTH=2 code_server_schemas "$SCH_CAP/ext" "$SCH_CAP/depth.json"
+                CODE_SERVER_SCHEMAS_MAX_URLS=2 code_server_schemas "$SCH_CAP/ext" "$SCH_CAP/urls.json" ) 2>&1)"
+  check "schema BFS enforces max depth cap" \
+    "$(jq -r '."json.schemas"[].url' "$SCH_CAP/depth.json" 2>/dev/null | sort | tr '\n' ' ')" \
+    "https://h.test/d0.json https://h.test/d1.json "
+  check "schema BFS enforces max URL cap" \
+    "$(jq -r '."json.schemas"[].url' "$SCH_CAP/urls.json" 2>/dev/null | sort | tr '\n' ' ')" \
+    "https://h.test/d0.json https://h.test/d1.json "
+  case "$cap_out" in
+    *"depth limit (2)"*"fetch limit (2)"*) pass "schema BFS logs depth and URL cap warnings" ;;
+    *) fail "schema BFS cap warnings missing: $cap_out" ;;
   esac
 fi
 

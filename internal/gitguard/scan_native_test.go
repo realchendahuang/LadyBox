@@ -105,6 +105,54 @@ func TestScanGitTimeout(t *testing.T) {
 	}
 }
 
+// An overall Scan budget prevents a share full of slow repositories from
+// stalling startup for minutes, stops scanning remaining repositories safely,
+// and reports a clear risk.
+func TestScanOverallTimeoutBudgetStopsRemainingRepos(t *testing.T) {
+	b := newBox(t)
+	for i := 0; i < 12; i++ {
+		d := b.proj + "/sub/repo-" + string(rune('a'+i))
+		if err := os.MkdirAll(d+"/.git", 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fake := t.TempDir()
+	callsLog := fake + "/calls.log"
+	script := "#!/bin/sh\necho x >> " + callsLog + "\nsleep 0.2\nexit 0\n"
+	if err := os.WriteFile(fake+"/git", []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	oldGitTimeout := gitTimeout
+	oldScanTimeout := scanTimeout
+	gitTimeout = 5 * time.Second
+	scanTimeout = 500 * time.Millisecond
+	t.Cleanup(func() {
+		gitTimeout = oldGitTimeout
+		scanTimeout = oldScanTimeout
+	})
+
+	start := time.Now()
+	got := risksText(b.scan())
+	elapsed := time.Since(start)
+	if elapsed > 3*time.Second {
+		t.Fatalf("overall scan budget did not stop slow multi-repo scan promptly: took %v", elapsed)
+	}
+	if !strings.Contains(got, "git safety scan timed out before checking all repositories: remaining repositories were not checked") {
+		t.Fatalf("missing overall scan timeout risk in:\n%s", got)
+	}
+	rawCalls, err := os.ReadFile(callsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 13 repos * >=3 git invocations each would be ~39+ calls without a budget.
+	callCount := strings.Count(string(rawCalls), "\n")
+	if callCount == 0 || callCount >= 15 {
+		t.Fatalf("expected scan budget to cut off remaining git calls early, got %d calls", callCount)
+	}
+}
+
 // An option's value, or an assignment, can be the command: ssh -o
 // ProxyCommand=./proxy.sh, --upload-pack=./x.
 func TestScanOptionValues(t *testing.T) {

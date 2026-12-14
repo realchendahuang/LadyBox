@@ -172,7 +172,7 @@ func TestRuntimeUsesRedundantBootstrapWithoutChangingBusinessDNS(t *testing.T) {
 	if !reflect.DeepEqual(config.DNS.Names, []string{"https://1.1.1.1/dns-query#" + Group}) ||
 		!reflect.DeepEqual(config.DNS.Fallback, []string{"https://8.8.8.8/dns-query#" + Group}) ||
 		config.DNS.FallbackFilter.GeoIP == nil || *config.DNS.FallbackFilter.GeoIP ||
-		!reflect.DeepEqual(config.Rules, runtimeRules()) {
+		!reflect.DeepEqual(config.Rules, runtimeRulesFor(nil)) {
 		t.Fatal("bootstrap fallback changed business routing", config)
 	}
 }

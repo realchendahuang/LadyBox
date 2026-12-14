@@ -124,8 +124,7 @@ func (f *fakeSafety) CancelMonitor() {
 	f.cancelCalls++
 	f.mu.Unlock()
 }
-func (f *fakeSafety) MonitorNetwork(context.Context) {}
-func (f *fakeSafety) MonitorNetworkTick()            { f.MonitorSafety() }
+func (f *fakeSafety) MonitorNetworkTick() { f.MonitorSafety() }
 func (f *fakeSafety) CheckNetworkIfWanted() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -325,7 +324,7 @@ func (f *fakeProjects) ProjectMountModes() map[string]string {
 	}
 	return out
 }
-func (f *fakeProjects) CLIWorkspace(raw string) string { return raw }
+func (f *fakeProjects) CLIWorkspace(raw string) string                   { return raw }
 func (f *fakeProjects) ConnectProject(ws string, _ bool) (string, error) { return ws, nil }
 func (f *fakeProjects) EnsureProjectShare(string) error                  { return f.ensureErr }
 func (f *fakeProjects) RestoreProjectShares()                            { f.mu.Lock(); f.restored++; f.mu.Unlock() }

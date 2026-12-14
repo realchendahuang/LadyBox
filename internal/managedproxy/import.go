@@ -111,8 +111,8 @@ func parseNodes(data []byte, sourceID string) ([]Node, []NodeIssue, error) {
 				issue.Reason = err.Error()
 			} else if typ == "ssh" && sshPrivateKeyPath(p) {
 				issue.Reason = "SSH 节点的 private-key 必须直接填写私钥内容，不能引用本机文件"
-			} else if unsafeOption(withoutSSHPrivateKey(p)) {
-				issue.Reason = "节点不能引用本机文件、网络接口或额外路由"
+			} else if unsafeOption(withoutAllowedTopLevelFields(p)) {
+				issue.Reason = "节点不能引用本机文件、插件、网络接口或额外路由"
 			} else if typ == "hysteria2" {
 				if err := normalizeHysteria2(p); err != nil {
 					issue.Reason = err.Error()
@@ -245,17 +245,36 @@ func sshPrivateKeyPath(p map[string]any) bool {
 	return !ok || !strings.Contains(key, "PRIVATE KEY")
 }
 
-// withoutSSHPrivateKey exempts only an SSH node's inline top-level key from the
-// file checks; nested options and every other protocol keep the full checks.
-func withoutSSHPrivateKey(p map[string]any) map[string]any {
-	if p["type"] != "ssh" {
-		return p
+// withoutAllowedTopLevelFields exempts only top-level fields that parseNodes
+// validates and rewrites under Cage's own trust boundary:
+//  1. An SSH node's verified inline top-level private-key (sshPrivateKeyPath).
+//  2. A top-level scalar dialer-proxy reference (validated against same-source
+//     imported nodes and rewritten to an internal node ID in parseNodes).
+//
+// Nested options and every other protocol keep the full unsafeField checks.
+func withoutAllowedTopLevelFields(p map[string]any) map[string]any {
+	exemptSSHKey := p["type"] == "ssh"
+	if exemptSSHKey {
+		_, exemptSSHKey = p["private-key"]
 	}
-	if _, exists := p["private-key"]; !exists {
+	exemptDialer := false
+	if rawDialer, exists := p["dialer-proxy"]; exists {
+		if rawDialer == nil {
+			exemptDialer = true
+		} else if _, ok := scalarToString(rawDialer); ok {
+			exemptDialer = true
+		}
+	}
+	if !exemptSSHKey && !exemptDialer {
 		return p
 	}
 	clone := maps.Clone(p)
-	delete(clone, "private-key")
+	if exemptSSHKey {
+		delete(clone, "private-key")
+	}
+	if exemptDialer {
+		delete(clone, "dialer-proxy")
+	}
 	return clone
 }
 

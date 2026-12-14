@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -396,22 +398,89 @@ func checkRunning(ctx context.Context, profile string, s Store) error {
 	}
 	return nil
 }
+const (
+	launchctlBinary   = "/bin/launchctl"
+	stopLaunchTimeout = 10 * time.Second
+)
+
+// launchctlRunner executes /bin/launchctl; overridden only via SetLaunchctlRunnerForTesting.
+var (
+	launchctlRunnerMu sync.RWMutex
+	launchctlRunner   = func(ctx context.Context, args ...string) error {
+		return exec.CommandContext(ctx, launchctlBinary, args...).Run()
+	}
+)
+
+func runLaunchctl(ctx context.Context, args ...string) error {
+	launchctlRunnerMu.RLock()
+	runner := launchctlRunner
+	launchctlRunnerMu.RUnlock()
+	return runner(ctx, args...)
+}
+
+// SetLaunchctlRunnerForTesting overrides the /bin/launchctl execution hook for
+// tests without weakening the production absolute-path boundary or introducing
+// environment-variable hooks. Call the returned function to restore.
+func SetLaunchctlRunnerForTesting(fn func(ctx context.Context, args ...string) error) func() {
+	launchctlRunnerMu.Lock()
+	prev := launchctlRunner
+	if fn != nil {
+		launchctlRunner = fn
+	}
+	launchctlRunnerMu.Unlock()
+	return func() {
+		launchctlRunnerMu.Lock()
+		launchctlRunner = prev
+		launchctlRunnerMu.Unlock()
+	}
+}
+
+func isLaunchctlServiceNotFound(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == 113
+}
+
 func label(profile string) string {
 	h := sha256.Sum256([]byte(profile))
 	return fmt.Sprintf("local.ladybox.managed-proxy.%x", h[:8])
 }
 func servicePath(profile string) string { return filepath.Join(Dir(profile), "managed-service.plist") }
+
 func Stop(profile string) error {
-	if _, err := os.Stat(servicePath(profile)); os.IsNotExist(err) {
+	return StopContext(context.Background(), profile)
+}
+
+func StopContext(ctx context.Context, profile string) error {
+	if _, err := os.Lstat(servicePath(profile)); os.IsNotExist(err) {
 		cleanupControlSocket(profile)
 		return nil
+	} else if err != nil {
+		return err
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	stopCtx, cancel := context.WithTimeout(ctx, stopLaunchTimeout)
+	defer cancel()
 	domain := "gui/" + strconv.Itoa(os.Getuid())
-	if exec.Command("launchctl", "print", domain+"/"+label(profile)).Run() != nil {
-		cleanupControlSocket(profile)
-		return nil //nolint:nilerr // Non-zero launchctl print means the service is not loaded.
+	if err := runLaunchctl(stopCtx, "print", domain+"/"+label(profile)); err != nil {
+		if isLaunchctlServiceNotFound(err) {
+			cleanupControlSocket(profile)
+			return nil
+		}
+		if stopCtx.Err() != nil {
+			return fmt.Errorf("停止 LadyBox 专属代理进程超时: %w", stopCtx.Err())
+		}
+		return errors.New("无法确认 LadyBox 专属代理进程状态")
 	}
-	if exec.Command("launchctl", "bootout", domain, servicePath(profile)).Run() != nil {
+	if err := runLaunchctl(stopCtx, "bootout", domain, servicePath(profile)); err != nil {
+		if isLaunchctlServiceNotFound(err) {
+			cleanupControlSocket(profile)
+			return nil
+		}
+		if stopCtx.Err() != nil {
+			return fmt.Errorf("停止 LadyBox 专属代理进程超时: %w", stopCtx.Err())
+		}
 		return errors.New("未能停止 LadyBox 专属代理进程")
 	}
 	cleanupControlSocket(profile)
@@ -423,14 +492,18 @@ func Start(ctx context.Context, profile string, s Store) error {
 		return err
 	}
 	path := filepath.Join(Dir(profile), "config.yaml")
-	bound, _ := BoundInterface(path)
-	if bound == name && Running(ctx, profile, s) {
+	bound, boundErr := BoundInterface(path)
+	if boundErr == nil && bound == name && Running(ctx, profile, s) {
 		return nil
+	}
+	if boundErr != nil && !errors.Is(boundErr, os.ErrNotExist) {
+		slog.Warn("failed to inspect existing managed proxy bound interface, restarting core",
+			slog.String("error_type", fmt.Sprintf("%T", boundErr)))
 	}
 	if err := Validate(ctx, profile, s); err != nil {
 		return err
 	}
-	if err := Stop(profile); err != nil {
+	if err := StopContext(ctx, profile); err != nil {
 		return err
 	}
 	// Never attach to or kill an unknown listener, even if it uses our port.
@@ -478,7 +551,7 @@ func Start(ctx context.Context, profile string, s Store) error {
 	if err = Write(servicePath(profile), []byte(plist)); err != nil {
 		return err
 	}
-	if exec.CommandContext(ctx, "launchctl", "bootstrap", "gui/"+strconv.Itoa(os.Getuid()), servicePath(profile)).Run() != nil {
+	if runLaunchctl(ctx, "bootstrap", "gui/"+strconv.Itoa(os.Getuid()), servicePath(profile)) != nil {
 		return errors.New("无法启动 LadyBox 自带代理核心")
 	}
 	started = true

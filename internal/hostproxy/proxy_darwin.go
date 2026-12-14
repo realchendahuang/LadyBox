@@ -87,14 +87,164 @@ static CageProxy cageSystemProxy(char *raw) {
 import "C"
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
 	"runtime"
+	"strings"
+	"sync"
+	"time"
 	"unsafe"
+
+	"golang.org/x/sync/singleflight"
 )
 
+const maxSystemProxyCacheEntries = 256
+
+var (
+	systemProxyCacheTTL = 10 * time.Second
+	systemProxyNow      = time.Now
+	resolveSystemProxy  = resolveSystemProxyDarwin
+)
+
+type systemProxyCacheEntry struct {
+	proxy     *url.URL
+	expiresAt time.Time
+}
+
+type systemProxyCache struct {
+	mu      sync.Mutex
+	entries map[string]systemProxyCacheEntry
+	flight  singleflight.Group
+}
+
+var defaultSystemProxyCache = &systemProxyCache{
+	entries: make(map[string]systemProxyCacheEntry),
+}
+
+func cloneURL(u *url.URL) *url.URL {
+	if u == nil {
+		return nil
+	}
+	cp := *u
+	if u.User != nil {
+		user := *u.User
+		cp.User = &user
+	}
+	return &cp
+}
+
+func systemProxyCacheKey(u *url.URL) (string, bool) {
+	if u == nil || u.Scheme == "" || u.Host == "" {
+		return "", false
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host), true
+}
+
+func (c *systemProxyCache) get(key string, now time.Time) (*url.URL, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.entries[key]
+	if !ok {
+		return nil, false
+	}
+	if !now.Before(entry.expiresAt) {
+		delete(c.entries, key)
+		return nil, false
+	}
+	return cloneURL(entry.proxy), true
+}
+
+func (c *systemProxyCache) put(key string, u *url.URL, now time.Time, ttl time.Duration) {
+	if ttl <= 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]systemProxyCacheEntry)
+	}
+	if _, exists := c.entries[key]; !exists && len(c.entries) >= maxSystemProxyCacheEntries {
+		for k, v := range c.entries {
+			if !now.Before(v.expiresAt) {
+				delete(c.entries, k)
+			}
+		}
+		if len(c.entries) >= maxSystemProxyCacheEntries {
+			var oldestKey string
+			var oldestExp time.Time
+			hasOldest := false
+			for k, v := range c.entries {
+				if !hasOldest || v.expiresAt.Before(oldestExp) {
+					oldestKey = k
+					oldestExp = v.expiresAt
+					hasOldest = true
+				}
+			}
+			if hasOldest {
+				delete(c.entries, oldestKey)
+			}
+		}
+	}
+	c.entries[key] = systemProxyCacheEntry{
+		proxy:     cloneURL(u),
+		expiresAt: now.Add(ttl),
+	}
+}
+
+func (c *systemProxyCache) reset() {
+	c.mu.Lock()
+	clear(c.entries)
+	c.mu.Unlock()
+}
+
 func systemProxy(req *http.Request) (*url.URL, error) {
+	if req == nil || req.URL == nil {
+		return nil, errors.New("主机代理请求无效")
+	}
+	if err := req.Context().Err(); err != nil {
+		return nil, err
+	}
+	key, cacheable := systemProxyCacheKey(req.URL)
+	if !cacheable || systemProxyCacheTTL <= 0 {
+		return resolveSystemProxy(req)
+	}
+	now := systemProxyNow()
+	if cached, ok := defaultSystemProxyCache.get(key, now); ok {
+		return cached, nil
+	}
+
+	// Coalesce concurrent requests (e.g. parallel range downloads or redirects)
+	// for the same scheme+host so CFRunLoopRunInMode + LockOSThread only runs once.
+	// Detach single-caller cancellation inside the shared flight so an aborted
+	// caller does not fail peers awaiting the same resolution.
+	flightReq := req.Clone(context.WithoutCancel(req.Context()))
+	ch := defaultSystemProxyCache.flight.DoChan(key, func() (any, error) {
+		checkNow := systemProxyNow()
+		if cached, ok := defaultSystemProxyCache.get(key, checkNow); ok {
+			return cached, nil
+		}
+		u, err := resolveSystemProxy(flightReq)
+		if err != nil {
+			return nil, err
+		}
+		defaultSystemProxyCache.put(key, u, systemProxyNow(), systemProxyCacheTTL)
+		return u, nil
+	})
+	select {
+	case <-req.Context().Done():
+		return nil, req.Context().Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		u, _ := res.Val.(*url.URL)
+		return cloneURL(u), nil
+	}
+}
+
+func resolveSystemProxyDarwin(req *http.Request) (*url.URL, error) {
 	if err := req.Context().Err(); err != nil {
 		return nil, err
 	}

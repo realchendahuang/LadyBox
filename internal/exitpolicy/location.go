@@ -9,13 +9,29 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	_ "time/tzdata"
 )
 
-// Lookup queries the configured providers as needed for the measured address.
+var (
+	lookupProviderTimeout = 8 * time.Second
+	lookupStaggerDelay    = 1 * time.Second
+	lookupTotalBudget     = 12 * time.Second
+)
+
+func formatLookupFailure(failures []string) error {
+	return fmt.Errorf("已测得出口 IP，但位置查询均失败（%s）；请重试或切换节点。未使用直连回退", strings.Join(failures, "；"))
+}
+
+// Lookup queries the configured providers using staggered concurrent racing so
+// a stalled provider cannot block the safety gate for tens of seconds. The first
+// valid response immediately cancels all remaining in-flight requests.
 // The caller supplies the shared proxy-only client, including for fallback.
 func Lookup(ctx context.Context, client *http.Client, address net.IP) (Location, error) {
+	if err := ctx.Err(); err != nil {
+		return Location{}, err
+	}
 	providers := []struct {
 		name           string
 		url            string
@@ -27,27 +43,113 @@ func Lookup(ctx context.Context, client *http.Client, address net.IP) (Location,
 		{"GeoJS", "https://get.geojs.io/v1/ip/geo/" + address.String() + ".json", false},
 		{"ipapi.co", "https://ipapi.co/" + address.String() + "/json/", false},
 	}
-	failures := make([]string, 0, len(providers))
-	for _, provider := range providers {
-		if err := ctx.Err(); err != nil {
-			return Location{}, err
+
+	lookupCtx, cancel := context.WithTimeout(ctx, lookupTotalBudget)
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+
+	type providerResult struct {
+		idx int
+		loc Location
+		err error
+	}
+	results := make(chan providerResult, len(providers))
+	failures := make([]string, len(providers))
+
+	launched := 0
+	completed := 0
+	launchNext := func() {
+		idx := launched
+		launched++
+		p := providers[idx]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			loc, err := queryLocation(lookupCtx, client, p.url, p.requireSuccess, address)
+			results <- providerResult{idx: idx, loc: loc, err: err}
+		}()
+	}
+
+	var staggerTimer *time.Timer
+	var staggerCh <-chan time.Time
+	resetStagger := func() {
+		if staggerTimer != nil {
+			if !staggerTimer.Stop() {
+				select {
+				case <-staggerTimer.C:
+				default:
+				}
+			}
 		}
-		loc, err := queryLocation(ctx, client, provider.url, provider.requireSuccess, address)
-		if err == nil {
-			return loc, nil
+		if launched < len(providers) {
+			if staggerTimer == nil {
+				staggerTimer = time.NewTimer(lookupStaggerDelay)
+			} else {
+				staggerTimer.Reset(lookupStaggerDelay)
+			}
+			staggerCh = staggerTimer.C
+		} else {
+			staggerCh = nil
 		}
-		// Only our own summaries reach the UI; transport errors may contain
-		// local network details and provider bodies are untrusted text.
-		failures = append(failures, provider.name+"："+err.Error())
+	}
+	defer func() {
+		if staggerTimer != nil {
+			staggerTimer.Stop()
+		}
+	}()
+
+	launchNext()
+	resetStagger()
+
+	for completed < len(providers) {
+		select {
+		case res := <-results:
+			completed++
+			if res.err == nil {
+				return res.loc, nil
+			}
+			// Only our own summaries reach the UI; transport errors may contain
+			// local network details and provider bodies are untrusted text.
+			failures[res.idx] = providers[res.idx].name + "：" + res.err.Error()
+			if launched < len(providers) {
+				launchNext()
+				resetStagger()
+			}
+		case <-staggerCh:
+			if launched < len(providers) {
+				launchNext()
+				resetStagger()
+			}
+		case <-lookupCtx.Done():
+			if err := ctx.Err(); err != nil {
+				return Location{}, err
+			}
+			cancel()
+			for completed < launched {
+				res := <-results
+				completed++
+				if res.err == nil {
+					return res.loc, nil
+				}
+				failures[res.idx] = providers[res.idx].name + "：" + res.err.Error()
+			}
+			for i := launched; i < len(providers); i++ {
+				failures[i] = providers[i].name + "：连接失败或超时"
+			}
+			return Location{}, formatLookupFailure(failures)
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return Location{}, err
 	}
-	return Location{}, fmt.Errorf("已测得出口 IP，但位置查询均失败（%s）；请重试或切换节点。未使用直连回退", strings.Join(failures, "；"))
+	return Location{}, formatLookupFailure(failures)
 }
 
 func queryLocation(ctx context.Context, client *http.Client, endpoint string, requireSuccess bool, address net.IP) (Location, error) {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, lookupProviderTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {

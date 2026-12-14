@@ -215,7 +215,6 @@ type SafetyController interface {
 	RunSafetyCheck() error
 	MonitorSafety()
 	CancelMonitor()
-	MonitorNetwork(ctx context.Context)
 	MonitorNetworkTick()
 	CheckNetworkIfWanted() error
 	CurrentExitIP() string

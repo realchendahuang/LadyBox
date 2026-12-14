@@ -232,7 +232,7 @@ func (p *Pool) DialTCP(ctx context.Context, guestAddr string) (net.Conn, error) 
 	p.invalidate(client)
 	client, retryErr := p.ensureClient(ctx)
 	if retryErr != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w (reconnect failed: %w)", err, retryErr)
 	}
 	return client.DialContext(ctx, "tcp", guestAddr)
 }
@@ -253,7 +253,7 @@ func (p *Pool) NewSession(ctx context.Context) (*ssh.Session, error) {
 	p.invalidate(client)
 	client, retryErr := p.ensureClient(ctx)
 	if retryErr != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w (reconnect failed: %w)", err, retryErr)
 	}
 	return client.NewSession()
 }

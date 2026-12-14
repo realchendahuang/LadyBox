@@ -622,12 +622,48 @@ func unsafeOption(v any) bool {
 	return false
 }
 
+func unsafeURLPathValue(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case string:
+		if strings.ContainsAny(x, "\x00\\") {
+			return true
+		}
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(x)), "file:") {
+			return true
+		}
+		pathPart, _, _ := strings.Cut(x, "?")
+		for _, seg := range strings.Split(pathPart, "/") {
+			if seg == ".." {
+				return true
+			}
+		}
+		return false
+	case []any:
+		for _, item := range x {
+			if unsafeURLPathValue(item) {
+				return true
+			}
+		}
+		return false
+	default:
+		return true
+	}
+}
+
 func unsafeHeaderField(key string, value any) bool {
 	key = optionKey(key)
 	switch key {
-	case "ca", "certificate", "private-key", "interface-name", "routing-mark",
+	case "ca", "ca-str", "certificate", "certificate-str",
+		"private-key", "private-key-str",
+		"interface-name", "routing-mark",
+		"plugin", "plugin-opts", "dialer-proxy",
 		"ca-path", "cert-path", "certificate-path", "key-path", "private-key-path",
-		"file-path", "config-path", "plugin-path":
+		"file-path", "config-path", "plugin-path", "unix-socket", "sock-path":
+		return true
+	}
+	if strings.HasPrefix(key, "plugin-") {
 		return true
 	}
 	return unsafeOption(value)
@@ -662,12 +698,24 @@ func unsafeField(key string, value any) bool {
 	if key == "headers" || key == "ws-headers" {
 		return unsafeHeadersMap(value)
 	}
-	if strings.Contains(key, "path") && key != "path" {
-		return true
+	// Whitelisted URL path fields (ws-opts.path, xhttp-opts.path, h2-opts.path, legacy ws-path).
+	if key == "path" || key == "ws-path" {
+		return unsafeURLPathValue(value)
 	}
 	switch key {
-	case "ca", "certificate", "private-key", "interface-name", "routing-mark":
+	case "ca", "ca-str", "certificate", "certificate-str",
+		"private-key", "private-key-str",
+		"interface-name", "routing-mark",
+		"plugin", "plugin-opts", "dialer-proxy":
 		return true
+	}
+	if strings.HasPrefix(key, "plugin-") {
+		return true
+	}
+	for _, needle := range []string{"path", "file", "sock", "unix"} {
+		if strings.Contains(key, needle) {
+			return true
+		}
 	}
 	return unsafeOption(value)
 }
@@ -764,7 +812,7 @@ func appendReservedCIDRRules(rules []string, noResolve bool) []string {
 	return rules
 }
 
-// runtimeRules blocks all netguard-reserved IPv4/IPv6 ranges at the Mihomo rule layer.
+// runtimeRulesFor blocks all netguard-reserved IPv4/IPv6 ranges at the Mihomo rule layer.
 // When dedicated per-account listeners are present:
 //  1. no-resolve IP-CIDR/IP-CIDR6 REJECT rules run first to immediately block literal
 //     private/reserved IP targets on ALL listeners without triggering #CAGE DoH.
@@ -773,10 +821,6 @@ func appendReservedCIDRRules(rules []string, noResolve bool) []string {
 //     and never resolved via the primary CAGE group's DoH transport.
 //  3. Resolving IP-CIDR/IP-CIDR6 REJECT rules run before MATCH,CAGE so primary-group
 //     domain requests resolved via #CAGE DoH still fail closed on DNS rebinding.
-func runtimeRules() []string {
-	return runtimeRulesFor(nil)
-}
-
 func runtimeRulesFor(listeners []DedicatedListener) []string {
 	cidrCount := len(reservedIPv4CIDRs) + len(reservedIPv6CIDRs)
 	if len(listeners) == 0 {

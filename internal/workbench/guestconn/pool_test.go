@@ -1,11 +1,12 @@
 package guestconn
 
 import (
-	"context"
 	"bufio"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -22,7 +24,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-func startMockSSHServer(t *testing.T, targetAddr string) (addr string, keyPath string, handshakes *atomic.Int32) {
+func startMockSSHServerWithListener(t *testing.T, targetAddr string) (addr string, keyPath string, handshakes *atomic.Int32, ln net.Listener) {
 	t.Helper()
 
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -61,7 +63,7 @@ func startMockSSHServer(t *testing.T, targetAddr string) (addr string, keyPath s
 	}
 	cfg.AddHostKey(hostSigner)
 
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	ln, err = net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +124,12 @@ func startMockSSHServer(t *testing.T, targetAddr string) (addr string, keyPath s
 			}(raw)
 		}
 	}()
-	return ln.Addr().String(), keyPath, handshakes
+	return ln.Addr().String(), keyPath, handshakes, ln
+}
+
+func startMockSSHServer(t *testing.T, targetAddr string) (addr string, keyPath string, handshakes *atomic.Int32) {
+	addr, keyPath, handshakes, _ = startMockSSHServerWithListener(t, targetAddr)
+	return addr, keyPath, handshakes
 }
 
 func TestPoolMultiplexesMultipleTCPStreamsOverSingleSSHConnection(t *testing.T) {
@@ -353,4 +360,89 @@ func TestPoolDialTCPDoesNotFallbackToSSHOnGuestVsockTargetRefused(t *testing.T) 
 	if got := handshakes.Load(); got != 1 {
 		t.Fatalf("expected 1 SSH handshake on vsock-unavailable fallback, got %d", got)
 	}
+}
+
+func TestPoolReconnectFailurePreservesBothErrors(t *testing.T) {
+	setupPool := func(t *testing.T) (pool *Pool, sshLn net.Listener, echoLn net.Listener) {
+		t.Helper()
+		echoLn, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			for {
+				c, err := echoLn.Accept()
+				if err != nil {
+					return
+				}
+				go func(conn net.Conn) {
+					defer conn.Close()
+					_, _ = io.Copy(conn, conn)
+				}(c)
+			}
+		}()
+
+		sshAddr, keyPath, _, sshLn := startMockSSHServerWithListener(t, echoLn.Addr().String())
+		host, port, _ := net.SplitHostPort(sshAddr)
+		cfgPath := filepath.Join(t.TempDir(), "ssh.config")
+		cfgText := fmt.Sprintf("Host lima-test\n  HostName %s\n  Port %s\n  User devuser\n  IdentityFile %q\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n", host, port, keyPath)
+		if err := os.WriteFile(cfgPath, []byte(cfgText), 0o600); err != nil {
+			_ = echoLn.Close()
+			t.Fatal(err)
+		}
+
+		pool = NewPool(func() string { return cfgPath })
+		t.Cleanup(func() {
+			_ = echoLn.Close()
+			_ = pool.Close()
+		})
+
+		// Prime the cached multiplexed SSH client, then stop accepting new SSH connections
+		// so the cached client still runs first and the subsequent reconnect attempt fails.
+		c, err := pool.DialTCP(context.Background(), "127.0.0.1:18500")
+		if err != nil {
+			t.Fatalf("initial DialTCP failed: %v", err)
+		}
+		_ = c.Close()
+		return pool, sshLn, echoLn
+	}
+
+	t.Run("DialTCP", func(t *testing.T) {
+		pool, sshLn, echoLn := setupPool(t)
+		_ = echoLn.Close()
+		_ = sshLn.Close()
+
+		_, err := pool.DialTCP(context.Background(), "127.0.0.1:18500")
+		if err == nil {
+			t.Fatal("expected DialTCP error when channel and reconnect both fail")
+		}
+		if !strings.Contains(err.Error(), "reconnect failed:") {
+			t.Fatalf("expected reconnect error to be preserved, got: %v", err)
+		}
+		if !strings.Contains(err.Error(), "rejected") && !strings.Contains(err.Error(), "connect failed") {
+			t.Fatalf("expected original dial error to be preserved, got: %v", err)
+		}
+		if !errors.Is(err, syscall.ECONNREFUSED) {
+			t.Fatalf("expected errors.Is(err, syscall.ECONNREFUSED) for reconnect error, got: %v", err)
+		}
+	})
+
+	t.Run("NewSession", func(t *testing.T) {
+		pool, sshLn, _ := setupPool(t)
+		_ = sshLn.Close()
+
+		_, err := pool.NewSession(context.Background())
+		if err == nil {
+			t.Fatal("expected NewSession error when session open and reconnect both fail")
+		}
+		if !strings.Contains(err.Error(), "reconnect failed:") {
+			t.Fatalf("expected reconnect error to be preserved, got: %v", err)
+		}
+		if !strings.Contains(err.Error(), "unknown channel type") {
+			t.Fatalf("expected original session error to be preserved, got: %v", err)
+		}
+		if !errors.Is(err, syscall.ECONNREFUSED) {
+			t.Fatalf("expected errors.Is(err, syscall.ECONNREFUSED) for reconnect error, got: %v", err)
+		}
+	})
 }

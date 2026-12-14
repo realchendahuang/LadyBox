@@ -31,9 +31,11 @@ import (
 )
 
 const (
-	vsockFDPassReqHeader  = "X-Vsock-FD-Pass" //nolint:gosec // HTTP header name for SCM_RIGHTS FD passing, not a credential.
-	vsockFDPassRespHeader = "X-Vsock-FD"      //nolint:gosec // HTTP header name for SCM_RIGHTS FD passing, not a credential.
-	vsockFDPassRespMode   = "scm-rights"
+	vsockFDPassReqHeader    = "X-Vsock-FD-Pass" //nolint:gosec // HTTP header name for SCM_RIGHTS FD passing, not a credential.
+	vsockFDPassRespHeader   = "X-Vsock-FD"      //nolint:gosec // HTTP header name for SCM_RIGHTS FD passing, not a credential.
+	vsockFDPassRespMode     = "scm-rights"
+	maxReverseConns         = 256
+	reverseLimitLogInterval = 5 * time.Second
 )
 
 // VsockBridge manages native AF_VSOCK bidirectional streams on a running
@@ -51,31 +53,43 @@ type VsockBridge struct {
 	dialFDFn func(ctx context.Context, port uint32) (int, error)
 
 	// Optional unexported CGo test seams; nil in production.
-	startConnectFn     func(vmPtr, queuePtr unsafe.Pointer, port uint32) *vsockDialState
-	bindListenerPortFn func(vmPtr, queuePtr, listenerPtr unsafe.Pointer, port uint32) error
-	teardownListenerFn func(vmPtr, queuePtr, listenerPtr, delegatePtr unsafe.Pointer, ports []uint32, handle cgo.Handle)
-	releaseHandlesFn   func(vmPtr, queuePtr unsafe.Pointer)
+	startConnectFn          func(vmPtr, queuePtr unsafe.Pointer, port uint32) *vsockDialState
+	bindListenerPortFn      func(vmPtr, queuePtr, listenerPtr unsafe.Pointer, port uint32) error
+	teardownListenerFn      func(vmPtr, queuePtr, listenerPtr, delegatePtr unsafe.Pointer, ports []uint32, handle cgo.Handle)
+	releaseHandlesFn        func(vmPtr, queuePtr unsafe.Pointer)
+	maxReverseConnsOverride int
 
-	mu             sync.RWMutex
-	vmPtr          unsafe.Pointer
-	queuePtr       unsafe.Pointer
-	listenerPtr    unsafe.Pointer
-	delegatePtr    unsafe.Pointer
-	listenerHandle cgo.Handle
-	listeningPorts map[uint32]struct{}
-	reverseTargets map[uint32]string
-	legacyLn       map[uint32]*vz.VirtioSocketListener
-	closed         bool
+	mu                  sync.RWMutex
+	ctx                 context.Context
+	cancel              context.CancelFunc
+	stopListenerCancel  func() bool
+	vmPtr               unsafe.Pointer
+	queuePtr            unsafe.Pointer
+	listenerPtr         unsafe.Pointer
+	delegatePtr         unsafe.Pointer
+	listenerHandle      cgo.Handle
+	listeningPorts      map[uint32]struct{}
+	reverseTargets      map[uint32]string
+	legacyLn            map[uint32]*vz.VirtioSocketListener
+	activeReverseSlots  int
+	activeReverseConns  map[net.Conn]struct{}
+	lastReverseLimitLog time.Time
+	reverseDroppedSince int64
+	closed              bool
 }
 
 // NewVsockBridge creates a VsockBridge attached to vm.
 func NewVsockBridge(vm *vz.VirtualMachine, logger *slog.Logger) *VsockBridge {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &VsockBridge{
-		vm:             vm,
-		logger:         logger,
-		listeningPorts: make(map[uint32]struct{}),
-		reverseTargets: make(map[uint32]string),
-		legacyLn:       make(map[uint32]*vz.VirtioSocketListener),
+		vm:                 vm,
+		logger:             logger,
+		ctx:                ctx,
+		cancel:             cancel,
+		listeningPorts:     make(map[uint32]struct{}),
+		reverseTargets:     make(map[uint32]string),
+		legacyLn:           make(map[uint32]*vz.VirtioSocketListener),
+		activeReverseConns: make(map[net.Conn]struct{}),
 	}
 }
 
@@ -168,9 +182,10 @@ func (b *VsockBridge) DialFD(ctx context.Context, port uint32) (int, error) {
 	}
 	// Hold b.mu.RLock across the non-blocking retain + dispatch_async enqueue
 	// so Close() cannot release vmPtr/queuePtr before lbvzVsockConnectToPort runs.
+	bridgeCtx := b.bridgeContextLocked()
 	st := b.startConnect(b.vmPtr, b.queuePtr, port)
 	b.mu.RUnlock()
-	fd, err := waitVsockDialState(ctx, st)
+	fd, err := waitVsockDialStateWithBridge(ctx, bridgeCtx, st)
 	runtime.KeepAlive(b)
 	return fd, err
 }
@@ -273,11 +288,10 @@ func (b *VsockBridge) StartReverseListener(ctx context.Context) error {
 		for _, p := range bound {
 			b.listeningPorts[p] = struct{}{}
 		}
-		b.mu.Unlock()
-
-		context.AfterFunc(ctx, func() {
+		b.stopListenerCancel = context.AfterFunc(ctx, func() {
 			b.Close()
 		})
+		b.mu.Unlock()
 		return nil
 	}
 	b.mu.Unlock()
@@ -427,49 +441,186 @@ func (b *VsockBridge) ReverseTargets() map[uint32]string {
 	return out
 }
 
+func (b *VsockBridge) reverseConnLimit() int {
+	if b != nil && b.maxReverseConnsOverride > 0 {
+		return b.maxReverseConnsOverride
+	}
+	return maxReverseConns
+}
+
+func (b *VsockBridge) bridgeContextLocked() context.Context {
+	if b != nil && b.ctx != nil {
+		return b.ctx
+	}
+	return context.Background()
+}
+
+func (b *VsockBridge) acquireReverseSlot(vsockPort uint32) (context.Context, string, bool) {
+	if b == nil {
+		return nil, "", false
+	}
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return nil, "", false
+	}
+	target := b.reverseTargets[vsockPort]
+	if target == "" {
+		b.mu.Unlock()
+		return nil, "", false
+	}
+	limit := b.reverseConnLimit()
+	if b.activeReverseSlots >= limit {
+		b.reverseDroppedSince++
+		now := time.Now()
+		shouldLog := b.lastReverseLimitLog.IsZero() || now.Sub(b.lastReverseLimitLog) >= reverseLimitLogInterval
+		var dropped int64
+		if shouldLog {
+			dropped = b.reverseDroppedSince
+			b.reverseDroppedSince = 0
+			b.lastReverseLimitLog = now
+		}
+		b.mu.Unlock()
+		if shouldLog && b.logger != nil {
+			b.logger.Warn("vsock reverse connection limit reached; rejecting incoming connection",
+				"vsock_port", vsockPort,
+				"limit", limit,
+				"dropped", dropped,
+			)
+		}
+		return nil, "", false
+	}
+	b.activeReverseSlots++
+	bridgeCtx := b.bridgeContextLocked()
+	b.mu.Unlock()
+	return bridgeCtx, target, true
+}
+
+func (b *VsockBridge) releaseReverseSlot() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	if b.activeReverseSlots > 0 {
+		b.activeReverseSlots--
+	}
+	b.mu.Unlock()
+}
+
+func (b *VsockBridge) trackReverseConn(c net.Conn) bool {
+	if b == nil || c == nil {
+		return false
+	}
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return false
+	}
+	if b.activeReverseConns == nil {
+		b.activeReverseConns = make(map[net.Conn]struct{})
+	}
+	b.activeReverseConns[c] = struct{}{}
+	b.mu.Unlock()
+	return true
+}
+
+func (b *VsockBridge) untrackReverseConn(c net.Conn) {
+	if b == nil || c == nil {
+		return
+	}
+	b.mu.Lock()
+	delete(b.activeReverseConns, c)
+	b.mu.Unlock()
+}
+
+func (b *VsockBridge) acceptReverseFD(vsockPort uint32, dupFD int) {
+	if dupFD < 0 {
+		return
+	}
+	bridgeCtx, target, ok := b.acquireReverseSlot(vsockPort)
+	if !ok {
+		_ = unix.Close(dupFD)
+		return
+	}
+	go b.runReverseFDWithSlot(bridgeCtx, vsockPort, target, dupFD)
+}
+
 func (b *VsockBridge) forwardReverseFD(vsockPort uint32, dupFD int) {
 	if dupFD < 0 {
 		return
 	}
-	b.mu.RLock()
-	closed := b.closed
-	target := b.reverseTargets[vsockPort]
-	b.mu.RUnlock()
-	if closed || target == "" {
+	bridgeCtx, target, ok := b.acquireReverseSlot(vsockPort)
+	if !ok {
 		_ = unix.Close(dupFD)
 		return
 	}
+	b.runReverseFDWithSlot(bridgeCtx, vsockPort, target, dupFD)
+}
+
+func (b *VsockBridge) runReverseFDWithSlot(ctx context.Context, vsockPort uint32, target string, dupFD int) {
+	defer b.releaseReverseSlot()
 	guestConn, err := fdToNetConn(dupFD)
 	if err != nil {
 		return
 	}
-	b.forwardReverseConnToAddr(context.Background(), vsockPort, target, guestConn)
+	b.forwardReverseConnToAddr(ctx, vsockPort, target, guestConn)
 }
 
 func (b *VsockBridge) forwardReverseConnForPort(ctx context.Context, vsockPort uint32, guestConn net.Conn) {
-	target := b.ReverseTargetForPort(vsockPort)
-	if target == "" {
+	bridgeCtx, target, ok := b.acquireReverseSlot(vsockPort)
+	if !ok {
 		_ = guestConn.Close()
 		return
+	}
+	defer b.releaseReverseSlot()
+	if ctx == nil {
+		ctx = bridgeCtx
+	} else if bridgeCtx != nil && ctx != bridgeCtx {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		stopBridge := context.AfterFunc(bridgeCtx, cancel)
+		defer stopBridge()
 	}
 	b.forwardReverseConnToAddr(ctx, vsockPort, target, guestConn)
 }
 
 func (b *VsockBridge) forwardReverseConnToAddr(ctx context.Context, vsockPort uint32, target string, guestConn net.Conn) {
 	defer guestConn.Close()
+	if !b.trackReverseConn(guestConn) {
+		return
+	}
+	defer b.untrackReverseConn(guestConn)
+
+	stopGuest := context.AfterFunc(ctx, func() {
+		_ = guestConn.Close()
+	})
+	defer stopGuest()
+
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	hostConn, err := dialer.DialContext(ctx, "tcp", target)
 	if err != nil {
-		if b.logger != nil {
+		if b.logger != nil && ctx.Err() == nil {
 			b.logger.Warn("vsock reverse dial to host target failed", "vsock_port", vsockPort, "target", target, "err", err)
 		}
 		return
 	}
 	defer hostConn.Close()
+	if !b.trackReverseConn(hostConn) {
+		return
+	}
+	defer b.untrackReverseConn(hostConn)
+
+	stopHost := context.AfterFunc(ctx, func() {
+		_ = hostConn.Close()
+	})
+	defer stopHost()
+
 	pipeBidirectional(guestConn, hostConn)
 }
 
-// Close tears down all vsock reverse listeners and releases retained VM handles.
+// Close tears down all vsock reverse listeners, cancels active reverse streams,
+// and releases retained VM handles.
 func (b *VsockBridge) Close() {
 	if b == nil {
 		return
@@ -480,6 +631,14 @@ func (b *VsockBridge) Close() {
 		return
 	}
 	b.closed = true
+	cancel := b.cancel
+	stopListenerCancel := b.stopListenerCancel
+	b.stopListenerCancel = nil
+	activeConns := make([]net.Conn, 0, len(b.activeReverseConns))
+	for c := range b.activeReverseConns {
+		activeConns = append(activeConns, c)
+	}
+	clear(b.activeReverseConns)
 	clear(b.reverseTargets)
 	vmPtr, queuePtr := b.vmPtr, b.queuePtr
 	b.vmPtr, b.queuePtr = nil, nil
@@ -494,6 +653,17 @@ func (b *VsockBridge) Close() {
 	b.legacyLn = nil
 	b.mu.Unlock()
 
+	if stopListenerCancel != nil {
+		stopListenerCancel()
+	}
+	if cancel != nil {
+		cancel()
+	}
+	for _, c := range activeConns {
+		if c != nil {
+			_ = c.Close()
+		}
+	}
 	for _, ln := range legacy {
 		if ln != nil {
 			_ = ln.Close()

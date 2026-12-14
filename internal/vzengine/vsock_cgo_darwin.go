@@ -31,10 +31,75 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+type vsockDialRegistry struct {
+	mu      sync.Mutex
+	nextID  uint64
+	pending map[uintptr]*vsockDialState
+}
+
+var defaultVsockDialRegistry = vsockDialRegistry{
+	pending: make(map[uintptr]*vsockDialState),
+}
+
+func (r *vsockDialRegistry) register(st *vsockDialState) uintptr {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pending == nil {
+		r.pending = make(map[uintptr]*vsockDialState)
+	}
+	r.nextID++
+	if r.nextID == 0 {
+		r.nextID = 1
+	}
+	token := uintptr(r.nextID)
+	st.registry = r
+	st.token = token
+	r.pending[token] = st
+	return token
+}
+
+func (r *vsockDialRegistry) take(token uintptr) (*vsockDialState, bool) {
+	if r == nil || token == 0 {
+		return nil, false
+	}
+	r.mu.Lock()
+	st, ok := r.pending[token]
+	if ok {
+		delete(r.pending, token)
+	}
+	r.mu.Unlock()
+	return st, ok
+}
+
+func (r *vsockDialRegistry) delete(token uintptr) bool {
+	if r == nil || token == 0 {
+		return false
+	}
+	r.mu.Lock()
+	_, ok := r.pending[token]
+	if ok {
+		delete(r.pending, token)
+	}
+	r.mu.Unlock()
+	return ok
+}
+
+func (r *vsockDialRegistry) len() int {
+	if r == nil {
+		return 0
+	}
+	r.mu.Lock()
+	n := len(r.pending)
+	r.mu.Unlock()
+	return n
+}
+
 type vsockDialState struct {
 	mu        sync.Mutex
 	abandoned bool
 	ch        chan vsockFDResult
+	registry  *vsockDialRegistry
+	token     uintptr
 }
 
 type vsockFDResult struct {
@@ -42,19 +107,14 @@ type vsockFDResult struct {
 	err error
 }
 
-//export vzVsockConnectCallback
-func vzVsockConnectCallback(handle C.uintptr_t, dupFD C.int, posixErrno C.int, errCStr *C.char) {
-	var errMsg string
-	if errCStr != nil {
-		errMsg = C.GoString(errCStr)
-		C.free(unsafe.Pointer(errCStr))
-	}
-	h := cgo.Handle(handle)
-	st, _ := h.Value().(*vsockDialState)
-	h.Delete()
-
-	fd := int(dupFD)
-	if st == nil {
+// completeVsockConnectToken resolves a pending dial token from Objective-C.
+// Because tokens live in a Go mutex-guarded registry instead of raw cgo.Handle,
+// abandoning a timed-out or bridge-closed dial can immediately reclaim its entry
+// while late or duplicate C callbacks still close any delivered FD without
+// double-delete panics or use-after-free.
+func completeVsockConnectToken(reg *vsockDialRegistry, token uintptr, fd int, posixErrno int, errMsg string) {
+	st, ok := reg.take(token)
+	if !ok || st == nil {
 		if fd >= 0 {
 			_ = unix.Close(fd)
 		}
@@ -90,6 +150,16 @@ func vzVsockConnectCallback(handle C.uintptr_t, dupFD C.int, posixErrno C.int, e
 	}
 }
 
+//export vzVsockConnectCallback
+func vzVsockConnectCallback(handle C.uintptr_t, dupFD C.int, posixErrno C.int, errCStr *C.char) {
+	var errMsg string
+	if errCStr != nil {
+		errMsg = C.GoString(errCStr)
+		C.free(unsafe.Pointer(errCStr))
+	}
+	completeVsockConnectToken(&defaultVsockDialRegistry, uintptr(handle), int(dupFD), int(posixErrno), errMsg)
+}
+
 //export vzVsockReverseAcceptCallback
 func vzVsockReverseAcceptCallback(handle C.uintptr_t, port C.uint32_t, dupFD C.int) {
 	fd := int(dupFD)
@@ -101,7 +171,7 @@ func vzVsockReverseAcceptCallback(handle C.uintptr_t, port C.uint32_t, dupFD C.i
 		}
 		return
 	}
-	go b.forwardReverseFD(uint32(port), fd)
+	b.acceptReverseFD(uint32(port), fd)
 }
 
 //export vzVsockDeleteHandleCallback
@@ -127,28 +197,49 @@ func cgoStartVsockConnect(vmPtr, queuePtr unsafe.Pointer, port uint32) *vsockDia
 	st := &vsockDialState{
 		ch: make(chan vsockFDResult, 1),
 	}
-	h := cgo.NewHandle(st)
-	C.lbvzVsockConnectToPort(vmPtr, queuePtr, C.uint32_t(port), C.uintptr_t(h))
+	token := defaultVsockDialRegistry.register(st)
+	C.lbvzVsockConnectToPort(vmPtr, queuePtr, C.uint32_t(port), C.uintptr_t(token))
 	return st
 }
 
+func abandonVsockDialState(st *vsockDialState) {
+	if st == nil {
+		return
+	}
+	if st.registry != nil && st.token != 0 {
+		st.registry.delete(st.token)
+	}
+	st.mu.Lock()
+	select {
+	case res := <-st.ch:
+		st.mu.Unlock()
+		if res.fd >= 0 {
+			_ = unix.Close(res.fd)
+		}
+	default:
+		st.abandoned = true
+		st.mu.Unlock()
+	}
+}
+
 func waitVsockDialState(ctx context.Context, st *vsockDialState) (int, error) {
+	return waitVsockDialStateWithBridge(ctx, nil, st)
+}
+
+func waitVsockDialStateWithBridge(ctx context.Context, bridgeCtx context.Context, st *vsockDialState) (int, error) {
+	var bridgeDone <-chan struct{}
+	if bridgeCtx != nil {
+		bridgeDone = bridgeCtx.Done()
+	}
 	select {
 	case res := <-st.ch:
 		return res.fd, res.err
 	case <-ctx.Done():
-		st.mu.Lock()
-		select {
-		case res := <-st.ch:
-			st.mu.Unlock()
-			if res.fd >= 0 {
-				_ = unix.Close(res.fd)
-			}
-		default:
-			st.abandoned = true
-			st.mu.Unlock()
-		}
+		abandonVsockDialState(st)
 		return -1, ctx.Err()
+	case <-bridgeDone:
+		abandonVsockDialState(st)
+		return -1, errors.New("vsock bridge closed")
 	}
 }
 

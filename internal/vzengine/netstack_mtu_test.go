@@ -289,3 +289,70 @@ func TestDgramSocketBufferTieredFallbackAndNoSilentSwallow(t *testing.T) {
 		t.Fatalf("expected EINVAL when all buffer tiers fail, got %v", err)
 	}
 }
+
+type flakyAcceptListener struct {
+	mu           sync.Mutex
+	transientErr error
+	maxErrors    int
+	calls        int
+	closed       bool
+}
+
+func (l *flakyAcceptListener) Accept() (net.Conn, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return nil, net.ErrClosed
+	}
+	l.calls++
+	if l.maxErrors > 0 && l.calls > l.maxErrors {
+		return nil, net.ErrClosed
+	}
+	return nil, l.transientErr
+}
+
+func (l *flakyAcceptListener) Close() error {
+	l.mu.Lock()
+	l.closed = true
+	l.mu.Unlock()
+	return nil
+}
+
+func (l *flakyAcceptListener) Addr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 2222}
+}
+
+func TestServeSSHForwarderBackoffOnTransientAcceptErrorsAndCtxCancel(t *testing.T) {
+	// 1. Consecutive EMFILE errors back off exponentially (5+10+20+40+80 = 155ms) instead of spinning.
+	ns := &Netstack{}
+	ln := &flakyAcceptListener{transientErr: syscall.EMFILE, maxErrors: 5}
+	start := time.Now()
+	ns.serveSSHForwarder(context.Background(), ln)
+	elapsed := time.Since(start)
+	if elapsed < 100*time.Millisecond {
+		t.Fatalf("expected exponential backoff across 5 transient accept errors (>=100ms), got %v", elapsed)
+	}
+	if ln.calls != 6 {
+		t.Fatalf("expected 6 Accept calls (5 EMFILE + 1 ErrClosed), got %d", ln.calls)
+	}
+
+	// 2. Context cancellation during backoff exits promptly without hanging.
+	ln2 := &flakyAcceptListener{transientErr: syscall.EMFILE, maxErrors: 0}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ns.serveSSHForwarder(ctx, ln2)
+	}()
+	time.Sleep(25 * time.Millisecond)
+	cancelStart := time.Now()
+	cancel()
+	select {
+	case <-done:
+		if time.Since(cancelStart) > 150*time.Millisecond {
+			t.Fatalf("serveSSHForwarder took too long to exit after ctx cancel: %v", time.Since(cancelStart))
+		}
+	case <-time.After(time.Second):
+		t.Fatal("serveSSHForwarder did not exit on ctx cancel during accept backoff")
+	}
+}

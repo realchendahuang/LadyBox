@@ -1059,3 +1059,153 @@ func TestAccountEgressRouterConcurrentDialDNSAndGlobalRevokeRace(t *testing.T) {
 		t.Fatalf("expected 0 active conns after race test, got %d", router.TotalActiveConns())
 	}
 }
+
+// Regression test for default-route guest diagnostic probes (192.0.2.254:80) being
+// killed mid-handshake during initial GateChecking: gvisor-tap-vsock's dialAllowedContext
+// calls policy.Allows() both before and immediately after DialContext(). Tracking the
+// synthetic diagnostic pipe in AccountEgressRouter.activeConns caused the post-dial
+// Allows() -> syncPrimaryGate() call to tear down the diagnostic pipe before any HTTP
+// probe bytes could flow, breaking /egress, /dns, and fail_closed checks.
+func TestAccountEgressRouterDiagnosticSurvivesPostDialAllowsRecheckDuringGateChecking(t *testing.T) {
+	proxyA := startFakeConnectProxy(t)
+	cfg := DefaultConfig()
+	cfg.ProxyURL = proxyA.URL("default")
+	gate, err := NewEgressGate(cfg)
+	if err != nil {
+		t.Fatalf("NewEgressGate: %v", err)
+	}
+	defer gate.Close("test complete")
+
+	router := NewAccountEgressRouter(gate, cfg.DNSURL)
+	router.SetLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer router.Close()
+
+	dedicatedIP := netip.MustParseAddr("192.168.105.101")
+	if err := router.SetRoutes([]AccountRouteSpec{{
+		AccountID: "acct-diag",
+		GuestIP:   dedicatedIP.String(),
+		ProxyURL:  proxyA.URL("acct-diag"),
+	}}); err != nil {
+		t.Fatalf("SetRoutes: %v", err)
+	}
+
+	// Simulate fresh boot (never GateOpen): transition directly to GateChecking.
+	if err := gate.BeginCheck(); err != nil {
+		t.Fatalf("BeginCheck: %v", err)
+	}
+
+	defaultIP := netip.MustParseAddr("192.168.105.2")
+	cases := []struct {
+		name  string
+		srcIP netip.Addr
+		addr  string
+		host  string
+	}{
+		{name: "default-guest-primary-diag", srcIP: defaultIP, addr: DiagnosticAddress, host: DiagnosticHost},
+		{name: "default-guest-legacy-diag", srcIP: defaultIP, addr: legacyDiagnosticAddress, host: legacyDiagnosticHost},
+		{name: "dedicated-guest-primary-diag", srcIP: dedicatedIP, addr: DiagnosticAddress, host: DiagnosticHost},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := netip.MustParseAddrPort(tc.addr)
+			ctx := types.WithSourceIP(context.Background(), tc.srcIP)
+
+			// 1. Pre-dial Allows check (gvisor-tap-vsock dialAllowedContext step 1).
+			if !router.Allows("tcp", dst) {
+				t.Fatalf("pre-dial router.Allows(%s) = false during GateChecking", tc.addr)
+			}
+			// 2. DialContext (step 2).
+			conn, err := router.DialContext(ctx, "tcp", tc.addr)
+			if err != nil {
+				t.Fatalf("router.DialContext(%s) failed: %v", tc.addr, err)
+			}
+			defer conn.Close()
+			if got := router.TotalActiveConns(); got != 0 {
+				t.Fatalf("diagnostic connection must not be tracked in router.activeConns, got %d", got)
+			}
+			// 3. Post-dial Allows recheck (step 3) — MUST NOT close the diagnostic pipe.
+			if !router.Allows("tcp", dst) {
+				t.Fatalf("post-dial router.Allows(%s) = false during GateChecking", tc.addr)
+			}
+
+			_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+			if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: "+tc.host+"\r\n\r\n"); err != nil {
+				t.Fatalf("write diagnostic request failed (pipe prematurely closed?): %v", err)
+			}
+			resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil {
+				t.Fatalf("read diagnostic response failed (pipe prematurely closed?): %v", err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("diagnostic GET / status = %d, want 200", resp.StatusCode)
+			}
+		})
+	}
+
+	// Fault drill during GateChecking from default guest IP must still return HTTP 503
+	// for both /egress and /dns and increment FaultTCP / FaultDNS counters.
+	if err := gate.SetFault(true); err != nil {
+		t.Fatalf("SetFault(true): %v", err)
+	}
+	before := gate.Status().Counters
+	diagDst := netip.MustParseAddrPort(DiagnosticAddress)
+	defaultCtx := types.WithSourceIP(context.Background(), defaultIP)
+	for _, path := range []string{"/egress", "/dns"} {
+		if !router.Allows("tcp", diagDst) {
+			t.Fatalf("pre-dial Allows false during fault drill for %s", path)
+		}
+		conn, err := router.DialContext(defaultCtx, "tcp", DiagnosticAddress)
+		if err != nil {
+			t.Fatalf("fault drill DialContext(%s) failed: %v", path, err)
+		}
+		if !router.Allows("tcp", diagDst) {
+			_ = conn.Close()
+			t.Fatalf("post-dial Allows false during fault drill for %s", path)
+		}
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err := io.WriteString(conn, "GET "+path+" HTTP/1.1\r\nHost: "+DiagnosticHost+"\r\n\r\n"); err != nil {
+			_ = conn.Close()
+			t.Fatalf("fault drill write %s failed: %v", path, err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		_ = conn.Close()
+		if err != nil {
+			t.Fatalf("fault drill read %s failed: %v", path, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("fault drill GET %s status = %d, want 503", path, resp.StatusCode)
+		}
+	}
+	after := gate.Status().Counters
+	if after.FaultTCP <= before.FaultTCP || after.FaultDNS <= before.FaultDNS {
+		t.Fatalf("expected fault drill counters to increment: before=%+v after=%+v", before, after)
+	}
+	if err := gate.SetFault(false); err != nil {
+		t.Fatalf("SetFault(false): %v", err)
+	}
+
+	// Verify primary EgressGate.Close still revokes an in-flight diagnostic pipe.
+	inFlight, err := router.DialContext(defaultCtx, "tcp", DiagnosticAddress)
+	if err != nil {
+		t.Fatalf("open in-flight diagnostic pipe: %v", err)
+	}
+	defer inFlight.Close()
+	gate.Close("abort check")
+	_ = inFlight.SetDeadline(time.Now().Add(500 * time.Millisecond))
+	buf := make([]byte, 1)
+	if _, err := inFlight.Read(buf); err == nil {
+		t.Fatal("expected primary gate.Close to revoke in-flight diagnostic pipe")
+	}
+
+	// Verify router.Close rejects subsequent diagnostic dials fail-closed even if primary enters GateChecking.
+	if err := gate.BeginCheck(); err != nil {
+		t.Fatalf("BeginCheck after close: %v", err)
+	}
+	router.Close()
+	if _, err := router.DialContext(defaultCtx, "tcp", DiagnosticAddress); !errors.Is(err, ErrGateClosed) {
+		t.Fatalf("expected closed router to reject diagnostic dial with ErrGateClosed, got %v", err)
+	}
+}

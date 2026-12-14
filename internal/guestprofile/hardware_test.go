@@ -91,3 +91,17 @@ func TestReservedImageHomesAreRejected(t *testing.T) {
 		}
 	}
 }
+
+func TestAudioModelsReturnsDefensiveCopy(t *testing.T) {
+	first := AudioModels()
+	if len(first) == 0 {
+		t.Fatal("expected non-empty audio models")
+	}
+	origID := first[0].ID
+	first[0].ID = "tampered-id"
+
+	second := AudioModels()
+	if len(second) != len(first) || second[0].ID != origID {
+		t.Fatalf("caller mutation leaked into cached AudioModels: got %q want %q", second[0].ID, origID)
+	}
+}
