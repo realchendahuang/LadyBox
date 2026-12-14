@@ -125,7 +125,7 @@ func TestStatelessCommandsNeedNoProfile(t *testing.T) {
 		{name: "long version", args: []string{"--version"}, wantStdout: version.Version},
 		{name: "short version", args: []string{"-V"}, wantStdout: version.Version},
 		{name: "version gate met", args: []string{"version", "--min", "0.0.0"}},
-		{name: "version gate missed", args: []string{"version", "--min", "99.0.0"}, wantCode: 1, wantStderr: "Update it:  update LadyBox"},
+		{name: "version gate missed", args: []string{"version", "--min", "99.0.0"}, wantCode: 1, wantStderr: "Update it:  请在 LadyBox 应用内检查更新"},
 		{name: "licenses", args: []string{"licenses"}, wantStdout: "MIT License"},
 		{name: "licenses usage", args: []string{"licenses", "x"}, wantCode: 2, wantStderr: "Usage: ladybox licenses"},
 	}
@@ -189,7 +189,7 @@ func TestCheckCommandRequiresManagedProxyWhileOtherCommandsDoNotFailAtEntry(t *t
 	// blocked by RequireManagedProxy at the entry guard.
 	os.Args = []string{"cage", "not-a-real-subcommand"}
 	code, _, stderr = captureRun(t, run)
-	if code == 0 || strings.Contains(stderr, "尚未选择代理节点") || !strings.Contains(stderr, "unknown ladybox command") {
+	if code == 0 || strings.Contains(stderr, "尚未选择代理节点") || !strings.Contains(stderr, "未知的 ladybox 命令") {
 		t.Fatalf("non-check command unexpectedly blocked by proxy entry guard: code=%d stderr=%q", code, stderr)
 	}
 }
@@ -203,7 +203,7 @@ func TestHelpListsRealCommandsAndPlatformBinaries(t *testing.T) {
 		t.Fatalf("help failed: code=%d stderr=%q", code, stderr)
 	}
 	for _, want := range []string{
-		"Usage: cage <command>",
+		"用法: cage <command>",
 		"ladybox list | status",
 		"ladybox name",
 		"ladybox info",
@@ -606,6 +606,8 @@ func TestOpenWorkbenchUsesPrivateHTMLRedirectWithoutExposingTicketInArgv(t *test
 	}
 	htmlText := string(rawHTML)
 	for _, want := range []string{
+		`lang="zh-CN"`,
+		`<title>正在打开 LadyBox</title>`,
 		`http-equiv="refresh"`,
 		`window.location.replace(`,
 		targetURL,

@@ -91,7 +91,7 @@ try {
 
   // Unknown subcommands fail cleanly.
   const unknown = invoke(['not-a-real-subcommand'], 1);
-  assert.ok(unknown.stderr.includes('unknown ladybox command'));
+  assert.ok(unknown.stderr.includes('未知的 ladybox 命令'));
 
   console.log('PASS: real LadyBox CLI smoke (help, version, licenses, init, name, info, list, status, doctor, diagnostics).');
 } finally {

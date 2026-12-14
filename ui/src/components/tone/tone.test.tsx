@@ -345,7 +345,7 @@ describe("Tone UI v12.0 Pure-CSS Glass, Base UI Overlays & Native Mask Kit", () 
     expect(screen.getByText("-2")).toBeInTheDocument();
 
     // Switch to Side-by-Side and accept hunk
-    fireEvent.click(screen.getByRole("radio", { name: "Side-by-Side" }));
+    fireEvent.click(screen.getByRole("radio", { name: "双栏对比" }));
     fireEvent.click(screen.getByRole("button", { name: "接受" }));
     expect(onDecision).toHaveBeenCalledWith("hunk-1", "accepted");
     expect(screen.getByText("已接受")).toBeInTheDocument();

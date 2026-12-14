@@ -86,7 +86,7 @@ interface ToneEyeDropperCtor {
   new (): { open: () => Promise<{ sRGBHex: string }> };
 }
 
-const DEFAULT_COLOR_PICKER_SWATCHES: ReadonlyArray<ToneColorSwatch> = [
+const DEFAULT_COLOR_PICKER_SWATCHES_EN: ReadonlyArray<ToneColorSwatch> = [
   { value: "oklch(0.145 0.005 285.8)", label: "Zinc 950" },
   { value: "oklch(0.442 0.017 285.8)", label: "Zinc 600" },
   { value: "oklch(0.705 0.015 286.1)", label: "Zinc 400" },
@@ -97,6 +97,19 @@ const DEFAULT_COLOR_PICKER_SWATCHES: ReadonlyArray<ToneColorSwatch> = [
   { value: "oklch(0.577 0.245 27.3)", label: "Crimson" },
   { value: "oklch(0.541 0.247 293.0)", label: "AI Violet" },
   { value: "oklch(0.520 0.105 223.1)", label: "Cyan Slate" },
+];
+
+const DEFAULT_COLOR_PICKER_SWATCHES_ZH: ReadonlyArray<ToneColorSwatch> = [
+  { value: "oklch(0.145 0.005 285.8)", label: "深灰 950" },
+  { value: "oklch(0.442 0.017 285.8)", label: "深灰 600" },
+  { value: "oklch(0.705 0.015 286.1)", label: "浅灰 400" },
+  { value: "oklch(0.606 0.214 256.4)", label: "主题蓝" },
+  { value: "oklch(0.546 0.215 262.9)", label: "信息钴蓝" },
+  { value: "oklch(0.627 0.194 149.2)", label: "翠绿" },
+  { value: "oklch(0.666 0.179 58.3)", label: "琥珀" },
+  { value: "oklch(0.577 0.245 27.3)", label: "绯红" },
+  { value: "oklch(0.541 0.247 293.0)", label: "AI 紫" },
+  { value: "oklch(0.520 0.105 223.1)", label: "青灰" },
 ];
 
 const COLOR_PICKER_CHECKERBOARD_STYLE: React.CSSProperties = {
@@ -577,9 +590,10 @@ export const ToneColorPicker = React.forwardRef<HTMLButtonElement, ToneColorPick
     };
 
     const resolvedSwatches = React.useMemo<ToneColorSwatch[]>(() => {
-      const src = swatches ?? DEFAULT_COLOR_PICKER_SWATCHES;
+      const src =
+        swatches ?? (isZh ? DEFAULT_COLOR_PICKER_SWATCHES_ZH : DEFAULT_COLOR_PICKER_SWATCHES_EN);
       return src.map((s) => (typeof s === "string" ? { value: s } : s));
-    }, [swatches]);
+    }, [swatches, isZh]);
 
     const previewCss = hsvaToCssColor(hsva);
     const opaqueCss = hsvaToOpaqueCssColor(hsva);

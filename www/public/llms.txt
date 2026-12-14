@@ -1,15 +1,15 @@
 # LadyBox
 
-> LadyBox is a local isolated development workbench powered by a unified Debian 13 ARM64 virtual machine (auto-fetching SHA-512 pre-baked images when published and seamlessly falling back to the SHA-512-verified official Debian 13 cloud image otherwise). External agents can help users download, verify, install, inspect, start, and diagnose LadyBox using its real CLI commands and guide desktop workbench setup.
+> LadyBox 是面向 Apple Silicon macOS 的本地隔离开发工作台，内置精简 Debian 13 ARM64 虚拟机（发布清单包含 SHA-512 预烘焙镜像时自动优先拉取，否则无缝回退经 SHA-512 校验的官方 Debian 13 ARM64 云镜像）。外部 Agent 可通过其真实 CLI 命令协助用户完成下载、校验、安装、检查、启动与诊断，并引导在桌面工作台中完成配置。
 
-- [Agent guide](https://ladybox.chendahuang.com/agent.md): Read this first. Installation paths, verified release download, real CLI commands, desktop workbench setup, diagnostics, and user data boundaries.
-- [Full agent guide](https://ladybox.chendahuang.com/llms-full.txt): Plain-text copy of the same source.
-- [User guide](https://ladybox.chendahuang.com/docs/agent/): Rendered guide.
-- [Download helper](https://ladybox.chendahuang.com/agent-bootstrap.mjs): Node.js 20+, public release discovery and verified package download. Returns an installation plan; does not install.
-- [Releases](https://github.com/realchendahuang/LadyBox/releases): Published Apple Silicon macOS packages and SHA-256 checksums.
+- [Agent 使用指南](https://ladybox.chendahuang.com/agent.md)：请优先阅读。涵盖安装路径、公开 Release 下载与校验、真实可用 CLI 命令、桌面工作台配置、诊断与用户数据边界。
+- [完整纯文本 Agent 指南](https://ladybox.chendahuang.com/llms-full.txt)：与 `agent.md` 同源的纯文本副本。
+- [在线用户文档](https://ladybox.chendahuang.com/docs/agent/)：渲染后的网页版指南。
+- [下载校验助手](https://ladybox.chendahuang.com/agent-bootstrap.mjs)：需 Node.js 20+，支持公开 Release 发现与 SHA-256 校验下载；仅输出安装计划，不自动修改本机应用或配置。
+- [GitHub Releases](https://github.com/realchendahuang/LadyBox/releases)：已发布的 Apple Silicon macOS 安装包与 `SHA256SUMS` 校验清单。
 
-Verify the installed CLI before changing anything: <installed CLI> version && <installed CLI> help
-Read-only inspection commands: <installed CLI> doctor, <installed CLI> info, <installed CLI> name, <installed CLI> status (or list).
-Lifecycle and service commands: init, setup, up, stop [--keep-proxy], update-tools, desktop, serve, and diagnostics --json /absolute/path/ladybox-diagnostics.zip.
-Configuration defaults to ~/.ladybox/config.json (override with LADYBOX_CONFIG). Model providers (including Magpie local routing and custom presets), proxy subscriptions, node selection, multi-account controls, hotplug projects, snapshots, and safety checks are managed in the LadyBox desktop workbench.
-Preserve existing profile data, accounts, projects and VM disks. Never disable network isolation or system security checks to complete setup.
+执行任何变更前请先核验已安装的 CLI：`<已安装的 CLI> version && <已安装的 CLI> help`
+只读状态检查命令：`<已安装的 CLI> doctor`、`<已安装的 CLI> info`、`<已安装的 CLI> name`、`<已安装的 CLI> status`（或 `list`）。
+生命周期与服务命令：`init`、`setup`、`up`、`stop [--keep-proxy]`、`update-tools`、`desktop`、`serve`，以及 `diagnostics --json /absolute/path/ladybox-diagnostics.zip`。
+默认配置文件位于 `~/.ladybox/config.json`（可通过环境变量 `LADYBOX_CONFIG` 指定独立路径）。模型供应商（含 Magpie 本机路由及自定义预设）、代理订阅与节点选择、多账号隔离、隔离浏览器与 RFC 8252 隔离外部浏览器通道、热插拔项目目录、APFS 快照与安全检查均在 LadyBox 桌面工作台中管理。
+操作全过程必须完整保留既有配置数据、账号、项目与虚拟磁盘；严禁为了完成安装或配置而关闭网络隔离或系统安全检查。

@@ -69,7 +69,6 @@ test("www.yml push paths stay aligned with pr-checks.yml website classification"
 test("website and README changes skip platforms on PR and main push while triggering www.yml", () => {
   for (const path of [
     "README.md",
-    "README.zh-CN.md",
     "CODE_OF_CONDUCT.md",
     "www/src/components/CageHome.astro",
     "www/public/ladybox-hero.png",

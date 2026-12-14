@@ -141,7 +141,7 @@ func TestExportWhitelistAndRedaction(t *testing.T) {
 			t.Errorf("export leaked %s", secret)
 		}
 	}
-	if !strings.Contains(content, "safe guest") || len(names) != 4 {
+	if !strings.Contains(content, "safe guest") || !strings.Contains(content, "LadyBox 诊断包") || len(names) != 4 {
 		t.Fatalf("missing evidence: %v", names)
 	}
 }

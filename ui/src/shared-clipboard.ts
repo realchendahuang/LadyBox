@@ -225,7 +225,7 @@ export function shareClipboard({
       const id = ++serial;
       const timeout = setTimeout(() => {
         acknowledgements.delete(id);
-        reject(new Error("Clipboard acknowledgement timed out"));
+        reject(new Error("剪贴板同步确认超时"));
       }, 8000);
       acknowledgements.set(id, {
         resolve: () => {
@@ -234,7 +234,7 @@ export function shareClipboard({
         },
         reject: () => {
           clearTimeout(timeout);
-          reject(new Error("Clipboard disconnected"));
+          reject(new Error("剪贴板同步连接已断开"));
         },
       });
       try {
@@ -261,7 +261,7 @@ export function shareClipboard({
     let releaseFiles = () => {};
     try {
       const current = await native("clipboardRevision");
-      if (typeof current !== "number") throw new Error("Clipboard revision unavailable");
+      if (typeof current !== "number") throw new Error("无法获取剪贴板版本信息");
       if (!initial && current === revision && current === acknowledgedRevision) return;
       const value = await native<ClipboardReadResult>("clipboardSyncRead");
       releaseFiles = retainFiles(value);
@@ -277,7 +277,7 @@ export function shareClipboard({
         return;
       }
       revision = value.revision;
-      if (!content) throw new Error("Clipboard content unavailable");
+      if (!content) throw new Error("无法读取剪贴板内容");
       const encoded = JSON.stringify(content);
       if (initial || value.revision !== acknowledgedRevision || encoded !== lastPayload) {
         await send(currentSocket, content);
@@ -297,7 +297,7 @@ export function shareClipboard({
       revision = undefined;
       lastPayload = "";
       currentSocket.close();
-      throw new Error("Clipboard synchronization failed");
+      throw new Error("剪贴板同步失败，请重新复制后重试");
     } finally {
       releaseFiles();
     }

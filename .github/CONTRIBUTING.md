@@ -1,4 +1,4 @@
-# 贡献指南 / Contributing to LadyBox
+# 贡献指南
 
 感谢你关注并参与 LadyBox！我们欢迎所有修复缺陷、安全加固、功能改进、性能优化以及文档与官网完善的贡献。参与社区讨论与提交代码前，请先阅读[行为准则](../CODE_OF_CONDUCT.md)。
 
@@ -67,7 +67,7 @@ npm --prefix ui run build
 # 3. Electron 桌面壳与宿主隔离浏览器（desktop-electron/）
 npm --prefix desktop-electron test
 
-# 4. 官网与文档校验（www/、docs/、README*.md）
+# 4. 官网与文档校验（www/、docs/、README.md）
 npm --prefix www run lint
 npm --prefix www run typecheck
 npm --prefix www run check

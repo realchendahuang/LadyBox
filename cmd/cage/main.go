@@ -36,40 +36,40 @@ import (
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
-const help = `LadyBox — local isolated Claude development
+const help = `LadyBox — 本地隔离的 Claude 开发环境
 
-Usage: cage <command> [args...]   (aliased as "ladybox" below)
+用法: cage <command> [args...]   （下文统一写作 "ladybox"）
 
-ladybox desktop       Open the unified LadyBox workbench (desktop launcher)
-ladybox serve         Run its private localhost control service
-ladybox init          Create a private profile (configure providers or proxy nodes in LadyBox settings)
-ladybox check         Verify proxy transport (no VM required)
-ladybox proxy-start   Start LadyBox's bundled proxy core with the applied node
-ladybox proxy-stop    Stop LadyBox's core and close external networking
-ladybox setup         Build or rebuild the isolated Debian 13 base VM
-ladybox up            Start the shared LadyBox environment, editor and browser
-ladybox login         Start services, then Claude's login flow inside the VM
-ladybox update-tools  Update development tools inside the shared environment
-ladybox access        Inspect legacy viewer credentials (diagnostics only)
-ladybox shell         Open a shell in the shared environment
-ladybox run COMMAND   Execute a command in the shared environment
-ladybox claude        Run Claude Code in the shared environment
-ladybox stop          Stop the shared LadyBox environment and its proxy core
-                      --keep-proxy keeps the core running for an environment restart
-ladybox list | status List this profile's VMs and their running status
-ladybox name          Print the managed VM name for this profile
-ladybox info          Print machine-readable environment metadata and VM status
-ladybox doctor        Diagnose host prerequisites, base template and managed VM
-ladybox diagnostics --json PATH.zip   Export a redacted diagnostic bundle
-ladybox version       Print this build's version. --min VERSION fails if older
-ladybox licenses      Print third-party license notices
+ladybox desktop       打开统一的 LadyBox 工作台（桌面启动入口）
+ladybox serve         运行私有本机（localhost）控制服务
+ladybox init          创建私有配置文件（服务商或代理节点请在 LadyBox 设置中配置）
+ladybox check         检查代理通道是否可用（无需启动虚拟机）
+ladybox proxy-start   使用已应用节点启动 LadyBox 内置代理核心
+ladybox proxy-stop    停止 LadyBox 代理核心并关闭外部联网
+ladybox setup         构建或重建隔离的 Debian 13 基础虚拟机镜像
+ladybox up            启动共享 LadyBox 环境、编辑器与隔离浏览器
+ladybox login         启动环境服务，并在虚拟机内进入 Claude 登录流程
+ladybox update-tools  更新共享环境内的开发工具
+ladybox access        查看旧版画面访问凭据（仅用于诊断）
+ladybox shell         在共享环境内打开交互式 Shell
+ladybox run COMMAND   在共享环境内执行指定命令
+ladybox claude        在共享环境内运行 Claude Code
+ladybox stop          停止共享 LadyBox 环境及其代理核心
+                      --keep-proxy 保留代理核心继续运行，便于重启环境
+ladybox list | status 列出当前配置目录下的虚拟机及其运行状态
+ladybox name          输出当前配置目录对应的托管虚拟机名称
+ladybox info          输出机器可读的环境元数据与虚拟机状态
+ladybox doctor        诊断宿主机前置条件、基础模板与托管虚拟机状态
+ladybox diagnostics --json PATH.zip   导出自动脱敏的诊断包
+ladybox version       输出当前构建版本号；配合 --min VERSION 可校验最低版本
+ladybox licenses      输出第三方开源许可声明
 
-CLI binary (Apple Silicon macOS):
+命令行二进制位置（Apple Silicon macOS）：
   /Applications/LadyBox.app/Contents/Resources/cage
 
-Configuration: ~/.ladybox/config.json (override LADYBOX_CONFIG).
-Each configuration directory is an independent LadyBox profile.
-Only explicitly opened project folders are shared. No host Claude credentials are imported.
+配置文件：~/.ladybox/config.json（可通过 LADYBOX_CONFIG 环境变量覆盖）。
+每个配置目录对应一份相互独立的 LadyBox 环境配置。
+仅共享显式打开的项目目录，不会导入宿主机的 Claude 登录凭据。
 `
 
 func main() {
@@ -122,7 +122,7 @@ func run() int {
 	}
 	// The shared commands otherwise name agent-vm and suggest its installer.
 	cli.Command = "ladybox"
-	cli.UpdateHint = "update LadyBox from the app, or with the installer or package that installed it"
+	cli.UpdateHint = "请在 LadyBox 应用内检查更新，或使用原始安装器 / 安装包升级 LadyBox"
 	args := os.Args[1:]
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		fmt.Print(help)
@@ -188,7 +188,7 @@ func run() int {
 			return failUsage(err)
 		}
 		if len(rest) != 3 || rest[1] != "--json" {
-			return failUsage(fmt.Errorf("usage: %s diagnostics --json [--connection ID] /absolute/path.zip", invokedCLIName()))
+			return failUsage(fmt.Errorf("用法: %s diagnostics --json [--connection ID] /absolute/path.zip", invokedCLIName()))
 		}
 		if err := workbench.ExportDiagnosticsForConnection(workbench.DesktopHelperConfig(path, connection), connection, rest[2]); err != nil {
 			diagnostics.Log("error", "command", err.Error())
@@ -223,7 +223,7 @@ func run() int {
 	}
 	if args[0] == "clipboard-files" {
 		if len(args) < 4 || args[1] != "--json" {
-			return failUsage(fmt.Errorf("usage: %s clipboard-files --json [--connection ID] send|receive|cache|release PATH...", invokedCLIName()))
+			return failUsage(fmt.Errorf("用法: %s clipboard-files --json [--connection ID] send|receive|cache|release PATH...", invokedCLIName()))
 		}
 		result, err := workbench.ClipboardFilesForConnection(workbench.DesktopHelperConfig(path, connectionID), connectionID, args[2], args[3:])
 		if err != nil {
@@ -235,7 +235,7 @@ func run() int {
 	}
 	if args[0] == "desktop-file" {
 		if len(args) != 3 || args[1] != "--json" {
-			return failUsage(fmt.Errorf("usage: %s desktop-file --json [--connection ID] REQUEST", invokedCLIName()))
+			return failUsage(fmt.Errorf("用法: %s desktop-file --json [--connection ID] REQUEST", invokedCLIName()))
 		}
 		result, err := workbench.DesktopFileForConnection(workbench.DesktopHelperConfig(path, connectionID), connectionID, args[2])
 		if err != nil {
@@ -247,7 +247,7 @@ func run() int {
 	}
 	if args[0] == "upload-files" {
 		if len(args) < 5 || args[1] != "--json" {
-			return failUsage(fmt.Errorf("usage: %s upload-files --json [--connection ID] browser|desktop|terminal ID PATH...", invokedCLIName()))
+			return failUsage(fmt.Errorf("用法: %s upload-files --json [--connection ID] browser|desktop|terminal ID PATH...", invokedCLIName()))
 		}
 		result, err := workbench.UploadHostFilesForConnection(workbench.DesktopHelperConfig(path, connectionID), connectionID, args[2], args[3], args[4:])
 		if err != nil {
@@ -260,7 +260,7 @@ func run() int {
 	}
 	if args[0] == "browser-file" {
 		if len(args) < 4 || len(args) > 5 || args[1] != "--json" {
-			return failUsage(fmt.Errorf("usage: %s browser-file --json [--connection ID] save|open|reveal ID [destination]", invokedCLIName()))
+			return failUsage(fmt.Errorf("用法: %s browser-file --json [--connection ID] save|open|reveal ID [destination]", invokedCLIName()))
 		}
 		destination := ""
 		if len(args) == 5 {
@@ -301,7 +301,7 @@ func run() int {
 			case "--existing":
 				options.UseExisting = true
 			default:
-				return failUsage(fmt.Errorf("unknown desktop option: %s", argument))
+				return failUsage(fmt.Errorf("未知的 desktop 参数：%s", argument))
 			}
 		}
 		entry, err := workbench.DesktopEntry(path, options)
@@ -323,7 +323,7 @@ func run() int {
 			if err := openWorkbenchInDir(filepath.Dir(path), entry.URL); err != nil {
 				return fail(err)
 			}
-			fmt.Println("LadyBox workbench opened.")
+			fmt.Println("已打开 LadyBox 工作台。")
 		}
 		return 0
 	}
@@ -336,7 +336,7 @@ func run() int {
 			case "--json":
 				returnJSON = true
 			default:
-				return failUsage(fmt.Errorf("unknown prepare-update option: %s", argument))
+				return failUsage(fmt.Errorf("未知的 prepare-update 参数：%s", argument))
 			}
 		}
 		result, err := workbench.PrepareDesktopUpdate(path, stop)
@@ -357,12 +357,12 @@ func run() int {
 	}
 	if args[0] == "init" {
 		if len(args) != 1 {
-			return failUsage(fmt.Errorf("usage: %s init", invokedCLIName()))
+			return failUsage(fmt.Errorf("用法: %s init", invokedCLIName()))
 		}
 		if err := initConfigFile(path); err != nil {
 			return fail(err)
 		}
-		fmt.Println("Configuration created:", path)
+		fmt.Println("已创建配置文件：", path)
 		return 0
 	}
 	// The workbench owns the proxy lifetime during internal environment
@@ -378,7 +378,7 @@ func run() int {
 	switch args[0] {
 	case "proxy-start", "proxy-stop", "check", "up", "login", "update-tools", "access":
 		if len(args) != 1 {
-			return failUsage(fmt.Errorf("usage: %s %s", invokedCLIName(), args[0]))
+			return failUsage(fmt.Errorf("用法: %s %s", invokedCLIName(), args[0]))
 		}
 	}
 	cfg, err := cage.Load(path)
@@ -475,13 +475,13 @@ func run() int {
 		req, _ := http.NewRequestWithContext(ctx, "GET", "https://1.1.1.1/cdn-cgi/trace", nil)
 		r, err := client.Do(req)
 		if err != nil {
-			return fail(fmt.Errorf("proxy transport check failed (no direct fallback)"))
+			return fail(fmt.Errorf("代理通道检查失败（已禁用直连回退）"))
 		}
 		r.Body.Close()
 		if r.StatusCode != 200 {
-			return fail(fmt.Errorf("proxy check returned HTTP %d", r.StatusCode))
+			return fail(fmt.Errorf("代理检查返回异常 HTTP 状态码 %d", r.StatusCode))
 		}
-		fmt.Println("Proxy transport OK. Guest traffic still requires VM acceptance checks.")
+		fmt.Println("代理通道正常。虚拟机出站流量仍需通过工作台验收检查。")
 		return 0
 	}
 	if args[0] == "setup" {
@@ -518,7 +518,7 @@ func run() int {
 		if err := startGuestServicesFn(ctx, path, os.Stdout, os.Stderr); err != nil {
 			return fail(err)
 		}
-		fmt.Println("LadyBox local services are ready. Open LadyBox or run ladybox desktop to complete the required network checks. External networking stays closed until the workbench approves this VM; no local access password is required.")
+		fmt.Println("LadyBox 本机服务已就绪。请打开 LadyBox 应用或运行 ladybox desktop 完成必要的网络验收检查。在工作台放行该虚拟机前，外部网络将保持关闭；本机访问无需密码。")
 		if args[0] == "login" {
 			return cliMainContextFn(ctx, []string{"run", "--tty", "bash", "-lc", "source /etc/profile.d/workbench-env.sh; exec claude auth login"}, cli.Stdio())
 		}
@@ -538,11 +538,11 @@ func run() int {
 		return 0
 	}
 	if args[0] == "access" {
-		args = []string{"run", "bash", "-c", `printf 'Browser password: '; cat "$HOME/.config/workbench/browser-password"; printf '\n'`}
+		args = []string{"run", "bash", "-c", `printf '浏览器密码：'; cat "$HOME/.config/workbench/browser-password"; printf '\n'`}
 	}
 	allowed := map[string]bool{"setup": true, "run": true, "shell": true, "claude": true, "stop": true, "list": true, "status": true, "doctor": true, "info": true, "name": true}
 	if !allowed[args[0]] {
-		return fail(fmt.Errorf("unknown ladybox command %q; see '%s help'", args[0], invokedCLIName()))
+		return fail(fmt.Errorf("未知的 ladybox 命令 %q；请运行 '%s help' 查看帮助", args[0], invokedCLIName()))
 	}
 	return cli.MainContext(ctx, args, cli.Stdio())
 }
@@ -833,7 +833,7 @@ func initConfigFile(path string) error {
 		return err
 	}
 	if _, err := os.Lstat(path); err == nil {
-		return fmt.Errorf("configuration already exists: %s: %w", path, os.ErrExist)
+		return fmt.Errorf("配置文件已存在：%s: %w", path, os.ErrExist)
 	} else if !os.IsNotExist(err) {
 		return err
 	}
@@ -893,10 +893,10 @@ func extractConnectionFlag(args []string) ([]string, string, error) {
 		}
 		if arg == "--connection" {
 			if len(rest) == 0 || rest[0] == "" {
-				return nil, "", errors.New("missing file connection identity")
+				return nil, "", errors.New("缺少 --connection 连接标识")
 			}
 			if seen {
-				return nil, "", errors.New("duplicate --connection option")
+				return nil, "", errors.New("重复的 --connection 参数")
 			}
 			connection, seen = rest[0], true
 			rest = rest[1:]
@@ -905,10 +905,10 @@ func extractConnectionFlag(args []string) ([]string, string, error) {
 		if strings.HasPrefix(arg, "--connection=") {
 			val := strings.TrimPrefix(arg, "--connection=")
 			if val == "" {
-				return nil, "", errors.New("missing file connection identity")
+				return nil, "", errors.New("缺少 --connection 连接标识")
 			}
 			if seen {
-				return nil, "", errors.New("duplicate --connection option")
+				return nil, "", errors.New("重复的 --connection 参数")
 			}
 			connection, seen = val, true
 			continue
@@ -932,7 +932,7 @@ func parseStopArgs(args []string) ([]string, bool, error) {
 			continue
 		}
 		if strings.HasPrefix(arg, "-") {
-			return nil, false, fmt.Errorf("unknown stop option: %s", arg)
+			return nil, false, fmt.Errorf("未知的 stop 参数：%s", arg)
 		}
 		out = append(out, arg)
 	}
@@ -993,21 +993,21 @@ func buildWorkbenchRedirectHTML(address string) ([]byte, error) {
 	escapedURL := html.EscapeString(address)
 	var buf bytes.Buffer
 	buf.WriteString("<!doctype html>\n")
-	buf.WriteString("<html lang=\"en\">\n<head>\n")
+	buf.WriteString("<html lang=\"zh-CN\">\n<head>\n")
 	buf.WriteString("<meta charset=\"utf-8\">\n")
 	buf.WriteString("<meta name=\"referrer\" content=\"no-referrer\">\n")
 	buf.WriteString("<meta http-equiv=\"Cache-Control\" content=\"no-store\">\n")
 	buf.WriteString("<meta http-equiv=\"refresh\" content=\"0;url=")
 	buf.WriteString(escapedURL)
 	buf.WriteString("\">\n")
-	buf.WriteString("<title>Opening LadyBox</title>\n")
+	buf.WriteString("<title>正在打开 LadyBox</title>\n")
 	buf.WriteString("<script>window.location.replace(")
 	buf.Write(jsURL)
 	buf.WriteString(");</script>\n")
 	buf.WriteString("</head>\n<body>\n")
-	buf.WriteString("<p>Opening LadyBox… <a href=\"")
+	buf.WriteString("<p>正在打开 LadyBox… <a href=\"")
 	buf.WriteString(escapedURL)
-	buf.WriteString("\" rel=\"noreferrer\">Continue</a></p>\n")
+	buf.WriteString("\" rel=\"noreferrer\">继续前往</a></p>\n")
 	buf.WriteString("</body>\n</html>\n")
 	return buf.Bytes(), nil
 }
@@ -1055,14 +1055,14 @@ func cleanupStaleLaunchFiles(launchDir string, maxAge time.Duration) {
 
 func writeWorkbenchRedirectFile(profileDir, address string) (htmlPath, fileURL string, err error) {
 	if strings.ContainsAny(address, "\r\n\x00") {
-		return "", "", errors.New("refusing to open invalid workbench URL")
+		return "", "", errors.New("拒绝打开无效的工作台 URL")
 	}
 	parsed, err := url.Parse(address)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return "", "", errors.New("refusing to open invalid workbench URL")
+		return "", "", errors.New("拒绝打开无效的工作台 URL")
 	}
 	if strings.TrimSpace(profileDir) == "" {
-		return "", "", errors.New("refusing to write launch redirect outside private profile")
+		return "", "", errors.New("拒绝在私有配置目录之外写入启动跳转文件")
 	}
 	launchDir := filepath.Join(profileDir, "launch")
 	if err := host.EnsurePrivateDir(launchDir); err != nil {
@@ -1172,13 +1172,13 @@ func runBrowserWithTimeout(command string, args []string, timeout time.Duration)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
 	if err := cmd.Run(); err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return fmt.Errorf("browser launcher %s timed out", command)
+			return fmt.Errorf("调用浏览器启动器 %s 超时", command)
 		}
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			return fmt.Errorf("browser launcher %s exited with status %d", command, exitErr.ExitCode())
+			return fmt.Errorf("浏览器启动器 %s 异常退出（状态码 %d）", command, exitErr.ExitCode())
 		}
-		return fmt.Errorf("failed to launch browser via %s", command)
+		return fmt.Errorf("无法通过 %s 启动浏览器", command)
 	}
 	return nil
 }

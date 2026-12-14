@@ -64,7 +64,7 @@ func (s *Store) ExportWithOptions(w io.Writer, version string, opts ExportOption
 		if err := add("manifest.json", meta); err != nil {
 			return err
 		}
-		if err := add("README.txt", []byte("LadyBox diagnostic bundle. Logs are redacted automatically. Review before sharing. No project files, terminal sessions, configuration or browser history are collected. Guest collection is best effort; see manifest.json.\n")); err != nil {
+		if err := add("README.txt", []byte("LadyBox 诊断包。日志已自动脱敏，分享前仍建议先人工核对。本诊断包不会收集项目文件、终端会话、配置文件或浏览器历史记录。虚拟机侧日志按尽力原则收集，详情请参阅 manifest.json。\n")); err != nil {
 			return err
 		}
 		if len(safety) > 0 {

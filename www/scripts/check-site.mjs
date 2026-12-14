@@ -24,17 +24,21 @@ const bannedCopy = [
   "安检",
   "盒内",
 ];
-for (const readmeFile of ["README.md", "README.zh-CN.md"]) {
-  const readme = fs.readFileSync(path.join(root, readmeFile), "utf8");
-  assert.ok(readme.includes("LadyBox"), `${readmeFile}: title missing`);
-  assert.ok(!readme.includes("Lady Box"), `${readmeFile}: still contains spaced Lady Box`);
-  assert.ok(
-    !readme.includes("https://realchendahuang.github.io/"),
-    `${readmeFile}: old GitHub Pages URL remains`,
-  );
-  for (const term of bannedCopy) {
-    assert.ok(!readme.includes(term), `${readmeFile}: still contains disallowed copy: ${term}`);
-  }
+const readmeFile = "README.md";
+assert.ok(
+  !fs.existsSync(path.join(root, "README.zh-CN.md")),
+  "README.zh-CN.md must not remain; README.md is the sole Chinese README",
+);
+const readme = fs.readFileSync(path.join(root, readmeFile), "utf8");
+assert.ok(readme.includes("LadyBox"), `${readmeFile}: title missing`);
+assert.ok(!readme.includes("Lady Box"), `${readmeFile}: still contains spaced Lady Box`);
+assert.ok(!readme.includes("README.zh-CN.md"), `${readmeFile}: stale README.zh-CN.md link remains`);
+assert.ok(
+  !readme.includes("https://realchendahuang.github.io/"),
+  `${readmeFile}: old GitHub Pages URL remains`,
+);
+for (const term of bannedCopy) {
+  assert.ok(!readme.includes(term), `${readmeFile}: still contains disallowed copy: ${term}`);
 }
 
 const codes = ["zh"];
@@ -318,7 +322,20 @@ for (const name of [
     !text.includes("cage agent ") && !text.includes("agent capabilities"),
     `${name}: nonexistent agent CLI reference remains`,
   );
+  if (name === "agent.md" || name === "llms.txt") {
+    for (const term of bannedCopy) {
+      assert.ok(!text.includes(term), `${name}: disallowed copy remains: ${term}`);
+    }
+  }
 }
+const llmsText = fs.readFileSync(path.join(dist, "llms.txt"), "utf8");
+assert.ok(
+  llmsText.includes("LadyBox") &&
+    llmsText.includes("https://ladybox.chendahuang.com/agent.md") &&
+    llmsText.includes("diagnostics --json") &&
+    /[\u4e00-\u9fff]/.test(llmsText),
+  "llms.txt missing localized Chinese guidance or required entry points",
+);
 assert.ok(
   fs
     .readFileSync(path.join(dist, "docs/agent/index.html"), "utf8")
