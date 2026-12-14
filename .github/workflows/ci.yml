@@ -77,6 +77,8 @@ jobs:
           npm run --prefix ui typecheck
           npm test --prefix ui
           npm run --prefix ui test:scripts
+      - name: Desktop Electron and scripts lint (oxlint)
+        run: ./ui/node_modules/.bin/oxlint -c scripts/oxlint-node.json --deny-warnings desktop-electron/src desktop-electron/test scripts
   macos:
     needs: [workflow-checks, lint-and-ui]
     uses: ./.github/workflows/macos-build.yml
@@ -84,3 +86,4 @@ jobs:
       ref: ${{ github.sha }}
       release: false
       artifact_name: cage-macos-arm64-test
+      skip_cross_platform_tests: true

@@ -89,13 +89,98 @@ _output/bin/cage verify-web-assets
 
 build_stage="$(mktemp -d "$PWD/_output/app-build.XXXXXX")"
 install_stage=''
-trap 'rm -rf "$build_stage"; if [[ -n "$install_stage" ]]; then rm -rf "$install_stage"; fi' EXIT
+replace_target=''
+replace_backup_dir=''
+replace_backup_app=''
+replace_backup_safe_to_delete=0
+
+cleanup_on_exit() {
+  local status=$?
+  trap - EXIT INT TERM
+  if [[ -n "$replace_backup_app" && -e "$replace_backup_app" ]]; then
+    if [[ "$replace_backup_safe_to_delete" == 1 ]]; then
+      rm -rf "$replace_backup_dir"
+    elif [[ -n "$replace_target" && ! -e "$replace_target" ]]; then
+      if mv "$replace_backup_app" "$replace_target"; then
+        echo "Restored previous LadyBox app after interrupted replacement: $replace_target" >&2
+        rm -rf "$replace_backup_dir"
+      else
+        echo "CRITICAL: Failed to restore previous LadyBox app to $replace_target; backup preserved at: $replace_backup_app" >&2
+      fi
+    else
+      echo "Preserving previous LadyBox app backup after interrupted replacement: $replace_backup_app" >&2
+    fi
+  elif [[ -n "$replace_backup_dir" && -d "$replace_backup_dir" ]]; then
+    rm -rf "$replace_backup_dir"
+  fi
+  if [[ -n "$build_stage" ]]; then rm -rf "$build_stage"; fi
+  if [[ -n "$install_stage" ]]; then rm -rf "$install_stage"; fi
+  exit "$status"
+}
+trap cleanup_on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+replace_app_bundle() {
+  local source_app="$1"
+  local target_app="$2"
+  local target_parent
+  target_parent="$(dirname "$target_app")"
+  mkdir -p "$target_parent"
+  replace_target="$target_app"
+  replace_backup_dir=''
+  replace_backup_app=''
+  replace_backup_safe_to_delete=0
+  if [[ -e "$target_app" ]]; then
+    replace_backup_dir="$(mktemp -d "$target_parent/.LadyBox-backup.XXXXXX")"
+    replace_backup_app="$replace_backup_dir/previous.app"
+    mv "$target_app" "$replace_backup_app"
+  fi
+  if ! mv "$source_app" "$target_app"; then
+    if [[ -n "$replace_backup_app" && -e "$replace_backup_app" && ! -e "$target_app" ]]; then
+      if mv "$replace_backup_app" "$target_app"; then
+        rm -rf "$replace_backup_dir"
+        replace_backup_dir=''
+        replace_backup_app=''
+      else
+        echo "CRITICAL: Failed to restore previous LadyBox app to $target_app; backup preserved at: $replace_backup_app" >&2
+      fi
+    fi
+    return 1
+  fi
+  replace_backup_safe_to_delete=1
+  if [[ -n "$replace_backup_dir" ]]; then
+    rm -rf "$replace_backup_dir"
+  fi
+  replace_target=''
+  replace_backup_dir=''
+  replace_backup_app=''
+  replace_backup_safe_to_delete=0
+}
+
+prune_locales() {
+  local resources_dir="$1"
+  local lproj base_name
+  [[ -d "$resources_dir" ]] || return 0
+  for lproj in "$resources_dir"/*.lproj; do
+    [[ -e "$lproj" ]] || continue
+    base_name="$(basename "$lproj")"
+    case "$base_name" in
+      Base.lproj|en.lproj|en_GB.lproj|zh_CN.lproj|zh_TW.lproj) ;;
+      *) rm -rf "$lproj" ;;
+    esac
+  done
+}
+
 bundle="$build_stage/LadyBox.app"
 
 # Base bundle on authentic arm64 Electron.app so Frameworks & nibs stay intact.
 ditto "$electron_app" "$bundle"
 rm -f "$bundle/Contents/Resources/default_app.asar" "$bundle/Contents/Resources/electron.icns"
 rm -rf "$bundle/Contents/_CodeSignature"
+rm -rf "$bundle/Contents/Frameworks/Electron Framework.framework/Versions/A/_CodeSignature"
+prune_locales "$bundle/Contents/Resources"
+prune_locales "$bundle/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources"
 
 # Rename main Electron binary to Cage so CFBundleExecutable=Cage stays compatible
 # with existing scripts, launchctl/lsof checks, and CageUpdateInstaller.
@@ -275,12 +360,7 @@ codesign --verify --deep --strict --verbose=2 "$bundle"
 
 # Keep the working App until the replacement has passed signature verification.
 check_destination "$app_destination"
-mkdir -p "$(dirname "$app_destination")"
-if [[ -e "$app_destination" ]]; then mv "$app_destination" "$build_stage/previous.app"; fi
-if ! mv "$bundle" "$app_destination"; then
-  if [[ -d "$build_stage/previous.app" ]]; then mv "$build_stage/previous.app" "$app_destination"; fi
-  exit 1
-fi
+replace_app_bundle "$bundle" "$app_destination"
 bundle="$app_destination"
 printf 'Built: %s\n' "$bundle"
 
@@ -290,11 +370,7 @@ if [[ "${1:-}" == --install* ]]; then
   ditto "$bundle" "$install_stage/LadyBox.app"
   codesign --verify --deep --strict --verbose=2 "$install_stage/LadyBox.app"
   check_destination "$installed_app"
-  if [[ -e "$installed_app" ]]; then mv "$installed_app" "$install_stage/previous.app"; fi
-  if ! mv "$install_stage/LadyBox.app" "$installed_app"; then
-    if [[ -d "$install_stage/previous.app" ]]; then mv "$install_stage/previous.app" "$installed_app"; fi
-    exit 1
-  fi
+  replace_app_bundle "$install_stage/LadyBox.app" "$installed_app"
   printf 'Installed: %s\n' "$installed_app"
   # An installed build has one launchable copy. Remove the staging build too,
   # along with historical validation copies, after the installed App verifies.

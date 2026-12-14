@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { checkVersionConsistency, versionPaths as checkVersionPaths } from './check-version.mjs';
+import { versionPaths as releaseControlVersionPaths } from './release-control.mjs';
 import { compareVersions, nextVersion, parseVersion, versionFiles } from './release-version.mjs';
 
 function fixture(t) {
@@ -147,5 +149,24 @@ test('metadata CLI reads the repository root even from a different working direc
     const invalid = spawnSync(process.execPath, [modulePath, 'metadata', unsupported, invalidOutput], { cwd: destination, encoding: 'utf8' });
     assert.notEqual(invalid.status, 0);
     assert.equal(existsSync(invalidOutput), false);
+  }
+});
+
+test('version file manifest stays identical across check-version, release-control, and release-version', t => {
+  const root = fixture(t);
+  const releaseVersionPaths = [...versionFiles(root, '1.2.3').keys()].map(file =>
+    relative(root, file).replaceAll('\\', '/'),
+  );
+  assert.deepEqual(checkVersionPaths, releaseControlVersionPaths);
+  assert.deepEqual(releaseVersionPaths, releaseControlVersionPaths);
+  assert.equal(checkVersionConsistency(root), '1.2.3-alpha.9');
+
+  // Prove check-version.mjs genuinely inspects every non-VERSION file in the manifest.
+  for (const relPath of releaseControlVersionPaths.filter(file => file !== 'VERSION')) {
+    const mutatedRoot = fixture(t);
+    const target = join(mutatedRoot, relPath);
+    const original = readFileSync(target, 'utf8');
+    writeFileSync(target, original.replace('"version": "1.2.3-alpha.9"', '"version": "9.9.9"'));
+    assert.throws(() => checkVersionConsistency(mutatedRoot), /differs from VERSION/, relPath);
   }
 });

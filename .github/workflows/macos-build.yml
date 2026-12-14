@@ -20,6 +20,11 @@ on:
         required: false
         type: string
         default: developer-id
+      skip_cross_platform_tests:
+        description: Skip cross-platform UI, Node, and Python tests already run by the caller
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 
@@ -61,6 +66,7 @@ jobs:
             ui/package-lock.json
             desktop-electron/package-lock.json
       - uses: astral-sh/setup-uv@v10.3.3
+        if: ${{ !inputs.skip_cross_platform_tests }}
       - name: Application version consistency
         run: |
           node scripts/check-version.mjs
@@ -68,7 +74,15 @@ jobs:
         env:
           CAGE_SIGNING_IDENTITY: '-'
         run: bash scripts/build-app.sh
-      - name: Workbench checks
+      - name: macOS-specific packaging checks
+        run: |
+          node --test --test-timeout=60000 scripts/cleanup-apps.test.mjs
+      - name: macOS-specific desktop updater and bridge checks
+        if: ${{ inputs.skip_cross_platform_tests }}
+        run: |
+          node --test --test-timeout=60000 desktop-electron/test/updater.test.mjs desktop-electron/test/native-bridge.test.mjs
+      - name: Cross-platform workbench checks
+        if: ${{ !inputs.skip_cross_platform_tests }}
         run: |
           npm --prefix desktop-electron test
           npm run --prefix ui lint
@@ -79,7 +93,7 @@ jobs:
           node --test --test-timeout=60000 internal/cage/*.test.mjs internal/cage/ws-editor-bridge/extension.test.mjs
           echo "::endgroup::"
           echo "::group::Packaging helper Node tests"
-          node --test --test-timeout=60000 scripts/cleanup-apps.test.mjs scripts/collect-app-licenses.test.mjs
+          node --test --test-timeout=60000 scripts/collect-app-licenses.test.mjs
           echo "::endgroup::"
           for f in internal/cage/*.test.py internal/workbench/*_test.py; do
             echo "Running Python test: $f"

@@ -208,6 +208,14 @@ for (const relative of guideFiles) {
   assert.ok(html.includes('property="og:title"'), `${relative}: missing og:title meta`);
   assert.ok(html.includes('name="twitter:card"'), `${relative}: missing twitter:card meta`);
   assert.ok(html.includes('id="guide-search"'), `${relative}: missing search`);
+  assert.ok(
+    html.includes('data-search-index="/docs/search-index.json"'),
+    `${relative}: missing static search index endpoint reference`,
+  );
+  assert.ok(
+    !html.includes('id="guide-search-data"'),
+    `${relative}: full search index must not be inlined into guide HTML`,
+  );
   assert.ok(html.includes('id="guide-article"'), `${relative}: missing article`);
   assert.ok(html.includes('aria-label="前后章节"'), `${relative}: missing chapter navigation`);
   assert.ok(!html.includes("/Users/"), `${relative}: local developer path leaked`);
@@ -227,6 +235,40 @@ for (const relative of guideFiles) {
       assert.ok(targetHTML.includes(`id="${id}"`), `${relative}: missing anchor ${href}`);
     }
   }
+}
+const searchIndexPath = path.join(guideDir, "search-index.json");
+assert.ok(
+  fs.existsSync(searchIndexPath),
+  "Static docs search index /docs/search-index.json missing",
+);
+const searchIndexRaw = fs.readFileSync(searchIndexPath, "utf8");
+assert.ok(!searchIndexRaw.includes("/Users/"), "search-index.json leaked local developer path");
+assert.ok(!searchIndexRaw.includes("Lady Box"), "search-index.json contains spaced Lady Box");
+for (const term of bannedCopy) {
+  assert.ok(!searchIndexRaw.includes(term), `search-index.json contains disallowed copy: ${term}`);
+}
+const searchIndex = JSON.parse(searchIndexRaw);
+assert.ok(Array.isArray(searchIndex), "search-index.json must be a JSON array");
+assert.equal(
+  searchIndex.length,
+  guideFiles.length,
+  "search-index.json entry count must match built guide pages",
+);
+for (const entry of searchIndex) {
+  assert.ok(
+    typeof entry.title === "string" &&
+      entry.title.length > 0 &&
+      typeof entry.description === "string" &&
+      entry.description.length > 0 &&
+      typeof entry.url === "string" &&
+      entry.url.startsWith("/docs/") &&
+      typeof entry.text === "string" &&
+      entry.text.length > 0,
+    `Invalid search-index.json entry: ${JSON.stringify(entry?.url)}`,
+  );
+  const local = decodeURIComponent(entry.url.slice(1));
+  const target = path.join(dist, local.endsWith("/") ? local + "index.html" : local);
+  assert.ok(fs.existsSync(target), `search-index.json points to missing page ${entry.url}`);
 }
 for (const code of codes) {
   const html = fs.readFileSync(path.join(dist, code === "zh" ? "" : code, "index.html"), "utf8");

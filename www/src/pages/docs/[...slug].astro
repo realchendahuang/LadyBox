@@ -16,7 +16,7 @@ const previous = guidePages[index - 1];
 const next = guidePages[index + 1];
 const headings = page.content.getHeadings().filter(heading => heading.depth === 2);
 const html = guideHTML(await page.content.compiledContent());
-const search = guidePages.map(item => ({ title: item.title, description: item.description, url: guideURL(item.slug), text: `${item.keywords || ''} ${item.content.rawContent()}` }));
+const searchIndexURL = `${base}docs/search-index.json`;
 const canonical = new URL(guideURL(page.slug), Astro.site);
 const pageTitle = `${page.title} · LadyBox 使用文档`;
 const ogImage = new URL(`${base}ladybox-og.jpg`, Astro.site);
@@ -56,7 +56,7 @@ const ogImage = new URL(`${base}ladybox-og.jpg`, Astro.site);
       <a class="guide-home" href={guideURL('index')}>使用文档</a>
       <div class="guide-search" hidden>
         <label for="guide-search">搜索文档</label>
-        <div class="search-field"><span aria-hidden="true">⌕</span><input id="guide-search" type="search" placeholder="试试：多账号、快照、断网" autocomplete="off" aria-controls="search-results" /><button type="button" id="clear-search" aria-label="清空搜索" hidden>×</button></div>
+        <div class="search-field"><span aria-hidden="true">⌕</span><input id="guide-search" type="search" placeholder="试试：多账号、快照、断网" autocomplete="off" aria-controls="search-results" data-search-index={searchIndexURL} /><button type="button" id="clear-search" aria-label="清空搜索" hidden>×</button></div>
       </div>
       <details class="guide-mobile-menu">
         <summary>浏览文档目录 <span aria-hidden="true">⌄</span></summary>
@@ -77,30 +77,53 @@ const ogImage = new URL(`${base}ladybox-og.jpg`, Astro.site);
     </main>
   </div>
   <footer class="wrap guide-footer"><a href={base}>LadyBox</a><small>独立社区项目，与 Anthropic 无隶属关系。</small><a href={`${base}privacy/`}>统计与隐私</a><a href="#article">回到正文 ↑</a></footer>
-  <script id="guide-search-data" type="application/json" set:html={JSON.stringify(search).replaceAll('<', '\\u003c')} />
   <script>
     import { animateSearchResults, initSiteMotion } from '../../scripts/cage-motion';
 
     initSiteMotion();
     type SearchPage = { title: string; description: string; url: string; text: string };
-    const searchData: SearchPage[] = JSON.parse(document.querySelector('#guide-search-data')!.textContent!);
+    type IndexedPage = SearchPage & { haystack: string };
     const input = document.querySelector<HTMLInputElement>('#guide-search')!;
     const results = document.querySelector<HTMLElement>('#search-results')!;
     const article = document.querySelector<HTMLElement>('#guide-article')!;
     const list = document.querySelector<HTMLUListElement>('#search-list')!;
     const status = document.querySelector<HTMLElement>('#search-status')!;
     const clear = document.querySelector<HTMLButtonElement>('#clear-search')!;
+    const indexURL = input.dataset.searchIndex || '/docs/search-index.json';
     const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
-    const indexed = searchData.map(page => ({ ...page, haystack: normalize(`${page.title} ${page.description} ${page.text}`) }));
-    function search() {
-      const query = normalize(input.value);
-      results.hidden = !query;
-      article.hidden = !!query;
-      clear.hidden = !query;
-      list.replaceChildren();
-      if (!query) return;
+    let indexedCache: IndexedPage[] | null = null;
+    let indexedPromise: Promise<IndexedPage[]> | null = null;
+    let searchToken = 0;
+
+    function loadIndex(): Promise<IndexedPage[]> {
+      if (indexedCache) return Promise.resolve(indexedCache);
+      if (!indexedPromise) {
+        indexedPromise = fetch(indexURL)
+          .then(response => {
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            return response.json() as Promise<SearchPage[]>;
+          })
+          .then(pages => {
+            indexedCache = pages.map(page => ({
+              ...page,
+              haystack: normalize(`${page.title} ${page.description} ${page.text}`),
+            }));
+            return indexedCache;
+          })
+          .catch(error => {
+            indexedPromise = null;
+            throw error;
+          });
+      }
+      return indexedPromise;
+    }
+
+    function renderMatches(indexed: IndexedPage[], query: string) {
       const tokens = query.split(' ');
-      const found = indexed.filter(page => tokens.every(token => page.haystack.includes(token))).sort((a, b) => Number(normalize(b.title).includes(query)) - Number(normalize(a.title).includes(query)));
+      const found = indexed
+        .filter(page => tokens.every(token => page.haystack.includes(token)))
+        .sort((a, b) => Number(normalize(b.title).includes(query)) - Number(normalize(a.title).includes(query)));
+      list.replaceChildren();
       status.textContent = found.length ? `找到 ${found.length} 篇文档` : '没有找到相关文档。请换个关键词，或清空搜索后浏览目录。';
       for (const page of found) {
         const item = document.createElement('li');
@@ -110,9 +133,36 @@ const ogImage = new URL(`${base}ladybox-og.jpg`, Astro.site);
       }
       animateSearchResults(list);
     }
-    function reset() { input.value = ''; search(); input.focus(); }
+
+    async function search() {
+      const token = ++searchToken;
+      const query = normalize(input.value);
+      results.hidden = !query;
+      article.hidden = !!query;
+      clear.hidden = !query;
+      list.replaceChildren();
+      if (!query) return;
+      if (indexedCache) {
+        renderMatches(indexedCache, query);
+        return;
+      }
+      status.textContent = '正在加载搜索索引…';
+      try {
+        const indexed = await loadIndex();
+        if (token !== searchToken) return;
+        const latestQuery = normalize(input.value);
+        if (!latestQuery) return;
+        renderMatches(indexed, latestQuery);
+      } catch {
+        if (token !== searchToken) return;
+        status.textContent = '搜索索引加载失败，请稍后重试或浏览左侧目录。';
+      }
+    }
+
+    function reset() { input.value = ''; void search(); input.focus(); }
     document.querySelector<HTMLElement>('.guide-search')!.hidden = false;
-    input.addEventListener('input', search);
+    input.addEventListener('focus', () => { void loadIndex().catch(() => {}); });
+    input.addEventListener('input', () => { void search(); });
     input.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); reset(); } });
     clear.addEventListener('click', reset);
     document.querySelector('#close-search')!.addEventListener('click', reset);

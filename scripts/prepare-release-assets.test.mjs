@@ -95,3 +95,61 @@ test('never overwrites an existing output, including an empty one', async t => {
   await assert.rejects(prepareReleaseAssets({ inputs: [f.mac], output: f.output }), /Output must be a new directory/);
   assert.equal(await readFile(join(f.output, 'published-asset'), 'utf8'), 'keep');
 });
+
+function parseByteLimitExpression(expression, label) {
+  const cleaned = expression.trim();
+  const shiftMatch = /^(\d[\d_]*)\s*<<\s*(\d+)$/.exec(cleaned);
+  if (shiftMatch) {
+    return Number(shiftMatch[1].replaceAll('_', '')) * 2 ** Number(shiftMatch[2]);
+  }
+  const factors = cleaned.split(/\s*\*\s*/);
+  assert.ok(factors.length >= 1, `${label}: empty byte limit expression`);
+  let total = 1;
+  for (const factor of factors) {
+    const powMatch = /^(\d[\d_]*)\s*\*\*\s*(\d+)$/.exec(factor);
+    if (powMatch) {
+      total *= Number(powMatch[1].replaceAll('_', '')) ** Number(powMatch[2]);
+    } else if (/^\d[\d_]*$/.test(factor)) {
+      total *= Number(factor.replaceAll('_', ''));
+    } else {
+      assert.fail(`${label}: unsupported byte limit expression "${expression}"`);
+    }
+  }
+  return total;
+}
+
+test('512 MiB limit stays consistent across release prep, website sync, bootstrap, and desktop-files', async () => {
+  const expectedBytes = 512 * 1024 * 1024;
+  const targets = [
+    {
+      path: new URL('./prepare-release-assets.mjs', import.meta.url),
+      pattern: /^const\s+maxInstaller\s*=\s*([^;]+);/m,
+      label: 'scripts/prepare-release-assets.mjs:maxInstaller',
+    },
+    {
+      path: new URL('../www/scripts/sync-release.mjs', import.meta.url),
+      pattern: /^const\s+maxReleaseAssetBytes\s*=\s*([^;]+);/m,
+      label: 'www/scripts/sync-release.mjs:maxReleaseAssetBytes',
+    },
+    {
+      path: new URL('../www/public/agent-bootstrap.mjs', import.meta.url),
+      pattern: /^const\s+maxReleaseAssetBytes\s*=\s*([^;]+);/m,
+      label: 'www/public/agent-bootstrap.mjs:maxReleaseAssetBytes',
+    },
+    {
+      path: new URL('../internal/cage/desktop-files.py', import.meta.url),
+      pattern: /^UPLOAD_MAX_BYTES\s*=\s*([^\n#]+)/m,
+      label: 'internal/cage/desktop-files.py:UPLOAD_MAX_BYTES',
+    },
+  ];
+  const resolved = [];
+  for (const target of targets) {
+    const source = await readFile(target.path, 'utf8');
+    const match = target.pattern.exec(source);
+    assert.ok(match, `${target.label} declaration missing`);
+    const bytes = parseByteLimitExpression(match[1], target.label);
+    assert.equal(bytes, expectedBytes, `${target.label} must equal 512 MiB (${expectedBytes} bytes)`);
+    resolved.push(bytes);
+  }
+  assert.equal(new Set(resolved).size, 1);
+});

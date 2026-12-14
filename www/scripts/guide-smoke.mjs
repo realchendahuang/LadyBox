@@ -12,9 +12,16 @@ try {
   for (const width of [1280, 390]) {
     const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 } });
     page.on("pageerror", (error) => errors.push(error.message));
+    let searchIndexRequests = 0;
+    page.on("request", (req) => {
+      if (new URL(req.url()).pathname.endsWith("/docs/search-index.json")) {
+        searchIndexRequests += 1;
+      }
+    });
     await page.goto(origin);
     await page.locator("header nav").getByRole("link", { name: "使用文档", exact: true }).click();
     await page.getByRole("heading", { level: 1, name: "从这里开始" }).waitFor();
+    assert.equal(searchIndexRequests, 0, `${width}: search index must load lazily on demand`);
     assert.equal(
       await page.locator("body").evaluate((body) => body.scrollWidth <= innerWidth + 1),
       true,
@@ -42,8 +49,14 @@ try {
     await page.reload();
     await page.getByRole("heading", { level: 2, name: "自动分配什么时候发生" }).waitFor();
     await page.screenshot({ path: `${output}/accounts-${width}.png` });
+    const fetchesBeforeReloadSearch = searchIndexRequests;
     await search.fill("不存在的功能xyz987");
     await page.getByRole("status").filter({ hasText: "没有找到相关文档" }).waitFor();
+    assert.equal(
+      searchIndexRequests,
+      fetchesBeforeReloadSearch + 1,
+      `${width}: search should fetch /docs/search-index.json once on first query`,
+    );
     await page.screenshot({ path: `${output}/empty-${width}.png` });
     await page.getByRole("button", { name: "返回正文" }).click();
     assert.equal(await page.locator("#guide-article").isVisible(), true);
@@ -52,6 +65,11 @@ try {
       .locator("#search-list")
       .getByRole("link", { name: "维护、资源与数据", exact: true })
       .waitFor();
+    assert.equal(
+      searchIndexRequests,
+      fetchesBeforeReloadSearch + 1,
+      `${width}: subsequent search must reuse cached search index`,
+    );
     await search.press("Escape");
     assert.equal(await search.inputValue(), "");
     if (width === 390) {

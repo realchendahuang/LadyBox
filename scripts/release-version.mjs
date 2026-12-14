@@ -79,7 +79,7 @@ export function nextVersion(current, bump, existingTags = []) {
 // JSON.parse validates the document first. Locate only the requested string
 // values so dependency data, escaped strings and all formatting stay intact.
 function replaceVersions(text, paths, version) {
-  const tokens = [...text.matchAll(/"(?:\\.|[^"\\])*"|[{}\[\]:,]|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null/g)];
+  const tokens = [...text.matchAll(/"(?:\\.|[^"\\])*"|[{}[\]:,]|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null/g)];
   const changes = [];
   const counts = paths.map(() => 0);
   let index = 0;
