@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, normalizeURL } from "./api";
-import { setClientContext, useClientContextStore } from "./client-context";
+import { api, native, normalizeURL } from "./api";
+import { ConnectionChangedError, setClientContext, useClientContextStore } from "./client-context";
 import { resetDiagnosticsStateForTest } from "./diagnostics";
 
 const json = (data: unknown, status = 200) =>
@@ -162,5 +162,74 @@ describe("api facade", () => {
 
     await expect(api("/stop", {})).rejects.toThrow(/地址已更新/);
     expect(actions).toEqual(["refreshSession", "reconnect"]);
+  });
+
+  it("prevents extra payload fields from overriding native action or connection_id", async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    window.webkit = {
+      messageHandlers: {
+        cage: {
+          postMessage: async (payload) => {
+            sent.push(payload);
+            return "ok";
+          },
+        },
+      },
+    };
+
+    const result = await native<string>("clipboardWrite", {
+      text: "hello",
+      action: "quitNow",
+      connection_id: "spoofed-conn",
+    } as Record<string, unknown>);
+
+    expect(result).toBe("ok");
+    expect(sent).toEqual([
+      {
+        text: "hello",
+        action: "clipboardWrite",
+        connection_id: "local-conn",
+      },
+    ]);
+  });
+
+  it("enforces connection consistency before and after native bridge calls", async () => {
+    const postMessage = vi.fn(async () => "never");
+    window.webkit = {
+      messageHandlers: {
+        cage: {
+          postMessage,
+        },
+      },
+    };
+
+    // Pre-call mutation during payload construction must abort before postMessage
+    const mutatingExtra = Object.defineProperty({}, "text", {
+      enumerable: true,
+      get() {
+        setClientContext({ mode: "local", connection_id: "switched-before-send" });
+        return "payload";
+      },
+    }) as Record<string, unknown>;
+
+    await expect(native("clipboardWrite", mutatingExtra)).rejects.toBeInstanceOf(
+      ConnectionChangedError,
+    );
+    expect(postMessage).not.toHaveBeenCalled();
+
+    // Mid-flight connection switch during rejection must surface ConnectionChangedError
+    setClientContext({ mode: "local", connection_id: "conn-a" });
+    let rejectBridge!: (err: Error) => void;
+    postMessage.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectBridge = reject;
+        }),
+    );
+    const pending = native("chooseFolder");
+    setClientContext({ mode: "local", connection_id: "conn-b" });
+    rejectBridge(new Error("stale native failure"));
+
+    await expect(pending).rejects.toBeInstanceOf(ConnectionChangedError);
   });
 });

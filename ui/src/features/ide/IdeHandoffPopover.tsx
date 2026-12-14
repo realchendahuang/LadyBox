@@ -93,7 +93,7 @@ export function IdeHandoffPopover({
               variant="ghost"
               size="sm"
               locale="zh"
-              onCopied={() => onCopy(handoff.summary)}
+              onCopy={onCopy}
             />
             <ToneButton
               variant="primary"

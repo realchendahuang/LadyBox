@@ -539,4 +539,97 @@ describe("ControlWSClient & dispatch", () => {
 
     client.disconnect();
   });
+
+  it("only invalidates proxy and armor queries when safety state signature materially changes", () => {
+    const qc = createAppQueryClient();
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    const onSafety = vi.fn();
+    const futureA = new Date(Date.now() + 60_000).toISOString();
+    const futureB = new Date(Date.now() + 120_000).toISOString();
+    const past = new Date(Date.now() - 10_000).toISOString();
+
+    // 1. Initial safety event -> invalidates proxy + armor
+    dispatchControlEnvelope(
+      {
+        seq: 1,
+        type: "safety",
+        timestamp: "2026-12-14T10:00:00Z",
+        payload: {
+          exit_ip: "203.0.113.10",
+          proxy_configured: true,
+          network_paused: false,
+          gate: { mode: "open", until: futureA },
+          verified_at: "2026-12-14T10:00:00Z",
+        },
+      },
+      qc,
+      { onSafety },
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.proxy() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.safety.armor() });
+
+    // 2. Lease renewal / timestamp tick with identical semantic state -> no invalidation amplification
+    invalidateSpy.mockClear();
+    dispatchControlEnvelope(
+      {
+        seq: 2,
+        type: "safety",
+        timestamp: "2026-12-14T10:00:05Z",
+        payload: {
+          exit_ip: "203.0.113.10",
+          proxy_configured: true,
+          network_paused: false,
+          gate: { mode: "open", until: futureB },
+          verified_at: "2026-12-14T10:00:05Z",
+        },
+      },
+      qc,
+      { onSafety },
+    );
+    expect(invalidateSpy).not.toHaveBeenCalled();
+    expect(onSafety).toHaveBeenCalledTimes(2);
+    expect(qc.getQueryData<{ verified_at?: string }>(queryKeys.safety.all())?.verified_at).toBe(
+      "2026-12-14T10:00:05Z",
+    );
+
+    // 3. Gate lease expiration (phase active -> expired) -> invalidates
+    dispatchControlEnvelope(
+      {
+        seq: 3,
+        type: "safety",
+        timestamp: "2026-12-14T10:01:00Z",
+        payload: {
+          exit_ip: "203.0.113.10",
+          proxy_configured: true,
+          network_paused: false,
+          gate: { mode: "open", until: past },
+        },
+      },
+      qc,
+      { onSafety },
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.proxy() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.safety.armor() });
+
+    // 4. network_paused / error change -> invalidates
+    invalidateSpy.mockClear();
+    dispatchControlEnvelope(
+      {
+        seq: 4,
+        type: "safety",
+        timestamp: "2026-12-14T10:01:10Z",
+        payload: {
+          exit_ip: "203.0.113.10",
+          proxy_configured: true,
+          network_paused: true,
+          gate: { mode: "open", until: past },
+          error: "代理已暂停",
+        },
+      },
+      qc,
+      { onSafety },
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.proxy() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.safety.armor() });
+  });
 });

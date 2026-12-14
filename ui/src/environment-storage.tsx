@@ -167,22 +167,17 @@ export function EnvironmentStorage({
     activeQueryClient,
   );
 
-  const snapshotsQuery = useQuery<SnapshotListResponse | null>(
+  const snapshotsQuery = useQuery<SnapshotListResponse>(
     {
       queryKey: snapshotsQueryKey,
       enabled: !skipRead,
       retry: false,
-      queryFn: async ({ signal }) => {
-        try {
-          return await unwrapApi(
-            apiClient.GET("/api/environment/snapshots", { signal }),
-            "/environment/snapshots",
-            "GET",
-          );
-        } catch {
-          return null;
-        }
-      },
+      queryFn: async ({ signal }) =>
+        await unwrapApi(
+          apiClient.GET("/api/environment/snapshots", { signal }),
+          "/environment/snapshots",
+          "GET",
+        ),
     },
     activeQueryClient,
   );
@@ -668,22 +663,32 @@ export function EnvironmentStorage({
                       </span>
                     )}
                   </div>
-                  <div className="tone-tabular truncate text-[13.5px] font-medium text-[var(--tone-ink)] tabular-nums">
-                    {snapshotsQuery.data?.supported
-                      ? snapshotCount > 0
-                        ? allCowSnapshots
-                          ? maxCowDiskBytes > 0
-                            ? "写时复制"
-                            : "0 MB"
-                          : hasCowSnapshots
-                            ? fullCopyBytes > 0
-                              ? `${formatStorageBytes(fullCopyBytes)}`
-                              : "写时复制"
-                            : fullCopyBytes > 0
-                              ? `${formatStorageBytes(fullCopyBytes)}`
-                              : "0 MB"
-                        : "暂无"
-                      : "未启用"}
+                  <div
+                    className={`tone-tabular truncate text-[13.5px] font-medium tabular-nums ${
+                      snapshotsQuery.isError
+                        ? "text-[var(--tone-danger-ink)]"
+                        : "text-[var(--tone-ink)]"
+                    }`}
+                  >
+                    {snapshotsQuery.isError
+                      ? "加载失败"
+                      : snapshotsQuery.isPending
+                        ? "读取中…"
+                        : snapshotsQuery.data?.supported
+                          ? snapshotCount > 0
+                            ? allCowSnapshots
+                              ? maxCowDiskBytes > 0
+                                ? "写时复制"
+                                : "0 MB"
+                              : hasCowSnapshots
+                                ? fullCopyBytes > 0
+                                  ? `${formatStorageBytes(fullCopyBytes)}`
+                                  : "写时复制"
+                                : fullCopyBytes > 0
+                                  ? `${formatStorageBytes(fullCopyBytes)}`
+                                  : "0 MB"
+                            : "暂无"
+                          : "未启用"}
                   </div>
                 </div>
               </section>
@@ -730,130 +735,155 @@ export function EnvironmentStorage({
       </SettingsGroup>
 
       {/* Environment Snapshots */}
-      {snapshotsQuery.data?.supported && (
+      {snapshotsQuery.isError ? (
         <SettingsGroup title="环境快照" ariaLabel="环境快照" searchId="resources.snapshots">
-          <div className="flex flex-col gap-3 px-4 py-3.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <ToneInput
-                type="text"
-                size="sm"
-                aria-label="快照备注名称"
-                wrapperClassName="min-w-[160px] flex-1"
-                value={snapshotLabel}
-                onChange={(e) => setSnapshotLabel(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || isImeComposing(e)) return;
-                  if (e.key === "Enter" && !busy && !createSnapshotMutation.isPending) {
-                    e.preventDefault();
-                    createSnapshotMutation.mutate(snapshotLabel.trim());
-                  }
-                }}
-                placeholder="快照备注（可选）"
-                maxLength={64}
-                disabled={busy || createSnapshotMutation.isPending}
-              />
-              <ToneButton
-                type="button"
-                size="sm"
-                variant="primary"
-                loading={createSnapshotMutation.isPending}
-                disabled={busy || createSnapshotMutation.isPending}
-                onClick={() => createSnapshotMutation.mutate(snapshotLabel.trim())}
-              >
-                {createSnapshotMutation.isPending ? "正在快照…" : "创建快照"}
-              </ToneButton>
-            </div>
-            {snapshotNotice && (
-              <p role="status" className="m-0 text-xs text-[var(--tone-success-ink)]">
-                {snapshotNotice}
-              </p>
-            )}
-            <div className="flex flex-col divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)]/75">
-              {(snapshotsQuery.data.snapshots || []).map((snap) => {
-                const restoringThis =
-                  restoreSnapshotMutation.isPending &&
-                  restoreSnapshotMutation.variables === snap.id;
-                const deletingThis =
-                  deleteSnapshotMutation.isPending && deleteSnapshotMutation.variables === snap.id;
-                return (
-                  <div
-                    key={snap.id}
-                    className="group flex items-center justify-between gap-2 px-3 py-2 text-xs transition-colors hover:bg-[var(--tone-bg-hover)]/65"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate font-medium text-[var(--tone-ink)]">
-                        {snap.label}
-                      </div>
-                      <div className="tone-tabular text-xs text-[var(--tone-ink-muted)] tabular-nums">
-                        {new Date(snap.created_at).toLocaleString("zh-CN")} ·{" "}
-                        {formatSnapshotSize(snap.size_bytes, snap.method)}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-0.5 opacity-75 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-                      <ToneButton
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        loading={restoringThis}
-                        disabled={
-                          busy ||
-                          restoreSnapshotMutation.isPending ||
-                          deleteSnapshotMutation.isPending
-                        }
-                        onClick={async () => {
-                          if (
-                            await onConfirm({
-                              title: `回滚至快照「${snap.label}」？`,
-                              body: "将停止环境并恢复至该快照时间点，宿主机源码不受影响。",
-                              confirm: "确认回滚",
-                            })
-                          ) {
-                            restoreSnapshotMutation.mutate(snap.id);
-                          }
-                        }}
-                      >
-                        <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
-                        {restoringThis ? "回滚中…" : "回滚"}
-                      </ToneButton>
-                      <ToneButton
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        loading={deletingThis}
-                        className="text-danger hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-danger"
-                        disabled={
-                          busy ||
-                          deleteSnapshotMutation.isPending ||
-                          restoreSnapshotMutation.isPending
-                        }
-                        aria-label={`删除快照 ${snap.label}`}
-                        onClick={async () => {
-                          if (
-                            await onConfirm({
-                              title: `删除快照「${snap.label}」？`,
-                              body: "此操作不可撤销。",
-                              confirm: "删除快照",
-                              danger: true,
-                            })
-                          ) {
-                            deleteSnapshotMutation.mutate(snap.id);
-                          }
-                        }}
-                      >
-                        <Trash2 size={12} strokeWidth={1.5} aria-hidden="true" />
-                      </ToneButton>
-                    </div>
-                  </div>
-                );
-              })}
-              {!snapshotsQuery.data.snapshots?.length && (
-                <p className="m-0 px-3 py-3 text-center text-xs text-[var(--tone-ink-muted)]">
-                  暂无快照
-                </p>
-              )}
-            </div>
+          <div className="space-y-3 px-4 py-3.5">
+            <ToneAlert
+              tone="destructive"
+              action={
+                <ToneButton
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  loading={snapshotsQuery.isFetching}
+                  disabled={busy || snapshotsQuery.isFetching}
+                  onClick={() => void snapshotsQuery.refetch()}
+                >
+                  重试
+                </ToneButton>
+              }
+            >
+              <SafetyMessage message={getErrorMessage(snapshotsQuery.error)} />
+            </ToneAlert>
           </div>
         </SettingsGroup>
+      ) : (
+        snapshotsQuery.data?.supported && (
+          <SettingsGroup title="环境快照" ariaLabel="环境快照" searchId="resources.snapshots">
+            <div className="flex flex-col gap-3 px-4 py-3.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <ToneInput
+                  type="text"
+                  size="sm"
+                  aria-label="快照备注名称"
+                  wrapperClassName="min-w-[160px] flex-1"
+                  value={snapshotLabel}
+                  onChange={(e) => setSnapshotLabel(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || isImeComposing(e)) return;
+                    if (e.key === "Enter" && !busy && !createSnapshotMutation.isPending) {
+                      e.preventDefault();
+                      createSnapshotMutation.mutate(snapshotLabel.trim());
+                    }
+                  }}
+                  placeholder="快照备注（可选）"
+                  maxLength={64}
+                  disabled={busy || createSnapshotMutation.isPending}
+                />
+                <ToneButton
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  loading={createSnapshotMutation.isPending}
+                  disabled={busy || createSnapshotMutation.isPending}
+                  onClick={() => createSnapshotMutation.mutate(snapshotLabel.trim())}
+                >
+                  {createSnapshotMutation.isPending ? "正在快照…" : "创建快照"}
+                </ToneButton>
+              </div>
+              {snapshotNotice && (
+                <p role="status" className="m-0 text-xs text-[var(--tone-success-ink)]">
+                  {snapshotNotice}
+                </p>
+              )}
+              <div className="flex flex-col divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)]/75">
+                {(snapshotsQuery.data.snapshots || []).map((snap) => {
+                  const restoringThis =
+                    restoreSnapshotMutation.isPending &&
+                    restoreSnapshotMutation.variables === snap.id;
+                  const deletingThis =
+                    deleteSnapshotMutation.isPending &&
+                    deleteSnapshotMutation.variables === snap.id;
+                  return (
+                    <div
+                      key={snap.id}
+                      className="group flex items-center justify-between gap-2 px-3 py-2 text-xs transition-colors hover:bg-[var(--tone-bg-hover)]/65"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-medium text-[var(--tone-ink)]">
+                          {snap.label}
+                        </div>
+                        <div className="tone-tabular text-xs text-[var(--tone-ink-muted)] tabular-nums">
+                          {new Date(snap.created_at).toLocaleString("zh-CN")} ·{" "}
+                          {formatSnapshotSize(snap.size_bytes, snap.method)}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-0.5 opacity-75 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+                        <ToneButton
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          loading={restoringThis}
+                          disabled={
+                            busy ||
+                            restoreSnapshotMutation.isPending ||
+                            deleteSnapshotMutation.isPending
+                          }
+                          onClick={async () => {
+                            if (
+                              await onConfirm({
+                                title: `回滚至快照「${snap.label}」？`,
+                                body: "将停止环境并恢复至该快照时间点，宿主机源码不受影响。",
+                                confirm: "确认回滚",
+                              })
+                            ) {
+                              restoreSnapshotMutation.mutate(snap.id);
+                            }
+                          }}
+                        >
+                          <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
+                          {restoringThis ? "回滚中…" : "回滚"}
+                        </ToneButton>
+                        <ToneButton
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          loading={deletingThis}
+                          className="text-danger hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-danger"
+                          disabled={
+                            busy ||
+                            deleteSnapshotMutation.isPending ||
+                            restoreSnapshotMutation.isPending
+                          }
+                          aria-label={`删除快照 ${snap.label}`}
+                          onClick={async () => {
+                            if (
+                              await onConfirm({
+                                title: `删除快照「${snap.label}」？`,
+                                body: "此操作不可撤销。",
+                                confirm: "删除快照",
+                                danger: true,
+                              })
+                            ) {
+                              deleteSnapshotMutation.mutate(snap.id);
+                            }
+                          }}
+                        >
+                          <Trash2 size={12} strokeWidth={1.5} aria-hidden="true" />
+                        </ToneButton>
+                      </div>
+                    </div>
+                  );
+                })}
+                {!snapshotsQuery.data.snapshots?.length && (
+                  <p className="m-0 px-3 py-3 text-center text-xs text-[var(--tone-ink-muted)]">
+                    暂无快照
+                  </p>
+                )}
+              </div>
+            </div>
+          </SettingsGroup>
+        )
       )}
 
       {storageJob && job?.running && (

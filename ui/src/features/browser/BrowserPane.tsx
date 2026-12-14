@@ -8,7 +8,15 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { lazy, type PointerEvent as ReactPointerEvent, type RefObject, Suspense } from "react";
+import {
+  lazy,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+  Suspense,
+  useEffect,
+  useState,
+} from "react";
+import { writeClipboard } from "../../api";
 import type { DownloadItem } from "../../browser-downloads";
 import {
   TONE_ICON_STROKE,
@@ -18,6 +26,12 @@ import {
   ToneInput,
 } from "../../components/tone";
 import { MOTION_EASE, m } from "../../motion";
+import {
+  getIsolatedBrowserStatus,
+  getNativeBrowserBridge,
+  type IsolatedChromeStatus,
+  openUrlInIsolatedChrome,
+} from "../../native-browser";
 import { isImeComposing } from "../../panel-helpers";
 import type { BrowserDisplayMode } from "../../stores/ide";
 import type { WorkspaceTab } from "../../stores/workspace";
@@ -170,6 +184,82 @@ export function BrowserPane({
 }: BrowserPaneProps) {
   const isFullMode = displayMode === "full";
   const currentUrl = (activeTab?.url || "").trim();
+  const isGoogleSignInRejected = (() => {
+    if (!currentUrl) return false;
+    try {
+      const parsed = new URL(currentUrl);
+      const host = parsed.hostname.toLowerCase();
+      return (
+        (host === "accounts.google.com" || host.endsWith(".accounts.google.com")) &&
+        parsed.pathname.toLowerCase().includes("/signin/rejected")
+      );
+    } catch {
+      return false;
+    }
+  })();
+
+  const [isolatedStatus, setIsolatedStatus] = useState<IsolatedChromeStatus | null>(null);
+
+  useEffect(() => {
+    if (!nativeBrowser || !visible) return undefined;
+    let active = true;
+    void getIsolatedBrowserStatus().then((status) => {
+      if (active && status) {
+        setIsolatedStatus(status);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [nativeBrowser, visible]);
+
+  useEffect(() => {
+    if (!nativeBrowser) return undefined;
+    const bridge = getNativeBrowserBridge();
+    if (!bridge?.onStateChange) return undefined;
+    return bridge.onStateChange((event) => {
+      if (event.type === "isolated-chrome-fallback") {
+        const name = event.browserName || "外部浏览器";
+        if (event.reusedWindow && event.url) {
+          void writeClipboard(event.url).catch(() => {});
+          onNotify(`当前账号的隔离 ${name} 已在运行并已前置，网址已复制到剪贴板，可直接粘贴访问`);
+        } else {
+          onNotify(`Google 拦截了内置登录，已自动改用当前账号的隔离 ${name} 打开`);
+        }
+      } else if (event.type === "isolated-chrome-unavailable") {
+        onNotify(
+          "Google 拦截了内置登录，且本机未检测到 Chrome / Brave / Edge / Firefox；请改用邮箱/密码登录，或安装上述任意浏览器后重试",
+        );
+      } else if (event.type === "isolated-chrome-error" && event.message) {
+        onNotify(event.message);
+      }
+    });
+  }, [nativeBrowser, onNotify]);
+
+  const detectedExternalBrowserName = isolatedStatus?.available
+    ? isolatedStatus.browserName || "外部浏览器"
+    : "";
+
+  const handleOpenInIsolatedChrome = (overrideUrl?: string) => {
+    const candidate = (overrideUrl ?? currentUrl).trim();
+    const targetUrl =
+      candidate && candidate !== "about:blank" && /^https?:\/\//i.test(candidate)
+        ? candidate
+        : undefined;
+    void openUrlInIsolatedChrome(targetUrl)
+      .then((res) => {
+        const name = res?.browser_name || detectedExternalBrowserName || "外部浏览器";
+        if (res?.reused_window && res?.url) {
+          void writeClipboard(res.url).catch(() => {});
+          onNotify(`当前账号的隔离 ${name} 已在运行并已前置，网址已复制到剪贴板，可直接粘贴访问`);
+        } else {
+          onNotify(`已在当前账号的隔离 ${name} 中打开`);
+        }
+      })
+      .catch((error) => {
+        onNotify(error instanceof Error ? error.message : String(error));
+      });
+  };
   const showStartPage = Boolean(
     ready &&
     !showOfflineOverlay &&
@@ -242,6 +332,8 @@ export function BrowserPane({
         onResetZoom={onResetZoom}
         onOpenFind={onOpenFind}
         onOpenDevTools={onOpenDevTools}
+        isolatedBrowserName={detectedExternalBrowserName}
+        onOpenInIsolatedChrome={nativeBrowser ? () => handleOpenInIsolatedChrome() : undefined}
         onToggleDisplayMode={onToggleDisplayMode}
         onNewTab={onNewTab}
         onNewIncognitoTab={onNewIncognitoTab}
@@ -340,6 +432,34 @@ export function BrowserPane({
           }
         >
           <span className="truncate">外网直连已阻断，当前页面需要通过代理隧道访问</span>
+        </ToneAlert>
+      )}
+
+      {/* Google Sign-In embedded rejection fallback */}
+      {nativeBrowser && isGoogleSignInRejected && !failClosedBlocked && !showOfflineOverlay && (
+        <ToneAlert
+          tone="info"
+          className="flex-none items-center rounded-none border-x-0 border-t-0 px-3 py-1.5 text-xs"
+          action={
+            isolatedStatus?.available !== false ? (
+              <ToneButton
+                variant="ghost"
+                size="xs"
+                className="h-6 shrink-0 px-2.5 text-xs text-[var(--tone-ink)]"
+                onClick={() => handleOpenInIsolatedChrome("https://accounts.google.com/")}
+              >
+                {detectedExternalBrowserName
+                  ? `用隔离 ${detectedExternalBrowserName} 打开`
+                  : "用隔离浏览器打开"}
+              </ToneButton>
+            ) : undefined
+          }
+        >
+          <span className="truncate">
+            {isolatedStatus?.available === false
+              ? "Google 拦截了内置登录；本机未检测到 Chrome / Brave / Edge / Firefox（Safari 无法进程隔离代理），请改用邮箱/密码登录或安装上述任意浏览器"
+              : `Google 拦截了内置浏览器登录，可改用当前账号的隔离 ${detectedExternalBrowserName || "外部浏览器"} 继续`}
+          </span>
         </ToneAlert>
       )}
 

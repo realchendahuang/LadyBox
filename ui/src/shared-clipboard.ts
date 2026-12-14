@@ -127,9 +127,10 @@ export function shareClipboard({
   interval = 300,
   idleInterval = 2500,
   isHidden = () =>
-    typeof document !== "undefined" &&
-    (document.visibilityState === "hidden" ||
-      (typeof window !== "undefined" && window.cageWindowVisible === false)),
+    (typeof document !== "undefined" &&
+      (document.visibilityState === "hidden" ||
+        document.documentElement?.dataset.windowVisible === "false")) ||
+    (typeof window !== "undefined" && window.cageWindowVisible === false),
   isFocused = () =>
     typeof document === "undefined" ||
     typeof document.hasFocus !== "function" ||
@@ -328,7 +329,9 @@ export function shareClipboard({
       guestSession = hello.session;
       guestReady = supported && hello.available === true;
       if (!guestReady) setActive(false);
-      if (guestReady && (!previouslyReady || revision === undefined)) void poll(true).catch(warn);
+      if (guestReady && (!previouslyReady || revision === undefined) && !isHidden()) {
+        void poll(true).catch(warn);
+      }
       return;
     }
     if (value.ack) {
@@ -400,9 +403,12 @@ export function shareClipboard({
     }, delay);
   };
 
+  let wasHidden = isHidden();
+
   const handleVisibilityChange = () => {
     if (disposed) return;
     if (isHidden()) {
+      wasHidden = true;
       clearPollTimer();
       if (retry !== undefined) {
         cancel(retry);
@@ -411,22 +417,40 @@ export function shareClipboard({
       }
       return;
     }
+    const returnedFromHidden = wasHidden;
+    wasHidden = false;
     if (pendingReconnectOnVisible && socket?.readyState !== 1 && retry === undefined) {
       pendingReconnectOnVisible = false;
       open();
       return;
     }
     if (socket?.readyState === 1) {
-      if (guestReady) void poll().catch(warn);
-      schedulePoll();
+      if (guestReady && returnedFromHidden) {
+        clearPollTimer();
+        void poll(revision === undefined)
+          .catch(warn)
+          .finally(() => {
+            schedulePoll();
+          });
+      } else if (pollTimer === undefined) {
+        schedulePoll();
+      }
     }
   };
 
   const handleWindowFocus = () => {
     if (disposed || isHidden()) return;
     if (socket?.readyState === 1) {
-      if (guestReady) void poll().catch(warn);
-      schedulePoll();
+      if (guestReady) {
+        clearPollTimer();
+        void poll(revision === undefined)
+          .catch(warn)
+          .finally(() => {
+            schedulePoll();
+          });
+      } else {
+        schedulePoll();
+      }
     }
   };
 

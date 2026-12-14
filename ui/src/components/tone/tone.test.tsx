@@ -6,12 +6,10 @@ import { useNativeOverlayStore } from "../../stores/native-overlay";
 import {
   createToneDiffHunks,
   formatToneNumber,
-  ToneBreakdownBar,
-  ToneCommandDialog,
   ToneConfirmDialog,
+  ToneCopyButton,
   ToneDialog,
   ToneDiffViewer,
-  ToneDynamicPill,
   ToneFluidPill,
   ToneFluidTabs,
   ToneFluidToolbar,
@@ -24,13 +22,9 @@ import {
   TonePopover,
   TonePortal,
   ToneProgressiveBlur,
-  ToneRadialGauge,
   ToneSegmentedControl,
-  ToneSelect,
   ToneSheet,
   ToneSlider,
-  ToneSparkline,
-  ToneSplitPane,
   ToneSwitch,
   ToneTabPanel,
   ToneTabs,
@@ -158,10 +152,10 @@ describe("Tone UI v12.0 Pure-CSS Glass, Base UI Overlays & Native Mask Kit", () 
     expect(useNativeOverlayStore.getState().maskCount).toBe(0);
   });
 
-  it("wires stacked ToneConfirmDialog and ToneCommandDialog to native overlay mask and topmost cage-close-modal", () => {
+  it("wires stacked ToneConfirmDialog and ToneDialog to native overlay mask and topmost cage-close-modal", () => {
     const onConfirm = vi.fn();
     const onConfirmClose = vi.fn();
-    const onCommandClose = vi.fn();
+    const onTopClose = vi.fn();
     const { rerender } = render(
       <MotionRoot reducedMotion="always">
         <ToneConfirmDialog
@@ -172,26 +166,21 @@ describe("Tone UI v12.0 Pure-CSS Glass, Base UI Overlays & Native Mask Kit", () 
           message="确认移除该隔离环境？"
           destructive
         />
-        <ToneCommandDialog
-          open
-          onClose={onCommandClose}
-          items={[
-            { id: "start", label: "启动隔离盒", group: "操作", onSelect: () => {} },
-            { id: "logs", label: "打开日志", group: "视图", onSelect: () => {} },
-          ]}
-        />
+        <ToneDialog open onClose={onTopClose} title="顶层弹窗">
+          顶层正文
+        </ToneDialog>
       </MotionRoot>,
     );
 
     expect(useNativeOverlayStore.getState().maskCount).toBe(2);
     expect(screen.getByText("删除环境")).toBeInTheDocument();
-    expect(screen.getByText("启动隔离盒")).toBeInTheDocument();
+    expect(screen.getByText("顶层弹窗")).toBeInTheDocument();
 
     // Topmost modal receives cage-close-modal first
     act(() => {
       document.dispatchEvent(new Event("cage-close-modal"));
     });
-    expect(onCommandClose).toHaveBeenCalledTimes(1);
+    expect(onTopClose).toHaveBeenCalledTimes(1);
     expect(onConfirmClose).not.toHaveBeenCalled();
 
     rerender(
@@ -204,7 +193,9 @@ describe("Tone UI v12.0 Pure-CSS Glass, Base UI Overlays & Native Mask Kit", () 
           message="确认移除该隔离环境？"
           destructive
         />
-        <ToneCommandDialog open={false} onClose={onCommandClose} items={[]} />
+        <ToneDialog open={false} onClose={onTopClose} title="顶层弹窗">
+          顶层正文
+        </ToneDialog>
       </MotionRoot>,
     );
     expect(useNativeOverlayStore.getState().maskCount).toBe(1);
@@ -215,20 +206,12 @@ describe("Tone UI v12.0 Pure-CSS Glass, Base UI Overlays & Native Mask Kit", () 
     expect(onConfirmClose).toHaveBeenCalledTimes(1);
   });
 
-  it("wires TonePopover, ToneSelect, and ToneToaster to native overlay mask", () => {
+  it("wires TonePopover and ToneToaster to native overlay mask", () => {
     const { rerender } = render(
       <MotionRoot reducedMotion="always">
         <TonePopover open trigger={<button type="button">触发浮层</button>}>
           浮层内容
         </TonePopover>
-        <ToneSelect
-          ariaLabel="代理模式"
-          value="auto"
-          options={[
-            { value: "auto", label: "自动" },
-            { value: "rule", label: "规则" },
-          ]}
-        />
         <ToneToaster />
       </MotionRoot>,
     );
@@ -237,22 +220,18 @@ describe("Tone UI v12.0 Pure-CSS Glass, Base UI Overlays & Native Mask Kit", () 
     expect(useNativeOverlayStore.getState().maskCount).toBe(1);
     expect(screen.getByText("浮层内容")).toBeInTheDocument();
 
-    // Opening ToneSelect adds another overlay mask
-    fireEvent.click(screen.getByRole("combobox", { name: "代理模式" }));
-    expect(useNativeOverlayStore.getState().maskCount).toBe(2);
-
     // Emit toast -> adds 1 mask while active toast exists
     let toastId = "";
     act(() => {
       toastId = toneToast.success("已同步规则");
     });
     expect(screen.getByText("已同步规则")).toBeInTheDocument();
-    expect(useNativeOverlayStore.getState().maskCount).toBe(3);
+    expect(useNativeOverlayStore.getState().maskCount).toBe(2);
 
     act(() => {
       toneToast.dismiss(toastId);
     });
-    expect(useNativeOverlayStore.getState().maskCount).toBe(2);
+    expect(useNativeOverlayStore.getState().maskCount).toBe(1);
 
     rerender(
       <MotionRoot reducedMotion="always">
@@ -338,7 +317,7 @@ describe("Tone UI v12.0 Pure-CSS Glass, Base UI Overlays & Native Mask Kit", () 
     expect(formatToneNumber(null)).toBe("—");
   });
 
-  it("renders ToneDiffViewer with zero-dep createToneDiffHunks, Charts, ToneDynamicPill, and ToneSplitPane", () => {
+  it("renders ToneDiffViewer with zero-dep createToneDiffHunks", () => {
     const oldCode = "port: 7890\nmode: rule\nallow-lan: false\n";
     const newCode = "port: 7890\nmode: global\nallow-lan: true\n";
     const hunks = createToneDiffHunks(oldCode, newCode);
@@ -358,17 +337,6 @@ describe("Tone UI v12.0 Pure-CSS Glass, Base UI Overlays & Native Mask Kit", () 
           newCode={newCode}
           onDecision={onDecision}
         />
-        <ToneSparkline data={[12, 18, 15, 24, 30]} ariaLabel="延迟趋势" />
-        <ToneBreakdownBar
-          title="流量分布"
-          segments={[
-            { id: "direct", label: "直连", value: 40 },
-            { id: "proxy", label: "代理", value: 60 },
-          ]}
-        />
-        <ToneRadialGauge value={72} label="CPU" />
-        <ToneDynamicPill status="loading" label="正在拉取订阅" progress={65} />
-        <ToneSplitPane first={<div>左栏</div>} second={<div>右栏</div>} />
       </MotionRoot>,
     );
 
@@ -381,13 +349,25 @@ describe("Tone UI v12.0 Pure-CSS Glass, Base UI Overlays & Native Mask Kit", () 
     fireEvent.click(screen.getByRole("button", { name: "接受" }));
     expect(onDecision).toHaveBeenCalledWith("hunk-1", "accepted");
     expect(screen.getByText("已接受")).toBeInTheDocument();
+  });
 
-    // Charts, DynamicPill, SplitPane render cleanly
-    expect(screen.getByRole("img", { name: "延迟趋势" })).toBeInTheDocument();
-    expect(screen.getByText("流量分布")).toBeInTheDocument();
-    expect(screen.getByRole("meter", { name: "CPU" })).toBeInTheDocument();
-    expect(screen.getByText("正在拉取订阅")).toBeInTheDocument();
-    expect(screen.getByText("左栏")).toBeInTheDocument();
-    expect(screen.getByText("右栏")).toBeInTheDocument();
+  it("uses custom onCopy in ToneCopyButton without double-writing navigator.clipboard", () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const customCopy = vi.fn(async () => undefined);
+
+    render(
+      <MotionRoot reducedMotion="always">
+        <ToneCopyButton value="secret-cookie-value" onCopy={customCopy} />
+      </MotionRoot>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "复制" }));
+    expect(customCopy).toHaveBeenCalledTimes(1);
+    expect(customCopy).toHaveBeenCalledWith("secret-cookie-value");
+    expect(writeText).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,10 @@
 import createClient, { type Client, type Middleware } from "openapi-fetch";
-import { assertConnection, connectionHeaders, getClientContext } from "../stores/client-context";
+import {
+  assertConnection,
+  ConnectionChangedError,
+  connectionHeaders,
+  getClientContext,
+} from "../stores/client-context";
 import { reportDiagnostic } from "./diagnostics";
 import {
   ApiError,
@@ -61,15 +66,21 @@ export async function native<T = unknown, A extends NativeBridgeAction = NativeB
     throw new Error(nativeFailureMessage(action, "原生桥接不可用"));
   }
   const connection = getClientContext().connection_id;
+  const payload: Record<string, unknown> = {
+    ...(extra && typeof extra === "object" ? extra : {}),
+    action,
+    connection_id: connection,
+  };
+  assertConnection(connection);
   try {
-    const result = await bridge.postMessage({
-      action,
-      ...extra,
-      connection_id: connection,
-    });
+    const result = await bridge.postMessage(payload);
     assertConnection(connection);
     return result as T;
   } catch (error) {
+    if (error instanceof ConnectionChangedError) {
+      throw error;
+    }
+    assertConnection(connection);
     reportDiagnostic("frontend", error);
     const original = error instanceof Error ? error.message : String(error);
     const message = nativeFailureMessage(action, original);

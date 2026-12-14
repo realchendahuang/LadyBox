@@ -688,6 +688,17 @@ describe("shared-clipboard", () => {
       const afterHidden = revisionChecks;
       await vi.advanceTimersByTimeAsync(10_000);
       expect(revisionChecks).toBe(afterHidden);
+
+      // Returning to foreground immediately polls once without waiting 300ms, then resumes cadence
+      hidden = false;
+      focused = true;
+      window.dispatchEvent(new Event("cage-window-visibility"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(revisionChecks).toBe(afterHidden + 1);
+
+      await vi.advanceTimersByTimeAsync(310);
+      expect(revisionChecks).toBeGreaterThan(afterHidden + 1);
     } finally {
       controller.dispose();
       vi.useRealTimers();

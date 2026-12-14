@@ -47,6 +47,9 @@ const COLLIDING_TOAST_SELECTOR = ".workbench-toast, .app-update-error";
 
 const ALL_OVERLAY_SELECTOR = `${FULL_VIEWPORT_OVERLAY_SELECTOR}, ${FLOATING_OVERLAY_SELECTOR}, ${COLLIDING_TOAST_SELECTOR}`;
 
+const OVERLAY_CLASS_HINT_RE =
+  /\b(?:modal|scrim|popover|dialog|overlay|dropdown|toast|settings-page|diagnostic-fallback-viewport|browser-download-panel|box-control-popover|inline-select-list|app-update-error)\b/i;
+
 function isElementVisiblyMounted(node: Element): node is HTMLElement {
   if (!(node instanceof HTMLElement)) return false;
   if (!node.isConnected) return false;
@@ -57,27 +60,34 @@ function isElementVisiblyMounted(node: Element): node is HTMLElement {
   return true;
 }
 
-function hasOccludingDomOverlay(
+function scanDomOverlays(
   container: HTMLElement | null,
   containerRect: NativeBrowserRect | null,
-): boolean {
-  if (typeof document === "undefined" || !document.body) return false;
+): { occluded: boolean; knownOverlays: Set<Element> } {
+  const knownOverlays = new Set<Element>();
+  if (typeof document === "undefined" || !document.body) {
+    return { occluded: false, knownOverlays };
+  }
   const candidates = document.body.querySelectorAll(ALL_OVERLAY_SELECTOR);
+  let occluded = false;
   for (const candidate of candidates) {
     if (container?.contains(candidate)) continue;
+    knownOverlays.add(candidate);
+    if (occluded) continue;
     if (!isElementVisiblyMounted(candidate)) continue;
     if (candidate.matches(FULL_VIEWPORT_OVERLAY_SELECTOR)) {
-      return true;
+      occluded = true;
+      continue;
     }
     const rawRect = candidate.getBoundingClientRect();
     const isToast = candidate.matches(COLLIDING_TOAST_SELECTOR);
     if (rawRect.width === 0 && rawRect.height === 0) {
       // Non-toast dialogs/menus mounted before first layout (or in jsdom) still mask conservatively.
-      if (!isToast) return true;
+      if (!isToast) occluded = true;
       continue;
     }
     if (!containerRect || containerRect.width <= 0 || containerRect.height <= 0) {
-      if (!isToast) return true;
+      if (!isToast) occluded = true;
       continue;
     }
     const overlayRect: NativeBrowserRect = {
@@ -87,8 +97,67 @@ function hasOccludingDomOverlay(
       height: rawRect.height,
     };
     if (rectsIntersect(containerRect, overlayRect, 2)) {
+      occluded = true;
+    }
+  }
+  return { occluded, knownOverlays };
+}
+
+function nodeMayBeOrContainOverlay(
+  node: Node,
+  container: HTMLElement | null,
+  knownOverlays: ReadonlySet<Element>,
+): boolean {
+  if (!(node instanceof Element)) return false;
+  if (container?.contains(node)) return false;
+  if (knownOverlays.has(node) || node.matches(ALL_OVERLAY_SELECTOR)) return true;
+  if (node.childElementCount > 0 && node.querySelector(ALL_OVERLAY_SELECTOR) !== null) return true;
+  return false;
+}
+
+function isOverlayRelevantMutation(
+  mutation: MutationRecord,
+  container: HTMLElement | null,
+  knownOverlays: ReadonlySet<Element>,
+): boolean {
+  if (container && (mutation.target === container || container.contains(mutation.target))) {
+    return false;
+  }
+  if (mutation.type === "childList") {
+    if (mutation.target === document.body) {
+      for (const node of mutation.addedNodes) {
+        if (node instanceof Element && !container?.contains(node)) return true;
+      }
+      for (const node of mutation.removedNodes) {
+        if (node instanceof Element && !container?.contains(node)) return true;
+      }
+      return false;
+    }
+    for (const node of mutation.addedNodes) {
+      if (nodeMayBeOrContainOverlay(node, container, knownOverlays)) return true;
+    }
+    for (const node of mutation.removedNodes) {
+      if (nodeMayBeOrContainOverlay(node, container, knownOverlays)) return true;
+    }
+    return false;
+  }
+  if (mutation.type === "attributes") {
+    const target = mutation.target;
+    if (!(target instanceof Element)) return false;
+    if (knownOverlays.has(target) || target.matches(ALL_OVERLAY_SELECTOR)) return true;
+    if (
+      mutation.attributeName === "class" &&
+      typeof target.className === "string" &&
+      OVERLAY_CLASS_HINT_RE.test(target.className)
+    ) {
       return true;
     }
+    if (knownOverlays.size > 0 && target !== document.body && target !== document.documentElement) {
+      for (const overlay of knownOverlays) {
+        if (target.contains(overlay)) return true;
+      }
+    }
+    return false;
   }
   return false;
 }
@@ -353,12 +422,23 @@ export const NativeBrowserView = forwardRef<WorkbenchRemoteHandle, NativeBrowser
         setDomOccluded(false);
         return undefined;
       }
+      let knownOverlays = new Set<Element>();
       const checkOverlays = () => {
         const rect = lastSentBoundsRef.current ?? measureBounds();
-        setDomOccluded(hasOccludingDomOverlay(containerRef.current, rect));
+        const scan = scanDomOverlays(containerRef.current, rect);
+        knownOverlays = scan.knownOverlays;
+        setDomOccluded(scan.occluded);
       };
-      const scheduleCheck = () => {
+      const scheduleCheck = (mutations: MutationRecord[]) => {
         if (domCheckRafRef.current !== null) return;
+        const container = containerRef.current;
+        if (
+          !mutations.some((mutation) =>
+            isOverlayRelevantMutation(mutation, container, knownOverlays),
+          )
+        ) {
+          return;
+        }
         domCheckRafRef.current = requestAnimationFrame(() => {
           domCheckRafRef.current = null;
           checkOverlays();

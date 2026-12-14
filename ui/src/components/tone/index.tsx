@@ -105,9 +105,6 @@ export * from "./popover";
 export * from "./dropdown-menu";
 export * from "./context-menu";
 export * from "./tooltip";
-export * from "./select";
-export * from "./combobox";
-export * from "./command-dialog";
 export * from "./toaster";
 export * from "./shortcut-sheet";
 
@@ -116,54 +113,36 @@ export * from "./shortcut-sheet";
  * ============================================================================ */
 
 export * from "./button";
-export * from "./stateful-button";
 export * from "./card";
 export * from "./segmented-control";
 export * from "./slider";
 export * from "./switch";
 export * from "./input";
 export * from "./textarea";
-export * from "./number-field";
 export * from "./copy-button";
 export * from "./tabs";
 export * from "./collapsible";
-export * from "./accordion";
 export * from "./kbd";
-export * from "./separator";
-export * from "./label";
 export * from "./field";
 export * from "./color-picker";
 export * from "./file-dropzone";
-export * from "./density-toggle";
-export * from "./font-size-control";
 
 /* ============================================================================
- * 4. L1–L3 Feedback, Data Display, Charts, Diff Viewer & Vertical Kits
+ * 4. L1–L3 Feedback, Data Display & Diff Viewer
  * ============================================================================ */
 
 export * from "./alert";
 export * from "./banner";
 export * from "./badge";
-export * from "./spinner";
 export * from "./skeleton";
 export * from "./empty-state";
-export * from "./status-view";
 export * from "./progress";
-export * from "./progress-ring";
 export * from "./meter";
 export * from "./rolling-number";
 export * from "./kpi-card";
 export * from "./table";
-export * from "./scroll-area";
-export * from "./code-block";
 export * from "./descriptions";
-export * from "./stepper";
-export * from "./charts";
 export * from "./diff-viewer";
-export * from "./shells";
-export * from "./fluid";
-export * from "./page-transition";
-export * from "./split-pane";
 
 /* ============================================================================
  * 5. Pure-CSS Transition Compatibility Layer (Zero WebGL2)

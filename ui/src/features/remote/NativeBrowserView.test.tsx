@@ -405,6 +405,61 @@ describe("NativeBrowserView", () => {
     });
   });
 
+  it("ignores non-overlay DOM/style mutations while still catching nested and attribute-toggled overlays", async () => {
+    const appShell = document.createElement("div");
+    const statusBadge = document.createElement("span");
+    statusBadge.className = "status-badge";
+    appShell.append(statusBadge);
+    document.body.append(appShell);
+
+    const querySpy = vi.spyOn(document.body, "querySelectorAll");
+    try {
+      render(<NativeBrowserView visible onStatus={vi.fn()} onFallback={vi.fn()} />);
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+      });
+      querySpy.mockClear();
+
+      // High-frequency non-overlay mutations inside app shell must NOT trigger overlay scan/reflow
+      statusBadge.style.transform = "translate3d(4px, 0, 0)";
+      statusBadge.className = "status-badge active";
+      const textChild = document.createElement("span");
+      textChild.textContent = "12ms";
+      statusBadge.append(textChild);
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+      });
+      expect(querySpy).not.toHaveBeenCalled();
+
+      // Hidden nested dialog mounted inside appShell then revealed via attribute toggle MUST still mask
+      const wrapper = document.createElement("div");
+      const nestedMenu = document.createElement("div");
+      nestedMenu.setAttribute("role", "menu");
+      nestedMenu.hidden = true;
+      mockElementRect(nestedMenu, { left: 820, top: 100, width: 220, height: 180 });
+      wrapper.append(nestedMenu);
+      appShell.append(wrapper);
+
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+      });
+      expect(mockCtrl.setMasked).not.toHaveBeenCalled();
+
+      nestedMenu.hidden = false;
+      await waitFor(() => {
+        expect(mockCtrl.setMasked).toHaveBeenCalledWith(true, { captureSnapshot: true });
+      });
+
+      wrapper.remove();
+      await waitFor(() => {
+        expect(mockCtrl.setMasked).toHaveBeenLastCalledWith(false);
+      });
+    } finally {
+      querySpy.mockRestore();
+      appShell.remove();
+    }
+  });
+
   it("forwards zoom, loading, and fail-closed-blocked bridge state events", () => {
     const onZoomChange = vi.fn();
     const onLoadingChange = vi.fn();

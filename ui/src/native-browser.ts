@@ -30,10 +30,48 @@ export interface NativeBrowserFindOptions {
 }
 
 export interface NativeBrowserStateEvent {
-  type: "focus" | "blur" | "zoom" | "fail-closed-blocked" | "loading";
+  type:
+    | "focus"
+    | "blur"
+    | "zoom"
+    | "fail-closed-blocked"
+    | "loading"
+    | "isolated-chrome-fallback"
+    | "isolated-chrome-unavailable"
+    | "isolated-chrome-error";
   zoom?: number;
   loading?: boolean;
   blocked?: boolean;
+  url?: string;
+  browserName?: string;
+  reusedWindow?: boolean;
+  message?: string;
+}
+
+export interface IsolatedBrowserEntry {
+  id: string;
+  name: string;
+  engine: "chromium" | "firefox" | "";
+  path: string;
+}
+
+export interface IsolatedChromeOpenResult {
+  ok: boolean;
+  account_id?: string;
+  browser_name?: string;
+  engine?: "chromium" | "firefox";
+  url?: string;
+  bridge_port?: number;
+  reused_window?: boolean;
+}
+
+export interface IsolatedChromeStatus {
+  available: boolean;
+  browserName?: string;
+  engine?: "chromium" | "firefox" | "";
+  binaryPath?: string;
+  running: boolean;
+  installedBrowsers?: IsolatedBrowserEntry[];
 }
 
 export interface LadyboxBrowserBridge {
@@ -49,6 +87,8 @@ export interface LadyboxBrowserBridge {
   openDevTools: (mode?: string) => Promise<void> | void;
   findInPage: (text: string, opts?: NativeBrowserFindOptions) => Promise<void> | void;
   stopFindInPage: () => Promise<void> | void;
+  openInIsolatedChrome?: (url?: string) => Promise<IsolatedChromeOpenResult>;
+  getIsolatedChromeStatus?: () => Promise<IsolatedChromeStatus>;
   onStateChange: (cb: (evt: NativeBrowserStateEvent) => void) => () => void;
 }
 
@@ -70,6 +110,26 @@ export function getNativeBrowserBridge(): LadyboxBrowserBridge | null {
 /** True when the Electron WebContentsView preload IPC bridge is active in this window. */
 export function isNativeBrowserAvailable(): boolean {
   return getNativeBrowserBridge() !== null;
+}
+
+/** Launches the active account's managed isolated external browser for the given URL. */
+export async function openUrlInIsolatedChrome(url?: string): Promise<IsolatedChromeOpenResult> {
+  const bridge = getNativeBrowserBridge();
+  if (!bridge?.openInIsolatedChrome) {
+    throw new Error("当前运行环境不支持隔离外部浏览器通道");
+  }
+  return bridge.openInIsolatedChrome(url);
+}
+
+/** Queries which isolatable external browsers (Chrome/Brave/Edge/Firefox) are installed on host. */
+export async function getIsolatedBrowserStatus(): Promise<IsolatedChromeStatus | null> {
+  const bridge = getNativeBrowserBridge();
+  if (!bridge?.getIsolatedChromeStatus) return null;
+  try {
+    return await bridge.getIsolatedChromeStatus();
+  } catch {
+    return null;
+  }
 }
 
 /**

@@ -92,6 +92,8 @@ export interface ControlSafetyPayload {
   gate?: Record<string, unknown> | null;
   report?: Record<string, unknown> | null;
   exit_ip?: string;
+  proxy_configured?: boolean;
+  network_paused?: boolean;
   verified_at?: string;
   error?: string;
   network_error?: string;
@@ -633,6 +635,44 @@ function applyBrowserSnapshot(snapshot: BrowserSnapshot): void {
   }
 }
 
+const lastSafetySignatureByClient = new WeakMap<QueryClient, string>();
+
+function safetyGateUntilPhase(until: unknown, now = Date.now()): string {
+  if (typeof until !== "string" || !until.trim()) return "none";
+  const parsed = Date.parse(until);
+  if (!Number.isFinite(parsed)) return "invalid";
+  return parsed > now ? "active" : "expired";
+}
+
+function safetyStateSignature(safety: ControlSafetyPayload | null | undefined): string {
+  if (!safety || typeof safety !== "object") return "empty";
+  const raw = safety as Record<string, unknown>;
+  const gate =
+    safety.gate && typeof safety.gate === "object"
+      ? (safety.gate as Record<string, unknown>)
+      : null;
+  const report =
+    safety.report && typeof safety.report === "object"
+      ? (safety.report as { checks?: Array<{ id?: unknown; state?: unknown }> })
+      : null;
+  const checksSummary = Array.isArray(report?.checks)
+    ? report.checks
+        .map((check) => `${String(check?.id ?? "")}:${String(check?.state ?? "")}`)
+        .join(",")
+    : "";
+  return JSON.stringify([
+    gate ? String(gate.mode ?? "") : "none",
+    gate ? safetyGateUntilPhase(gate.until) : "none",
+    gate ? String(gate.reason ?? "") : "",
+    String(safety.exit_ip ?? ""),
+    raw.proxy_configured ?? null,
+    raw.network_paused ?? null,
+    String(safety.error ?? ""),
+    String(safety.network_error ?? ""),
+    checksSummary,
+  ]);
+}
+
 export function dispatchControlEnvelope(
   envelope: ControlEnvelope<unknown>,
   targetQueryClient: QueryClient,
@@ -645,6 +685,7 @@ export function dispatchControlEnvelope(
       const hello = envelope.payload as ControlHelloPayload;
       workbench.setConnectionError("");
       if (hello.reset || hello.replay_truncated) {
+        lastSafetySignatureByClient.delete(targetQueryClient);
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.status() });
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.browser.tabs() });
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.terminals.list() });
@@ -763,6 +804,15 @@ export function dispatchControlEnvelope(
 
     case "safety": {
       const safety = envelope.payload as ControlSafetyPayload;
+      const prevCachedSafety = targetQueryClient.getQueryData<ControlSafetyPayload>(
+        queryKeys.safety.all(),
+      );
+      const prevSignature =
+        lastSafetySignatureByClient.get(targetQueryClient) ??
+        (prevCachedSafety ? safetyStateSignature(prevCachedSafety) : undefined);
+      const nextSignature = safetyStateSignature(safety);
+      lastSafetySignatureByClient.set(targetQueryClient, nextSignature);
+
       targetQueryClient.setQueryData(queryKeys.safety.all(), safety);
       targetQueryClient.setQueryData(queryKeys.status(), (previous: unknown) => {
         if (!previous || typeof previous !== "object") return previous;
@@ -775,8 +825,10 @@ export function dispatchControlEnvelope(
           },
         };
       });
-      void targetQueryClient.invalidateQueries({ queryKey: queryKeys.proxy() });
-      void targetQueryClient.invalidateQueries({ queryKey: queryKeys.safety.armor() });
+      if (prevSignature !== nextSignature) {
+        void targetQueryClient.invalidateQueries({ queryKey: queryKeys.proxy() });
+        void targetQueryClient.invalidateQueries({ queryKey: queryKeys.safety.armor() });
+      }
       callbacks.onSafety?.(safety);
       break;
     }

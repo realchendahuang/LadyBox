@@ -493,4 +493,54 @@ describe("EnvironmentStorage snapshots safety & restore lifecycle", () => {
       </QueryClientProvider>,
     );
   });
+
+  it("surfaces snapshot query failures with retry action instead of showing 未启用", async () => {
+    let failSnapshots = true;
+    mockApi.mockImplementation(async (method: string, path: string) => {
+      if (method === "GET" && path === "/environment/storage") {
+        return { directory: "/Users/dev/.ladybox/state", has_environment: true };
+      }
+      if (method === "GET" && path === "/environment/snapshots") {
+        if (failSnapshots) {
+          throw new Error("读取环境快照失败：磁盘索引暂时不可用");
+        }
+        return {
+          supported: true,
+          snapshots: [
+            {
+              id: "snap-recovered",
+              label: "恢复后快照",
+              disk_name: "datadisk",
+              method: "apfs-clonefile",
+              size_bytes: 128 * 1024 ** 2,
+              created_at: "2026-12-14T10:00:00Z",
+            },
+          ],
+        };
+      }
+      return {};
+    });
+
+    render(
+      <QueryClientProvider client={makeClient()}>
+        <MotionRoot reducedMotion="always">
+          <EnvironmentStorage
+            status={{ vm_running: true, job: { running: false } }}
+            onConfirm={vi.fn(async () => true)}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("加载失败")).toBeInTheDocument();
+    expect(screen.queryByText("未启用")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("读取环境快照失败：磁盘索引暂时不可用");
+
+    failSnapshots = false;
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+
+    expect(await screen.findByText("恢复后快照")).toBeInTheDocument();
+    expect(screen.queryByText("加载失败")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });

@@ -34,6 +34,14 @@ export default defineConfig({
       input: {
         desktop: "index.html",
       },
+      treeshake: {
+        moduleSideEffects: [
+          {
+            test: /[\\/]src[\\/]components[\\/]tone[\\/]/,
+            sideEffects: false,
+          },
+        ],
+      },
     },
   },
   server: {

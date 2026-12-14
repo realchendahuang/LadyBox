@@ -15,6 +15,7 @@ export interface ToneCopyButtonProps {
   variant?: ToneButtonVariant;
   size?: ToneButtonSize;
   sound?: boolean;
+  onCopy?: (value: string) => unknown;
   onCopied?: () => void;
   locale?: ToneLocale;
   className?: string;
@@ -27,6 +28,7 @@ export function ToneCopyButton({
   variant = "outline",
   size = "sm",
   sound = true,
+  onCopy,
   onCopied,
   locale: localeProp,
   className = "",
@@ -48,7 +50,9 @@ export function ToneCopyButton({
   }, []);
 
   const handleCopy = () => {
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
+    if (onCopy) {
+      void Promise.resolve(onCopy(value)).catch(() => {});
+    } else if (typeof navigator !== "undefined" && navigator.clipboard) {
       void navigator.clipboard.writeText(value).catch(() => {});
     }
     triggerToneHaptic("selection");

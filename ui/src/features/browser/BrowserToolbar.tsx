@@ -6,6 +6,7 @@ import {
   Columns2,
   Cookie,
   Copy,
+  ExternalLink,
   EyeOff,
   Maximize2,
   Minus,
@@ -59,6 +60,8 @@ export interface BrowserToolbarProps {
   onResetZoom: () => void;
   onOpenFind: () => void;
   onOpenDevTools: () => void;
+  isolatedBrowserName?: string;
+  onOpenInIsolatedChrome?: () => void;
   onToggleDisplayMode: () => void;
   onNewTab: () => void;
   onNewIncognitoTab: () => void;
@@ -111,6 +114,8 @@ export function BrowserToolbar({
   onResetZoom,
   onOpenFind,
   onOpenDevTools,
+  isolatedBrowserName,
+  onOpenInIsolatedChrome,
   onToggleDisplayMode,
   onNewTab,
   onNewIncognitoTab,
@@ -585,6 +590,28 @@ export function BrowserToolbar({
                 />
               )}
             </button>
+
+            {nativeBrowser && onOpenInIsolatedChrome && (
+              <button
+                type="button"
+                role="menuitem"
+                className={menuItemClass}
+                disabled={isOffline}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenInIsolatedChrome();
+                }}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <ExternalLink size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
+                  <span>
+                    {isolatedBrowserName
+                      ? `在隔离 ${isolatedBrowserName} 中打开`
+                      : "在隔离外部浏览器中打开"}
+                  </span>
+                </span>
+              </button>
+            )}
 
             {nativeBrowser && (
               <button

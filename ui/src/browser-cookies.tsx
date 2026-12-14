@@ -520,9 +520,7 @@ export function BrowserCookies({
                                 value={revealed.value}
                                 variant="ghost"
                                 size="icon-sm"
-                                onCopied={() => {
-                                  void writeClipboard(revealed.value).catch(() => {});
-                                }}
+                                onCopy={writeClipboard}
                                 className="absolute top-1.5 right-1.5 h-6 w-6 rounded-sm text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] [&_svg]:size-3"
                               />
                             )}
