@@ -3,7 +3,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, join, resolve } from "node:path";
-import { promisify } from "node:util";
 import { applyQuarantineAttr, copyQuarantinedFileAtomic } from "./downloads.mjs";
 import {
   fileCommandProtectsQuit,
@@ -23,7 +22,6 @@ const defaultElectron = (() => {
   }
 })();
 
-const execFileAsync = promisify(execFile);
 const UUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const TERMINAL_ID_RE = /^[a-f0-9]{16}$/;
 const RELEASE_TAG_RE =

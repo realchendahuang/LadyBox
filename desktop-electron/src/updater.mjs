@@ -532,7 +532,7 @@ export async function inspectSigningInfo(
       signal,
     });
     details = `${res.stdout}\n${res.stderr}`;
-  } catch (err) {
+  } catch {
     if (signal?.aborted) throw new AppUpdateError("更新验证已取消");
     throw new AppUpdateError("无法读取应用签名");
   }
@@ -635,7 +635,7 @@ export async function verifyAppBundle(
   let info;
   try {
     info = await readPlistJSON(plistPath, { runCommand, signal });
-  } catch (err) {
+  } catch {
     if (signal?.aborted) throw new AppUpdateError("更新验证已取消");
     throw new AppUpdateError("更新包的应用身份或版本不匹配");
   }

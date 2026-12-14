@@ -19,6 +19,14 @@ keywords: Chromium 浏览器 设置 无痕 Cookie 扩展 插件 ZIP 新标签 �
 
 在「浏览器设置 → 隐私与网站数据」中可进一步打开「网站权限」与「清除普通会话浏览数据」；页面显示的麦克风、摄像头等选项属于 Chromium 通用界面，隔离环境默认仅支持音频输出，不透传宿主机麦克风或摄像头。
 
+## Google 登录与隔离外部浏览器通道
+
+由于 Google 官方在 `accounts.google.com` 严格限制嵌入式 Electron/WebView 登录，桌面端在保持同等 Fail-Closed 隔离与按账号独立代理的前提下，内置了**受管隔离外部浏览器通道**（符合 RFC 8252）：
+
+- **自动适配多浏览器生态**：自动探测 `/Applications` 与 `~/Applications` 中支持独立进程隔离的正版浏览器（优先 Chromium 系：Google Chrome / Chrome Beta / Chrome Canary / Brave / Edge / Vivaldi / Opera / Chromium；其次 Gecko 系：Firefox / Firefox Developer Edition / Firefox Nightly / LibreWolf / Zen Browser），也支持通过环境变量 `LADYBOX_ISOLATED_BROWSER` 指定自定义 `.app` 或二进制路径。
+- **同等防泄漏隔离**：启动外部浏览器时会为当前账号分配独立的隔离配置目录、专属本地 Fail-Closed 代理桥（自动注入账号代理凭据，禁本地 DNS、禁 QUIC/HTTP3、禁非代理 WebRTC，且 OAuth `localhost` 回调仍经 Go 代理 + `AF_VSOCK` 透传进虚拟机）与目标时区 `TZ`，与日常浏览器完全隔离、绝不串号；清理账号时同步销毁其隔离配置目录。
+- **零死胡同与纯 Safari 环境说明**：在内置浏览器中点击 Google 登录弹窗时，若本机已安装上述任意浏览器会自动切入当前账号的隔离外部浏览器；也可以随时通过地址栏右侧 `⋯ → 在隔离 <浏览器名> 中打开` 手动拉起。macOS Safari 无法按进程独立隔离代理与 Profile，为避免泄露宿主机真实 IP 不会自动回退至 Safari——纯 Safari 环境建议改用邮箱验证码/密码登录，或安装 Chrome / Brave / Edge / Firefox 任意一款浏览器即可启用隔离通道。
+
 ## 标签管理与双栏抽屉
 
 在独立浏览器视图中，标签栏支持右键或 `Shift+F10` 打开菜单、拖动调整顺序与列表搜索；置顶标签在置顶分组内独立排序。常用快捷键包括：`⌘T` 新建标签、`⌘W` 关闭标签、`⌘1–9` 切换标签、`⌘L` 聚焦地址栏、`⌘R` 刷新当前隔离网页（如需重载整个应用界面请按 `⌥⌘R`）。

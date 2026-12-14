@@ -31,13 +31,14 @@ export const OFFICIAL_LOGIN_HOSTS = new Set([
 ]);
 
 /**
- * Mandatory Chromium command-line switches applied BEFORE app.whenReady().
+ * Shared Chromium network/privacy anti-leak switches enforced by BOTH the
+ * embedded Electron runtime and any isolated external Chromium browser.
  * Note: `EXCLUDE localhost` is required because the workbench main UI loads
  * `http://localhost:<expectedPort>`. All non-loopback domains are forced to
  * `~NOTFOUND` so local DNS resolution is completely disabled and external
  * domains can only be resolved remotely via Go's Fail-Closed proxy gateway.
  */
-export const CHROMIUM_ANTI_LEAK_SWITCHES = Object.freeze([
+export const CHROMIUM_SHARED_ANTI_LEAK_SWITCHES = Object.freeze([
   ["host-resolver-rules", "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost"],
   ["disable-quic"],
   ["force-webrtc-ip-handling-policy", "disable_non_proxied_udp"],
@@ -48,6 +49,20 @@ export const CHROMIUM_ANTI_LEAK_SWITCHES = Object.freeze([
   ["disable-domain-reliability"],
   ["no-pings"],
   ["disable-features", "AsyncDns,DnsOverHttps"],
+]);
+
+/**
+ * Formats `[flag, value?]` switch tuples into `--flag` / `--flag=value` CLI flags.
+ */
+export function buildChromiumAntiLeakArgs(switches = CHROMIUM_SHARED_ANTI_LEAK_SWITCHES) {
+  return switches.map(([flag, value]) => (value !== undefined ? `--${flag}=${value}` : `--${flag}`));
+}
+
+/**
+ * Mandatory Chromium command-line switches applied BEFORE app.whenReady().
+ */
+export const CHROMIUM_ANTI_LEAK_SWITCHES = Object.freeze([
+  ...CHROMIUM_SHARED_ANTI_LEAK_SWITCHES,
   // Prevent macOS occlusion tracker in Electron 45 from freezing WebContentsView
   // compositor surfaces to white; background zero-power gating is still enforced
   // via publishWindowVisibility -> removeChildView.
@@ -565,6 +580,47 @@ export function detectMacOSPlatformVersion() {
   }
 }
 
+// Mirrors Chromium's GenerateBrandVersionList (components/embedder_support/user_agent_utils.cc)
+// so GREASE brand, version, and ordering stay consistent with the embedded Chromium major version.
+const GREASE_CHARS = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"];
+const GREASE_VERSIONS = ["8", "99", "24"];
+const GREASE_ORDERS = [
+  [0, 1, 2],
+  [0, 2, 1],
+  [1, 0, 2],
+  [1, 2, 0],
+  [2, 0, 1],
+  [2, 1, 0],
+];
+
+export function buildChromiumBrandLists(chromeVersion = "134.0.0.0") {
+  const fullVersion = String(chromeVersion || "134.0.0.0").trim();
+  const majorStr = fullVersion.split(".")[0] || "134";
+  const seed = Number.parseInt(majorStr, 10) || 134;
+  const greaseBrand = `Not${GREASE_CHARS[seed % GREASE_CHARS.length]}A${GREASE_CHARS[(seed + 1) % GREASE_CHARS.length]}Brand`;
+  const greaseVersion = GREASE_VERSIONS[seed % GREASE_VERSIONS.length];
+  const order = GREASE_ORDERS[seed % GREASE_ORDERS.length];
+
+  const baseBrands = [
+    { brand: greaseBrand, version: greaseVersion },
+    { brand: "Chromium", version: majorStr },
+    { brand: "Google Chrome", version: majorStr },
+  ];
+  const baseFull = [
+    { brand: greaseBrand, version: `${greaseVersion}.0.0.0` },
+    { brand: "Chromium", version: fullVersion },
+    { brand: "Google Chrome", version: fullVersion },
+  ];
+
+  const brands = new Array(3);
+  const fullVersionList = new Array(3);
+  for (let i = 0; i < 3; i += 1) {
+    brands[order[i]] = baseBrands[i];
+    fullVersionList[order[i]] = baseFull[i];
+  }
+  return { fullVersion, major: majorStr, brands, fullVersionList };
+}
+
 export function buildCleanChromeUserAgent(rawUA = "", chromeVersion = "") {
   const verMatch =
     (typeof chromeVersion === "string" && chromeVersion.trim()) ||
@@ -574,19 +630,10 @@ export function buildCleanChromeUserAgent(rawUA = "", chromeVersion = "") {
 }
 
 export function buildUserAgentMetadata(chromeVersion = "134.0.0.0", platformVersion = detectMacOSPlatformVersion()) {
-  const fullVersion = String(chromeVersion || "134.0.0.0").trim();
-  const major = fullVersion.split(".")[0] || "134";
+  const { fullVersion, brands, fullVersionList } = buildChromiumBrandLists(chromeVersion);
   return {
-    brands: [
-      { brand: "Chromium", version: major },
-      { brand: "Not:A-Brand", version: "24" },
-      { brand: "Google Chrome", version: major },
-    ],
-    fullVersionList: [
-      { brand: "Chromium", version: fullVersion },
-      { brand: "Not:A-Brand", version: "24.0.0.0" },
-      { brand: "Google Chrome", version: fullVersion },
-    ],
+    brands,
+    fullVersionList,
     fullVersion,
     platform: "macOS",
     platformVersion,
@@ -598,15 +645,113 @@ export function buildUserAgentMetadata(chromeVersion = "134.0.0.0", platformVers
   };
 }
 
+function formatBrandListHeader(list) {
+  return list.map((item) => `"${item.brand}";v="${item.version}"`).join(", ");
+}
+
+/**
+ * Low-entropy Sec-CH-UA headers (only sent on secure contexts where Chromium emits them).
+ */
 export function buildSecChUaHeaders(chromeVersion = "134.0.0.0") {
   const meta = buildUserAgentMetadata(chromeVersion);
-  const format = (list) => list.map((item) => `"${item.brand}";v="${item.version}"`).join(", ");
   return {
-    "Sec-CH-UA": format(meta.brands),
-    "Sec-CH-UA-Full-Version-List": format(meta.fullVersionList),
+    "Sec-CH-UA": formatBrandListHeader(meta.brands),
     "Sec-CH-UA-Mobile": "?0",
     "Sec-CH-UA-Platform": '"macOS"',
   };
+}
+
+/**
+ * High-entropy Sec-CH-UA headers — ONLY used to sanitize headers that Chromium
+ * already decided to send after an explicit `Accept-CH` negotiation. Never
+ * inject these unconditionally on first requests.
+ */
+export function buildSecChUaHighEntropyHeaders(
+  chromeVersion = "134.0.0.0",
+  platformVersion = detectMacOSPlatformVersion(),
+) {
+  const meta = buildUserAgentMetadata(chromeVersion, platformVersion);
+  return {
+    "Sec-CH-UA-Full-Version-List": formatBrandListHeader(meta.fullVersionList),
+    "Sec-CH-UA-Full-Version": `"${meta.fullVersion}"`,
+    "Sec-CH-UA-Platform-Version": `"${meta.platformVersion}"`,
+    "Sec-CH-UA-Arch": `"${meta.architecture}"`,
+    "Sec-CH-UA-Bitness": `"${meta.bitness}"`,
+    "Sec-CH-UA-Model": '""',
+    "Sec-CH-UA-WoW64": "?0",
+  };
+}
+
+const SENSITIVE_AUTH_HOSTS = new Set([
+  "accounts.google.com",
+  "accounts.youtube.com",
+  "myaccount.google.com",
+  "ogs.google.com",
+  "gds.google.com",
+]);
+
+const OAUTH_POPUP_HOSTS = new Set([
+  "accounts.google.com",
+  "appleid.apple.com",
+  "login.microsoftonline.com",
+  "login.live.com",
+  "github.com",
+  "auth0.com",
+]);
+
+/**
+ * Returns true for strict identity-provider origins (notably Google Sign-In)
+ * where keeping an active CDP `debugger.attach()` session triggers anti-automation
+ * sign-in rejection (`accounts.google.com/v3/signin/rejected`).
+ */
+export function isSensitiveAuthURL(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return SENSITIVE_AUTH_HOSTS.has(host) || host.endsWith(".accounts.google.com");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns true when Google explicitly rejected sign-in inside the embedded browser
+ * (`https://accounts.google.com/v3/signin/rejected?...`).
+ */
+export function isGoogleSignInRejectedURL(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      (host === "accounts.google.com" || host.endsWith(".accounts.google.com")) &&
+      parsed.pathname.toLowerCase().includes("/signin/rejected")
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns true when a popup URL represents a standard third-party OAuth sign-in
+ * flow that relies on `window.opener` / `postMessage` to complete.
+ */
+export function isOAuthPopupURL(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (SENSITIVE_AUTH_HOSTS.has(host) || OAUTH_POPUP_HOSTS.has(host)) return true;
+    if (host.endsWith(".auth0.com") || host.endsWith(".okta.com")) return true;
+    const path = parsed.pathname.toLowerCase();
+    return path.includes("/oauth") || path.includes("/signin") || path.includes("/authorize");
+  } catch {
+    return false;
+  }
 }
 
 export function parseBrowserSettingsURL(value) {
@@ -828,6 +973,99 @@ export function isControlledWorkbenchPermissionOrigin(rawOrigin, expectedPort, e
   } catch {
     return false;
   }
+}
+
+/**
+ * Returns true ONLY for trustworthy secure origins allowed to receive
+ * `ISOLATED_ALLOWED_PERMISSIONS` inside an isolated browser partition:
+ * - Public `https:` origins (excluding unapproved loopback/host ports)
+ * - Explicitly allowlisted local dev ports on `http://127.0.0.1:<allowed>` or
+ *   `http://localhost:<allowed>` (never host management/proxy/control ports)
+ * Rejects plain `http:` external origins, `about:`, `data:`, `file:`, `blob:`, etc.
+ */
+export function isIsolatedSecurePermissionOrigin(rawUrl, policy = {}, hostControlPort = 0) {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return false;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return false;
+  }
+  if (parsed.username || parsed.password || !parsed.hostname) return false;
+  const protocol = parsed.protocol.toLowerCase();
+  const host = parsed.hostname.toLowerCase();
+  const port = parsed.port ? Number(parsed.port) : protocol === "https:" ? 443 : 80;
+
+  const forbiddenPorts = new Set(
+    [policy.workbench_port, policy.ide_port, policy.proxy_port, hostControlPort].filter(
+      (p) => Number.isInteger(p) && p > 0,
+    ),
+  );
+  const allowedPorts = Array.isArray(policy.allowed_local_ports) ? policy.allowed_local_ports : [];
+
+  if (protocol === "https:") {
+    if (isLoopbackOrLocalHost(host)) {
+      return isValidLoopbackPort(port) && !forbiddenPorts.has(port) && allowedPorts.includes(port);
+    }
+    return true;
+  }
+
+  if (protocol === "http:") {
+    const cleanHost = host.replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+    if (cleanHost !== "127.0.0.1" && cleanHost !== "localhost") {
+      return false;
+    }
+    return isValidLoopbackPort(port) && !forbiddenPorts.has(port) && allowedPorts.includes(port);
+  }
+
+  return false;
+}
+
+/**
+ * Strict permission evaluator for isolated browser partitions (both
+ * `setPermissionRequestHandler` and `setPermissionCheckHandler`).
+ * Fails closed on null/destroyed WebContents, mismatched sessions, non-secure
+ * contexts (`http:` external / `about:` / `data:` / `file:`), and cross-origin
+ * or opaque subframes.
+ */
+export function evaluateIsolatedPermission({
+  wc,
+  expectedSession = null,
+  permission,
+  requestingOrigin = "",
+  details = null,
+  policy = {},
+  hostControlPort = 0,
+} = {}) {
+  if (!ISOLATED_ALLOWED_PERMISSIONS.has(permission)) return false;
+  if (!wc || wc.isDestroyed?.()) return false;
+  if (expectedSession && wc.session && wc.session !== expectedSession) return false;
+
+  const topUrl = (typeof wc.getURL === "function" ? wc.getURL() : "") || details?.embeddingOrigin || "";
+  if (!isIsolatedSecurePermissionOrigin(topUrl, policy, hostControlPort)) {
+    return false;
+  }
+
+  const reqUrl =
+    details?.requestingUrl ||
+    details?.securityOrigin ||
+    requestingOrigin ||
+    (details?.isMainFrame === false ? "" : topUrl);
+  if (!isIsolatedSecurePermissionOrigin(reqUrl, policy, hostControlPort)) {
+    return false;
+  }
+
+  try {
+    const topOrigin = new URL(topUrl).origin;
+    const reqOrigin = new URL(reqUrl).origin;
+    if (topOrigin !== reqOrigin) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+
+  return true;
 }
 
 export function isControlledSubframeURL(rawUrl, expectedPort, expectedIdePort) {

@@ -7,18 +7,23 @@ import { handleSessionCookies } from "./cookies.mjs";
 import { HostDownloadManager } from "./downloads.mjs";
 import { EmulationController } from "./emulation.mjs";
 import { HostExtensionsManager } from "./extensions.mjs";
+import { IsolatedChromeController } from "./isolated-chrome.mjs";
 import {
   BROWSER_SETTINGS_SECTIONS,
   BROWSER_SETTINGS_URL_PREFIX,
   buildCleanChromeUserAgent,
   buildProxyConfig,
   buildSecChUaHeaders,
+  buildSecChUaHighEntropyHeaders,
   checkedBrowserURL,
   DEFAULT_PAGE_ZOOM,
+  evaluateIsolatedPermission,
   evaluateIsolatedRequest,
   expandAcceptLanguages,
   formatAcceptLanguageHeader,
-  ISOLATED_ALLOWED_PERMISSIONS,
+  isGoogleSignInRejectedURL,
+  isOAuthPopupURL,
+  isSensitiveAuthURL,
   isStrictAccountId,
   isValidDownloadName,
   MAX_PAGE_ZOOM,
@@ -47,6 +52,8 @@ const defaultElectron = (() => {
 const UPLOAD_LIMIT = 2 * 1024 * 1024 * 1024;
 const LOGIN_TTL_MS = 15 * 60 * 1000;
 export const MAX_TOTAL_TABS = 40;
+const MAX_OAUTH_POPUP_DEPTH = 4;
+const DEFAULT_BROADCAST_COALESCE_MS = 40;
 const MAX_TAB_CONSOLE_ERRORS = 50;
 const MAX_CONSOLE_MESSAGE_LENGTH = 1000;
 const MAX_CONSOLE_SOURCE_LENGTH = 512;
@@ -143,9 +150,11 @@ export class HostBrowserManager {
     emulation = null,
     downloads = null,
     extensions = null,
+    isolatedChrome = null,
     auditRunner = null,
     initialPolicy = {},
     maxTabs = MAX_TOTAL_TABS,
+    broadcastCoalesceMs = DEFAULT_BROADCAST_COALESCE_MS,
   }) {
     if (!electron?.app || !electron?.session || !electron?.WebContentsView) {
       throw new Error("Electron runtime APIs are required");
@@ -168,7 +177,10 @@ export class HostBrowserManager {
     this.chromeVersion = process.versions.chrome || "134.0.0.0";
     this.cleanUA = buildCleanChromeUserAgent("", this.chromeVersion);
     this.secChUaHeaders = buildSecChUaHeaders(this.chromeVersion);
+    this.secChUaHighEntropyHeaders = buildSecChUaHighEntropyHeaders(this.chromeVersion);
     this.emulation = emulation || new EmulationController({ chromeVersion: this.chromeVersion });
+    this.oauthPopups = new Map(); // webContentsId -> { win, wc, accountId }
+    this._pendingSensitiveWebContents = new Map(); // session -> Array<() => void>
 
     this.policy = normalizeRuntimePolicy(initialPolicy);
     this.homeURL = "https://www.bing.com/";
@@ -198,6 +210,12 @@ export class HostBrowserManager {
 
     // SSE subscribers
     this.sseClients = new Set();
+    this._broadcastCoalesceMs = Number.isFinite(broadcastCoalesceMs)
+      ? Math.max(0, Math.trunc(broadcastCoalesceMs))
+      : DEFAULT_BROADCAST_COALESCE_MS;
+    this._broadcastTimer = null;
+    this._pendingBroadcastFocus = false;
+    this._pendingBroadcastDesktopFocus = false;
     this.heartbeatTimer = setInterval(() => {
       for (const res of this.sseClients) {
         try {
@@ -215,6 +233,13 @@ export class HostBrowserManager {
         changed: () => this.broadcastState(),
       });
     this.extensions = extensions || new HostExtensionsManager({ stateDir: this.stateDir });
+    this.isolatedChrome =
+      isolatedChrome ||
+      new IsolatedChromeController({
+        stateDir: this.stateDir,
+        getPolicy: () => this.policy,
+        getHostControlPort: () => this.getHostControlPort?.() || 0,
+      });
     this.uploadRequests = new Map();
     this.retainedUploads = new Map();
 
@@ -284,11 +309,27 @@ export class HostBrowserManager {
     } catch {}
     ses.setUserAgent(this.cleanUA, expandAcceptLanguages(this.policy.accept_languages));
 
-    ses.setPermissionRequestHandler((_wc, permission, callback) => {
-      callback(ISOLATED_ALLOWED_PERMISSIONS.has(permission));
+    ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+      const allowed = evaluateIsolatedPermission({
+        wc,
+        expectedSession: ses,
+        permission,
+        details,
+        policy: this.policy,
+        hostControlPort: this.getHostControlPort?.() || 0,
+      });
+      callback(allowed);
     });
-    ses.setPermissionCheckHandler((_wc, permission) => {
-      return ISOLATED_ALLOWED_PERMISSIONS.has(permission);
+    ses.setPermissionCheckHandler((wc, permission, requestingOrigin, details) => {
+      return evaluateIsolatedPermission({
+        wc,
+        expectedSession: ses,
+        permission,
+        requestingOrigin,
+        details,
+        policy: this.policy,
+        hostControlPort: this.getHostControlPort?.() || 0,
+      });
     });
 
     // Defense-in-depth Fail-Closed request firewall + anti-loopback-escape lock.
@@ -306,19 +347,33 @@ export class HostBrowserManager {
     });
 
     // Strip Electron/LadyBox from User-Agent & Client Hints and align Accept-Language.
+    // Only replace Sec-CH-UA* headers that Chromium actually emitted for this request
+    // (never unconditionally inject high-entropy Sec-CH-UA-Full-Version-List before Accept-CH).
     ses.webRequest.onBeforeSendHeaders((details, callback) => {
       const headers = { ...details.requestHeaders };
-      const setHeaderCI = (name, value) => {
+      const findHeaderKeyCI = (name) => {
         const lower = name.toLowerCase();
         for (const existing of Object.keys(headers)) {
-          if (existing.toLowerCase() === lower) delete headers[existing];
+          if (existing.toLowerCase() === lower) return existing;
         }
+        return null;
+      };
+      const setHeaderCI = (name, value) => {
+        const existing = findHeaderKeyCI(name);
+        if (existing) delete headers[existing];
         headers[name] = value;
       };
       setHeaderCI("User-Agent", this.cleanUA);
       setHeaderCI("Accept-Language", formatAcceptLanguageHeader(this.policy.accept_languages));
       for (const [key, val] of Object.entries(this.secChUaHeaders)) {
-        setHeaderCI(key, val);
+        if (findHeaderKeyCI(key)) {
+          setHeaderCI(key, val);
+        }
+      }
+      for (const [key, val] of Object.entries(this.secChUaHighEntropyHeaders)) {
+        if (findHeaderKeyCI(key)) {
+          setHeaderCI(key, val);
+        }
       }
       callback({ requestHeaders: headers });
     });
@@ -390,6 +445,7 @@ export class HostBrowserManager {
       }
 
       await this.emulation.updatePolicy(next);
+      this.isolatedChrome?.onPolicyUpdated(prev, next);
 
       if (proxyChanged && next.egress_open) {
         this.onStateChange({ type: "fail-closed-blocked", blocked: false });
@@ -410,7 +466,7 @@ export class HostBrowserManager {
           this.activeId = ownTab?.id || targetTabs[0]?.id || "";
         }
         this._syncAttachedViews();
-        this.broadcastState();
+        this.broadcastState(false, false, { immediate: true });
       }
 
       if (next.egress_open) {
@@ -451,6 +507,20 @@ export class HostBrowserManager {
           this._destroyTabSync(id);
         }
       }
+      for (const [popupWcId, popupEntry] of [...this.oauthPopups.entries()]) {
+        if (popupEntry.accountId === accountId) {
+          this.oauthPopups.delete(popupWcId);
+          this.wcMeta.delete(popupWcId);
+          try {
+            if (popupEntry.wc && !popupEntry.wc.isDestroyed?.()) {
+              this.emulation.detach(popupEntry.wc);
+            }
+            if (!popupEntry.win?.isDestroyed?.()) {
+              popupEntry.win.destroy();
+            }
+          } catch {}
+        }
+      }
       this.activeByAccount.delete(accountId);
       await this._pruneIncognitoIfEmpty(accountId, true);
 
@@ -469,9 +539,10 @@ export class HostBrowserManager {
           rmSync(partDir, { recursive: true, force: true });
         }
       } catch {}
+      await this.isolatedChrome?.cleanupAccount(accountId);
 
       this._syncAttachedViews();
-      this.broadcastState();
+      this.broadcastState(false, false, { immediate: true });
       return { ok: true };
     });
   }
@@ -532,16 +603,23 @@ export class HostBrowserManager {
     }
 
     const ses = await this.prepareIsolatedSession(partition, meta);
-    const view = new this.electron.WebContentsView({
-      webPreferences: {
-        session: ses,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-        spellcheck: false,
-        backgroundThrottling: true,
-      },
-    });
+    const initialSuspended = kind !== "browser-settings" && isSensitiveAuthURL(url);
+    const releasePending = initialSuspended ? this._markPendingSensitiveWebContents(ses) : null;
+    let view;
+    try {
+      view = new this.electron.WebContentsView({
+        webPreferences: {
+          session: ses,
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+          spellcheck: false,
+          backgroundThrottling: true,
+        },
+      });
+    } finally {
+      releasePending?.();
+    }
     const wc = view.webContents;
     this.wcMeta.set(wc.id, meta);
 
@@ -575,9 +653,10 @@ export class HostBrowserManager {
     this.tabs.set(id, tab);
 
     // Initialize renderer with local about:blank first so CDP emulation overrides
-    // resolve immediately BEFORE any external network navigation begins.
+    // resolve immediately BEFORE any external network navigation begins, keeping
+    // JS navigator.userAgentData 100% consistent with HTTP Sec-CH-UA headers.
     await wc.loadURL("about:blank").catch(() => {});
-    await this.emulation.attach(wc, this.policy);
+    await this.emulation.attach(wc, this.policy, { suspended: initialSuspended });
 
     if (activate && (safeAccount === this.policy.account_id || login)) {
       this.activeId = id;
@@ -591,8 +670,201 @@ export class HostBrowserManager {
       void wc.loadURL(url).catch(() => {});
     }
 
-    this.broadcastState(activate);
+    this.broadcastState(activate, false, { immediate: true });
     return tab;
+  }
+
+  _markPendingSensitiveWebContents(ses) {
+    if (!ses) return () => {};
+    let queue = this._pendingSensitiveWebContents.get(ses);
+    if (!queue) {
+      queue = [];
+      this._pendingSensitiveWebContents.set(ses, queue);
+    }
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      clearTimeout(timer);
+      const list = this._pendingSensitiveWebContents.get(ses);
+      if (!list) return;
+      const idx = list.indexOf(release);
+      if (idx >= 0) list.splice(idx, 1);
+      if (list.length === 0) this._pendingSensitiveWebContents.delete(ses);
+    };
+    const timer = setTimeout(release, 2000);
+    timer.unref?.();
+    queue.push(release);
+    return release;
+  }
+
+  _consumePendingSensitiveWebContents(ses) {
+    const list = this._pendingSensitiveWebContents.get(ses);
+    if (!list || list.length === 0) return false;
+    const release = list[0];
+    release();
+    return true;
+  }
+
+  hasPendingSensitivePopup(ses) {
+    const list = this._pendingSensitiveWebContents.get(ses);
+    return Boolean(list && list.length > 0);
+  }
+
+  _bindAuthEmulationHooks(wc) {
+    if (!wc) return;
+    const resolveNav = (event, argUrl, argIsMainFrame) => {
+      const navUrl =
+        typeof argUrl === "string" ? argUrl : typeof event?.url === "string" ? event.url : "";
+      const isMainFrame =
+        typeof argIsMainFrame === "boolean"
+          ? argIsMainFrame
+          : typeof event?.isMainFrame === "boolean"
+            ? event.isMainFrame
+            : true;
+      return { navUrl, isMainFrame };
+    };
+    const onEnteringNav = (event, argUrl, _isInPlace, argIsMainFrame) => {
+      const { navUrl, isMainFrame } = resolveNav(event, argUrl, argIsMainFrame);
+      if (!isMainFrame || !navUrl) return;
+      if (isSensitiveAuthURL(navUrl)) {
+        this.emulation.suspendForAuth?.(wc);
+      }
+    };
+    const onCommittedNav = (event, argUrl, argIsMainFrame) => {
+      const { navUrl, isMainFrame } = resolveNav(event, argUrl, argIsMainFrame);
+      if (!isMainFrame || !navUrl || navUrl === "about:blank") return;
+      if (isSensitiveAuthURL(navUrl)) {
+        this.emulation.suspendForAuth?.(wc);
+      } else {
+        void this.emulation.resumeFromAuth?.(wc);
+      }
+    };
+
+    wc.on("will-navigate", (event, url) => onEnteringNav(event, url, false, true));
+    wc.on("did-start-navigation", (event, url, isInPlace, isMainFrame) =>
+      onEnteringNav(event, url, isInPlace, isMainFrame),
+    );
+    wc.on("did-redirect-navigation", (event, url, isInPlace, isMainFrame) =>
+      onEnteringNav(event, url, isInPlace, isMainFrame),
+    );
+    wc.on("did-navigate", (event, url) => onCommittedNav(event, url, true));
+    wc.on("did-navigate-in-page", (event, url, isMainFrame) => onCommittedNav(event, url, isMainFrame));
+  }
+
+  _bindOAuthPopupWindow(tab, popupWin, details = null, depth = 0) {
+    const popupWc = popupWin?.webContents;
+    if (!popupWc || popupWc.isDestroyed?.()) return;
+    const popupSession = popupWc.session || tab.wc.session;
+    const consumedPending = this._consumePendingSensitiveWebContents(popupSession);
+    const initialUrl = (typeof details?.url === "string" && details.url) || popupWc.getURL?.() || "";
+    const initialSuspended = consumedPending || isSensitiveAuthURL(initialUrl);
+
+    this.wcMeta.set(popupWc.id, tab.meta);
+    this.oauthPopups.set(popupWc.id, { win: popupWin, wc: popupWc, accountId: tab.accountId });
+    // Keep popup UA/Client Hints/timezone consistent with the parent tab's isolated session,
+    // while keeping CDP detached on sensitive IdP origins (e.g. Google Sign-In).
+    void this.emulation.attach(popupWc, this.policy, { suspended: initialSuspended });
+    this._bindAuthEmulationHooks(popupWc);
+
+    // If Google still rejects sign-in inside the embedded Electron popup (via full nav,
+    // redirect, or SPA history.pushState did-navigate-in-page), immediately close the
+    // dead-end popup and hand off the originating website to the per-account isolated
+    // external browser (Chrome/Brave).
+    let handedOff = false;
+    const triggerHandoff = () => {
+      if (handedOff) return;
+      handedOff = true;
+      const sourceUrl =
+        tab.kind !== "browser-settings" && /^https?:\/\//i.test(tab.url || "")
+          ? tab.url
+          : "https://accounts.google.com/";
+      try {
+        if (!popupWin.isDestroyed?.()) popupWin.close();
+      } catch {}
+      const chromeStatus = this.isolatedChrome.getStatus(tab.accountId);
+      if (!chromeStatus.available) {
+        this.onStateChange({
+          type: "isolated-chrome-unavailable",
+          url: sourceUrl,
+        });
+        return;
+      }
+      void this.openInIsolatedChrome(sourceUrl, tab.accountId)
+        .then((res) => {
+          this.onStateChange({
+            type: "isolated-chrome-fallback",
+            url: res?.url || sourceUrl,
+            browserName: res?.browser_name || chromeStatus.browserName || "外部浏览器",
+            reusedWindow: Boolean(res?.reused_window),
+          });
+        })
+        .catch((error) => {
+          this.onStateChange({
+            type: "isolated-chrome-error",
+            message: error instanceof Error ? error.message : String(error),
+          });
+        });
+    };
+    const maybeHandoffRejectedGooglePopup = (navUrl) => {
+      if (!handedOff && isGoogleSignInRejectedURL(navUrl)) {
+        triggerHandoff();
+      }
+    };
+    popupWc.on("did-navigate", (_ev, popupUrl) => maybeHandoffRejectedGooglePopup(popupUrl));
+    popupWc.on("did-navigate-in-page", (_ev, popupUrl) => maybeHandoffRejectedGooglePopup(popupUrl));
+    popupWc.on("did-redirect-navigation", (_ev, popupUrl) => maybeHandoffRejectedGooglePopup(popupUrl));
+    popupWc.on("page-title-updated", (_ev, title) => {
+      if (handedOff) return;
+      const currentUrl = popupWc.getURL?.() || "";
+      if (
+        isGoogleSignInRejectedURL(currentUrl) ||
+        (isSensitiveAuthURL(currentUrl) && /couldn.?t sign you in|无法登录/i.test(String(title || "")))
+      ) {
+        triggerHandoff();
+      }
+    });
+
+    popupWc.setWindowOpenHandler(({ url }) => {
+      if (depth < MAX_OAUTH_POPUP_DEPTH && url && /^https?:\/\//i.test(url)) {
+        const verdict = evaluateIsolatedRequest(url, this.policy, this.getHostControlPort?.() || 0);
+        if (verdict.allow && isOAuthPopupURL(url)) {
+          if (isSensitiveAuthURL(url)) {
+            this._markPendingSensitiveWebContents(popupSession);
+          }
+          return {
+            action: "allow",
+            overrideBrowserWindowOptions: {
+              parent: popupWin,
+              width: 520,
+              height: 680,
+              show: true,
+              autoHideMenuBar: true,
+              webPreferences: {
+                session: popupSession,
+                contextIsolation: true,
+                nodeIntegration: false,
+                sandbox: true,
+                spellcheck: false,
+              },
+            },
+          };
+        }
+      }
+      return { action: "deny" };
+    });
+
+    // Recursively bind nested OAuth popups so they inherit wcMeta, oauthPopups
+    // tracking, auth CDP suspension, and cleanupAccount destruction.
+    popupWc.on("did-create-window", (childPopupWin, childDetails) => {
+      this._bindOAuthPopupWindow(tab, childPopupWin, childDetails, depth + 1);
+    });
+
+    popupWc.once("destroyed", () => {
+      this.emulation.detach(popupWc);
+      this.wcMeta.delete(popupWc.id);
+      this.oauthPopups.delete(popupWc.id);
+    });
   }
 
   _bindWebContentsEvents(tab) {
@@ -604,9 +876,61 @@ export class HostBrowserManager {
       tab.forward = wc.navigationHistory?.canGoForward?.() ?? wc.canGoForward();
     };
 
-    // Never allow unmanaged popups to break out of the embedded bounds.
+    // Allow controlled OAuth sign-in popups (preserving window.opener for postMessage callbacks)
+    // inside the exact same isolated session; open all other target=_blank links as tabs.
+    // For Google Sign-In popups (accounts.google.com), Google hard-blocks embedded Electron
+    // windows, so hand off directly to the per-account isolated external browser (Chrome/Brave)
+    // when available instead of showing a dead-end "Couldn't sign you in" popup.
     wc.setWindowOpenHandler(({ url }) => {
       if (url && /^https?:\/\//i.test(url)) {
+        const verdict = evaluateIsolatedRequest(url, this.policy, this.getHostControlPort?.() || 0);
+        if (verdict.allow && isSensitiveAuthURL(url)) {
+          const chromeStatus = this.isolatedChrome.getStatus(tab.accountId);
+          if (chromeStatus.available && this.policy.egress_open) {
+            const sourceUrl =
+              tab.kind !== "browser-settings" && /^https?:\/\//i.test(tab.url || "")
+                ? tab.url
+                : url;
+            void this.openInIsolatedChrome(sourceUrl, tab.accountId)
+              .then((res) => {
+                this.onStateChange({
+                  type: "isolated-chrome-fallback",
+                  url: res?.url || sourceUrl,
+                  browserName: res?.browser_name || chromeStatus.browserName || "外部浏览器",
+                  reusedWindow: Boolean(res?.reused_window),
+                });
+              })
+              .catch((error) => {
+                this.onStateChange({
+                  type: "isolated-chrome-error",
+                  message: error instanceof Error ? error.message : String(error),
+                });
+              });
+            return { action: "deny" };
+          }
+        }
+        if (verdict.allow && isOAuthPopupURL(url)) {
+          if (isSensitiveAuthURL(url)) {
+            this._markPendingSensitiveWebContents(wc.session);
+          }
+          return {
+            action: "allow",
+            overrideBrowserWindowOptions: {
+              parent: this.getMainWindow?.() || undefined,
+              width: 520,
+              height: 680,
+              show: true,
+              autoHideMenuBar: true,
+              webPreferences: {
+                session: wc.session,
+                contextIsolation: true,
+                nodeIntegration: false,
+                sandbox: true,
+                spellcheck: false,
+              },
+            },
+          };
+        }
         void this._mutate(async () => {
           await this._createTabInternal({
             url: checkedBrowserURL(url),
@@ -620,6 +944,12 @@ export class HostBrowserManager {
         }).catch(() => {});
       }
       return { action: "deny" };
+    });
+
+    this._bindAuthEmulationHooks(wc);
+
+    wc.on("did-create-window", (popupWin, details) => {
+      this._bindOAuthPopupWindow(tab, popupWin, details, 0);
     });
 
     // Forward app-level shortcuts (Cmd+L, Cmd+F, Opt+Cmd+I, Cmd+T, Cmd+W, etc.) to main workbench UI,
@@ -1414,7 +1744,16 @@ export class HostBrowserManager {
     };
   }
 
-  broadcastState(focus = false, desktopFocus = false) {
+  _flushBroadcastState() {
+    if (this._broadcastTimer) {
+      clearTimeout(this._broadcastTimer);
+      this._broadcastTimer = null;
+    }
+    const focus = this._pendingBroadcastFocus;
+    const desktopFocus = this._pendingBroadcastDesktopFocus;
+    this._pendingBroadcastFocus = false;
+    this._pendingBroadcastDesktopFocus = false;
+    if (this.sseClients.size === 0) return;
     const payload = `data: ${JSON.stringify({ ...this.publicState(), focus, desktopFocus })}\n\n`;
     for (const res of this.sseClients) {
       try {
@@ -1423,6 +1762,38 @@ export class HostBrowserManager {
         this.sseClients.delete(res);
       }
     }
+  }
+
+  broadcastState(focus = false, desktopFocus = false, { force = false, immediate = false } = {}) {
+    this._pendingBroadcastFocus = this._pendingBroadcastFocus || Boolean(focus);
+    this._pendingBroadcastDesktopFocus = this._pendingBroadcastDesktopFocus || Boolean(desktopFocus);
+
+    const flushImmediately =
+      Boolean(force) ||
+      Boolean(immediate) ||
+      Boolean(focus) ||
+      Boolean(desktopFocus) ||
+      this._broadcastCoalesceMs <= 0;
+
+    if (flushImmediately) {
+      this._flushBroadcastState();
+      return;
+    }
+
+    if (this.sseClients.size === 0) {
+      this._pendingBroadcastFocus = false;
+      this._pendingBroadcastDesktopFocus = false;
+      return;
+    }
+
+    if (this._broadcastTimer) {
+      return;
+    }
+    this._broadcastTimer = setTimeout(() => {
+      this._broadcastTimer = null;
+      this._flushBroadcastState();
+    }, this._broadcastCoalesceMs);
+    this._broadcastTimer.unref?.();
   }
 
   subscribeEvents(res) {
@@ -1454,7 +1825,7 @@ export class HostBrowserManager {
         this.activeByAccount.set(tab.accountId, id);
       }
       this._syncAttachedViews();
-      this.broadcastState(true);
+      this.broadcastState(true, false, { immediate: true });
       return { ok: true };
     });
   }
@@ -1467,7 +1838,7 @@ export class HostBrowserManager {
       }
       this._destroyTabSync(targetId);
       this._syncAttachedViews();
-      this.broadcastState();
+      this.broadcastState(false, false, { immediate: true });
       return { ok: true };
     });
   }
@@ -1543,7 +1914,7 @@ export class HostBrowserManager {
           this.activeByAccount.set(this.policy.account_id, id);
         }
         this._syncAttachedViews();
-        this.broadcastState();
+        this.broadcastState(false, false, { immediate: true });
         return { split: null };
       }
       if (!this.tabs.has(left) || !this.tabs.has(right) || left === right || ![left, right].includes(id)) {
@@ -1572,7 +1943,7 @@ export class HostBrowserManager {
       this.activeId = id;
       this.activeByAccount.set(this.policy.account_id, id);
       this._syncAttachedViews();
-      this.broadcastState();
+      this.broadcastState(false, false, { immediate: true });
       return { split: this.splitView };
     });
   }
@@ -1676,7 +2047,7 @@ export class HostBrowserManager {
       }
     }
     this._syncAttachedViews();
-    this.broadcastState();
+    this.broadcastState(false, false, { immediate: true });
   }
 
   async handleCookies(input) {
@@ -2020,8 +2391,38 @@ export class HostBrowserManager {
     return tab;
   }
 
+  getIsolatedChromeStatus(accountId = "") {
+    return this.isolatedChrome.getStatus(accountId || this.policy.account_id);
+  }
+
+  async openInIsolatedChrome(rawUrl = "", accountId = "") {
+    let targetUrl = typeof rawUrl === "string" ? rawUrl.trim() : "";
+    if (!targetUrl || targetUrl === "about:blank") {
+      const active = this.tabs.get(this.activeId);
+      if (active && active.kind !== "browser-settings" && /^https?:\/\//i.test(active.url || "")) {
+        targetUrl = active.url;
+      }
+    }
+    return this.isolatedChrome.open({
+      url: targetUrl,
+      accountId: accountId || this.policy.account_id,
+    });
+  }
+
   shutdown() {
     clearInterval(this.heartbeatTimer);
+    if (this._broadcastTimer) {
+      clearTimeout(this._broadcastTimer);
+      this._broadcastTimer = null;
+    }
+    this._pendingBroadcastFocus = false;
+    this._pendingBroadcastDesktopFocus = false;
+    for (const list of [...this._pendingSensitiveWebContents.values()]) {
+      for (const release of [...list]) {
+        release();
+      }
+    }
+    this._pendingSensitiveWebContents.clear();
     this.downloads.cancelAll();
     for (const res of this.sseClients) {
       try {
@@ -2033,9 +2434,22 @@ export class HostBrowserManager {
       clearTimeout(entry.expiry);
     }
     this.loginSessions.clear();
+    for (const [popupWcId, popupEntry] of [...this.oauthPopups.entries()]) {
+      this.oauthPopups.delete(popupWcId);
+      this.wcMeta.delete(popupWcId);
+      try {
+        if (popupEntry.wc && !popupEntry.wc.isDestroyed?.()) {
+          this.emulation.detach(popupEntry.wc);
+        }
+        if (!popupEntry.win?.isDestroyed?.()) {
+          popupEntry.win.destroy();
+        }
+      } catch {}
+    }
     for (const id of [...this.tabs.keys()]) {
       this._destroyTabSync(id);
     }
+    void this.isolatedChrome?.closeAll();
     try {
       rmSync(this.uploadDir, { recursive: true, force: true });
     } catch {}

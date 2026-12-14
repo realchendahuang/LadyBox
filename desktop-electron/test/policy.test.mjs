@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
+import vm from "node:vm";
 import {
+  buildChromiumAntiLeakArgs,
   buildCleanChromeUserAgent,
   buildProxyConfig,
   buildSecChUaHeaders,
+  buildSecChUaHighEntropyHeaders,
   buildUserAgentMetadata,
   checkedBrowserURL,
   CHROMIUM_ANTI_LEAK_SWITCHES,
+  CHROMIUM_SHARED_ANTI_LEAK_SWITCHES,
   DEAD_PROXY_RULES,
+  evaluateIsolatedPermission,
   evaluateIsolatedRequest,
   evaluateWorkbenchRequest,
   expandAcceptLanguages,
@@ -17,8 +24,11 @@ import {
   isControlledMainFrameURL,
   isControlledSubframeURL,
   isControlledWorkbenchPermissionOrigin,
+  isIsolatedSecurePermissionOrigin,
   isLoopbackOrLocalHost,
+  isOAuthPopupURL,
   isRoutableExternalURL,
+  isSensitiveAuthURL,
   isSplashPageURL,
   isTrustedMainWindowSender,
   normalizeRuntimePolicy,
@@ -53,6 +63,13 @@ test("CHROMIUM_ANTI_LEAK_SWITCHES locks DNS, QUIC, WebRTC, AutomationControlled,
   assert.ok(map.has("no-pings"));
   assert.equal(map.get("disable-features"), "AsyncDns,DnsOverHttps");
   assert.ok(map.has("disable-backgrounding-occluded-windows"));
+
+  const sharedArgs = buildChromiumAntiLeakArgs(CHROMIUM_SHARED_ANTI_LEAK_SWITCHES);
+  assert.ok(sharedArgs.includes("--disable-blink-features=AutomationControlled"));
+  assert.ok(sharedArgs.includes("--disable-component-update"));
+  assert.ok(sharedArgs.includes("--no-pings"));
+  assert.ok(sharedArgs.includes("--disable-quic"));
+  assert.equal(sharedArgs.includes("--disable-backgrounding-occluded-windows"), false);
 });
 
 test("partition naming enforces persistent accounts and ephemeral incognito/login/audit", () => {
@@ -177,6 +194,18 @@ test("User-Agent and Sec-CH-UA completely strip Electron and LadyBox markers", (
   const chHeaders = buildSecChUaHeaders("148.0.1.2");
   assert.ok(!/electron|ladybox/i.test(chHeaders["Sec-CH-UA"]));
   assert.ok(chHeaders["Sec-CH-UA"].includes('"Google Chrome";v="148"'));
+  assert.equal("Sec-CH-UA-Full-Version-List" in chHeaders, false);
+
+  const heHeaders = buildSecChUaHighEntropyHeaders("148.0.1.2", "15.2.0");
+  assert.ok(heHeaders["Sec-CH-UA-Full-Version-List"].includes('"Google Chrome";v="148.0.1.2"'));
+  assert.equal(heHeaders["Sec-CH-UA-Platform-Version"], '"15.2.0"');
+
+  assert.equal(isSensitiveAuthURL("https://accounts.google.com/v3/signin/identifier"), true);
+  assert.equal(isSensitiveAuthURL("http://accounts.google.com/v3/signin/identifier"), false);
+  assert.equal(isSensitiveAuthURL("https://example.com/"), false);
+  assert.equal(isOAuthPopupURL("https://accounts.google.com/o/oauth2/v2/auth"), true);
+  assert.equal(isOAuthPopupURL("https://claude.ai/oauth/authorize"), true);
+  assert.equal(isOAuthPopupURL("https://example.com/blog"), false);
 });
 
 test("URL, Host header, login allowlist, and filename sanitization policies", () => {
@@ -378,4 +407,136 @@ test("evaluateWorkbenchRequest and isControlledWorkbenchPermissionOrigin enforce
   assert.equal(isControlledWorkbenchPermissionOrigin("https://example.com", 17777, 18443), false);
   assert.equal(isControlledWorkbenchPermissionOrigin("http://localhost:9999", 17777, 18443), false);
   assert.equal(isControlledWorkbenchPermissionOrigin("", 17777, 18443), false);
+
+  const permPolicy = normalizeRuntimePolicy({
+    allowed_local_ports: [3000],
+    workbench_port: 17777,
+    ide_port: 18443,
+    proxy_port: 54321,
+  });
+  assert.equal(isIsolatedSecurePermissionOrigin("https://claude.ai/", permPolicy, 19999), true);
+  assert.equal(isIsolatedSecurePermissionOrigin("http://127.0.0.1:3000/app", permPolicy, 19999), true);
+  assert.equal(isIsolatedSecurePermissionOrigin("http://127.0.0.1:17777/", permPolicy, 19999), false);
+  assert.equal(isIsolatedSecurePermissionOrigin("http://example.com/", permPolicy, 19999), false);
+  assert.equal(isIsolatedSecurePermissionOrigin("about:blank", permPolicy, 19999), false);
+  assert.equal(isIsolatedSecurePermissionOrigin("data:text/html,x", permPolicy, 19999), false);
+  assert.equal(isIsolatedSecurePermissionOrigin("file:///etc/hosts", permPolicy, 19999), false);
+
+  const mockWc = { getURL: () => "https://claude.ai/chats", isDestroyed: () => false };
+  assert.equal(
+    evaluateIsolatedPermission({
+      wc: mockWc,
+      permission: "clipboard-sanitized-write",
+      details: { requestingUrl: "https://claude.ai/chats", isMainFrame: true },
+      policy: permPolicy,
+      hostControlPort: 19999,
+    }),
+    true,
+  );
+  assert.equal(
+    evaluateIsolatedPermission({
+      wc: mockWc,
+      permission: "clipboard-sanitized-write",
+      details: { requestingUrl: "https://evil.example/iframe", isMainFrame: false },
+      policy: permPolicy,
+      hostControlPort: 19999,
+    }),
+    false,
+  );
+});
+
+test("SYSTEM_WAKE_SCRIPT prioritizes structured network_paused fields over fragile text matching", async () => {
+  const mainSrc = readFileSync(join(import.meta.dirname, "..", "src", "main.mjs"), "utf8");
+  const match = /const SYSTEM_WAKE_SCRIPT = `([\s\S]*?)`;/.exec(mainSrc);
+  assert.ok(match, "SYSTEM_WAKE_SCRIPT must exist in main.mjs");
+  // Unescape JS template literal escapes (\\s -> \s)
+  const scriptCode = match[1].replace(/\\\\/g, "\\");
+
+  const runWakeWithStatus = async (statusPayload) => {
+    let safetyCheckCalled = false;
+    const sandbox = {
+      Event: class FakeEvent {
+        constructor(type) {
+          this.type = type;
+        }
+      },
+      window: {
+        dispatchEvent() {},
+      },
+      fetch: async (url) => {
+        if (url === "/api/client/context") {
+          return { ok: true, json: async () => ({ connection_id: "conn-1" }) };
+        }
+        if (url === "/api/status") {
+          return { ok: true, json: async () => statusPayload };
+        }
+        if (url === "/api/proxy") {
+          return { ok: true, json: async () => ({ active: true }) };
+        }
+        if (url === "/api/safety/check") {
+          safetyCheckCalled = true;
+          return { ok: true, json: async () => ({ ok: true }) };
+        }
+        return { ok: false, json: async () => ({}) };
+      },
+      Date,
+      Number,
+      Boolean,
+    };
+    await vm.runInNewContext(scriptCode, sandbox);
+    return safetyCheckCalled;
+  };
+
+  // 1. Structured safety.network_paused=true skips check even with empty/English reason
+  assert.equal(
+    await runWakeWithStatus({
+      vm_running: true,
+      safety: { network_paused: true, proxy_configured: true, gate: { mode: "closed", reason: "" } },
+    }),
+    false,
+  );
+
+  // 2. Structured status.network_paused=true skips check
+  assert.equal(
+    await runWakeWithStatus({
+      vm_running: true,
+      network_paused: true,
+      safety: { proxy_configured: true, gate: { mode: "closed", reason: "" } },
+    }),
+    false,
+  );
+
+  // 3. Explicit safety.network_paused=false takes precedence even if legacy gate.reason has stale pause text
+  assert.equal(
+    await runWakeWithStatus({
+      vm_running: true,
+      safety: {
+        network_paused: false,
+        proxy_configured: true,
+        gate: { mode: "closed", reason: "已手动暂停外网" },
+      },
+    }),
+    true,
+  );
+
+  // 4. Structured gate.mode === 'paused' skips check
+  assert.equal(
+    await runWakeWithStatus({
+      vm_running: true,
+      safety: { proxy_configured: true, gate: { mode: "paused", reason: "" } },
+    }),
+    false,
+  );
+
+  // 5. Clock skew / sleep expiry closed gate triggers wake safety check
+  assert.equal(
+    await runWakeWithStatus({
+      vm_running: true,
+      safety: {
+        proxy_configured: true,
+        gate: { mode: "closed", fault: false, reason: "检测到系统休眠或时钟跳变，外网已关闭，等待重新检查" },
+      },
+    }),
+    true,
+  );
 });

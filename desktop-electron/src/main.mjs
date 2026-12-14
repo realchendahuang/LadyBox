@@ -28,6 +28,7 @@ import {
   resolveInitialWindowAppearance,
 } from "./native-bridge.mjs";
 import {
+  buildCleanChromeUserAgent,
   CHROMIUM_ANTI_LEAK_SWITCHES,
   DEFAULT_PAGE_ZOOM,
   evaluateWorkbenchRequest,
@@ -35,6 +36,7 @@ import {
   isControlledSubframeURL,
   isControlledWorkbenchPermissionOrigin,
   isRoutableExternalURL,
+  isSensitiveAuthURL,
   isSplashPageURL,
   isTrustedMainWindowSender,
   nextPageZoom,
@@ -68,6 +70,9 @@ for (const [flag, value] of CHROMIUM_ANTI_LEAK_SWITCHES) {
 }
 
 app.setName("LadyBox");
+// Strip LadyBox/Electron markers from Electron's process-wide fallback User-Agent
+// so internal/worker/pre-session requests never leak embedded runtime tokens.
+app.userAgentFallback = buildCleanChromeUserAgent(app.userAgentFallback, process.versions.chrome);
 
 const singleInstanceLock = app.requestSingleInstanceLock();
 if (!singleInstanceLock) {
@@ -120,8 +125,23 @@ const SYSTEM_WAKE_SCRIPT = `(async () => {
     if (!status?.vm_running || status?.job?.running) return;
     const safety = status?.safety || {};
     const gate = safety?.gate || null;
-    const gateReason = typeof gate?.reason === 'string' ? gate.reason : '';
-    const paused = Boolean(safety?.network_paused || status?.network_paused || gateReason.includes('已手动暂停外网'));
+    const gateMode = typeof gate?.mode === 'string' ? gate.mode.toLowerCase() : '';
+    const hasSafetyError = Boolean(safety?.error || status?.network_error || gate?.fault);
+    let paused = false;
+    if (typeof safety?.network_paused === 'boolean') {
+      paused = safety.network_paused;
+    } else if (typeof status?.network_paused === 'boolean') {
+      paused = status.network_paused;
+    } else if (typeof safety?.paused === 'boolean') {
+      paused = safety.paused;
+    } else if (typeof gate?.paused === 'boolean') {
+      paused = gate.paused;
+    } else if (gateMode === 'paused' || gate?.reason_code === 'manual_pause') {
+      paused = true;
+    } else if (gateMode === 'closed' && !hasSafetyError) {
+      const gateReason = typeof gate?.reason === 'string' ? gate.reason : '';
+      paused = /(?:手动暂停|manual(?:ly)?\\s*paused?)/i.test(gateReason);
+    }
     if (paused) return;
     let proxyConfigured;
     if (typeof safety?.proxy_configured === 'boolean') {
@@ -133,11 +153,9 @@ const SYSTEM_WAKE_SCRIPT = `(async () => {
       proxyConfigured = Boolean(proxy?.active);
     }
     if (!proxyConfigured) return;
-    const gateMode = gate?.mode || '';
     if (gateMode === 'checking') return;
     const gateUntil = Date.parse(gate?.until || '');
     const gateOpen = gateMode === 'open' && (!Number.isFinite(gateUntil) || gateUntil > Date.now());
-    const hasSafetyError = Boolean(safety?.error || status?.network_error);
     if (!gateOpen || hasSafetyError) {
       await fetch('/api/safety/check', {
         method: 'POST',
@@ -394,8 +412,8 @@ function requestDesktopEntry(options = [], timeoutMs = 20_000) {
   });
 }
 
-async function bootstrap({ options = [], heading, detail } = {}) {
-  if (isBootstrapping) return;
+async function bootstrap({ options = [], heading, detail, force = false } = {}) {
+  if (isBootstrapping && !force) return;
   isBootstrapping = true;
   bootstrapGeneration += 1;
   const gen = bootstrapGeneration;
@@ -403,20 +421,21 @@ async function bootstrap({ options = [], heading, detail } = {}) {
   nativeBridge?.setConnectionId("local");
 
   const isUpdate = options.includes("--complete-update");
-  await showSplashState({
-    loading: true,
-    title: heading || (isUpdate ? "正在切换到新版后台" : "正在启动 LadyBox"),
-    detail:
-      detail ||
-      (isUpdate
-        ? "正在安全停止现有隔离环境并完成更新，项目文件与设置会保留…"
-        : "正在连接本机工作台，请稍候…"),
-  });
-
   try {
+    await showSplashState({
+      loading: true,
+      title: heading || (isUpdate ? "正在切换到新版后台" : "正在启动 LadyBox"),
+      detail:
+        detail ||
+        (isUpdate
+          ? "正在安全停止现有隔离环境并完成更新，项目文件与设置会保留…"
+          : "正在连接本机工作台，请稍候…"),
+    });
+    if (bootstrapGeneration !== gen) return;
+
     const entry = await requestDesktopEntry(options, isUpdate ? 60_000 : 20_000);
     if (bootstrapGeneration !== gen) return;
-    isBootstrapping = false;
+
     controllerNeedsUpdate = entry.status !== "ready";
     rebuildMenus();
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -441,7 +460,6 @@ async function bootstrap({ options = [], heading, detail } = {}) {
     }
   } catch (error) {
     if (bootstrapGeneration !== gen) return;
-    isBootstrapping = false;
     recordNativeDiagnostic(`Workbench startup failed: ${error?.message || error}`);
     const msg = String(error?.message || "");
     const hasChinese = /[\u4e00-\u9fff]/.test(msg);
@@ -453,7 +471,11 @@ async function bootstrap({ options = [], heading, detail } = {}) {
         : "本机服务尚未完成初始化。您的项目文件与配置均安全保留，请点击「重试连接」；若持续异常，可导出诊断包排查。",
       retry: true,
       diagnostics: true,
-    });
+    }).catch(() => {});
+  } finally {
+    if (bootstrapGeneration === gen) {
+      isBootstrapping = false;
+    }
   }
 }
 
@@ -661,7 +683,7 @@ function rebuildMenus() {
         cancelId: 1,
       });
       if (choice.response === 0) {
-        void bootstrap({ options: ["--complete-update"] });
+        void bootstrap({ options: ["--complete-update"], force: true });
       }
     },
     onShowMainWindow: () => showMainWindow(),
@@ -933,14 +955,15 @@ function createMainWindow() {
     if (now - lastWebContentCrashAt > 60_000) webContentCrashCount = 0;
     lastWebContentCrashAt = now;
     webContentCrashCount += 1;
-    isBootstrapping = false;
-
     if (webContentCrashCount <= 1) {
       void bootstrap({
         heading: "页面已自动恢复",
         detail: "正在重新连接本机工作台，您的隔离环境与项目文件未受影响…",
+        force: true,
       });
     } else {
+      bootstrapGeneration += 1;
+      isBootstrapping = false;
       void showSplashState({
         loading: false,
         title: "工作台页面意外中断",
@@ -1037,6 +1060,14 @@ function registerIpcHandlers() {
     assertMainWindowSender(event);
     return browserManager.stopFindInPage();
   });
+  ipcMain.handle("ladybox:browser:openInIsolatedChrome", (event, url) => {
+    assertMainWindowSender(event);
+    return browserManager.openInIsolatedChrome(url);
+  });
+  ipcMain.handle("ladybox:browser:isolatedChromeStatus", (event) => {
+    assertMainWindowSender(event);
+    return browserManager.getIsolatedChromeStatus();
+  });
 
   ipcMain.handle("cage:native", (event, payload) => {
     assertMainWindowSender(event);
@@ -1063,14 +1094,14 @@ function registerIpcHandlers() {
       switch (payload.splashAction) {
         case "retry":
           webContentCrashCount = 0;
-          void bootstrap();
+          void bootstrap({ force: true });
           break;
         case "existing":
           webContentCrashCount = 0;
-          void bootstrap({ options: ["--existing"] });
+          void bootstrap({ options: ["--existing"], force: true });
           break;
         case "completeUpdate":
-          void bootstrap({ options: ["--complete-update"] });
+          void bootstrap({ options: ["--complete-update"], force: true });
           break;
         case "exportDiagnostics":
           void nativeBridge.exportDiagnosticsInteractive();
@@ -1292,10 +1323,16 @@ app.whenReady().then(async () => {
   });
 
   // Defensive web-contents-created hook: ensure any child WebContents created inside an
-  // isolated partition immediately inherits CDP emulation overrides (#9).
+  // isolated partition immediately inherits CDP emulation overrides (#9), while respecting
+  // sensitive IdP origins that require CDP to remain suspended during sign-in.
   app.on("web-contents-created", (_event, wc) => {
     if (wc.session && wc.session !== session.defaultSession) {
-      void browserManager.emulation.attach(wc, browserManager.getPolicy()).catch(() => {});
+      const initialUrl = wc.getURL?.() || "";
+      const suspended =
+        isSensitiveAuthURL(initialUrl) || browserManager.hasPendingSensitivePopup(wc.session);
+      void browserManager.emulation
+        .attach(wc, browserManager.getPolicy(), { suspended })
+        .catch(() => {});
     }
   });
 
@@ -1349,7 +1386,7 @@ app.whenReady().then(async () => {
     },
     onReconnect: () => {
       webContentCrashCount = 0;
-      void bootstrap();
+      void bootstrap({ force: true });
     },
     confirmStop: async (version, detail) => {
       showMainWindow();
@@ -1399,7 +1436,7 @@ app.whenReady().then(async () => {
     },
     onReconnect: () => {
       webContentCrashCount = 0;
-      void bootstrap();
+      void bootstrap({ force: true });
     },
     onShowMainWindow: () => showMainWindow(),
     onQuitNow: () => {

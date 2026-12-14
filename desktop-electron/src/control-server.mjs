@@ -6,6 +6,20 @@ import { EXTENSION_UPLOAD_LIMIT } from "./extensions.mjs";
 import { validateHostHeader } from "./policy.mjs";
 
 const UPLOAD_LIMIT = 2 * 1024 * 1024 * 1024;
+const LEGACY_VNC_NOOP_ROUTES = Object.freeze(
+  new Set([
+    "/visibility",
+    "/resize",
+    "/wheel",
+    "/insert-text",
+    "/paste-text",
+    "/paste-image",
+    "/copy-context",
+    "/copy",
+    "/cut",
+    "/key",
+  ]),
+);
 
 /**
  * Localhost-only Host Browser Control HTTP server.
@@ -166,13 +180,20 @@ export class HostControlServer {
         return;
       }
 
-      const maxBytes =
-        pathname === "/paste-image"
-          ? 28 * 1024 * 1024
-          : pathname === "/paste-text"
-            ? 12 * 1024 * 1024 + 4096
-            : 256 * 1024;
-      const input = await this._readJSONBody(req, maxBytes);
+      // Short-circuit deprecated VNC input/display routes BEFORE buffering request bodies
+      // (avoiding multi-megabyte JSON buffering/parsing for discarded payloads).
+      if (LEGACY_VNC_NOOP_ROUTES.has(pathname)) {
+        req.resume();
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (pathname === "/ime") {
+        req.resume();
+        res.end(JSON.stringify({ available: false }));
+        return;
+      }
+
+      const input = await this._readJSONBody(req, 256 * 1024);
 
       let result;
       switch (pathname) {
@@ -193,6 +214,9 @@ export class HostControlServer {
           break;
         case "/login-finish":
           result = await bm.finishLogin(input.login);
+          break;
+        case "/open-isolated-chrome":
+          result = await bm.openInIsolatedChrome(input.url, input.account_id);
           break;
         case "/new":
           result = await bm.newTab(input.url || undefined, input.incognito === true);
@@ -254,22 +278,6 @@ export class HostControlServer {
         case "/desktop-focus":
           bm.broadcastState(false, true);
           result = { ok: true };
-          break;
-        // Legacy VNC input/display routes: native WebContentsView handles these directly.
-        case "/visibility":
-        case "/resize":
-        case "/wheel":
-        case "/insert-text":
-        case "/paste-text":
-        case "/paste-image":
-        case "/copy-context":
-        case "/copy":
-        case "/cut":
-        case "/key":
-          result = { ok: true };
-          break;
-        case "/ime":
-          result = { available: false };
           break;
         default:
           throw new Error("Unknown browser action");

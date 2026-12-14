@@ -255,6 +255,55 @@ test("HostControlServer enforces Host, Origin, and Bearer token authentication",
     });
     assert.equal(capRes.status, 200);
     assert.equal(JSON.parse(capRes.body).requested_tab, "t1");
+
+    // Legacy VNC routes must short-circuit BEFORE _readJSONBody (never buffering or parsing large bodies)
+    let readJsonCalls = 0;
+    const origReadJSONBody = srv._readJSONBody.bind(srv);
+    srv._readJSONBody = async (...args) => {
+      readJsonCalls += 1;
+      return origReadJSONBody(...args);
+    };
+    const hugeNonJson = "x".repeat(512 * 1024);
+    for (const legacyPath of [
+      "/visibility",
+      "/resize",
+      "/wheel",
+      "/insert-text",
+      "/paste-text",
+      "/paste-image",
+      "/copy-context",
+      "/copy",
+      "/cut",
+      "/key",
+    ]) {
+      const legacyRes = await rawRequest({
+        port,
+        method: "POST",
+        path: legacyPath,
+        headers: {
+          Host: `127.0.0.1:${port}`,
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: legacyPath === "/paste-image" || legacyPath === "/paste-text" ? hugeNonJson : "{invalid",
+      });
+      assert.equal(legacyRes.status, 200, `${legacyPath} should return 200`);
+      assert.deepEqual(JSON.parse(legacyRes.body), { ok: true });
+    }
+    const imeRes = await rawRequest({
+      port,
+      method: "POST",
+      path: "/ime",
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: "{invalid",
+    });
+    assert.equal(imeRes.status, 200);
+    assert.deepEqual(JSON.parse(imeRes.body), { available: false });
+    assert.equal(readJsonCalls, 0, "legacy VNC routes must never invoke _readJSONBody");
   } finally {
     await srv.close();
   }
