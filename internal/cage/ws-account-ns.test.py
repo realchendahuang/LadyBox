@@ -1313,6 +1313,66 @@ class AccountNamespaceUnitTests(unittest.TestCase):
                     self.assertIn(["/usr/sbin/ip", "link", "del", dev_name], cmds, msg=f"fail_stage={fail_stage}")
                 self.assertEqual(flock_ops, [ns.fcntl.LOCK_EX, ns.fcntl.LOCK_UN], msg=f"fail_stage={fail_stage}")
 
+    def test_sanitize_namespace_env_strips_agent_sockets_and_proxy_bypass_vars(self):
+        ns = load_ns_module()
+        raw_env = {
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "TERM": "xterm-256color",
+            "LANG": "en_US.UTF-8",
+            "SUDO_USER": "dev",
+            "SUDO_UID": "1000",
+            "SUDO_GID": "1000",
+            "SUDO_COMMAND": "/usr/local/libexec/ws-account-ns",
+            "GIT_CONFIG_GLOBAL": "/tmp/host-gitconfig",
+            "CLAUDE_CONFIG_DIR": "/tmp/custom-claude",
+            "SSH_AUTH_SOCK": "/run/user/1000/ssh-agent.sock",
+            "GPG_AGENT_INFO": "/run/user/1000/gpg-agent:0:1",
+            "HTTP_PROXY": "http://127.0.0.1:7890",
+            "HTTPS_PROXY": "http://127.0.0.1:7890",
+            "ALL_PROXY": "socks5://127.0.0.1:7891",
+            "FTP_PROXY": "http://127.0.0.1:7890",
+            "GRPC_PROXY": "http://127.0.0.1:7890",
+            "NO_PROXY": "*",
+            "NODE_USE_ENV_PROXY": "1",
+            "http_proxy": "http://127.0.0.1:7890",
+            "https_proxy": "http://127.0.0.1:7890",
+            "no_proxy": "anthropic.com",
+        }
+        entry = {"ip": "192.168.105.101", "gateway": "192.168.105.1", "timezone": "Asia/Tokyo", "locale": "ja_JP.UTF-8"}
+
+        clean_acct = ns.sanitize_namespace_env(raw_env, "a" * 24, "dev", Path("/home/dev"), entry)
+        for forbidden in (
+            "SUDO_USER",
+            "SUDO_UID",
+            "SUDO_GID",
+            "SUDO_COMMAND",
+            "GIT_CONFIG_GLOBAL",
+            "CLAUDE_CONFIG_DIR",
+            "SSH_AUTH_SOCK",
+            "GPG_AGENT_INFO",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "FTP_PROXY",
+            "GRPC_PROXY",
+            "NO_PROXY",
+            "NODE_USE_ENV_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "no_proxy",
+        ):
+            self.assertNotIn(forbidden, clean_acct, msg=f"{forbidden} leaked into namespace env")
+        self.assertEqual(clean_acct["HOME"], "/home/dev")
+        self.assertEqual(clean_acct["USER"], "dev")
+        self.assertEqual(clean_acct["TZ"], "Asia/Tokyo")
+        self.assertEqual(clean_acct["LANG"], "ja_JP.UTF-8")
+        self.assertEqual(clean_acct["LC_ALL"], "ja_JP.UTF-8")
+
+        clean_default = ns.sanitize_namespace_env(raw_env, "default", "dev", Path("/home/dev"), entry)
+        self.assertEqual(clean_default["CLAUDE_CONFIG_DIR"], "/tmp/custom-claude")
+        for forbidden in ("SSH_AUTH_SOCK", "GPG_AGENT_INFO", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY"):
+            self.assertNotIn(forbidden, clean_default)
+
 
 if __name__ == "__main__":
     unittest.main()

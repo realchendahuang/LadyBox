@@ -3,7 +3,7 @@ title: 浏览器与网站数据
 description: 管理隔离浏览器标签、双栏抽屉、无痕会话、Cookie 与 Manifest V3 扩展，在 LadyBox 内完成登录与开发预览。
 group: 日常工作
 order: 5
-keywords: Chromium 浏览器 设置 无痕 Cookie 扩展 插件 ZIP 新标签 竖排 隐私 抽屉 缩放 下载 localhost WebContentsView Electron
+keywords: Chromium 浏览器 设置 无痕 Cookie 扩展 插件 ZIP 新标签 竖排 隐私 抽屉 缩放 下载 localhost WebContentsView Electron 安全登录舱 Firefox
 ---
 ## 打开网页与浏览器设置
 
@@ -19,13 +19,14 @@ keywords: Chromium 浏览器 设置 无痕 Cookie 扩展 插件 ZIP 新标签 �
 
 在「浏览器设置 → 隐私与网站数据」中可进一步打开「网站权限」与「清除普通会话浏览数据」；页面显示的麦克风、摄像头等选项属于 Chromium 通用界面，隔离环境默认仅支持音频输出，不透传宿主机麦克风或摄像头。
 
-## Google 登录与隔离外部浏览器通道
+## Google 登录与虚拟机安全登录舱
 
-由于 Google 官方在 `accounts.google.com` 严格限制嵌入式 Electron/WebView 登录，桌面端在保持同等 Fail-Closed 隔离与按账号独立代理的前提下，内置了**受管隔离外部浏览器通道**（符合 RFC 8252）：
+由于 Google 官方在 `accounts.google.com` 严格限制嵌入式 Electron/WebView 登录，同时为彻底杜绝拉起宿主机外部浏览器带来的宿主机字体、语言/时区、Keychain 与剪贴板泄露风险，LadyBox **不会拉起任何宿主机外部浏览器**，而是内置了**虚拟机安全登录舱（Linux VM 纯净 Firefox）**：
 
-- **自动适配多浏览器生态**：自动探测 `/Applications` 与 `~/Applications` 中支持独立进程隔离的正版浏览器（优先 Chromium 系：Google Chrome / Chrome Beta / Chrome Canary / Brave / Edge / Vivaldi / Opera / Chromium；其次 Gecko 系：Firefox / Firefox Developer Edition / Firefox Nightly / LibreWolf / Zen Browser），也支持通过环境变量 `LADYBOX_ISOLATED_BROWSER` 指定自定义 `.app` 或二进制路径。
-- **同等防泄漏隔离**：启动外部浏览器时会为当前账号分配独立的隔离配置目录、专属本地 Fail-Closed 代理桥（自动注入账号代理凭据，禁本地 DNS、禁 QUIC/HTTP3、禁非代理 WebRTC，且 OAuth `localhost` 回调仍经 Go 代理 + `AF_VSOCK` 透传进虚拟机）与目标时区 `TZ`，与日常浏览器完全隔离、绝不串号；清理账号时同步销毁其隔离配置目录。
-- **零死胡同与纯 Safari 环境说明**：在内置浏览器中点击 Google 登录弹窗时，若本机已安装上述任意浏览器会自动切入当前账号的隔离外部浏览器；也可以随时通过地址栏右侧 `⋯ → 在隔离 <浏览器名> 中打开` 手动拉起。macOS Safari 无法按进程独立隔离代理与 Profile，为避免泄露宿主机真实 IP 不会自动回退至 Safari——纯 Safari 环境建议改用邮箱验证码/密码登录，或安装 Chrome / Brave / Edge / Firefox 任意一款浏览器即可启用隔离通道。
+- **零自动化痕迹的正版 Linux ARM64 Firefox**：按需在隔离虚拟机内运行不开启 `--marionette` / `--remote-debugging-*` 的纯净 Firefox（优先 Mozilla 官方 Linux ARM64 正式版，离线或下载受限时自动兼容 Debian `firefox-esr`），通过内置画面无缝呈现在当前浏览器视口内。
+- **多账号网络、时区与 Profile 严格对齐**：启动时精确加入当前账号的独立网络命名空间（netns）、时区与语言环境，直走 VM 透明代理隧道（Fail-Closed、零直连、禁用 DoH 与 QUIC），并为每个账号维护独立隔离的 Firefox Profile，绝不串号，也不接触宿主机与代码目录。
+- **`claude` CLI OAuth 原生闭环**：在终端运行 `claude auth login` 时，LadyBox 会自动展开浏览器抽屉并切入虚拟机安全登录舱；完成登录后，`http://localhost:<port>/callback` 直接在虚拟机同一网络命名空间内核回环命中 `claude` CLI，无需宿主机代理中转。
+- **按需启停、零常驻开销**：平时不占用额外内存；在日常浏览器中触发高风控登录提示时可点击顶部「在虚拟机安全登录舱打开」一键切入，也可随时通过地址栏右侧 `⋯ → 安全登录舱` 手动切换；完成后点击顶部「返回日常浏览器」即可退出并立即释放虚拟机浏览器与显示内存。
 
 ## 标签管理与双栏抽屉
 

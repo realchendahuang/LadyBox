@@ -60,6 +60,7 @@ describe("DeviceChecks", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "检测浏览器" }));
 
+    fireEvent.click(await screen.findByRole("button", { name: "观测参数" }));
     expect(await screen.findByText("浏览器标识（User Agent）")).toBeInTheDocument();
     expect(
       screen.getByText("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"),

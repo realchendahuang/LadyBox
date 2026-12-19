@@ -1,6 +1,7 @@
 import { FolderOpen, RefreshCw } from "lucide-react";
 import {
   forwardRef,
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -83,8 +84,8 @@ function postTypographyToFrame(
  * CRITICAL: Inactive or obscured pooled iframes use `invisible pointer-events-none` (visibility: hidden),
  * NEVER `display: none` or `hidden`, so VS Code/Monaco preserves DOM measurements and scroll state.
  */
-export const IdeViewportPool = forwardRef<IdeViewportPoolHandle, IdeViewportPoolProps>(
-  function IdeViewportPool(
+export const IdeViewportPool = memo(
+  forwardRef<IdeViewportPoolHandle, IdeViewportPoolProps>(function IdeViewportPool(
     {
       pool,
       activeProject,
@@ -353,7 +354,7 @@ export const IdeViewportPool = forwardRef<IdeViewportPoolHandle, IdeViewportPool
 
         {isEmptyWorkspace && (
           <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3.5 bg-[var(--tone-bg)] px-6 text-center">
-            <span className="inline-flex h-20 w-20 items-center justify-center rounded-2xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
+            <span className="inline-flex h-20 w-20 items-center justify-center">
               <img
                 src={LADY_BOX_PROPS.projectTray}
                 alt=""
@@ -380,8 +381,8 @@ export const IdeViewportPool = forwardRef<IdeViewportPoolHandle, IdeViewportPool
             role="status"
             aria-live="polite"
           >
-            <div className="tone-card flex w-full max-w-md flex-col items-center gap-3.5 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-6">
-              <div className="relative inline-flex h-24 w-24 items-center justify-center overflow-hidden rounded-2xl border border-[color-mix(in_srgb,var(--tone-warning)_28%,var(--tone-border))] bg-[var(--tone-bg-subtle)]">
+            <div className="flex w-full max-w-sm flex-col items-center gap-3.5 px-4 py-6">
+              <div className="relative inline-flex h-24 w-24 items-center justify-center">
                 <img
                   src={selectSpriteImage(sourceSwitching ? "thinking" : "booting", {
                     animated: animateCompanion,
@@ -410,7 +411,7 @@ export const IdeViewportPool = forwardRef<IdeViewportPoolHandle, IdeViewportPool
             className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-[var(--tone-bg)] px-6 text-center"
             role="alert"
           >
-            <span className="inline-flex h-20 w-20 items-center justify-center rounded-2xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
+            <span className="inline-flex h-20 w-20 items-center justify-center">
               <img
                 src={selectSpriteImage("locked", { animated: false })}
                 alt=""
@@ -420,7 +421,9 @@ export const IdeViewportPool = forwardRef<IdeViewportPoolHandle, IdeViewportPool
               />
             </span>
             <p className="m-0 text-sm font-medium text-[var(--tone-ink)]">无法打开 Claude 工作区</p>
-            <p className="m-0 max-w-md text-xs text-[var(--tone-ink-muted)]">{ticketError}</p>
+            <p className="m-0 max-w-md text-[length:var(--tone-text-caption)] text-[var(--tone-ink-muted)]">
+              {ticketError}
+            </p>
             <ToneButton variant="primary" size="sm" onClick={onRetry}>
               <RefreshCw size={13} strokeWidth={1.5} aria-hidden="true" />
               <span>重试连接</span>
@@ -429,5 +432,5 @@ export const IdeViewportPool = forwardRef<IdeViewportPoolHandle, IdeViewportPool
         )}
       </div>
     );
-  },
+  }),
 );

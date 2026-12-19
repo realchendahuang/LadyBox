@@ -19,6 +19,8 @@ import {
   resolveToneTransition,
   TONE_DURATIONS,
   TONE_EASE_DRAWER,
+  TONE_EASE_EXIT,
+  TONE_EASE_EXIT_SPATIAL,
   TONE_EASE_OUT,
   TONE_ENTER_TRANSITION,
   TONE_ERROR_SHAKE,
@@ -67,6 +69,8 @@ export {
   resolveToneTransition,
   TONE_DURATIONS,
   TONE_EASE_DRAWER,
+  TONE_EASE_EXIT,
+  TONE_EASE_EXIT_SPATIAL,
   TONE_EASE_OUT,
   TONE_ENTER_TRANSITION,
   TONE_ERROR_SHAKE,
@@ -117,11 +121,15 @@ export * from "./card";
 export * from "./segmented-control";
 export * from "./slider";
 export * from "./switch";
+export * from "./checkbox";
+export * from "./radio-group";
+export * from "./select";
 export * from "./input";
 export * from "./textarea";
 export * from "./copy-button";
 export * from "./tabs";
 export * from "./collapsible";
+export * from "./separator";
 export * from "./kbd";
 export * from "./field";
 export * from "./color-picker";
@@ -142,12 +150,13 @@ export * from "./rolling-number";
 export * from "./kpi-card";
 export * from "./table";
 export * from "./descriptions";
+export * from "./code-block";
 export * from "./diff-viewer";
 
 /* ============================================================================
  * 5. Pure-CSS Transition Compatibility Layer (Zero WebGL2)
- *    Thin wrappers preserving non-WebGL2 LadyBox consumer signatures until
- *    Wave 2 completes migration to canonical Tone v12 primitives.
+ *    Thin wrappers preserving non-WebGL2 LadyBox consumer signatures alongside
+ *    canonical Tone UI v1.3 primitives.
  * ============================================================================ */
 
 export function useInsideToneGlass(): boolean {
@@ -157,15 +166,13 @@ export function useInsideToneGlass(): boolean {
 export type ToneGlassSurfaceRadius = ToneGlassRadius;
 
 const GLASS_TIER_CLASSES: Record<ToneGlassTier, string> = {
-  substrate: "tone-glass-substrate",
-  vessel: "tone-glass-vessel",
-  lens: "tone-glass-floating",
+  bar: "tone-glass-bar",
   floating: "tone-glass-floating",
 };
 
 const GLASS_VARIANT_CLASSES: Record<ToneGlassVariant, string> = {
-  regular: "tone-glass",
-  clear: "tone-glass-clear",
+  regular: "tone-glass-floating",
+  clear: "tone-glass-floating",
   elevated: "tone-glass-floating",
 };
 
@@ -175,8 +182,6 @@ const GLASS_RADIUS_CLASSES: Record<ToneGlassSurfaceRadius, string> = {
   md: "rounded-[var(--tone-radius-md)]",
   lg: "rounded-[var(--tone-radius-lg)]",
   xl: "rounded-[var(--tone-radius-xl)]",
-  "2xl": "rounded-[var(--tone-radius-2xl)]",
-  "3xl": "rounded-[var(--tone-radius-3xl)]",
   pill: "rounded-[var(--tone-radius-pill)]",
 };
 
@@ -236,19 +241,10 @@ const ToneGlassSurfaceBase = forwardRef<HTMLElement, ToneGlassSurfaceProps<HTMLE
     const insideGlass = useContext(ToneGlassSurfaceContext);
     const glassClarity = useAppearanceStore((state) => state.appearance.glassClarity);
     const explicitAttr = (rest as Record<string, unknown>)["data-tone-surface"];
-    const isContainerTier = tier === "substrate" || tier === "vessel";
-    const isSolid =
-      solid ||
-      explicitAttr === "solid" ||
-      explicitAttr === "crisp" ||
-      (insideGlass && !isContainerTier);
-    const resolvedTier: ToneGlassTier =
-      tier ?? (variant === "elevated" ? "floating" : variant === "clear" ? "lens" : "floating");
+    const isSolid = solid || explicitAttr === "solid" || explicitAttr === "crisp" || insideGlass;
+    const resolvedTier: ToneGlassTier = tier ?? "floating";
     const resolvedFrost = frost ?? CLARITY_TO_FROST[glassClarity ?? "regular"] ?? 33;
-    const glint = useToneGlassGlint(
-      (interactive || resolvedTier === "lens") && specularGlint && !isSolid,
-      { mode: "both" },
-    );
+    const glint = useToneGlassGlint(interactive && specularGlint && !isSolid, { mode: "both" });
     const Comp = as as ElementType;
     const surfaceClass = tier ? GLASS_TIER_CLASSES[tier] : GLASS_VARIANT_CLASSES[variant];
     const mergedStyle: CSSProperties = {
@@ -302,21 +298,17 @@ const ToneGlassSurfaceBase = forwardRef<HTMLElement, ToneGlassSurfaceProps<HTMLE
           "border",
           isSolid ? "border-[var(--tone-border)] bg-[var(--tone-bg-surface)]" : surfaceClass,
           GLASS_RADIUS_CLASSES[rounded],
-          (interactive || resolvedTier === "lens") && !isSolid && "tone-glass-interactive",
+          interactive && !isSolid && "tone-glass-interactive",
           className,
         )}
         {...rest}
         data-tone-glass-tier={!isSolid ? resolvedTier : undefined}
         data-tone-surface={isSolid ? "solid" : (explicitAttr as string | undefined)}
-        data-tone-glass-surface={!isSolid && !isContainerTier ? "true" : undefined}
+        data-tone-glass-surface={!isSolid ? "true" : undefined}
       >
-        {isContainerTier ? (
-          body
-        ) : (
-          <ToneGlassSurfaceContext.Provider value={insideGlass || !isSolid}>
-            {body}
-          </ToneGlassSurfaceContext.Provider>
-        )}
+        <ToneGlassSurfaceContext.Provider value={insideGlass || !isSolid}>
+          {body}
+        </ToneGlassSurfaceContext.Provider>
       </Comp>
     );
   },
@@ -460,7 +452,7 @@ export function ToneFluidTabs<T extends string = string>({
   const [hoveredValue, setHoveredValue] = useState<string | null>(null);
   const tabRefs: Array<HTMLButtonElement | null> = [];
 
-  const effectivePillTone = pillTone ?? (surface === "solid" ? "primary" : "glass");
+  void pillTone;
   const isPillShape = surface === "glass";
 
   const enabledIndices = options
@@ -502,21 +494,20 @@ export function ToneFluidTabs<T extends string = string>({
   };
 
   const pillClassName = toneCn(
-    "pointer-events-none absolute inset-0 transition-opacity duration-100",
+    "pointer-events-none absolute inset-0 transition-opacity duration-[var(--tone-dur-micro)]",
     isPillShape ? "rounded-[var(--tone-radius-pill)]" : "rounded-[var(--tone-radius-sm)]",
-    effectivePillTone === "primary"
-      ? "bg-[var(--tone-primary)] shadow-[var(--tone-shadow-xs)]"
-      : "tone-glass-pill-active bg-[var(--tone-control-thumb)]",
+    "tone-segmented-pill",
   );
 
   return (
     <LayoutGroup id={groupId}>
       <div
         role="tablist"
+        data-slot="tabs-list"
         aria-label={ariaLabel}
         onMouseLeave={() => setHoveredValue(null)}
         className={toneCn(
-          "relative inline-flex items-center gap-0.5 overflow-visible bg-[var(--tone-control-track)] p-1 select-none",
+          "tone-tabs-list relative inline-flex items-center gap-1 overflow-visible bg-transparent p-0.5 select-none",
           isPillShape ? "rounded-full" : "rounded-[var(--tone-radius-md)]",
           fullWidth && "flex w-full",
           className,
@@ -534,6 +525,9 @@ export function ToneFluidTabs<T extends string = string>({
               }}
               type="button"
               role="tab"
+              data-slot="tabs-trigger"
+              data-state={active ? "active" : "inactive"}
+              data-motion-pill="true"
               data-testid={opt.testId}
               title={opt.title}
               aria-label={opt.ariaLabel}
@@ -553,16 +547,14 @@ export function ToneFluidTabs<T extends string = string>({
                 }
               }}
               className={toneCn(
-                "tone-pressable tone-focus relative inline-flex cursor-[var(--control-cursor,pointer)] items-center justify-center font-medium whitespace-nowrap transition-colors duration-[var(--tone-dur-micro)] select-none",
+                "tone-tabs-trigger tone-pressable tone-focus relative inline-flex cursor-[var(--control-cursor,pointer)] items-center justify-center font-medium whitespace-nowrap transition-colors duration-[var(--tone-dur-micro)] select-none",
                 isPillShape
                   ? "rounded-[var(--tone-radius-pill)]"
                   : "rounded-[var(--tone-radius-sm)]",
                 fullWidth && "flex-1",
                 active
-                  ? effectivePillTone === "primary"
-                    ? "text-[var(--tone-ink-on-primary)]"
-                    : "text-[var(--tone-ink)]"
-                  : "text-[var(--tone-ink-muted)] hover:enabled:text-[var(--tone-ink)]",
+                  ? "text-[var(--tone-ink)]"
+                  : "text-[var(--tone-ink-secondary)] hover:enabled:text-[var(--tone-ink)]",
                 opt.disabled && "cursor-default opacity-45",
                 FLUID_TAB_SIZE_CLASSES[size],
               )}
@@ -778,7 +770,7 @@ export function ToneFluidToolbar({
       variant="elevated"
       rounded="pill"
       interactive={motionEnabled}
-      className="tone-floating-bar inline-flex flex-wrap items-center gap-2 px-3 py-1.5 text-xs text-[var(--tone-ink)]"
+      className="inline-flex flex-wrap items-center gap-2 border px-3 py-1.5 text-xs text-[var(--tone-ink)]"
     >
       {(count !== undefined || icon || label) && (
         <span className="inline-flex items-center gap-1.5 pr-1 font-medium text-[var(--tone-ink)]">

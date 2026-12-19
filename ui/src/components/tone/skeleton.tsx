@@ -16,7 +16,7 @@ export const ToneSkeleton = React.forwardRef<HTMLDivElement, ToneSkeletonProps>(
   ) {
     const rClass = {
       sm: "rounded-[var(--tone-radius-sm)]",
-      md: "rounded-[var(--tone-radius-sm)]",
+      md: "rounded-[var(--tone-radius-md)]",
       lg: "rounded-[var(--tone-radius-lg)]",
       full: "rounded-full",
     }[rounded];
@@ -31,6 +31,7 @@ export const ToneSkeleton = React.forwardRef<HTMLDivElement, ToneSkeletonProps>(
       return (
         <div
           ref={ref}
+          data-slot="skeleton"
           aria-hidden="true"
           className={toneCn("w-full space-y-2", className)}
           {...rest}
@@ -58,6 +59,7 @@ export const ToneSkeleton = React.forwardRef<HTMLDivElement, ToneSkeletonProps>(
       return (
         <div
           ref={ref}
+          data-slot="skeleton"
           aria-hidden="true"
           className={toneCn("tone-skeleton h-10 w-10 shrink-0 rounded-full", className)}
           {...rest}
@@ -69,6 +71,7 @@ export const ToneSkeleton = React.forwardRef<HTMLDivElement, ToneSkeletonProps>(
       return (
         <div
           ref={ref}
+          data-slot="skeleton"
           aria-hidden="true"
           className={toneCn(
             "space-y-3 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4",
@@ -94,6 +97,7 @@ export const ToneSkeleton = React.forwardRef<HTMLDivElement, ToneSkeletonProps>(
     return (
       <div
         ref={ref}
+        data-slot="skeleton"
         aria-hidden="true"
         className={toneCn("tone-skeleton after:opacity-80", rClass, className || "h-4 w-full")}
         {...rest}

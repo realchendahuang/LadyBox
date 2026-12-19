@@ -43,46 +43,101 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-/** Canonical Tone UI v12.0 Dark fallbacks when DOM stylesheets are unavailable (e.g. jsdom). */
-const TONE_DARK_FALLBACKS: Record<string, string> = {
-  "--tone-bg": "#111110",
-  "--tone-bg-card": "#191918",
-  "--tone-bg-elevated": "#222221",
-  "--tone-ink": "#eeeeec",
-  "--tone-ink-muted": "#b5b3ad",
-  "--tone-ink-faint": "#7c7b74",
-  "--tone-border": "rgba(255, 255, 255, 0.1)",
-  "--tone-border-strong": "rgba(255, 255, 255, 0.18)",
-  "--tone-accent": "#c43519",
-  "--tone-success": "#34d399",
-  "--tone-warning": "#fbbf24",
-  "--tone-danger": "#f87171",
-  "--tone-info": "#60a5fa",
-  "--tone-ai": "#a78bfa",
-  "--tone-glass-specular": "rgba(255, 255, 255, 0.3)",
-  "--tone-glass-specular-mid": "rgba(255, 255, 255, 0.08)",
-  "--tone-font-sans":
-    '"Geist Variable", "Geist", "Tone CJK Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei UI", sans-serif',
-  "--tone-font-mono":
-    '"Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", monospace',
+/**
+ * Canonical Tone UI Radix Sand + Claude Orange (`#D97757` OKLCH) fallbacks when DOM
+ * stylesheets are unavailable (e.g. jsdom). Live browser sessions always resolve
+ * active `--tone-*` custom properties dynamically from the current theme root.
+ */
+const TONE_FONT_DISPLAY_FALLBACK =
+  '"Instrument Sans Variable", "Instrument Sans", "MiSans VF", "MiSans", "HarmonyOS Sans", "OPPO Sans 4.0", "Tone CJK Local", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif';
+const TONE_FONT_SANS_FALLBACK =
+  '"InterVariable", "Inter", "MiSans VF", "MiSans", "HarmonyOS Sans", "OPPO Sans 4.0", "Tone CJK Local", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif';
+const TONE_FONT_MONO_FALLBACK =
+  '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "MiSans VF", "MiSans", "HarmonyOS Sans", "PingFang SC", "Microsoft YaHei UI", monospace';
+
+const TONE_SAND_LIGHT_FALLBACKS: Record<string, string> = {
+  "--tone-bg": "rgb(253, 253, 252)",
+  "--tone-bg-surface": "rgb(255, 255, 255)",
+  "--tone-bg-card": "rgb(255, 255, 255)",
+  "--tone-bg-subtle": "rgb(249, 249, 248)",
+  "--tone-bg-elevated": "rgb(245, 244, 242)",
+  "--tone-ink": "rgb(23, 22, 21)",
+  "--tone-ink-secondary": "rgb(54, 52, 50)",
+  "--tone-ink-muted": "rgb(80, 78, 75)",
+  "--tone-ink-faint": "rgb(100, 98, 94)",
+  "--tone-border": "rgb(236, 234, 230)",
+  "--tone-border-strong": "rgb(216, 213, 208)",
+  "--tone-accent": "rgb(186, 91, 60)",
+  "--tone-success": "rgb(23, 120, 94)",
+  "--tone-warning": "rgb(217, 146, 20)",
+  "--tone-danger": "rgb(198, 41, 46)",
+  "--tone-info": "rgb(0, 104, 192)",
+  "--tone-ai": "rgb(88, 88, 210)",
+  "--tone-glass-specular": "rgba(255, 255, 255, 0.48)",
+  "--tone-glass-specular-mid": "rgba(255, 255, 255, 0.16)",
+  "--tone-font-display": TONE_FONT_DISPLAY_FALLBACK,
+  "--tone-font-sans": TONE_FONT_SANS_FALLBACK,
+  "--tone-font-mono": TONE_FONT_MONO_FALLBACK,
 };
 
-function createDarkTokenReader(): { read: (tokenOrExpr: string) => string; dispose: () => void } {
+const TONE_SAND_DARK_FALLBACKS: Record<string, string> = {
+  "--tone-bg": "rgb(16, 16, 16)",
+  "--tone-bg-surface": "rgb(27, 26, 25)",
+  "--tone-bg-card": "rgb(27, 26, 25)",
+  "--tone-bg-subtle": "rgb(22, 21, 21)",
+  "--tone-bg-elevated": "rgb(35, 34, 33)",
+  "--tone-ink": "rgb(245, 244, 242)",
+  "--tone-ink-secondary": "rgb(215, 212, 207)",
+  "--tone-ink-muted": "rgb(183, 180, 174)",
+  "--tone-ink-faint": "rgb(151, 148, 142)",
+  "--tone-border": "rgb(41, 39, 37)",
+  "--tone-border-strong": "rgb(67, 64, 61)",
+  "--tone-accent": "rgb(210, 127, 101)",
+  "--tone-success": "rgb(23, 120, 94)",
+  "--tone-warning": "rgb(255, 197, 61)",
+  "--tone-danger": "rgb(198, 41, 46)",
+  "--tone-info": "rgb(0, 104, 192)",
+  "--tone-ai": "rgb(88, 88, 210)",
+  "--tone-glass-specular": "rgba(255, 255, 255, 0.24)",
+  "--tone-glass-specular-mid": "rgba(255, 255, 255, 0.08)",
+  "--tone-font-display": TONE_FONT_DISPLAY_FALLBACK,
+  "--tone-font-sans": TONE_FONT_SANS_FALLBACK,
+  "--tone-font-mono": TONE_FONT_MONO_FALLBACK,
+};
+
+function createThemeTokenReader(): {
+  read: (tokenOrExpr: string) => string;
+  readColor: (tokenOrExpr: string) => string;
+  dispose: () => void;
+} {
   let probe: HTMLDivElement | null = null;
-  let computed: CSSStyleDeclaration | null = null;
+  let rootComputed: CSSStyleDeclaration | null = null;
+  let probeComputed: CSSStyleDeclaration | null = null;
+  const isLight =
+    typeof document !== "undefined" &&
+    document.documentElement.getAttribute("data-theme") === "light";
+  const fallbacks = isLight ? TONE_SAND_LIGHT_FALLBACKS : TONE_SAND_DARK_FALLBACKS;
+
+  if (typeof document !== "undefined") {
+    rootComputed = window.getComputedStyle(document.documentElement);
+  }
   if (typeof document !== "undefined" && document.body) {
     probe = document.createElement("div");
-    probe.setAttribute("data-theme", "dark");
+    probe.setAttribute("data-theme", isLight ? "light" : "dark");
     probe.setAttribute("aria-hidden", "true");
     const rootAccent = document.documentElement.getAttribute("data-tone-accent");
     if (rootAccent) {
       probe.setAttribute("data-tone-accent", rootAccent);
     }
+    const rootCanvas = document.documentElement.getAttribute("data-tone-canvas");
+    if (rootCanvas) {
+      probe.setAttribute("data-tone-canvas", rootCanvas);
+    }
     probe.style.position = "fixed";
     probe.style.visibility = "hidden";
     probe.style.pointerEvents = "none";
     document.body.appendChild(probe);
-    computed = window.getComputedStyle(probe);
+    probeComputed = window.getComputedStyle(probe);
   }
 
   const read = (tokenOrExpr: string): string => {
@@ -90,48 +145,56 @@ function createDarkTokenReader(): { read: (tokenOrExpr: string) => string; dispo
     const match = /^var\(\s*(--[a-zA-Z0-9_-]+)\s*(?:,\s*([^)]+))?\)$/.exec(trimmed);
     const varName = match?.[1] ?? (trimmed.startsWith("--") ? trimmed : null);
     if (!varName) return trimmed;
-    const live = computed?.getPropertyValue(varName).trim();
+    const live =
+      probeComputed?.getPropertyValue(varName).trim() ||
+      rootComputed?.getPropertyValue(varName).trim();
     if (live) return live;
-    return TONE_DARK_FALLBACKS[varName] ?? match?.[2]?.trim() ?? "#eeeeec";
+    return fallbacks[varName] ?? match?.[2]?.trim() ?? fallbacks["--tone-accent"] ?? "";
+  };
+
+  const readColor = (tokenOrExpr: string): string => {
+    const raw = read(tokenOrExpr);
+    if (!probe || typeof window === "undefined") return raw;
+    try {
+      probe.style.color = "";
+      probe.style.color = raw;
+      const resolved = window.getComputedStyle(probe).color.trim();
+      if (resolved && resolved !== "rgba(0, 0, 0, 0)") return resolved;
+    } catch {
+      // Fall back to raw token string in headless test environments
+    }
+    return raw;
   };
 
   return {
     read,
+    readColor,
     dispose: () => {
       probe?.remove();
       probe = null;
-      computed = null;
+      rootComputed = null;
+      probeComputed = null;
     },
   };
 }
 
 function colorWithAlpha(color: string, alpha: number): string {
   const c = color.trim();
-  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c);
-  if (hex?.[1]) {
-    const raw = hex[1];
-    const full =
-      raw.length === 3
-        ? raw
-            .split("")
-            .map((ch) => ch + ch)
-            .join("")
-        : raw;
-    const r = Number.parseInt(full.slice(0, 2), 16);
-    const g = Number.parseInt(full.slice(2, 4), 16);
-    const b = Number.parseInt(full.slice(4, 6), 16);
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  }
-  const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(c);
+  const rgb =
+    /^rgba?\(\s*(\d+(?:\.\d+)?)\s*[,\s]\s*(\d+(?:\.\d+)?)\s*[,\s]\s*(\d+(?:\.\d+)?)/i.exec(c);
   if (rgb) {
     return `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, ${alpha})`;
   }
-  return c;
+  const oklch = /^oklch\(\s*([^/)]+?)\s*(?:\/\s*[^)]+)?\)$/i.exec(c);
+  if (oklch?.[1]) {
+    return `oklch(${oklch[1].trim()} / ${alpha})`;
+  }
+  return `color-mix(in srgb, ${c} ${Math.round(alpha * 100)}%, transparent)`;
 }
 
 /**
  * Renders a privacy-redacted, social-ready PNG status card (1200x630 OG aspect ratio)
- * in Tone UI v12.0's dark register by resolving live `--tone-*` CSS custom properties.
+ * in Tone UI v1.3 by resolving live `--tone-*` CSS custom properties from the active theme root.
  * Intentionally omits absolute host paths, raw exit IP addresses, and account emails.
  */
 export async function renderBoxShareCardBlob(input: BoxShareCardInput): Promise<Blob> {
@@ -145,22 +208,23 @@ export async function renderBoxShareCardBlob(input: BoxShareCardInput): Promise<
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas 2D context unavailable");
 
-  const tokens = createDarkTokenReader();
+  const tokens = createThemeTokenReader();
   try {
-    const bgCanvas = tokens.read("--tone-bg");
-    const bgCard = tokens.read("--tone-bg-card");
-    const bgElevated = tokens.read("--tone-bg-elevated");
-    const ink = tokens.read("--tone-ink");
-    const inkMuted = tokens.read("--tone-ink-muted");
-    const inkFaint = tokens.read("--tone-ink-faint");
-    const border = tokens.read("--tone-border");
-    const borderStrong = tokens.read("--tone-border-strong");
-    const aura = tokens.read(derived.meta.auraColor);
-    const accent = tokens.read("--tone-accent");
-    const success = tokens.read("--tone-success");
-    const warning = tokens.read("--tone-warning");
-    const aiColor = tokens.read("--tone-ai");
+    const bgCanvas = tokens.readColor("--tone-bg");
+    const bgCard = tokens.readColor("--tone-bg-surface");
+    const bgElevated = tokens.readColor("--tone-bg-subtle");
+    const ink = tokens.readColor("--tone-ink");
+    const inkMuted = tokens.readColor("--tone-ink-muted");
+    const inkFaint = tokens.readColor("--tone-ink-faint");
+    const border = tokens.readColor("--tone-border");
+    const borderStrong = tokens.readColor("--tone-border-strong");
+    const aura = tokens.readColor(derived.meta.auraColor);
+    const accent = tokens.readColor("--tone-accent");
+    const success = tokens.readColor("--tone-success");
+    const warning = tokens.readColor("--tone-warning");
+    const aiColor = tokens.readColor("--tone-ai");
     const specularMid = tokens.read("--tone-glass-specular-mid");
+    const displayStack = tokens.read("--tone-font-display");
     const sansStack = tokens.read("--tone-font-sans");
     const monoStack = tokens.read("--tone-font-mono");
 
@@ -264,14 +328,14 @@ export async function renderBoxShareCardBlob(input: BoxShareCardInput): Promise<
     ctx.fillStyle = inkMuted;
     ctx.fillText(whisperText, whisperX + 24, whisperY + 18.5, whisperW - 34);
 
-    // Outer brass-tinted hairline stroke + four collectible brass corner clasps
+    // Outer Claude Orange accent hairline stroke + four collectible corner clasps
     drawRoundedRect(ctx, capX, capY, capW, capH, 32);
-    ctx.strokeStyle = colorWithAlpha(warning, 0.42);
+    ctx.strokeStyle = colorWithAlpha(accent, 0.36);
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
     ctx.save();
-    ctx.strokeStyle = colorWithAlpha(warning, 0.72);
+    ctx.strokeStyle = colorWithAlpha(accent, 0.78);
     ctx.lineWidth = 2.6;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
@@ -337,7 +401,7 @@ export async function renderBoxShareCardBlob(input: BoxShareCardInput): Promise<
     }
 
     ctx.fillStyle = ink;
-    ctx.font = `600 22px ${sansStack}`;
+    ctx.font = `600 22px ${displayStack}`;
     const titleWidth = ctx.measureText("LadyBox").width;
     ctx.fillText("LadyBox", titleOffsetX, 127);
 
@@ -362,7 +426,7 @@ export async function renderBoxShareCardBlob(input: BoxShareCardInput): Promise<
 
     // Crisp 600-weight sans display headline
     ctx.fillStyle = ink;
-    ctx.font = `600 30px ${sansStack}`;
+    ctx.font = `600 30px ${displayStack}`;
     ctx.fillText(derived.meta.headline, rx, 204, maxW);
 
     // 2x2 Telemetry Cards (dark card plane + crisp hairline)

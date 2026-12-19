@@ -45,9 +45,9 @@ export class DiagnosticBoundary extends Component<
   override render(): ReactNode {
     if (!this.state.failed) return this.props.children;
     return (
-      <div className="diagnostic-fallback-viewport fixed inset-0 z-50 h-dvh min-h-dvh w-full overflow-y-auto bg-[var(--tone-bg)] px-4 py-10 text-[length:var(--tone-text-base)] text-[var(--tone-ink)]">
+      <div className="diagnostic-fallback-viewport fixed inset-0 z-[var(--tone-z-modal)] h-dvh min-h-dvh w-full overflow-y-auto bg-[var(--tone-bg)] px-4 py-10 text-[length:var(--tone-text-base)] text-[var(--tone-ink)]">
         <main className="diagnostic-fallback tone-card tn-prose-cjk mx-auto grid max-w-[560px] gap-3.5 p-7 shadow-[var(--tone-shadow-lg)]">
-          <h2 className="tone-display-heading m-0 font-sans text-[length:var(--tone-text-xl)] leading-[1.3] font-semibold tracking-[-0.02em] text-[var(--tone-ink)]">
+          <h2 className="tone-display-heading m-0 font-sans text-[length:var(--tone-text-xl)] leading-[1.3] font-semibold text-[var(--tone-ink)]">
             工作台显示遇到异常
           </h2>
           <Suspense fallback={null}>

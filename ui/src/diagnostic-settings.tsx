@@ -123,7 +123,7 @@ export function DiagnosticSettings() {
           <ToneButton
             type="button"
             size="sm"
-            variant="soft"
+            variant="secondary"
             loading={busy}
             disabled={busy}
             onClick={() => exportMutation.mutate()}
@@ -137,7 +137,7 @@ export function DiagnosticSettings() {
       {notice && (
         <p
           role="status"
-          className="m-0 border-t border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-5 py-3 text-xs text-[var(--tone-ink-muted)]"
+          className="m-0 border-t border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-5 py-3 text-[length:var(--tone-text-caption)] text-[var(--tone-ink-muted)]"
         >
           {notice}
         </p>

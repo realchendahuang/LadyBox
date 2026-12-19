@@ -20,8 +20,9 @@ const (
 	EventSafety         EventType = "safety"
 	EventClaudeAccounts EventType = "claude.accounts"
 	EventDiagnostics    EventType = "diagnostics"
-	EventIDEStatus      EventType = "ide.status"
-	EventIDESessions    EventType = "ide.sessions"
+	EventIDEStatus        EventType = "ide.status"
+	EventIDESessions      EventType = "ide.sessions"
+	EventSecureLoginState EventType = "secure_login_state"
 )
 
 // AllTopics lists the domain event streams multiplexed over /api/control/ws.
@@ -34,6 +35,7 @@ var AllTopics = []EventType{
 	EventDiagnostics,
 	EventIDEStatus,
 	EventIDESessions,
+	EventSecureLoginState,
 }
 
 // Envelope is the sequence-numbered JSON frame emitted on /api/control/ws.
@@ -149,4 +151,16 @@ type IDESessionsPayload struct {
 	ActiveProject string          `json:"active_project,omitempty"`
 	UpdatedAt     string          `json:"updated_at"`
 	Error         string          `json:"error,omitempty"`
+}
+
+// SecureLoginStatePayload pushes in-VM clean Firefox Secure Login Pod lifecycle updates.
+type SecureLoginStatePayload struct {
+	Active         bool   `json:"active"`
+	Phase          string `json:"phase" enum:"idle,installing,starting,ready,error"`
+	Engine         string `json:"engine"`
+	AccountID      string `json:"account_id"`
+	URL            string `json:"url,omitempty"`
+	Source         string `json:"source,omitempty" enum:"manual,oauth,google_fallback"`
+	OAuthCompleted bool   `json:"oauth_completed,omitempty"`
+	Message        string `json:"message,omitempty"`
 }

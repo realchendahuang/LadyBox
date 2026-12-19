@@ -1992,7 +1992,12 @@ describe("IdeWorkspaceView", () => {
     // 3. IdeSidebar enforces space over nested borders, hover-revealed project actions, quiet empty projects, and 2-row footer without duplicate LadyBox status card
     const sidebar = container.querySelector("aside.ide-sidebar") as HTMLElement;
     expect(sidebar.querySelector(".ide-sidebar-selected")).toBeNull();
-    expect(sidebar.querySelector(".tone-kbd")).toBeNull();
+    const sidebarKbds = Array.from(sidebar.querySelectorAll('[data-slot="kbd"]'));
+    expect(sidebarKbds).toHaveLength(2);
+    for (const kbd of sidebarKbds) {
+      expect(kbd.className).toContain("!border-0");
+      expect(kbd.className).toContain("!shadow-none");
+    }
     expect(sidebar.querySelector(".tone-hover-card")).toBeNull();
     expect(sidebar.querySelector(".group\\/companion")).toBeNull();
     expect(screen.queryByRole("button", { name: "LadyBox 迷你伴侣" })).toBeNull();

@@ -1,5 +1,9 @@
+import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import {
+  AlertCircle,
+  AlertTriangle,
   ArrowRight,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock3,
@@ -7,9 +11,10 @@ import {
   Cpu,
   FileText,
   Globe2,
-  LoaderCircle,
+  Info,
   MapPin,
   MemoryStick,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Plug,
@@ -20,7 +25,15 @@ import {
   ShieldCheck,
   UsersRound,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { AppUpdateButton, type UseAppUpdatesResult } from "../app-updates";
 import { useAppearance } from "../appearance";
 import type { ClaudeAccountProfile } from "../claude-accounts";
@@ -43,17 +56,27 @@ import {
   MOTION_EASE,
   m,
   reducedMotionMode,
+  TONE_EXIT_TRANSITION,
   useReducedMotionActive,
 } from "../motion";
 import { NetworkLatency } from "../network-latency";
-import { BTN_ICON, GLASS_ELEVATED } from "../panel-ui";
 import type { NetworkStateResult } from "../safety-state";
 import { useNativeOverlayMask, useOverlayStore, useWorkbenchStore } from "../stores";
 import type { BrowserDisplayMode } from "../stores/ide";
 import type { WorkspaceTab } from "../stores/workspace";
 import type { ProxyState, WorkbenchSettings, WorkbenchStatus } from "../types/workbench";
 import { LadyBoxMark } from "./LadyBoxMark";
-import { TONE_ICON_STROKE, ToneButton, ToneGlassSurfaceContext, TonePortal } from "./tone";
+import {
+  TONE_ICON_STROKE,
+  ToneButton,
+  ToneGlassSurfaceContext,
+  ToneGlassTierContext,
+  ToneKbd,
+  ToneProgress,
+  ToneSpinner,
+  useModalStack,
+  useToneBasePortal,
+} from "./tone";
 import { WarmRayMark } from "./WarmRayMark";
 import { WorkbenchTabStrip } from "./WorkbenchTabStrip";
 
@@ -199,6 +222,7 @@ export function WorkbenchTopBar({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const popoverId = useId();
+  const portal = useToneBasePortal();
 
   useEffect(() => {
     return () => {
@@ -262,6 +286,11 @@ export function WorkbenchTopBar({
     if (restoreFocus) triggerRef.current?.focus();
   }, []);
 
+  const handleEscapeClose = useCallback(() => {
+    closePopover(true);
+  }, [closePopover]);
+
+  useModalStack(popoverOpen, handleEscapeClose, "floating");
   useNativeOverlayMask(popoverOpen);
 
   useEffect(() => {
@@ -302,6 +331,7 @@ export function WorkbenchTopBar({
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
+        event.stopImmediatePropagation();
         closePopover(true);
         return;
       }
@@ -329,11 +359,11 @@ export function WorkbenchTopBar({
       }
     };
     const onCloseCommand = () => closePopover(isKeyboardModality());
-    document.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("cage-close-modal", onCloseCommand);
     return () => {
       cancelAnimationFrame(frameId);
-      document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("cage-close-modal", onCloseCommand);
     };
   }, [popoverOpen, closePopover]);
@@ -367,11 +397,72 @@ export function WorkbenchTopBar({
   );
   const bridgeError = providersState?.bridge_error?.trim() || "";
   const bridgeRunning = Boolean(providersState?.bridge_running);
-  const bridgeDotColor = bridgeError
-    ? "var(--tone-danger)"
-    : bridgeRunning
-      ? "var(--tone-success)"
-      : "var(--tone-warning)";
+
+  const renderStatusGlyph = (size: number) => {
+    if (connectionError || (offlineRunning && customProviderActive && bridgeError)) {
+      return (
+        <AlertCircle
+          size={size}
+          strokeWidth={TONE_ICON_STROKE}
+          absoluteStrokeWidth
+          className="shrink-0 text-[var(--tone-danger)]"
+          aria-hidden="true"
+        />
+      );
+    }
+    if (
+      busy ||
+      moodMeta.scanning ||
+      resolvedMood === "working" ||
+      (offlineRunning && customProviderActive && !bridgeRunning)
+    ) {
+      return (
+        <ToneSpinner size={size} animated={animateSprites} className="text-[var(--tone-accent)]" />
+      );
+    }
+    if (!running) {
+      return (
+        <Moon
+          size={size}
+          strokeWidth={TONE_ICON_STROKE}
+          absoluteStrokeWidth
+          className="shrink-0 text-[var(--tone-ink-muted)]"
+          aria-hidden="true"
+        />
+      );
+    }
+    if (healthy || (offlineRunning && customProviderActive && bridgeRunning)) {
+      return (
+        <CheckCircle2
+          size={size}
+          strokeWidth={TONE_ICON_STROKE}
+          absoluteStrokeWidth
+          className="shrink-0 text-[var(--tone-success)]"
+          aria-hidden="true"
+        />
+      );
+    }
+    if (offlineRunning) {
+      return (
+        <Info
+          size={size}
+          strokeWidth={TONE_ICON_STROKE}
+          absoluteStrokeWidth
+          className="shrink-0 text-[var(--tone-info)]"
+          aria-hidden="true"
+        />
+      );
+    }
+    return (
+      <AlertTriangle
+        size={size}
+        strokeWidth={TONE_ICON_STROKE}
+        absoluteStrokeWidth
+        className="shrink-0 text-[var(--tone-warning)]"
+        aria-hidden="true"
+      />
+    );
+  };
 
   const pillLabel = connectionError
     ? "连接中断"
@@ -413,17 +504,13 @@ export function WorkbenchTopBar({
 
   const popoverStatusSubtitle = connectionError
     ? "请检查后台连接"
-    : busy
-      ? "请稍候"
-      : !running
-        ? "隔离虚拟机已休眠"
-        : healthy
-          ? "隔离虚拟机已就绪"
-          : offlineRunning
-            ? customProviderActive
-              ? bridgeError || (bridgeRunning ? "本机模型桥接就绪" : "正在建立本机模型桥接")
-              : "仅本地工作区可用"
-            : "等待网络与环境检查";
+    : busy || !running || healthy
+      ? ""
+      : offlineRunning
+        ? customProviderActive
+          ? bridgeError || (bridgeRunning ? "" : "正在建立本机模型桥接")
+          : "仅本地工作区可用"
+        : "等待网络与环境检查";
 
   const shortTimezone = formatShortTimezone(settings.timezone);
   const showOfflineQuickActions = Boolean(
@@ -533,13 +620,34 @@ export function WorkbenchTopBar({
       : `${memPct}%`;
   const showResources = Boolean(running && (cpuPct !== null || memPct !== null));
 
+  const popoverRowBtnClass =
+    "h-auto min-h-[40px] w-full justify-start gap-2.5 rounded-none border-0 bg-transparent px-3 py-2 text-left font-normal transition-[transform,background-color,color] duration-[var(--tone-dur-micro)] ease-[var(--tone-ease-out)] hover:bg-[var(--tone-bg-hover)]";
+
   const popoverOverlay = (
-    <AnimatePresence>
-      {popoverOpen && (
-        <>
-          {/* Full-viewport click-capture scrim ensures clicks over IDE iframe / VNC canvas dismiss reliably */}
+    <BaseDialog.Root
+      open={popoverOpen}
+      modal={false}
+      disablePointerDismissal
+      onOpenChange={(next, details) => {
+        if (!next) {
+          closePopover(details.reason === "escape-key");
+          return;
+        }
+        setPopoverOpen(true);
+      }}
+    >
+      <BaseDialog.Portal container={portal.container}>
+        <div
+          data-tone-portal-layer="true"
+          {...portal.attrs}
+          className={portal.className || undefined}
+          style={{
+            display: "contents",
+            ...(portal.inlineVars as CSSProperties),
+          }}
+        >
           <div
-            className="macos-titlebar-no-drag fixed inset-0 z-[var(--tone-z-dock)] bg-transparent"
+            className="macos-titlebar-no-drag fixed inset-0 z-tone-dock bg-transparent"
             data-macos-no-drag="true"
             aria-hidden="true"
             onPointerDown={(event) => {
@@ -547,84 +655,74 @@ export function WorkbenchTopBar({
               closePopover(false);
             }}
           />
-
-          <div
+          <BaseDialog.Popup
+            ref={popoverRef}
+            id={popoverId}
+            initialFocus={false}
+            finalFocus={false}
+            tabIndex={-1}
+            aria-label="LadyBox 控制中心"
+            data-slot="popover"
+            data-tone-modal-stack="true"
             data-macos-no-drag="true"
-            style={{ top: popoverPos.top, right: popoverPos.right }}
-            className="macos-titlebar-no-drag fixed z-[var(--tone-z-popover)] w-[356px] max-w-[calc(100vw-20px)]"
+            data-tone-glass-surface="true"
+            data-tone-glass-tier="floating"
+            style={
+              {
+                top: popoverPos.top,
+                right: popoverPos.right,
+                "--tone-parent-radius": "var(--tone-radius-xl)",
+                "--tone-parent-pad": "10px",
+                "--tone-radius-concentric": "calc(var(--tone-radius-xl) - 10px)",
+              } as CSSProperties
+            }
+            className="box-control-popover macos-titlebar-no-drag tone-glass-floating tone-popup-motion tn-prose-cjk tone-focus fixed z-tone-popover max-h-[calc(100dvh-56px)] w-[356px] max-w-[calc(100vw-20px)] overflow-visible rounded-[var(--tone-radius-xl)] border text-[var(--tone-ink)] focus:outline-none focus-visible:shadow-[var(--tone-shadow-focus)]"
           >
-            <m.div
-              ref={popoverRef}
-              id={popoverId}
-              role="dialog"
-              tabIndex={-1}
-              aria-label="LadyBox 控制中心"
-              data-macos-no-drag="true"
-              data-tone-glass-surface="true"
-              data-tone-glass-tier="floating"
-              initial={{ opacity: 0, y: -6, scale: 0.975 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -4, scale: 0.98 }}
-              transition={{ duration: 0.16, ease: MOTION_EASE }}
-              className={`box-control-popover ${GLASS_ELEVATED} tone-chrome-glass-elevated tn-prose-cjk tone-focus relative max-h-[calc(100dvh-56px)] w-full overflow-visible rounded-[28px] focus:outline-none focus-visible:shadow-[var(--tone-shadow-focus)]`}
-            >
-              <div className="tone-scrollbar relative z-10 flex max-h-[calc(100dvh-56px)] flex-col gap-2 overflow-y-auto overscroll-contain rounded-[inherit] p-2.5">
-                <ToneGlassSurfaceContext.Provider value={true}>
+            <div className="tone-scrollbar relative z-10 flex max-h-[calc(100dvh-56px)] flex-col gap-2 overflow-y-auto overscroll-contain rounded-[inherit] p-2.5">
+              <ToneGlassSurfaceContext.Provider value={true}>
+                <ToneGlassTierContext.Provider value="floating">
                   {/* 1. Mini Glass-Box Hero Header + Primary Power Control + Offline Quick Actions */}
-                  <div className="flex flex-col gap-2 rounded-[18px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/80 p-2.5">
+                  <div className="flex flex-col gap-2 rounded-[var(--tone-radius-lg)] bg-[var(--tone-glass-nested-bg)] p-2.5">
                     <div className="flex items-center gap-3">
-                      <button
-                        type="button"
+                      <ToneButton
+                        variant="ghost"
+                        size="icon"
                         onClick={handleHeroTap}
                         title="轻敲玻璃盒互动"
                         aria-label="轻敲玻璃盒互动"
-                        className="tone-pressable relative flex h-[48px] w-[48px] flex-none cursor-[var(--control-cursor,pointer)] items-center justify-center overflow-hidden rounded-[12px] border border-[var(--tone-border)] bg-[var(--tone-bg-stage)] p-0 hover:border-[var(--tone-border-hover)]"
+                        className="relative h-[48px] min-h-[48px] w-[48px] flex-none overflow-hidden rounded-[var(--tone-radius-md)] border-0 bg-[var(--tone-bg-subtle)] p-0 hover:bg-[var(--tone-bg-hover)]"
                       >
-                        <span className="pointer-events-none absolute top-1 left-1 h-2 w-2 rounded-tl-[2px] border-t border-l border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]" />
-                        <span className="pointer-events-none absolute top-1 right-1 h-2 w-2 rounded-tr-[2px] border-t border-r border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]" />
-                        <span className="pointer-events-none absolute bottom-1 left-1 h-2 w-2 rounded-bl-[2px] border-b border-l border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]" />
-                        <span className="pointer-events-none absolute right-1 bottom-1 h-2 w-2 rounded-br-[2px] border-r border-b border-[color-mix(in_srgb,var(--tone-warning)_65%,var(--tone-border-strong))]" />
+                        <span className="pointer-events-none absolute top-1 left-1 h-2 w-2 rounded-tl-[2px] border-t border-l border-[color-mix(in_srgb,var(--tone-accent)_50%,var(--tone-border-strong))]" />
+                        <span className="pointer-events-none absolute top-1 right-1 h-2 w-2 rounded-tr-[2px] border-t border-r border-[color-mix(in_srgb,var(--tone-accent)_50%,var(--tone-border-strong))]" />
+                        <span className="pointer-events-none absolute bottom-1 left-1 h-2 w-2 rounded-bl-[2px] border-b border-l border-[color-mix(in_srgb,var(--tone-accent)_50%,var(--tone-border-strong))]" />
+                        <span className="pointer-events-none absolute right-1 bottom-1 h-2 w-2 rounded-br-[2px] border-r border-b border-[color-mix(in_srgb,var(--tone-accent)_50%,var(--tone-border-strong))]" />
                         <img
                           src={moodSprite}
                           alt=""
                           className="h-[40px] w-[40px] object-contain select-none"
                           draggable={false}
                         />
-                      </button>
+                      </ToneButton>
 
                       <div className="grid min-w-0 flex-1 gap-0.5">
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <span
-                            className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
-                              busy || moodMeta.scanning || resolvedMood === "working"
-                                ? "animate-pulse motion-reduce:animate-none"
-                                : ""
-                            }`}
-                            style={{
-                              backgroundColor: connectionError
-                                ? "var(--tone-danger)"
-                                : offlineRunning
-                                  ? customProviderActive
-                                    ? bridgeDotColor
-                                    : "var(--tone-info)"
-                                  : moodMeta.auraColor,
-                            }}
-                            aria-hidden="true"
-                          />
+                          {renderStatusGlyph(13)}
                           <span className="truncate text-[13px] leading-tight font-semibold text-[var(--tone-ink)]">
                             {busy && status.job?.message ? status.job.message : popoverStatusTitle}
                           </span>
                         </div>
-                        <span className="truncate pl-3 text-xs leading-tight text-[var(--tone-ink-muted)]">
-                          {popoverStatusSubtitle}
-                        </span>
+                        {popoverStatusSubtitle && (
+                          <span className="truncate text-xs leading-tight text-[var(--tone-ink-muted)]">
+                            {popoverStatusSubtitle}
+                          </span>
+                        )}
                       </div>
 
                       {!running && !busy && onStart ? (
                         <ToneButton
                           variant="primary"
                           size="xs"
-                          className="h-7 shrink-0 rounded-full px-3 text-xs whitespace-nowrap"
+                          className="h-7 shrink-0 rounded-[var(--tone-radius-pill)] px-3 text-xs whitespace-nowrap"
                           disabled={!canWake}
                           onClick={() => {
                             closePopover(false);
@@ -642,9 +740,9 @@ export function WorkbenchTopBar({
                         </ToneButton>
                       ) : (
                         <ToneButton
-                          variant="outline"
+                          variant="secondary"
                           size="xs"
-                          className="h-7 shrink-0 rounded-full px-3 text-xs whitespace-nowrap hover:enabled:border-[var(--tone-danger-border)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]"
+                          className="h-7 shrink-0 rounded-[var(--tone-radius-pill)] px-3 text-xs whitespace-nowrap hover:enabled:border-[var(--tone-danger-border)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]"
                           disabled={
                             Boolean(startRequest) ||
                             (!running && !busy) ||
@@ -671,9 +769,9 @@ export function WorkbenchTopBar({
                       <div className="flex items-center gap-1.5 border-t border-[var(--tone-border-subtle)] pt-2">
                         {showProviderQuickAction && (
                           <ToneButton
-                            variant="soft-accent"
+                            variant="secondary"
                             size="xs"
-                            className="h-7 flex-1 rounded-full px-2.5 text-xs whitespace-nowrap"
+                            className="h-7 flex-1 rounded-[var(--tone-radius-pill)] px-2.5 text-xs whitespace-nowrap"
                             onClick={() => {
                               closePopover(false);
                               if (onOpenProviders) onOpenProviders();
@@ -690,9 +788,9 @@ export function WorkbenchTopBar({
                           </ToneButton>
                         )}
                         <ToneButton
-                          variant="soft"
+                          variant="secondary"
                           size="xs"
-                          className={`h-7 rounded-full px-2.5 text-xs whitespace-nowrap ${
+                          className={`h-7 rounded-[var(--tone-radius-pill)] px-2.5 text-xs whitespace-nowrap ${
                             showProviderQuickAction ? "shrink-0" : "flex-1"
                           }`}
                           onClick={() => {
@@ -713,12 +811,13 @@ export function WorkbenchTopBar({
                   </div>
 
                   {/* 2. Box Capabilities & Environment Telemetry Rows */}
-                  <div className="divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[18px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/80">
+                  <div className="divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[var(--tone-radius-lg)] bg-[var(--tone-glass-nested-bg)]">
                     {/* Row 1: Isolated Browser + Split Toggle / claude.ai Shortcut */}
                     <div className="flex min-h-[40px] items-center transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]">
-                      <button
-                        type="button"
-                        className="flex min-w-0 flex-1 cursor-[var(--control-cursor,default)] items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left disabled:cursor-default disabled:opacity-55"
+                      <ToneButton
+                        variant="ghost"
+                        size="sm"
+                        className="h-auto min-h-[40px] min-w-0 flex-1 justify-start gap-2.5 rounded-none border-0 bg-transparent px-3 py-2 text-left font-normal hover:bg-transparent disabled:opacity-55"
                         disabled={!browserReady || (!onOpenBrowser && !onToggleBrowser)}
                         onClick={() => {
                           closePopover(false);
@@ -744,7 +843,7 @@ export function WorkbenchTopBar({
                             {browserBadge}
                           </span>
                         )}
-                      </button>
+                      </ToneButton>
                       {browserReady ? (
                         showSplitControl || showClaudeWeb ? (
                           <div className="mr-2.5 flex flex-none items-center gap-1.5">
@@ -755,9 +854,9 @@ export function WorkbenchTopBar({
                             )}
                             {showSplitControl && (
                               <ToneButton
-                                variant={isSplitBrowser ? "soft-accent" : "soft"}
+                                variant={isSplitBrowser ? "primary" : "secondary"}
                                 size="xs"
-                                className="h-6 rounded-full px-2 text-xs whitespace-nowrap"
+                                className="h-6 rounded-[var(--tone-radius-pill)] px-2 text-xs whitespace-nowrap"
                                 aria-pressed={isSplitBrowser}
                                 onClick={() => {
                                   closePopover(false);
@@ -765,7 +864,7 @@ export function WorkbenchTopBar({
                                 }}
                               >
                                 <Columns2
-                                  size={11}
+                                  size={12}
                                   strokeWidth={TONE_ICON_STROKE}
                                   absoluteStrokeWidth
                                   aria-hidden="true"
@@ -775,16 +874,16 @@ export function WorkbenchTopBar({
                             )}
                             {showClaudeWeb && (
                               <ToneButton
-                                variant="soft"
+                                variant="secondary"
                                 size="xs"
-                                className="h-6 rounded-full px-2 text-xs whitespace-nowrap"
+                                className="h-6 rounded-[var(--tone-radius-pill)] px-2 text-xs whitespace-nowrap"
                                 onClick={() => {
                                   closePopover(false);
                                   onOpenClaudeWeb?.();
                                 }}
                               >
                                 <WarmRayMark
-                                  size={11}
+                                  size={12}
                                   className="shrink-0 text-[var(--tone-accent)]"
                                 />
                                 <span>claude.ai</span>
@@ -808,9 +907,10 @@ export function WorkbenchTopBar({
                     </div>
 
                     {/* Row 2: Claude Accounts */}
-                    <button
-                      type="button"
-                      className="flex min-h-[40px] w-full cursor-[var(--control-cursor,default)] items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]"
+                    <ToneButton
+                      variant="ghost"
+                      size="sm"
+                      className={popoverRowBtnClass}
                       onClick={() => {
                         closePopover(false);
                         if (onOpenAccounts) onOpenAccounts();
@@ -847,12 +947,13 @@ export function WorkbenchTopBar({
                         className="shrink-0 text-[var(--tone-ink-faint)]"
                         aria-hidden="true"
                       />
-                    </button>
+                    </ToneButton>
 
                     {/* Row 2.5: Custom Model Providers */}
-                    <button
-                      type="button"
-                      className="flex min-h-[40px] w-full cursor-[var(--control-cursor,default)] items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]"
+                    <ToneButton
+                      variant="ghost"
+                      size="sm"
+                      className={popoverRowBtnClass}
                       onClick={() => {
                         closePopover(false);
                         if (onOpenProviders) onOpenProviders();
@@ -874,12 +975,6 @@ export function WorkbenchTopBar({
                         模型供应商
                       </span>
                       <span className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
-                        {customProviderActive && (
-                          <span
-                            className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--tone-success)]"
-                            aria-hidden="true"
-                          />
-                        )}
                         <span
                           className={`truncate text-xs ${
                             customProviderActive
@@ -898,15 +993,20 @@ export function WorkbenchTopBar({
                         className="shrink-0 text-[var(--tone-ink-faint)]"
                         aria-hidden="true"
                       />
-                    </button>
+                    </ToneButton>
 
                     {/* Row 3: Safety Airlock */}
-                    <button
-                      type="button"
-                      className="flex min-h-[40px] w-full cursor-[var(--control-cursor,default)] items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]"
+                    <ToneButton
+                      variant="ghost"
+                      size="sm"
+                      className={popoverRowBtnClass}
                       onClick={() => {
                         closePopover(false);
-                        openSafetyCenter("checks");
+                        openSafetyCenter(
+                          safetyPill?.tone === "danger" || safetyPill?.tone === "warning"
+                            ? "overview"
+                            : "checks",
+                        );
                       }}
                       title={safetyTitle || undefined}
                     >
@@ -979,13 +1079,14 @@ export function WorkbenchTopBar({
                         className="shrink-0 text-[var(--tone-ink-faint)]"
                         aria-hidden="true"
                       />
-                    </button>
+                    </ToneButton>
 
                     {/* Row 4: Proxy Exit & Live Latency */}
                     <div className="flex min-h-[40px] items-center transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]">
-                      <button
-                        type="button"
-                        className="flex min-w-0 flex-1 cursor-[var(--control-cursor,default)] items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left"
+                      <ToneButton
+                        variant="ghost"
+                        size="sm"
+                        className="h-auto min-h-[40px] min-w-0 flex-1 justify-start gap-2.5 rounded-none border-0 bg-transparent px-3 py-2 text-left font-normal hover:bg-transparent"
                         onClick={() => {
                           closePopover(false);
                           openSettings("network", setupProxy ? "add-proxy-source" : "");
@@ -1013,7 +1114,7 @@ export function WorkbenchTopBar({
                             {setupProxy ? "未配置" : "未选择"}
                           </span>
                         ) : null}
-                      </button>
+                      </ToneButton>
                       {latencyEnabled ? (
                         <div className="tone-tabular flex-none pr-2.5 text-[var(--tone-ink-muted)]">
                           <NetworkLatency
@@ -1035,9 +1136,10 @@ export function WorkbenchTopBar({
                     </div>
 
                     {/* Row 5: Environment Clock & Timezone */}
-                    <button
-                      type="button"
-                      className="flex min-h-[40px] w-full cursor-[var(--control-cursor,default)] items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]"
+                    <ToneButton
+                      variant="ghost"
+                      size="sm"
+                      className={popoverRowBtnClass}
                       onClick={() => {
                         closePopover(false);
                         openSettings("region");
@@ -1077,14 +1179,15 @@ export function WorkbenchTopBar({
                         className="shrink-0 text-[var(--tone-ink-faint)]"
                         aria-hidden="true"
                       />
-                    </button>
+                    </ToneButton>
 
                     {/* Row 6: Global Command Palette */}
                     {onOpenCommandPalette && !connectionError && (
-                      <button
-                        type="button"
+                      <ToneButton
+                        variant="ghost"
+                        size="sm"
                         data-testid="control-center-command-palette"
-                        className="flex min-h-[40px] w-full cursor-[var(--control-cursor,default)] items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]"
+                        className={popoverRowBtnClass}
                         onClick={() => {
                           closePopover(false);
                           onOpenCommandPalette();
@@ -1101,12 +1204,7 @@ export function WorkbenchTopBar({
                           命令面板
                         </span>
                         <span className="flex min-w-0 flex-1 items-center justify-end">
-                          <kbd
-                            style={{ fontFamily: "var(--tone-font-kbd, var(--tone-font-mono))" }}
-                            className="tone-tabular text-xs leading-none font-normal text-[var(--tone-ink-muted)]"
-                          >
-                            ⌘K
-                          </kbd>
+                          <ToneKbd>⌘K</ToneKbd>
                         </span>
                         <ChevronRight
                           size={13}
@@ -1115,15 +1213,16 @@ export function WorkbenchTopBar({
                           className="shrink-0 text-[var(--tone-ink-faint)]"
                           aria-hidden="true"
                         />
-                      </button>
+                      </ToneButton>
                     )}
                   </div>
 
-                  {/* 3. Live Hardware Resources (100% Opaque Subtle Card) */}
+                  {/* 3. Live Hardware Resources (Recessed Borderless Well Inside Floating Glass) */}
                   {showResources && (
-                    <button
-                      type="button"
-                      className="flex w-full cursor-[var(--control-cursor,default)] flex-col gap-2 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-3 py-2.5 text-left transition-colors duration-[var(--tone-dur-micro)] hover:border-[var(--tone-border-hover)] hover:bg-[var(--tone-bg-hover)]"
+                    <ToneButton
+                      variant="ghost"
+                      size="sm"
+                      className="h-auto w-full rounded-[var(--tone-radius-lg)] border-0 bg-[var(--tone-glass-nested-bg)] px-3 py-2.5 text-left font-normal hover:bg-[var(--tone-bg-hover)] [&_.tone-btn-label]:flex-col [&_.tone-btn-label]:items-stretch [&_.tone-btn-label]:gap-2"
                       onClick={() => {
                         closePopover(false);
                         openSettings("resources");
@@ -1146,16 +1245,12 @@ export function WorkbenchTopBar({
                               {cpuPct}%
                             </span>
                           </div>
-                          <div className="h-1.5 overflow-hidden rounded-full bg-[var(--tone-bg-muted)]">
-                            <div
-                              className="h-full rounded-full transition-[width] duration-[var(--tone-dur-surface)]"
-                              style={{
-                                width: `${cpuPct}%`,
-                                backgroundColor:
-                                  cpuPct >= 85 ? "var(--tone-danger)" : "var(--tone-primary)",
-                              }}
-                            />
-                          </div>
+                          <ToneProgress
+                            value={cpuPct}
+                            tone={cpuPct >= 85 ? "danger" : "primary"}
+                            size="sm"
+                            ariaLabel="CPU 负载"
+                          />
                         </div>
                       )}
 
@@ -1187,27 +1282,24 @@ export function WorkbenchTopBar({
                               {memDisplayLabel}
                             </span>
                           </div>
-                          <div className="h-1.5 overflow-hidden rounded-full bg-[var(--tone-bg-muted)]">
-                            <div
-                              className="h-full rounded-full transition-[width] duration-[var(--tone-dur-surface)]"
-                              style={{
-                                width: `${memPct}%`,
-                                backgroundColor:
-                                  memPct >= 85 ? "var(--tone-danger)" : "var(--tone-success)",
-                              }}
-                            />
-                          </div>
+                          <ToneProgress
+                            value={memPct}
+                            tone={memPct >= 85 ? "danger" : "success"}
+                            size="sm"
+                            ariaLabel="内存用量"
+                          />
                         </div>
                       )}
-                    </button>
+                    </ToneButton>
                   )}
 
                   {/* 4. Footer Links */}
                   <div className="flex items-center justify-between gap-2 px-0.5 pt-0.5">
                     {status.job?.log ? (
-                      <button
-                        type="button"
-                        className="inline-flex h-7 cursor-[var(--control-cursor,default)] items-center gap-1 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2 text-xs text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+                      <ToneButton
+                        variant="ghost"
+                        size="xs"
+                        className="h-7 rounded-[var(--tone-radius-sm)] px-2 text-xs text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
                         onClick={() => {
                           closePopover(false);
                           setDetails(true);
@@ -1220,50 +1312,54 @@ export function WorkbenchTopBar({
                           aria-hidden="true"
                         />
                         <span>操作详情</span>
-                      </button>
+                      </ToneButton>
                     ) : (
                       <span />
                     )}
 
-                    <button
-                      type="button"
-                      className="group inline-flex h-7 cursor-[var(--control-cursor,default)] items-center gap-1.5 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2 text-xs font-medium text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]"
+                    <ToneButton
+                      variant="ghost"
+                      size="xs"
+                      className="group h-7 rounded-[var(--tone-radius-sm)] px-2 text-xs font-medium text-[var(--tone-ink)]"
                       onClick={() => {
                         closePopover(false);
                         openManagementPage("box-status");
                       }}
                     >
-                      <LadyBoxMark className="h-4 w-4 rounded-[4px]" />
+                      <LadyBoxMark className="h-4 w-4 rounded-[var(--tone-radius-sm)]" />
                       <span>环境状态与分享</span>
                       <ArrowRight
                         size={12}
                         strokeWidth={TONE_ICON_STROKE}
                         absoluteStrokeWidth
-                        className="text-[var(--tone-ink-muted)] transition-transform duration-150 group-hover:translate-x-0.5"
+                        className="text-[var(--tone-ink-muted)] transition-transform duration-[var(--tone-dur-micro)] group-hover:translate-x-0.5"
                         aria-hidden="true"
                       />
-                    </button>
+                    </ToneButton>
                   </div>
-                </ToneGlassSurfaceContext.Provider>
-              </div>
-            </m.div>
-          </div>
-        </>
-      )}
-    </AnimatePresence>
+                </ToneGlassTierContext.Provider>
+              </ToneGlassSurfaceContext.Provider>
+            </div>
+          </BaseDialog.Popup>
+        </div>
+      </BaseDialog.Portal>
+    </BaseDialog.Root>
   );
 
   return (
     <header
+      data-slot="topbar"
       data-tone-glass-edge="bar"
-      className="workbench-topbar macos-titlebar-drag tone-chrome-glass-bar relative z-[var(--tone-z-header,30)] flex h-[var(--tone-titlebar-h,38px)] min-h-[var(--tone-titlebar-h,38px)] flex-none items-center justify-between gap-2 border-b border-[var(--tone-rail)] px-2.5 text-[var(--tone-ink)] select-none"
+      className="workbench-topbar macos-titlebar-drag tone-glass-bar relative z-tone-header flex h-[var(--tone-titlebar-h,38px)] min-h-[var(--tone-titlebar-h,38px)] flex-none items-center justify-between gap-2 border-b border-[var(--tone-rail)] px-2.5 text-[var(--tone-ink)] select-none"
     >
+      <span ref={portal.probeRef} style={{ display: "none" }} aria-hidden="true" />
       {/* Left zone: sidebar toggle (workspace only) + brand mark */}
       <div className="workbench-topbar-left flex min-w-0 flex-none items-center gap-1">
         {showSidebarToggle && (
-          <button
-            type="button"
-            className={`${BTN_ICON} h-7 min-h-7 w-7 rounded-[var(--tone-radius-sm)] text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]`}
+          <ToneButton
+            variant="ghost"
+            size="icon-sm"
+            className="h-7 min-h-7 w-7 rounded-[var(--tone-radius-sm)] text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
             onClick={onToggleSidebar}
             aria-label={sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
             title={sidebarCollapsed ? "展开侧栏 ⌘B" : "收起侧栏 ⌘B"}
@@ -1284,20 +1380,21 @@ export function WorkbenchTopBar({
                 aria-hidden="true"
               />
             )}
-          </button>
+          </ToneButton>
         )}
 
-        <button
-          type="button"
+        <ToneButton
+          variant="ghost"
+          size="xs"
           aria-label="LadyBox"
-          className="workbench-brand inline-flex h-7 cursor-[var(--control-cursor,default)] items-center gap-1.5 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-1.5 font-sans text-[length:var(--tone-text-caption)] font-semibold tracking-[-0.02em] text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]"
+          className="workbench-brand h-7 gap-1.5 rounded-[var(--tone-radius-sm)] px-1.5 font-sans text-[length:var(--tone-text-caption)] font-semibold tracking-[-0.02em] text-[var(--tone-ink)] active:bg-[var(--tone-bg-active)]"
           onClick={onBrandClick}
         >
           <LadyBoxMark className="h-[18px] w-[18px] flex-none" />
           <span className={`truncate ${unifiedTabsActive ? "max-[1080px]:hidden" : ""}`}>
             LadyBox
           </span>
-        </button>
+        </ToneButton>
       </div>
 
       {/* Center zone: unified Workspace + Browser tab strip when active, otherwise quiet drag region */}
@@ -1331,33 +1428,30 @@ export function WorkbenchTopBar({
                 initial={{ opacity: 0, y: -3 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -3 }}
-                transition={{ duration: 0.15, ease: MOTION_EASE }}
+                transition={{ duration: reducedMotion ? 0 : 0.15, ease: MOTION_EASE }}
                 className="pointer-events-auto max-w-[min(360px,42vw)]"
               >
                 {status.job.log ? (
-                  <button
-                    type="button"
+                  <ToneButton
+                    variant="ghost"
+                    size="xs"
                     onClick={() => setDetails(true)}
-                    className="tone-press tone-focus inline-flex h-6 max-w-full cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-full border-0 bg-[var(--tone-bg-subtle)]/80 px-2.5 text-xs text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+                    className="h-6 max-w-full rounded-[var(--tone-radius-pill)] bg-[var(--tone-bg-subtle)]/80 px-2.5 text-xs text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
                     title="操作详情"
                   >
-                    <LoaderCircle
-                      size={11}
-                      strokeWidth={TONE_ICON_STROKE}
-                      absoluteStrokeWidth
-                      className="spin shrink-0 text-[var(--tone-accent)]"
-                      aria-hidden="true"
+                    <ToneSpinner
+                      size={12}
+                      animated={animateSprites}
+                      className="text-[var(--tone-accent)]"
                     />
                     <span className="truncate">{status.job.message}</span>
-                  </button>
+                  </ToneButton>
                 ) : (
-                  <span className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-full bg-[var(--tone-bg-subtle)]/80 px-2.5 text-xs text-[var(--tone-ink-muted)]">
-                    <LoaderCircle
-                      size={11}
-                      strokeWidth={TONE_ICON_STROKE}
-                      absoluteStrokeWidth
-                      className="spin shrink-0 text-[var(--tone-accent)]"
-                      aria-hidden="true"
+                  <span className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-[var(--tone-radius-pill)] bg-[var(--tone-bg-subtle)]/80 px-2.5 text-xs text-[var(--tone-ink-muted)]">
+                    <ToneSpinner
+                      size={12}
+                      animated={animateSprites}
+                      className="text-[var(--tone-accent)]"
                     />
                     <span className="truncate">{status.job.message}</span>
                   </span>
@@ -1373,9 +1467,10 @@ export function WorkbenchTopBar({
         <AppUpdateButton updates={appUpdates} />
 
         {safetyPill?.tone === "danger" && (
-          <button
-            type="button"
-            className="topbar-armor-pill tone-press tone-tabular tone-focus inline-flex h-[26px] cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-full border-0 bg-[var(--tone-danger-soft)] px-2.5 text-xs font-medium whitespace-nowrap text-[var(--tone-danger-ink)] transition-colors duration-[var(--tone-dur-instant)] hover:brightness-[0.97]"
+          <ToneButton
+            variant="ghost"
+            size="xs"
+            className="topbar-armor-pill tone-tabular h-[26px] rounded-[var(--tone-radius-pill)] bg-[var(--tone-danger-soft)] px-2.5 text-xs font-medium text-[var(--tone-danger-ink)] hover:bg-[var(--tone-danger-soft)] hover:brightness-[0.97]"
             onClick={() => {
               closePopover(false);
               openSafetyCenter("overview");
@@ -1393,42 +1488,52 @@ export function WorkbenchTopBar({
             <span className="tone-tabular text-xs leading-none font-medium">
               {safetyPill.pillLabel}
             </span>
-          </button>
+          </ToneButton>
         )}
 
         <AnimatePresence initial={false}>
           {browserReady && isSplitBrowser && (onToggleBrowser || onOpenBrowser) && (
-            <m.button
+            <m.div
               key="topbar-browser-btn"
-              type="button"
-              initial={{ opacity: 0, scale: 0.94 }}
+              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.94 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.94 }}
-              transition={{ duration: 0.14, ease: MOTION_EASE }}
-              className="topbar-browser-button tone-press tone-focus inline-flex h-7 w-7 shrink-0 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-[var(--tone-radius-md)] border-0 bg-[var(--tone-bg-active)] text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]"
-              onClick={() => {
-                closePopover(false);
-                (onToggleBrowser ?? onOpenBrowser)?.();
-              }}
-              aria-pressed={true}
-              aria-label="收起分屏浏览器"
-              title="收起右侧分屏"
+              exit={
+                reducedMotion
+                  ? { opacity: 0, transition: { duration: 0.08 } }
+                  : { opacity: 0, scale: 0.94, transition: TONE_EXIT_TRANSITION }
+              }
+              transition={{ duration: reducedMotion ? 0.08 : 0.14, ease: MOTION_EASE }}
+              className="inline-flex shrink-0"
             >
-              <Columns2
-                size={14}
-                strokeWidth={TONE_ICON_STROKE}
-                absoluteStrokeWidth
-                className="shrink-0"
-                aria-hidden="true"
-              />
-            </m.button>
+              <ToneButton
+                variant="ghost"
+                size="icon-sm"
+                className="topbar-browser-button h-7 min-h-7 w-7 shrink-0 rounded-[var(--tone-radius-md)] border-0 bg-[var(--tone-bg-active)] text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)]"
+                onClick={() => {
+                  closePopover(false);
+                  (onToggleBrowser ?? onOpenBrowser)?.();
+                }}
+                aria-pressed={true}
+                aria-label="收起分屏浏览器"
+                title="收起右侧分屏"
+              >
+                <Columns2
+                  size={14}
+                  strokeWidth={TONE_ICON_STROKE}
+                  absoluteStrokeWidth
+                  className="shrink-0"
+                  aria-hidden="true"
+                />
+              </ToneButton>
+            </m.div>
           )}
         </AnimatePresence>
 
-        <button
+        <ToneButton
           ref={triggerRef}
-          type="button"
-          className={`box-status-pill tone-press tone-focus group tone-tabular ml-0.5 inline-flex h-[26px] cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-full border pr-2 pl-2.5 text-xs whitespace-nowrap transition-colors duration-[var(--tone-dur-instant)] ${
+          variant="ghost"
+          size="xs"
+          className={`box-status-pill group tone-tabular ml-0.5 h-[26px] min-h-[26px] gap-1.5 rounded-[var(--tone-radius-pill)] border pr-2 pl-2.5 text-xs whitespace-nowrap transition-[transform,border-color,background-color,color] duration-[var(--tone-dur-micro)] ease-[var(--tone-ease-out)] ${
             popoverOpen
               ? "border-[var(--tone-border)] bg-[var(--tone-bg-active)] text-[var(--tone-ink)]"
               : "border-transparent bg-[var(--tone-bg-subtle)]/80 text-[var(--tone-ink)] hover:border-[var(--tone-border)] hover:bg-[var(--tone-bg-hover)]"
@@ -1440,30 +1545,23 @@ export function WorkbenchTopBar({
           aria-label={`环境状态：${pillLabel}`}
           title={`控制中心 · ${moodMeta.label}`}
         >
-          <span
-            className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
-              busy ||
-              moodMeta.scanning ||
-              resolvedMood === "working" ||
-              resolvedMood === "overloaded"
-                ? "animate-pulse motion-reduce:animate-none"
-                : ""
-            }`}
-            style={{
-              backgroundColor: connectionError
-                ? "var(--tone-danger)"
-                : offlineRunning
-                  ? customProviderActive
-                    ? bridgeDotColor
-                    : "var(--tone-info)"
-                  : moodMeta.auraColor,
-            }}
-            aria-hidden="true"
-          />
+          {renderStatusGlyph(12.5)}
 
           <span className="text-xs leading-none font-medium text-[var(--tone-ink)]">
             {pillLabel}
           </span>
+
+          {running && (safetyPill?.tone === "danger" || safetyPill?.tone === "warning") && (
+            <span
+              aria-hidden="true"
+              data-testid="topbar-safety-dot"
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                safetyPill.tone === "danger"
+                  ? "bg-[var(--tone-danger)]"
+                  : "bg-[var(--tone-warning)]"
+              }`}
+            />
+          )}
 
           <ChevronDown
             size={12}
@@ -1476,10 +1574,10 @@ export function WorkbenchTopBar({
             }`}
             aria-hidden="true"
           />
-        </button>
+        </ToneButton>
 
         {/* Control Center Popover portaled outside header backdrop-filter root */}
-        <TonePortal>{popoverOverlay}</TonePortal>
+        {popoverOverlay}
       </div>
 
       {busy && <div className="progress-line" />}

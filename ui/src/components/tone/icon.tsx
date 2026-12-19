@@ -1,9 +1,20 @@
 "use client";
 
-import type { LucideIcon, LucideProps } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Bookmark,
+  CheckCircle2,
+  Circle,
+  Info,
+  LoaderCircle,
+  type LucideIcon,
+  type LucideProps,
+} from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import * as React from "react";
-import { TONE_EASE_OUT, TONE_SPRING_TACTILE } from "../../motion";
+import { isWindowCurrentlyVisible, TONE_EASE_OUT, TONE_SPRING_TACTILE } from "../../motion";
+import { WarmRayMark } from "../WarmRayMark";
 import { useReducedMotion } from "./portal";
 import { TONE_ICON_SIZES, TONE_ICON_STROKE, toneCn } from "./utils";
 
@@ -23,6 +34,114 @@ export interface ToneIconProps extends Omit<LucideProps, "size"> {
  * Unified Tone UI optical icon wrapper enforcing 1.5px strokeWidth + `absoluteStrokeWidth`
  * so every UI glyph shares identical visual weight across 12px–24px scales.
  */
+export type ToneStatusIconTone =
+  | "neutral"
+  | "info"
+  | "success"
+  | "warning"
+  | "destructive"
+  | "accent"
+  | "ai"
+  | "loading";
+
+export interface ToneStatusIconProps {
+  tone?: ToneStatusIconTone;
+  size?: number;
+  label?: string;
+  animated?: boolean;
+  className?: string;
+}
+
+export interface ToneSpinnerProps {
+  size?: number;
+  label?: string;
+  animated?: boolean;
+  className?: string;
+}
+
+/**
+ * Chromeless 1.5px optical spinner gated on reduced-motion and window visibility.
+ */
+export function ToneSpinner({
+  size = 14,
+  label,
+  animated = true,
+  className = "",
+}: ToneSpinnerProps) {
+  const reduced = useReducedMotion();
+  const shouldSpin = animated && !reduced && isWindowCurrentlyVisible();
+  return (
+    <LoaderCircle
+      size={size}
+      strokeWidth={TONE_ICON_STROKE}
+      absoluteStrokeWidth
+      role={label ? "status" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+      data-slot="spinner"
+      className={toneCn("shrink-0", shouldSpin && "tone-spinner", className)}
+    />
+  );
+}
+
+/**
+ * Chromeless 1.5px optical linear status glyph replacing decorative status dots.
+ */
+export function ToneStatusIcon({
+  tone = "neutral",
+  size = 14,
+  label,
+  animated = true,
+  className = "",
+}: ToneStatusIconProps) {
+  if (tone === "loading") {
+    return (
+      <ToneSpinner
+        size={size}
+        label={label}
+        animated={animated}
+        className={toneCn("text-[var(--tone-accent)]", className)}
+      />
+    );
+  }
+  if (tone === "ai") {
+    return (
+      <WarmRayMark
+        size={size}
+        className={toneCn("shrink-0 text-[var(--tone-ai,var(--tone-accent))]", className)}
+      />
+    );
+  }
+  const map: Record<
+    Exclude<ToneStatusIconTone, "loading" | "ai">,
+    { Icon: LucideIcon; colorClass: string }
+  > = {
+    neutral: { Icon: Circle, colorClass: "text-[var(--tone-ink-muted)]" },
+    info: { Icon: Info, colorClass: "text-[var(--tone-info)]" },
+    success: { Icon: CheckCircle2, colorClass: "text-[var(--tone-success)]" },
+    warning: { Icon: AlertTriangle, colorClass: "text-[var(--tone-warning)]" },
+    destructive: { Icon: AlertCircle, colorClass: "text-[var(--tone-danger)]" },
+    accent: { Icon: Bookmark, colorClass: "text-[var(--tone-accent)]" },
+  };
+  const { Icon, colorClass } = map[tone];
+  return (
+    <Icon
+      size={size}
+      strokeWidth={TONE_ICON_STROKE}
+      absoluteStrokeWidth
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+      data-slot="status-icon"
+      data-tone={tone}
+      className={toneCn("shrink-0", colorClass, className)}
+    />
+  );
+}
+
+export const StatusIcon = ToneStatusIcon;
+export const Spinner = ToneSpinner;
+
 export const ToneIcon = React.forwardRef<SVGSVGElement, ToneIconProps>(function ToneIcon(
   {
     icon: Icon,

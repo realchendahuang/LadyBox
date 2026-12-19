@@ -659,6 +659,23 @@ else:
         calls = (self.home / "calls").read_text().splitlines()
         self.assertEqual(calls, ["auth", "usage"])
 
+    def test_runtime_strips_agent_sockets_and_ns_reexec_does_not_preserve_proxy_vars(self):
+        runtime = runpy.run_path(source.with_name("client_runtime.py"), init_globals={"_controller_context": self.env})
+        cleaned = runtime["environment"]({
+            **self.env,
+            "SSH_AUTH_SOCK": "/tmp/agent.sock",
+            "GPG_AGENT_INFO": "/tmp/gpg:0:1",
+            "NODE_USE_ENV_PROXY": "1",
+        })
+        for forbidden in ("SSH_AUTH_SOCK", "GPG_AGENT_INFO", "NODE_USE_ENV_PROXY"):
+            self.assertNotIn(forbidden, cleaned)
+        text = source.read_text(encoding="utf-8")
+        start = text.index("base_keep = (")
+        end = text.index(")", start)
+        base_keep_block = text[start:end]
+        for forbidden in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"):
+            self.assertNotIn(forbidden, base_keep_block)
+
 
 if __name__ == "__main__":
     unittest.main()

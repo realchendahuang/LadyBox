@@ -1,13 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import {
+  Activity,
+  AlertTriangle,
   ArrowLeft,
   Camera,
   Check,
+  CheckCircle2,
   ChevronDown,
   Cpu,
   Download,
+  Flame,
   HardDrive,
   LoaderCircle,
+  Lock,
+  Moon,
   Plug,
   Power,
   RotateCcw,
@@ -18,12 +24,17 @@ import { apiClient, nativeAvailable, unwrapApi } from "../../api";
 import { queryKeys } from "../../api/query-client";
 import { useAppearance } from "../../appearance";
 import type { UseClaudeAccountsResult } from "../../claude-accounts";
-import { ToneFluidPill } from "../../components/tone";
+import {
+  ToneBadge,
+  ToneButton,
+  ToneFluidPill,
+  ToneProgress,
+  ToneSpinner,
+} from "../../components/tone";
 import { WarmRayMark } from "../../components/WarmRayMark";
 import { reducedMotionMode, useReducedMotionActive } from "../../motion";
 import { useNetworkLatency } from "../../network-latency";
 import { useActiveQueryClient } from "../../panel-helpers";
-import { BTN_PRIMARY, BTN_TEXT, STATUS_BADGE } from "../../panel-ui";
 import type { EnvironmentResources } from "../../resources";
 import type { NetworkStateResult } from "../../safety-state";
 import type { SetupProgressDetails } from "../../setup-progress";
@@ -94,6 +105,36 @@ interface NativeDownloadDetail {
 }
 
 const TOTAL_SPRITE_COUNT = LADY_BOX_MOOD_ORDER.length + LADY_BOX_PLAYFUL_ORDER.length;
+
+function renderMoodOptionIcon(moodId: LadyBoxMood, color: string) {
+  const props = {
+    size: 12,
+    strokeWidth: 1.5,
+    absoluteStrokeWidth: true,
+    style: { color },
+    "aria-hidden": true as const,
+  };
+  switch (moodId) {
+    case "ready_idle":
+      return <CheckCircle2 {...props} />;
+    case "working":
+      return <Activity {...props} />;
+    case "overloaded":
+      return <Flame {...props} />;
+    case "checking":
+      return <LoaderCircle {...props} />;
+    case "locked":
+      return <Lock {...props} />;
+    case "booting":
+      return <Power {...props} />;
+    case "installing":
+      return <Download {...props} />;
+    case "sleeping":
+      return <Moon {...props} />;
+    case "recovery":
+      return <AlertTriangle {...props} />;
+  }
+}
 
 interface PreviewMoodSpec {
   running: boolean;
@@ -501,24 +542,32 @@ export function BoxStatusPage({
   const hasComputeBody = hasLiveComputeTelemetry || Boolean(configuredQuotaHeadline);
 
   const ghostToolbarBtnClass =
-    "tone-pressable tone-focus inline-flex min-h-control-md cursor-[var(--control-cursor,pointer)] items-center justify-center gap-1.5 rounded-full border-0 bg-transparent px-3 py-1.5 text-sm font-medium leading-[1.25] whitespace-nowrap text-muted transition-colors duration-[var(--tone-dur-micro)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-strong disabled:cursor-default disabled:opacity-45";
+    "rounded-[var(--tone-radius-pill)] text-[var(--tone-ink-muted)] hover:enabled:text-[var(--tone-ink)]";
   const ghostDrawerBtnClass =
-    "tone-pressable tone-focus inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center justify-center gap-1.5 rounded-full border-0 bg-transparent px-2.5 text-xs font-medium whitespace-nowrap text-muted transition-colors duration-[var(--tone-dur-micro)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-strong disabled:cursor-default disabled:opacity-45";
+    "h-7 rounded-[var(--tone-radius-pill)] px-2.5 text-xs text-[var(--tone-ink-muted)] hover:enabled:text-[var(--tone-ink)]";
 
   return (
     <div className="box-status-page tn-prose-cjk mx-auto my-auto flex w-[min(100%,920px)] flex-col gap-5 py-2 pb-6">
       {/* Quiet Frameless Header: Back on left, progressive Showcase/Share toggle + Power on right */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-        <button type="button" className={ghostToolbarBtnClass} onClick={onBackToWorkspace}>
+        <ToneButton
+          type="button"
+          variant="ghost"
+          size="md"
+          className={ghostToolbarBtnClass}
+          onClick={onBackToWorkspace}
+        >
           <ArrowLeft size={14} strokeWidth={1.5} aria-hidden="true" />
           <span>返回工作区</span>
-        </button>
+        </ToneButton>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <button
+          <ToneButton
             type="button"
+            variant="ghost"
+            size="md"
             className={`${ghostToolbarBtnClass} tone-tabular font-sans tabular-nums ${
-              showcaseOpen ? "bg-[var(--tone-bg-selected)] text-strong" : ""
+              showcaseOpen ? "bg-[var(--tone-bg-selected)] text-[var(--tone-ink)]" : ""
             }`}
             onClick={() => {
               setShowcaseOpen((open) => {
@@ -529,19 +578,21 @@ export function BoxStatusPage({
             aria-expanded={showcaseOpen}
           >
             <WarmRayMark size={13} className="text-[var(--tone-accent)]" />
-            <span>{showcaseOpen ? "收起试演与分享" : `状态预览 · ${TOTAL_SPRITE_COUNT}`}</span>
+            <span>{showcaseOpen ? "收起预览" : `状态预览 · ${TOTAL_SPRITE_COUNT}`}</span>
             <ChevronDown
               size={13}
               strokeWidth={1.5}
               aria-hidden="true"
               className={`transition-transform duration-150 ${showcaseOpen ? "rotate-180" : ""}`}
             />
-          </button>
+          </ToneButton>
 
           {!running ? (
-            <button
+            <ToneButton
               type="button"
-              className={BTN_PRIMARY}
+              variant="primary"
+              size="md"
+              className="rounded-[var(--tone-radius-pill)]"
               disabled={busy || starting || Boolean(connectionError)}
               aria-busy={busy || starting || undefined}
               onClick={() => {
@@ -550,15 +601,17 @@ export function BoxStatusPage({
               }}
             >
               {busy || starting ? (
-                <LoaderCircle size={14} strokeWidth={1.5} className="spin" aria-hidden="true" />
+                <ToneSpinner size={14} animated={animateSprites} />
               ) : (
                 <Power size={14} strokeWidth={1.5} aria-hidden="true" />
               )}
               <span>{busy || starting ? "正在启动…" : "启动隔离环境"}</span>
-            </button>
+            </ToneButton>
           ) : (
-            <button
+            <ToneButton
               type="button"
+              variant="ghost"
+              size="md"
               className={`${ghostToolbarBtnClass} hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]`}
               disabled={busy || stopping || Boolean(connectionError)}
               aria-busy={busy || stopping || undefined}
@@ -569,12 +622,12 @@ export function BoxStatusPage({
               }}
             >
               {stopping ? (
-                <LoaderCircle size={14} strokeWidth={1.5} className="spin" aria-hidden="true" />
+                <ToneSpinner size={14} animated={animateSprites} />
               ) : (
                 <Power size={14} strokeWidth={1.5} aria-hidden="true" />
               )}
               <span>{stopping ? "正在停止…" : "停止虚拟机"}</span>
-            </button>
+            </ToneButton>
           )}
         </div>
       </div>
@@ -591,56 +644,63 @@ export function BoxStatusPage({
         <div className="min-h-0 overflow-hidden">
           {showcaseOpen && (
             <section
-              className="tone-card flex flex-col gap-3 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-3.5"
+              className="tone-card flex flex-col gap-3 rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-surface)] px-4 py-3.5"
               aria-label="状态预览切换栏"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="tone-tabular font-sans text-xs font-medium text-strong tabular-nums">
+                  <span className="tone-tabular font-sans text-xs font-medium text-[var(--tone-ink)] tabular-nums">
                     全部 {TOTAL_SPRITE_COUNT} 种状态预览
                   </span>
                   {previewSprite && (
-                    <button
+                    <ToneButton
                       type="button"
-                      className={`${BTN_TEXT} text-xs`}
+                      variant="link"
+                      size="xs"
                       onClick={() => setPreviewSprite(null)}
                     >
                       <RotateCcw size={12} strokeWidth={1.5} aria-hidden="true" />
                       <span>恢复实时状态</span>
-                    </button>
+                    </ToneButton>
                   )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1">
-                  <button
+                  <ToneButton
                     type="button"
+                    variant="ghost"
+                    size="xs"
                     className={ghostDrawerBtnClass}
                     disabled={exporting}
                     onClick={() => void handleShareCard("copy")}
                   >
                     {exporting ? (
-                      <LoaderCircle size={13} strokeWidth={1.5} className="spin" />
+                      <ToneSpinner size={13} animated={animateSprites} />
                     ) : copiedCard ? (
-                      <Check size={13} strokeWidth={1.5} className="text-success" />
+                      <Check size={13} strokeWidth={1.5} className="text-[var(--tone-success)]" />
                     ) : (
                       <Camera size={13} strokeWidth={1.5} />
                     )}
                     <span>{copiedCard ? "已复制名片" : "复制分享名片"}</span>
-                  </button>
-                  <button
+                  </ToneButton>
+                  <ToneButton
                     type="button"
+                    variant="ghost"
+                    size="xs"
                     className={ghostDrawerBtnClass}
                     disabled={exporting}
                     onClick={() => void handleShareCard("download")}
                   >
                     <Download size={13} strokeWidth={1.5} aria-hidden="true" />
                     <span>保存 PNG</span>
-                  </button>
+                  </ToneButton>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="w-[68px] shrink-0 text-xs font-medium text-muted">系统状态</span>
+                <span className="w-[68px] shrink-0 text-xs font-medium text-[var(--tone-ink-muted)]">
+                  系统状态
+                </span>
                 {LADY_BOX_MOOD_ORDER.map((moodId) => {
                   const item = LADY_BOX_MOODS[moodId];
                   const selected = activeSelection === moodId;
@@ -653,13 +713,7 @@ export function BoxStatusPage({
                       layoutId="box-status-preview-pill"
                       aria-pressed={selected}
                       onClick={() => setPreviewSprite(moodId)}
-                      icon={
-                        <span
-                          className="inline-block h-1.5 w-1.5 rounded-full"
-                          style={{ backgroundColor: item.auraColor }}
-                          aria-hidden="true"
-                        />
-                      }
+                      icon={renderMoodOptionIcon(moodId, item.auraColor)}
                       className="text-xs"
                     >
                       {item.shortLabel}
@@ -669,7 +723,9 @@ export function BoxStatusPage({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--tone-border-subtle)] pt-2">
-                <span className="w-[68px] shrink-0 text-xs font-medium text-muted">场景预览</span>
+                <span className="w-[68px] shrink-0 text-xs font-medium text-[var(--tone-ink-muted)]">
+                  场景预览
+                </span>
                 {LADY_BOX_PLAYFUL_ORDER.map((poseId) => {
                   const item = LADY_BOX_PLAYFUL_META[poseId];
                   const selected = activeSelection === poseId;
@@ -684,10 +740,12 @@ export function BoxStatusPage({
                       onClick={() => setPreviewSprite(poseId)}
                       icon={
                         <span
-                          className="inline-block h-1.5 w-1.5 rounded-full"
-                          style={{ backgroundColor: item.auraColor }}
+                          className="inline-flex items-center"
+                          style={{ color: item.auraColor }}
                           aria-hidden="true"
-                        />
+                        >
+                          <WarmRayMark size={11} />
+                        </span>
                       }
                       className="text-xs"
                     >
@@ -745,74 +803,76 @@ export function BoxStatusPage({
         }`}
       >
         {/* Card 1: Compute Resources & Power */}
-        <section className="tone-card flex flex-col justify-between gap-3 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4">
+        <section className="tone-card flex flex-col justify-between gap-3 rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-surface)] p-4">
           <div className="flex flex-col gap-3">
             <div className="flex min-h-6 items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-strong">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--tone-ink)]">
                 <Cpu
                   size={14}
                   strokeWidth={1.5}
                   absoluteStrokeWidth
-                  className="text-muted"
+                  className="text-[var(--tone-ink-muted)]"
                   aria-hidden="true"
                 />
                 <span>计算资源</span>
               </div>
-              <button
+              <ToneButton
                 type="button"
-                className={BTN_TEXT}
+                variant="link"
+                size="xs"
                 onClick={() => onOpenSettings("resources")}
               >
                 调整配额
-              </button>
+              </ToneButton>
             </div>
 
             {hasLiveComputeTelemetry ? (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-4">
                 {derived.cpuPercent !== null && (
-                  <div className="rounded-lg bg-[var(--tone-bg-subtle)]/75 px-3 py-2.5">
-                    <div className="text-xs text-muted">CPU</div>
-                    <div className="tone-tabular mt-1 font-sans text-[21px] leading-tight font-semibold tracking-[-0.02em] text-strong tabular-nums">
-                      {derived.cpuPercent}%
+                  <div className="min-w-0 space-y-2">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-xs text-[var(--tone-ink-muted)]">CPU</span>
+                      <span className="tone-tabular font-sans text-[21px] leading-tight font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)] tabular-nums">
+                        {derived.cpuPercent}%
+                      </span>
                     </div>
-                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--tone-bg-hover)]">
-                      <div
-                        className="h-full rounded-full bg-[var(--tone-primary)] transition-[width] duration-300"
-                        style={{ width: `${derived.cpuPercent}%` }}
-                      />
-                    </div>
+                    <ToneProgress
+                      value={derived.cpuPercent}
+                      tone="primary"
+                      size="sm"
+                      ariaLabel="CPU 占用"
+                    />
                   </div>
                 )}
                 {derived.memoryPercent !== null && (
-                  <div
-                    className="rounded-lg bg-[var(--tone-bg-subtle)]/75 px-3 py-2.5"
-                    title={derived.memorySummary || undefined}
-                  >
-                    <div className="text-xs text-muted">内存</div>
-                    <div className="tone-tabular mt-1 truncate font-sans text-[21px] leading-tight font-semibold tracking-[-0.02em] text-strong tabular-nums">
-                      {derived.memoryPercent}%
+                  <div className="min-w-0 space-y-2" title={derived.memorySummary || undefined}>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-xs text-[var(--tone-ink-muted)]">内存</span>
+                      <span className="tone-tabular truncate font-sans text-[21px] leading-tight font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)] tabular-nums">
+                        {derived.memoryPercent}%
+                      </span>
                     </div>
-                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--tone-bg-hover)]">
-                      <div
-                        className="h-full rounded-full bg-[var(--tone-success)] transition-[width] duration-300"
-                        style={{ width: `${derived.memoryPercent}%` }}
-                      />
-                    </div>
+                    <ToneProgress
+                      value={derived.memoryPercent}
+                      tone="success"
+                      size="sm"
+                      ariaLabel="内存占用"
+                    />
                   </div>
                 )}
               </div>
             ) : configuredQuotaHeadline ? (
-              <div className="flex flex-col gap-1.5 rounded-lg bg-[var(--tone-bg-subtle)]/75 px-3 py-2.5">
+              <div className="flex flex-col gap-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="tone-tabular truncate font-sans text-sm font-medium text-strong tabular-nums">
+                  <span className="tone-tabular truncate font-sans text-sm font-medium text-[var(--tone-ink)] tabular-nums">
                     {configuredQuotaHeadline}
                   </span>
-                  <span className="shrink-0 text-xs text-muted">
+                  <span className="shrink-0 text-xs text-[var(--tone-ink-muted)]">
                     {resources?.automatic ? "自动配额" : "固定配额"}
                   </span>
                 </div>
                 {resources?.runtime && (
-                  <div className="truncate font-mono text-xs text-muted">
+                  <div className="truncate font-mono text-xs text-[var(--tone-ink-muted)]">
                     {resources.runtime === "vz" ? "Apple Virtualization (vz)" : resources.runtime}
                   </div>
                 )}
@@ -820,7 +880,7 @@ export function BoxStatusPage({
             ) : null}
           </div>
 
-          <div className="flex min-h-[28px] items-center justify-between gap-2 border-t border-[var(--tone-border-subtle)] pt-2.5 text-xs text-muted">
+          <div className="flex min-h-[28px] items-center justify-between gap-2 border-t border-[var(--tone-border-subtle)] pt-2.5 text-xs text-[var(--tone-ink-muted)]">
             <span className="inline-flex items-center gap-1.5 truncate">
               <HardDrive size={12} strokeWidth={1.5} aria-hidden="true" />
               <span className="tone-tabular truncate font-sans tabular-nums">
@@ -833,10 +893,10 @@ export function BoxStatusPage({
         </section>
 
         {/* Card 2: Active Model Source (Custom Provider Bridge or Official Claude Accounts) */}
-        <section className="tone-card flex flex-col justify-between gap-3 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4">
+        <section className="tone-card flex flex-col justify-between gap-3 rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-surface)] p-4">
           <div className="flex flex-col gap-3">
             <div className="flex min-h-6 items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-strong">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--tone-ink)]">
                 {customProviderActive ? (
                   <Plug
                     size={14}
@@ -850,15 +910,16 @@ export function BoxStatusPage({
                     size={14}
                     strokeWidth={1.5}
                     absoluteStrokeWidth
-                    className="text-muted"
+                    className="text-[var(--tone-ink-muted)]"
                     aria-hidden="true"
                   />
                 )}
                 <span>{customProviderActive ? "模型供应商桥接" : "Claude 账号与模型"}</span>
               </div>
-              <button
+              <ToneButton
                 type="button"
-                className={BTN_TEXT}
+                variant="link"
+                size="xs"
                 onClick={() =>
                   customProviderActive
                     ? onOpenProviders
@@ -868,56 +929,50 @@ export function BoxStatusPage({
                 }
               >
                 {customProviderActive ? "管理供应商" : "管理账号"}
-              </button>
+              </ToneButton>
             </div>
 
             {customProviderActive ? (
               (() => {
                 const bridgeError = providersState?.bridge_error?.trim() || "";
                 const bridgeRunning = Boolean(providersState?.bridge_running);
-                const bridgeBadge = !running
-                  ? {
-                      label: "待启动生效",
-                      textClass: "text-muted",
-                      dotClass: "bg-[var(--tone-ink-faint)]",
-                    }
+                const bridgeTone = !running
+                  ? ("neutral" as const)
                   : bridgeError
-                    ? {
-                        label: "桥接异常",
-                        textClass: "text-[var(--tone-danger-ink)]",
-                        dotClass: "bg-[var(--tone-danger)]",
-                      }
+                    ? ("destructive" as const)
                     : bridgeRunning
-                      ? {
-                          label: "桥接运行中",
-                          textClass: "text-[var(--tone-success-ink)]",
-                          dotClass: "bg-[var(--tone-success)]",
-                        }
-                      : {
-                          label: "桥接连接中",
-                          textClass: "text-[var(--tone-warning-ink)]",
-                          dotClass: "bg-[var(--tone-warning)]",
-                        };
+                      ? ("success" as const)
+                      : ("warning" as const);
+                const bridgeLabel = !running
+                  ? "待启动生效"
+                  : bridgeError
+                    ? "桥接异常"
+                    : bridgeRunning
+                      ? "桥接运行中"
+                      : "桥接连接中";
+                const bridgeIcon =
+                  running && !bridgeError && !bridgeRunning ? (
+                    <ToneSpinner size={12} animated={animateSprites} />
+                  ) : undefined;
 
                 return (
-                  <div className="flex flex-col gap-1.5 rounded-lg bg-[var(--tone-bg-subtle)]/75 px-3 py-2.5">
+                  <div className="flex flex-col gap-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-sm font-medium text-strong">
+                      <span className="truncate text-sm font-medium text-[var(--tone-ink)]">
                         {activeProviderName || "自定义供应商"}
                       </span>
-                      <span
-                        className={`${STATUS_BADGE} shrink-0 ${bridgeBadge.textClass}`}
+                      <ToneBadge
+                        tone={bridgeTone}
+                        size="sm"
+                        icon={bridgeIcon}
+                        className="shrink-0"
                         title={running && bridgeError ? bridgeError : undefined}
                       >
-                        <span
-                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${bridgeBadge.dotClass}`}
-                          aria-hidden="true"
-                        />
-                        {bridgeBadge.label}
-                      </span>
+                        {bridgeLabel}
+                      </ToneBadge>
                     </div>
                     {activeProviderModel && (
-                      <div className="truncate font-mono text-xs text-muted">
+                      <div className="truncate font-mono text-xs text-[var(--tone-ink-muted)]">
                         {activeProviderModel}
                       </div>
                     )}
@@ -933,17 +988,17 @@ export function BoxStatusPage({
                 );
               })()
             ) : (
-              <div className="flex flex-col gap-1.5 rounded-lg bg-[var(--tone-bg-subtle)]/75 px-3 py-2.5">
+              <div className="flex flex-col gap-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-medium text-strong">
+                  <span className="truncate text-sm font-medium text-[var(--tone-ink)]">
                     {primaryAccount ? primaryAccount.label || primaryAccount.email : "未登录"}
                   </span>
-                  <span className="tone-tabular shrink-0 font-sans text-xs text-muted tabular-nums">
+                  <span className="tone-tabular shrink-0 font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
                     {accounts.length > 0 ? `${accounts.length} 个` : "官方订阅"}
                   </span>
                 </div>
                 {(typeof fiveHourPct === "number" || typeof sevenDayPct === "number") && (
-                  <div className="tone-tabular flex items-center gap-3 font-sans text-xs text-muted tabular-nums">
+                  <div className="tone-tabular flex items-center gap-3 font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
                     {typeof fiveHourPct === "number" && <span>5h {fiveHourPct}%</span>}
                     {typeof sevenDayPct === "number" && <span>7d {sevenDayPct}%</span>}
                   </div>
@@ -952,13 +1007,14 @@ export function BoxStatusPage({
             )}
           </div>
 
-          <div className="flex min-h-[28px] items-center justify-between gap-2 border-t border-[var(--tone-border-subtle)] pt-2.5 text-xs text-muted">
+          <div className="flex min-h-[28px] items-center justify-between gap-2 border-t border-[var(--tone-border-subtle)] pt-2.5 text-xs text-[var(--tone-ink-muted)]">
             <span className="tone-tabular truncate font-sans tabular-nums">
               {!customProviderActive && accounts.length > 0 ? `${enabledAccountCount} 个启用` : ""}
             </span>
-            <button
+            <ToneButton
               type="button"
-              className={BTN_TEXT}
+              variant="link"
+              size="xs"
               onClick={() =>
                 customProviderActive
                   ? onOpenAccounts()
@@ -968,7 +1024,7 @@ export function BoxStatusPage({
               }
             >
               {customProviderActive ? "官方账号" : "自定义供应商"}
-            </button>
+            </ToneButton>
           </div>
         </section>
       </div>

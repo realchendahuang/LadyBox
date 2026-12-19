@@ -9,7 +9,7 @@ describe("Modal", () => {
     setFocusModality("pointer");
   });
 
-  it("portals into document.body with z-50/no-drag scrim, closes on button or Escape, and guards focus by modality", () => {
+  it("portals into document.body with tone modal z-index/no-drag scrim, closes on button or Escape, and guards focus by modality", () => {
     const onClose = vi.fn();
     const { container } = render(
       <Modal title="测试对话框" onClose={onClose} footer={<button type="button">确定</button>}>
@@ -25,14 +25,14 @@ describe("Modal", () => {
     expect(document.body.contains(dialog)).toBe(true);
     const scrim = dialog.parentElement as HTMLElement;
     expect(scrim).toHaveClass(
-      "z-50",
+      "z-[var(--tone-z-modal)]",
       "macos-titlebar-no-drag",
       "overscroll-contain",
       "tone-modal-scrim",
     );
     expect(scrim.className).not.toContain("backdrop-blur");
     expect(scrim).toHaveAttribute("data-macos-no-drag", "true");
-    expect(dialog).toHaveClass("tone-glass-floating", "tone-chrome-glass-elevated");
+    expect(dialog).toHaveClass("tone-glass-floating");
     expect(dialog.querySelector(".modal-footer")).toHaveClass(
       "border-t",
       "bg-[var(--tone-bg-subtle)]",
@@ -125,7 +125,7 @@ describe("Modal", () => {
       </Modal>,
     );
     const dialog = screen.getByRole("dialog", { name: "锚点弹窗" });
-    expect(dialog).toHaveClass("tone-glass-floating", "tone-chrome-glass");
+    expect(dialog).toHaveClass("tone-glass-floating");
     expect(dialog.parentElement).toHaveClass("anchored-modal-scrim");
     anchor.remove();
   });

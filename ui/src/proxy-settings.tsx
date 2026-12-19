@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, Globe2, LoaderCircle, Power, Server } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiClient, unwrapApi } from "./api";
 import { useControlWSConnected } from "./api/control-ws";
 import { queryKeys } from "./api/query-client";
@@ -149,7 +149,7 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<boolean> {
 }
 
 /** Manages proxy subscriptions, multi-hop chains, latency checks, live connections, and diagnostics. */
-export function ProxySettings({
+export const ProxySettings = memo(function ProxySettings({
   status,
   setupProxy,
   environmentBusy = false,
@@ -283,6 +283,7 @@ export function ProxySettings({
       queryFn: async ({ signal }) =>
         (await unwrapApi(apiClient.GET("/api/proxy", { signal }), "/proxy", "GET")) as ProxyView,
       refetchInterval: wsConnected || !windowVisible ? false : 8000,
+      refetchIntervalInBackground: false,
     },
     activeQueryClient,
   );
@@ -321,7 +322,8 @@ export function ProxySettings({
           "/proxy/connections",
           "GET",
         )) as ProxyConnectionsView,
-      refetchInterval: windowVisible ? 3000 : false,
+      refetchInterval: !windowVisible ? false : wsConnected ? 10_000 : 3000,
+      refetchIntervalInBackground: false,
     },
     activeQueryClient,
   );
@@ -336,7 +338,8 @@ export function ProxySettings({
           "/proxy/logs",
           "GET",
         )) as ProxyLogsView,
-      refetchInterval: windowVisible ? 3000 : false,
+      refetchInterval: !windowVisible ? false : wsConnected ? 10_000 : 3000,
+      refetchIntervalInBackground: false,
     },
     activeQueryClient,
   );
@@ -486,7 +489,7 @@ export function ProxySettings({
   const busyRef = useRef(busy);
   busyRef.current = busy;
 
-  const cancelMeasure = () => {
+  const cancelMeasure = useCallback(() => {
     measureAbort.current?.abort();
     measureAbort.current = null;
     measuring.current = false;
@@ -495,33 +498,39 @@ export function ProxySettings({
       setMeasuringIds(new Set());
       setMeasureProgress(null);
     }
-  };
+  }, []);
 
-  const cancelProbePurity = () => {
+  const cancelProbePurity = useCallback(() => {
     purityAbort.current?.abort();
     purityAbort.current = null;
     if (alive.current) {
       setProbingPurityId("");
     }
-  };
+  }, []);
 
-  const mutate = (action: string, input: Record<string, unknown> = {}) => {
-    if (busyRef.current) return;
-    if (
-      action === "route" ||
-      action === "select" ||
-      action === "stop" ||
-      action === "restart" ||
-      action === "delete"
-    ) {
-      cancelMeasure();
-      cancelProbePurity();
-    }
-    setError("");
-    setNotice("");
-    setPending(action);
-    actionMutation.mutate({ action, input });
-  };
+  const actionMutationRef = useRef(actionMutation);
+  actionMutationRef.current = actionMutation;
+
+  const mutate = useCallback(
+    (action: string, input: Record<string, unknown> = {}) => {
+      if (busyRef.current) return;
+      if (
+        action === "route" ||
+        action === "select" ||
+        action === "stop" ||
+        action === "restart" ||
+        action === "delete"
+      ) {
+        cancelMeasure();
+        cancelProbePurity();
+      }
+      setError("");
+      setNotice("");
+      setPending(action);
+      actionMutationRef.current.mutate({ action, input });
+    },
+    [cancelMeasure, cancelProbePurity],
+  );
 
   const applyRoute = async (nodeIDs: string[]) => {
     if (busyRef.current) return;
@@ -730,10 +739,46 @@ export function ProxySettings({
     mutate(form.id ? "edit" : "import", value);
   };
 
+  const allNodes = useMemo(
+    () =>
+      (proxy?.sources ?? []).flatMap((src) =>
+        src.nodes.map((node) => ({ ...node, source: src.name, sourceID: src.id })),
+      ),
+    [proxy?.sources],
+  );
+  const filteredNodes = useMemo(() => {
+    const query = search.toLowerCase();
+    return allNodes.filter(
+      (n) =>
+        (!source || n.sourceID === source) &&
+        `${n.name} ${n.source} ${n.type}`.toLowerCase().includes(query),
+    );
+  }, [allNodes, source, search]);
+  const nodes = useMemo(() => {
+    const parseDelayNum = (raw?: string) => {
+      if (!raw) return Number.POSITIVE_INFINITY;
+      const m = /^(\d+)\s*ms$/.exec(raw);
+      return m ? Number(m[1]) : Number.POSITIVE_INFINITY;
+    };
+    if (sortMode === "delay") {
+      return [...filteredNodes].sort(
+        (a, b) => parseDelayNum(delays[a.id]) - parseDelayNum(delays[b.id]),
+      );
+    }
+    if (sortMode === "purity") {
+      return [...filteredNodes].sort((a, b) => {
+        const [tierA, scoreA] = puritySortRank(purities[a.id]);
+        const [tierB, scoreB] = puritySortRank(purities[b.id]);
+        return tierB !== tierA ? tierB - tierA : scoreB - scoreA;
+      });
+    }
+    return filteredNodes;
+  }, [filteredNodes, sortMode, delays, purities]);
+
   if (!proxy) {
     return (
       <div
-        className="proxy-loading px-0 py-3 text-sm text-muted"
+        className="proxy-loading px-0 py-3 text-sm text-[var(--tone-ink-muted)]"
         role={activeError ? "alert" : "status"}
       >
         {activeError || "正在读取代理配置…"}
@@ -741,33 +786,10 @@ export function ProxySettings({
     );
   }
 
-  const allNodes = proxy.sources.flatMap((src) =>
-    src.nodes.map((node) => ({ ...node, source: src.name, sourceID: src.id })),
-  );
   const selected = allNodes.find((n) => n.id === proxy.selected);
   const routeValid =
     route.every((id) => allNodes.some((n) => n.id === id)) && new Set(route).size === route.length;
   const routeName = (id: string) => allNodes.find((n) => n.id === id)?.name || "待选择";
-  const filteredNodes = allNodes.filter(
-    (n) =>
-      (!source || n.sourceID === source) &&
-      `${n.name} ${n.source} ${n.type}`.toLowerCase().includes(search.toLowerCase()),
-  );
-  const parseDelayNum = (raw?: string) => {
-    if (!raw) return Number.POSITIVE_INFINITY;
-    const m = /^(\d+)\s*ms$/.exec(raw);
-    return m ? Number(m[1]) : Number.POSITIVE_INFINITY;
-  };
-  const nodes =
-    sortMode === "delay"
-      ? [...filteredNodes].sort((a, b) => parseDelayNum(delays[a.id]) - parseDelayNum(delays[b.id]))
-      : sortMode === "purity"
-        ? [...filteredNodes].sort((a, b) => {
-            const [tierA, scoreA] = puritySortRank(purities[a.id]);
-            const [tierB, scoreB] = puritySortRank(purities[b.id]);
-            return tierB !== tierA ? tierB - tierA : scoreB - scoreA;
-          })
-        : filteredNodes;
 
   const visibleTabs = initializing
     ? TABS.filter(([id]) => id === "nodes" || id === "sources")
@@ -872,12 +894,8 @@ export function ProxySettings({
             {badgeLabel && (
               <ToneBadge
                 tone={badgePositive ? "success" : "neutral"}
-                dot={!proxyReadyWhenStopped}
                 className={`proxy-badge ${badgePositive ? "online" : ""}`}
               >
-                {proxyReadyWhenStopped && (
-                  <Check size={11} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
-                )}
                 {badgeLabel}
               </ToneBadge>
             )}
@@ -895,7 +913,7 @@ export function ProxySettings({
             )}
             {proxyMissingWhenStopped && onStartEnvironment && (
               <ToneButton
-                variant="soft"
+                variant="secondary"
                 size="sm"
                 className="shrink-0"
                 disabled={busy || environmentBusy}
@@ -1010,7 +1028,7 @@ export function ProxySettings({
 
       {pending && (
         <p
-          className="proxy-progress mx-0 mt-2 mb-0 flex items-center gap-1.5 text-xs text-[var(--tone-ink-muted)]"
+          className="proxy-progress mx-0 mt-2 mb-0 flex items-center gap-1.5 text-[length:var(--tone-text-caption)] text-[var(--tone-ink-muted)]"
           role="status"
         >
           <LoaderCircle size={13} strokeWidth={1.5} className="spin" />
@@ -1027,7 +1045,7 @@ export function ProxySettings({
       {notice && (
         <p
           role="status"
-          className="proxy-notice tone-tabular mx-0 mt-2 mb-0 flex items-center gap-1.5 text-xs text-[var(--tone-success-ink)] tabular-nums"
+          className="proxy-notice tone-tabular mx-0 mt-2 mb-0 flex items-center gap-1.5 text-[length:var(--tone-text-caption)] text-[var(--tone-success-ink)] tabular-nums"
         >
           <Check size={13} strokeWidth={1.5} />
           {notice}
@@ -1035,4 +1053,4 @@ export function ProxySettings({
       )}
     </div>
   );
-}
+});

@@ -66,6 +66,8 @@ export const ToneProgress = React.forwardRef<HTMLDivElement, ToneProgressProps>(
     return (
       <BaseProgress.Root
         ref={ref}
+        data-slot="progress"
+        data-tone={tone}
         value={indeterminate ? null : Math.round(pct)}
         max={100}
         aria-label={resolvedAriaLabel}
@@ -120,11 +122,21 @@ export const ToneProgress = React.forwardRef<HTMLDivElement, ToneProgressProps>(
                 className="h-full rounded-[var(--tone-radius-pill)]"
               />
             )
+          ) : reduced ? (
+            <BaseProgress.Indicator
+              style={{
+                backgroundColor: fill,
+                width: "100%",
+                transform: `scaleX(${pct / 100})`,
+                transformOrigin: "left center",
+              }}
+              className="h-full rounded-[var(--tone-radius-pill)]"
+            />
           ) : (
             <BaseProgress.Indicator
               render={
                 <motion.div
-                  initial={reduced ? false : { scaleX: 0 }}
+                  initial={{ scaleX: 0 }}
                   animate={{ scaleX: pct / 100 }}
                   transition={barTx}
                 />

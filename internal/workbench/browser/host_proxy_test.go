@@ -731,17 +731,24 @@ func TestHostBrowserProxyStripsForwardingHeadersAltSvcAndIsolatesOAuthCallbackBy
 	}
 	mu.Unlock()
 
-	// 2. OAuth callback grant for acctA must reject sibling acctB partitions with 403.
+	// 2. OAuth callback grant for acctA must reject sibling partitions AND regular web pages with 403;
+	// ONLY the exact ephemeral login:login-a session is permitted.
 	acctA := "aaaaaaaaaaaaaaaaaaaaaaaa"
 	acctB := "bbbbbbbbbbbbbbbbbbbbbbbb"
 	if err := proxy.AllowOAuthCallback("login-a", acctA, 43210, time.Minute); err != nil {
 		t.Fatalf("AllowOAuthCallback: %v", err)
 	}
+	if err := proxy.AllowOAuthCallback("", acctA, 43210, time.Minute); err == nil {
+		t.Fatal("expected empty loginID to be rejected by AllowOAuthCallback")
+	}
+	if err := proxy.AllowOAuthCallback(defaultDesktopLoginSentinel, acctA, 43210, time.Minute); err == nil {
+		t.Fatal("expected desktop sentinel loginID to be rejected by AllowOAuthCallback")
+	}
 	makeClient := func(user string) *http.Client {
 		u, _ := url.Parse(fmt.Sprintf("http://%s:%s@%s", user, proxy.Token(), proxy.Addr()))
 		return &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u), DisableKeepAlives: true}}
 	}
-	for _, wrongUser := range []string{acctB, "incognito:" + acctB + ":1", "incognito:" + acctA + ":1", "audit:" + acctA + ":1234", "login:login-b"} {
+	for _, wrongUser := range []string{acctA, acctB, "incognito:" + acctB + ":1", "incognito:" + acctA + ":1", "audit:" + acctA + ":1234", "login:login-b"} {
 		r, err := makeClient(wrongUser).Get("http://localhost:43210/callback?code=steal")
 		if err != nil {
 			t.Fatalf("GET from %s: %v", wrongUser, err)
@@ -751,22 +758,20 @@ func TestHostBrowserProxyStripsForwardingHeadersAltSvcAndIsolatesOAuthCallbackBy
 			t.Fatalf("expected 403 when %s probes acctA OAuth callback port, got %d", wrongUser, r.StatusCode)
 		}
 	}
-	for _, rightUser := range []string{"login:login-a", acctA} {
-		r, err := makeClient(rightUser).Get("http://localhost:43210/callback?code=ok")
-		if err != nil {
-			t.Fatalf("GET from %s: %v", rightUser, err)
-		}
-		_ = r.Body.Close()
-		if r.StatusCode != http.StatusOK {
-			t.Fatalf("expected 200 for authorized %s on OAuth callback port, got %d", rightUser, r.StatusCode)
-		}
+	r, err := makeClient("login:login-a").Get("http://localhost:43210/callback?code=ok")
+	if err != nil {
+		t.Fatalf("GET from login:login-a: %v", err)
+	}
+	_ = r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for authorized login:login-a on OAuth callback port, got %d", r.StatusCode)
 	}
 
-	// Single-account "default" OAuth grant allows "default" persistent partition and rejects acctA / audit / incognito.
+	// Single-account "default" OAuth grant allows ONLY "login:login-default" and rejects regular pages / acctA / audit / incognito.
 	if err := proxy.AllowOAuthCallback("login-default", "default", 43211, time.Minute); err != nil {
 		t.Fatalf("AllowOAuthCallback default: %v", err)
 	}
-	for _, wrongDefaultUser := range []string{acctA, "audit:default:abcd", "incognito:default:1"} {
+	for _, wrongDefaultUser := range []string{"default", acctA, "audit:default:abcd", "incognito:default:1"} {
 		r, err := makeClient(wrongDefaultUser).Get("http://localhost:43211/callback?code=steal")
 		if err != nil {
 			t.Fatalf("GET default callback from %s: %v", wrongDefaultUser, err)
@@ -776,15 +781,13 @@ func TestHostBrowserProxyStripsForwardingHeadersAltSvcAndIsolatesOAuthCallbackBy
 			t.Fatalf("expected 403 when %s probes default OAuth callback port, got %d", wrongDefaultUser, r.StatusCode)
 		}
 	}
-	for _, rightDefaultUser := range []string{"default", "login:login-default"} {
-		r, err := makeClient(rightDefaultUser).Get("http://localhost:43211/callback?code=ok")
-		if err != nil {
-			t.Fatalf("GET default callback from %s: %v", rightDefaultUser, err)
-		}
-		_ = r.Body.Close()
-		if r.StatusCode != http.StatusOK {
-			t.Fatalf("expected 200 for %s on default OAuth callback port, got %d", rightDefaultUser, r.StatusCode)
-		}
+	rDef, err := makeClient("login:login-default").Get("http://localhost:43211/callback?code=ok")
+	if err != nil {
+		t.Fatalf("GET default callback from login:login-default: %v", err)
+	}
+	_ = rDef.Body.Close()
+	if rDef.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for login:login-default on default OAuth callback port, got %d", rDef.StatusCode)
 	}
 
 	// 3. CloseAccountConnections(acctA) severs acctA tunnel without closing acctB tunnel.
@@ -1022,27 +1025,40 @@ func TestHostBrowserProxyPreservesDefaultAccountAndOAuthNetns(t *testing.T) {
 		t.Fatal("expected default tunnel closed by CloseAccountConnections(\"default\")")
 	}
 
-	// 3. OAuth callback for "default" passes accountID="default" into DialGuestLoopback for netns:default routing.
+	// 3. OAuth callback for "default" allows ONLY "login:login-def" (rejecting regular "default" web pages)
+	// and passes accountID="default" into DialGuestLoopback for netns:default routing.
 	if err := proxy.AllowOAuthCallback("login-def", "default", 43299, time.Minute); err != nil {
 		t.Fatalf("AllowOAuthCallback: %v", err)
 	}
-	for _, user := range []string{"default", "login:login-def"} {
-		u, _ := url.Parse(fmt.Sprintf("http://%s:%s@%s", user, proxy.Token(), proxy.Addr()))
-		client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u), DisableKeepAlives: true}}
-		resp, err := client.Get("http://localhost:43299/callback?code=ok")
+	{
+		uDef, _ := url.Parse(fmt.Sprintf("http://%s:%s@%s", "default", proxy.Token(), proxy.Addr()))
+		clientDef := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(uDef), DisableKeepAlives: true}}
+		respDef, err := clientDef.Get("http://localhost:43299/callback?code=steal")
 		if err != nil {
-			t.Fatalf("OAuth GET (%s): %v", user, err)
+			t.Fatalf("OAuth GET (default): %v", err)
 		}
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("OAuth GET (%s) status = %d, want 200", user, resp.StatusCode)
+		_ = respDef.Body.Close()
+		if respDef.StatusCode != http.StatusForbidden {
+			t.Fatalf("OAuth GET (default) status = %d, want 403", respDef.StatusCode)
+		}
+	}
+	{
+		uLogin, _ := url.Parse(fmt.Sprintf("http://%s:%s@%s", "login:login-def", proxy.Token(), proxy.Addr()))
+		clientLogin := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(uLogin), DisableKeepAlives: true}}
+		respLogin, err := clientLogin.Get("http://localhost:43299/callback?code=ok")
+		if err != nil {
+			t.Fatalf("OAuth GET (login:login-def): %v", err)
+		}
+		_ = respLogin.Body.Close()
+		if respLogin.StatusCode != http.StatusOK {
+			t.Fatalf("OAuth GET (login:login-def) status = %d, want 200", respLogin.StatusCode)
 		}
 	}
 	mu.Lock()
 	gotLoop := append([]string(nil), loopAccounts...)
 	mu.Unlock()
-	if len(gotLoop) != 2 || gotLoop[0] != "default" || gotLoop[1] != "default" {
-		t.Fatalf("DialGuestLoopback accountIDs = %v, want [default default]", gotLoop)
+	if len(gotLoop) != 1 || gotLoop[0] != "default" {
+		t.Fatalf("DialGuestLoopback accountIDs = %v, want [default]", gotLoop)
 	}
 
 	// 4. Service.dialHostBrowserEgress applies ResolveHostEgressAccount before calling DialHostEgress.
@@ -1164,5 +1180,257 @@ func TestDialGuestLoopbackForProxyStrictAccountValidation(t *testing.T) {
 		if targets[i] != wantTargets[i] {
 			t.Fatalf("targets[%d] = %q, want %q", i, targets[i], wantTargets[i])
 		}
+	}
+}
+
+func TestHostBrowserProxyPreviewPortAccountBindingAndRevokeSeversActiveConns(t *testing.T) {
+	echoAddr, stopEcho := startEchoServer(t, "PREVIEW-OK\n")
+	defer stopEcho()
+	_, portStr, _ := net.SplitHostPort(echoAddr)
+	echoPort, _ := strconv.Atoi(portStr)
+
+	proxy, err := StartHostBrowserProxy(context.Background(), HostBrowserProxyConfig{
+		DialGuestLoopback: func(ctx context.Context, accountID string, port int) (net.Conn, error) {
+			return net.DialTimeout("tcp", echoAddr, 2*time.Second)
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartHostBrowserProxy: %v", err)
+	}
+	defer proxy.Close()
+
+	acctA := "aaaaaaaaaaaaaaaaaaaaaaaa"
+	acctB := "bbbbbbbbbbbbbbbbbbbbbbbb"
+	if err := proxy.AllowPreviewPortForAccount(acctA, echoPort, time.Minute); err != nil {
+		t.Fatalf("AllowPreviewPortForAccount: %v", err)
+	}
+
+	connectStatus := func(user string) (int, net.Conn) {
+		c, err := net.DialTimeout("tcp", proxy.Addr(), 2*time.Second)
+		if err != nil {
+			t.Fatalf("dial proxy: %v", err)
+		}
+		target := fmt.Sprintf("127.0.0.1:%d", echoPort)
+		_, _ = fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\nProxy-Authorization: %s\r\n\r\n",
+			target, target, basicProxyHeader(user, proxy.Token()))
+		br := bufio.NewReader(c)
+		resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
+		if err != nil {
+			_ = c.Close()
+			t.Fatalf("read CONNECT for %s: %v", user, err)
+		}
+		if resp.StatusCode == http.StatusOK {
+			_, _ = br.ReadString('\n')
+			return resp.StatusCode, c
+		}
+		_ = c.Close()
+		return resp.StatusCode, nil
+	}
+
+	// Sibling account, incognito, audit, and login partitions MUST be rejected with 403.
+	for _, forbidden := range []string{
+		acctB,
+		"default",
+		"incognito:" + acctA + ":1",
+		"audit:" + acctA + ":req1",
+		"login:l1",
+	} {
+		code, conn := connectStatus(forbidden)
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if code != http.StatusForbidden {
+			t.Fatalf("expected 403 for %s accessing acctA preview port, got %d", forbidden, code)
+		}
+	}
+
+	// Owning account A is permitted and holds an active tunnel.
+	code, tun := connectStatus(acctA)
+	if code != http.StatusOK || tun == nil {
+		t.Fatalf("expected 200 for owning account %s, got %d", acctA, code)
+	}
+	defer tun.Close()
+
+	// RevokePreviewPort MUST immediately sever the live tunnel!
+	proxy.RevokePreviewPort(echoPort)
+	_ = tun.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	if _, err := tun.Read(make([]byte, 8)); err == nil {
+		t.Fatal("expected active preview tunnel to close immediately on RevokePreviewPort")
+	}
+
+	// New connections after revoke are rejected with 403.
+	codeAfter, connAfter := connectStatus(acctA)
+	if connAfter != nil {
+		_ = connAfter.Close()
+	}
+	if codeAfter != http.StatusForbidden {
+		t.Fatalf("expected 403 after RevokePreviewPort, got %d", codeAfter)
+	}
+}
+
+func TestHostBrowserProxyPerAccountQuarantineParity(t *testing.T) {
+	// Long-lived TCP server that echoes lines until client closes.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen echo: %v", err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				sc := bufio.NewScanner(conn)
+				for sc.Scan() {
+					_, _ = fmt.Fprintf(conn, "ECHO:%s\n", sc.Text())
+				}
+			}(c)
+		}
+	}()
+
+	var (
+		mu         sync.Mutex
+		dialedAcct []string
+	)
+	proxy, err := StartHostBrowserProxy(context.Background(), HostBrowserProxyConfig{
+		DialEgress: func(ctx context.Context, accountID, target string) (net.Conn, error) {
+			mu.Lock()
+			dialedAcct = append(dialedAcct, accountID)
+			mu.Unlock()
+			return net.DialTimeout("tcp", ln.Addr().String(), 2*time.Second)
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartHostBrowserProxy: %v", err)
+	}
+	defer proxy.Close()
+
+	acctA := "111111111111111111111111"
+	acctB := "222222222222222222222222"
+	proxy.BindLoginAccount("loginA", acctA)
+
+	openTunnel := func(user string) (int, net.Conn, *bufio.Reader) {
+		c, err := net.DialTimeout("tcp", proxy.Addr(), 2*time.Second)
+		if err != nil {
+			t.Fatalf("dial proxy: %v", err)
+		}
+		_, _ = fmt.Fprintf(c, "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: %s\r\n\r\n",
+			basicProxyHeader(user, proxy.Token()))
+		br := bufio.NewReader(c)
+		resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
+		if err != nil {
+			_ = c.Close()
+			t.Fatalf("read CONNECT for %s: %v", user, err)
+		}
+		if resp.StatusCode == http.StatusOK {
+			return resp.StatusCode, c, br
+		}
+		_ = c.Close()
+		return resp.StatusCode, nil, nil
+	}
+
+	// Open live tunnels for both Account A and Account B.
+	codeA, tunA, brA := openTunnel(acctA)
+	if codeA != http.StatusOK || tunA == nil {
+		t.Fatalf("expected 200 for acctA, got %d", codeA)
+	}
+	defer tunA.Close()
+	codeB, tunB, brB := openTunnel(acctB)
+	if codeB != http.StatusOK || tunB == nil {
+		t.Fatalf("expected 200 for acctB, got %d", codeB)
+	}
+	defer tunB.Close()
+
+	_, _ = io.WriteString(tunA, "pingA\n")
+	if line, err := brA.ReadString('\n'); err != nil || line != "ECHO:pingA\n" {
+		t.Fatalf("acctA initial echo = (%q, %v)", line, err)
+	}
+	_, _ = io.WriteString(tunB, "pingB\n")
+	if line, err := brB.ReadString('\n'); err != nil || line != "ECHO:pingB\n" {
+		t.Fatalf("acctB initial echo = (%q, %v)", line, err)
+	}
+
+	// Revoke ONLY Account A.
+	closedCount := proxy.RevokeAccountEgress(acctA, "dedicated exit IP tainted")
+	if closedCount != 1 {
+		t.Fatalf("expected 1 severed tunnel for acctA, got %d", closedCount)
+	}
+	if reason, revoked := proxy.AccountRevoked(acctA); !revoked || !strings.Contains(reason, "tainted") {
+		t.Fatalf("AccountRevoked(acctA) = (%q, %v)", reason, revoked)
+	}
+
+	// Account A's active tunnel must close immediately.
+	_ = tunA.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	if _, err := brA.ReadByte(); err == nil {
+		t.Fatal("expected acctA live tunnel to sever immediately on RevokeAccountEgress")
+	}
+
+	// Account B's live tunnel MUST remain open and relaying cleanly!
+	_, _ = io.WriteString(tunB, "still-alive\n")
+	_ = tunB.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	if line, err := brB.ReadString('\n'); err != nil || line != "ECHO:still-alive\n" {
+		t.Fatalf("acctB tunnel disturbed by acctA revoke: (%q, %v)", line, err)
+	}
+
+	// New public dials for acctA (regular, incognito, and login partition) MUST fail closed (503) without invoking DialEgress.
+	mu.Lock()
+	dialsBefore := len(dialedAcct)
+	mu.Unlock()
+	for _, user := range []string{acctA, "incognito:" + acctA + ":1", "login:loginA"} {
+		code, conn, _ := openTunnel(user)
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if code != http.StatusServiceUnavailable {
+			t.Fatalf("expected 503 fail-closed for revoked %s, got %d", user, code)
+		}
+	}
+	mu.Lock()
+	dialsAfterRevoked := len(dialedAcct)
+	mu.Unlock()
+	if dialsAfterRevoked != dialsBefore {
+		t.Fatalf("DialEgress was invoked %d times for quarantined acctA!", dialsAfterRevoked-dialsBefore)
+	}
+
+	// New dials for sibling Account B MUST still succeed.
+	codeB2, tunB2, _ := openTunnel(acctB)
+	if codeB2 != http.StatusOK || tunB2 == nil {
+		t.Fatalf("expected 200 for sibling acctB while acctA quarantined, got %d", codeB2)
+	}
+	_ = tunB2.Close()
+
+	// Clear quarantine -> Account A dials succeed again.
+	proxy.ClearAccountEgressRevoke(acctA)
+	codeA2, tunA2, _ := openTunnel(acctA)
+	if codeA2 != http.StatusOK || tunA2 == nil {
+		t.Fatalf("expected 200 for acctA after ClearAccountEgressRevoke, got %d", codeA2)
+	}
+	_ = tunA2.Close()
+
+	// Verify Service propagates pre-existing account quarantine when hostProxy starts lazily.
+	svc := New(Deps{})
+	defer svc.Close()
+	svc.RevokeAccountProxyEgress(acctA, "pre-start quarantine")
+	hostToken := strings.Repeat("d", 64)
+	electronSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer electronSrv.Close()
+	if err := svc.SetHostBrowser(electronSrv.URL, hostToken, "electron"); err != nil {
+		t.Fatalf("SetHostBrowser: %v", err)
+	}
+	svc.mu.Lock()
+	startedProxy := svc.hostProxy
+	svc.mu.Unlock()
+	if _, revoked := startedProxy.AccountRevoked(acctA); !revoked {
+		t.Fatal("expected lazily started HostBrowserProxy to inherit pre-start account quarantine")
+	}
+	svc.ClearAccountProxyEgressRevoke(acctA)
+	if _, revoked := startedProxy.AccountRevoked(acctA); revoked {
+		t.Fatal("expected ClearAccountProxyEgressRevoke to clear quarantine on HostBrowserProxy")
 	}
 }

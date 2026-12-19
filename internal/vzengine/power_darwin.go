@@ -11,6 +11,7 @@ package vzengine
 #include <stdint.h>
 #include <stdlib.h>
 
+extern void goLadyboxPowerSleepCallback(uintptr_t handle);
 extern void goLadyboxPowerWakeCallback(uintptr_t handle);
 
 typedef struct {
@@ -39,7 +40,9 @@ static void ladyboxPowerCallback(void *refcon, io_service_t service, natural_t m
 		IOAllowPowerChange(w->rootPort, (long)messageArgument);
 		break;
 	case kIOMessageSystemWillSleep:
-		// Acknowledge sleep immediately without stalling lid close.
+		// Signal Go non-blockingly so egress tunnels close before sleep,
+		// then acknowledge immediately without stalling lid close.
+		goLadyboxPowerSleepCallback(w->handle);
 		IOAllowPowerChange(w->rootPort, (long)messageArgument);
 		break;
 	case kIOMessageSystemHasPoweredOn:
@@ -161,7 +164,8 @@ import (
 	"unsafe"
 )
 
-type systemWakeWatcher struct {
+type systemPowerWatcher struct {
+	sleepCh  chan struct{}
 	wakeCh   chan struct{}
 	stopCh   chan struct{}
 	doneCh   chan struct{}
@@ -171,10 +175,25 @@ type systemWakeWatcher struct {
 	cState   *C.ladyboxPowerWatcher
 }
 
+//export goLadyboxPowerSleepCallback
+func goLadyboxPowerSleepCallback(handle C.uintptr_t) {
+	h := cgo.Handle(handle)
+	w, ok := h.Value().(*systemPowerWatcher)
+	if !ok || w == nil {
+		return
+	}
+	// Non-blocking send so the IOKit CFRunLoop callback returns immediately
+	// and never stalls IOAllowPowerChange / lid close.
+	select {
+	case w.sleepCh <- struct{}{}:
+	default:
+	}
+}
+
 //export goLadyboxPowerWakeCallback
 func goLadyboxPowerWakeCallback(handle C.uintptr_t) {
 	h := cgo.Handle(handle)
-	w, ok := h.Value().(*systemWakeWatcher)
+	w, ok := h.Value().(*systemPowerWatcher)
 	if !ok || w == nil {
 		return
 	}
@@ -185,14 +204,23 @@ func goLadyboxPowerWakeCallback(handle C.uintptr_t) {
 	}
 }
 
-// StartSystemWakeWatcher subscribes to macOS IOKit system power notifications
-// (IORegisterForSystemPower + kIOMessageSystemHasPoweredOn) on a dedicated
-// CFRunLoop thread. It works identically for CLI and GUI vz-hostagent processes
-// and invokes onWake asynchronously after every laptop lid wake.
+// StartSystemWakeWatcher subscribes to macOS IOKit system wake notifications
+// (kIOMessageSystemHasPoweredOn). Preserved for backward compatibility; new
+// callers that also want pre-sleep fail-closed teardown should call
+// StartSystemPowerWatcher.
+func StartSystemWakeWatcher(onWake func()) (func(), error) {
+	return StartSystemPowerWatcher(nil, onWake)
+}
+
+// StartSystemPowerWatcher subscribes to macOS IOKit system power notifications
+// (IORegisterForSystemPower: kIOMessageSystemWillSleep & kIOMessageSystemHasPoweredOn)
+// on a dedicated CFRunLoop thread. It works identically for CLI and GUI
+// vz-hostagent processes and invokes onSleep before lid sleep and onWake after
+// every laptop lid wake asynchronously without stalling IOKit acknowledgements.
 // Calling the returned stop function deregisters IOKit resources and joins all
 // background goroutines cleanly.
-func StartSystemWakeWatcher(onWake func()) (func(), error) {
-	if onWake == nil {
+func StartSystemPowerWatcher(onSleep, onWake func()) (func(), error) {
+	if onSleep == nil && onWake == nil {
 		return func() {}, nil
 	}
 
@@ -205,7 +233,8 @@ func StartSystemWakeWatcher(onWake func()) (func(), error) {
 		return nil, errors.New("init IOKit power watcher mutex failed")
 	}
 
-	w := &systemWakeWatcher{
+	w := &systemPowerWatcher{
+		sleepCh:  make(chan struct{}, 1),
 		wakeCh:   make(chan struct{}, 1),
 		stopCh:   make(chan struct{}),
 		doneCh:   make(chan struct{}),
@@ -235,7 +264,7 @@ func StartSystemWakeWatcher(onWake func()) (func(), error) {
 		<-w.loopDone
 		w.handle.Delete()
 		C.ladyboxPowerDestroy(w.cState)
-		C.free(unsafe.Pointer(w.cState))
+		C.free(unsafe.Pointer(cState))
 		return nil, err
 	}
 
@@ -245,8 +274,14 @@ func StartSystemWakeWatcher(onWake func()) (func(), error) {
 			select {
 			case <-w.stopCh:
 				return
+			case <-w.sleepCh:
+				if onSleep != nil {
+					onSleep()
+				}
 			case <-w.wakeCh:
-				onWake()
+				if onWake != nil {
+					onWake()
+				}
 			}
 		}
 	}()

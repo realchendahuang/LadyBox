@@ -1,18 +1,23 @@
 /* ============================================================================
- * Bundled Tone UI v12.0 Canonical Variable Fonts (100% Offline, Zero External Requests)
- * - Geist Variable / Geist (wght 100..900): Universal UI Sans (Headlines, KPIs & Prose)
- * - Geist Mono Variable / Geist Mono (wght 100..900, ss09 slashed-zero): 2ch-Aligned Code & Mono
- * - CJK glyphs resolve cleanly via Metric-Calibrated "Tone CJK Sans" (96% scale in tokens.css).
- *   Zero serif fonts anywhere.
+ * Bundled Tone UI v1.3 Curated Flagship Bilingual Fonts (100% Offline, Zero CDN)
+ * - Instrument Sans Variable (wght 400..600): Display Headlines
+ * - InterVariable v4.1 (wght 400..600, opsz 14..32): Primary UI Sans
+ * - MiSans VF (@luzixu/mi-sans, wght 150..700, 100% scale): Flagship CJK Sans
+ *   (Attribution: MiSans VF by Xiaomi Inc., free commercial use)
+ * - IBM Plex Mono (400 / 500 / 600 + Italic): 2ch-Aligned Code & Monospace
+ * - Fallback CJK metrics calibrated at 100% natural scale via "Tone CJK Local"
+ *   and ":lang(zh)" "Tone CJK Punct" in tone-tokens.css. Zero serif UI fonts.
  * ============================================================================ */
 
-/* Geist Variable — Latin Extended & Latin */
+@import "@luzixu/mi-sans/wght.css";
+
+/* Instrument Sans Variable — Display (Latin Extended & Latin, Normal & Italic) */
 @font-face {
-  font-family: "Geist Variable";
+  font-family: "Instrument Sans Variable";
   font-style: normal;
   font-display: swap;
-  font-weight: 100 900;
-  src: url("@fontsource-variable/geist/files/geist-latin-ext-wght-normal.woff2")
+  font-weight: 400 600;
+  src: url("@fontsource-variable/instrument-sans/files/instrument-sans-latin-ext-wght-normal.woff2")
     format("woff2-variations");
   unicode-range:
     U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
@@ -21,24 +26,23 @@
 }
 
 @font-face {
-  font-family: "Geist Variable";
+  font-family: "Instrument Sans Variable";
   font-style: normal;
   font-display: swap;
-  font-weight: 100 900;
-  src: url("@fontsource-variable/geist/files/geist-latin-wght-normal.woff2")
+  font-weight: 400 600;
+  src: url("@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2")
     format("woff2-variations");
   unicode-range:
     U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* Geist alias — matches direct "Geist" font-family queries & canvas renders */
 @font-face {
-  font-family: "Geist";
-  font-style: normal;
+  font-family: "Instrument Sans Variable";
+  font-style: italic;
   font-display: swap;
-  font-weight: 100 900;
-  src: url("@fontsource-variable/geist/files/geist-latin-ext-wght-normal.woff2")
+  font-weight: 400 600;
+  src: url("@fontsource-variable/instrument-sans/files/instrument-sans-latin-ext-wght-italic.woff2")
     format("woff2-variations");
   unicode-range:
     U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
@@ -47,34 +51,24 @@
 }
 
 @font-face {
-  font-family: "Geist";
-  font-style: normal;
+  font-family: "Instrument Sans Variable";
+  font-style: italic;
   font-display: swap;
-  font-weight: 100 900;
-  src: url("@fontsource-variable/geist/files/geist-latin-wght-normal.woff2")
+  font-weight: 400 600;
+  src: url("@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-italic.woff2")
     format("woff2-variations");
   unicode-range:
     U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* Geist Mono Variable — Symbols2, Latin Extended & Latin */
+/* Instrument Sans alias — matches direct "Instrument Sans" font queries & Canvas renders */
 @font-face {
-  font-family: "Geist Mono Variable";
+  font-family: "Instrument Sans";
   font-style: normal;
   font-display: swap;
-  font-weight: 100 900;
-  src: url("@fontsource-variable/geist-mono/files/geist-mono-symbols2-wght-normal.woff2")
-    format("woff2-variations");
-  unicode-range: U+2000-2001, U+2004-2008, U+200A, U+23B8-23BD, U+2500-259F;
-}
-
-@font-face {
-  font-family: "Geist Mono Variable";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url("@fontsource-variable/geist-mono/files/geist-mono-latin-ext-wght-normal.woff2")
+  font-weight: 400 600;
+  src: url("@fontsource-variable/instrument-sans/files/instrument-sans-latin-ext-wght-normal.woff2")
     format("woff2-variations");
   unicode-range:
     U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
@@ -83,49 +77,94 @@
 }
 
 @font-face {
-  font-family: "Geist Mono Variable";
+  font-family: "Instrument Sans";
   font-style: normal;
   font-display: swap;
-  font-weight: 100 900;
-  src: url("@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2")
+  font-weight: 400 600;
+  src: url("@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2")
     format("woff2-variations");
   unicode-range:
     U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* Geist Mono alias */
+/* Inter Variable v4.1 (opsz 14..32) — Primary UI Sans */
 @font-face {
-  font-family: "Geist Mono";
+  font-family: "InterVariable";
   font-style: normal;
   font-display: swap;
-  font-weight: 100 900;
-  src: url("@fontsource-variable/geist-mono/files/geist-mono-symbols2-wght-normal.woff2")
-    format("woff2-variations");
-  unicode-range: U+2000-2001, U+2004-2008, U+200A, U+23B8-23BD, U+2500-259F;
+  font-weight: 400 600;
+  src: url("../../node_modules/inter-ui/variable/InterVariable.woff2") format("woff2");
 }
 
 @font-face {
-  font-family: "Geist Mono";
+  font-family: "InterVariable";
+  font-style: italic;
+  font-display: swap;
+  font-weight: 400 600;
+  src: url("../../node_modules/inter-ui/variable/InterVariable-Italic.woff2") format("woff2");
+}
+
+/* Inter Variable / Inter aliases — matches direct "Inter" queries & Canvas renders */
+@font-face {
+  font-family: "Inter Variable";
   font-style: normal;
   font-display: swap;
-  font-weight: 100 900;
-  src: url("@fontsource-variable/geist-mono/files/geist-mono-latin-ext-wght-normal.woff2")
-    format("woff2-variations");
-  unicode-range:
-    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
-    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
-    U+A720-A7FF;
+  font-weight: 400 600;
+  src: url("../../node_modules/inter-ui/variable/InterVariable.woff2") format("woff2");
 }
 
 @font-face {
-  font-family: "Geist Mono";
+  font-family: "Inter";
   font-style: normal;
   font-display: swap;
-  font-weight: 100 900;
-  src: url("@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2")
-    format("woff2-variations");
-  unicode-range:
-    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  font-weight: 400 600;
+  src: url("../../node_modules/inter-ui/variable/InterVariable.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: italic;
+  font-display: swap;
+  font-weight: 400 600;
+  src: url("../../node_modules/inter-ui/variable/InterVariable-Italic.woff2") format("woff2");
+}
+
+/* IBM Plex Mono (400 / 500 / 600 + Italic) — 2ch-Aligned Code & Monospace */
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("@ibm/plex-mono/fonts/complete/woff2/IBMPlexMono-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: italic;
+  font-display: swap;
+  font-weight: 400;
+  src: url("@ibm/plex-mono/fonts/complete/woff2/IBMPlexMono-Italic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url("@ibm/plex-mono/fonts/complete/woff2/IBMPlexMono-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600;
+  src: url("@ibm/plex-mono/fonts/complete/woff2/IBMPlexMono-SemiBold.woff2") format("woff2");
+}
+
+@layer tone.base {
+  .tone-app {
+    font-family: var(--tone-font-sans);
+  }
 }

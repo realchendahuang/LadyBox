@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ControlEnvelope, ControlWSState } from "./api/control-ws";
 import { AppContent } from "./App";
+import { toneToast } from "./components/tone";
 import {
   useClientContextStore,
   useIdeStore,
@@ -1222,5 +1223,91 @@ describe("AppContent unified code-server workbench", () => {
     const settingsPanel = await screen.findByTestId("settings-panel");
     expect(settingsPanel).toHaveAttribute("data-section", "maintenance");
     expect(settingsPanel).toHaveAttribute("data-intent", "maintenance.restore");
+  });
+
+  it("routes cage-open-external-url globally when viewing management page and notifies on background-account-tab-opened", async () => {
+    const openedUrls: string[] = [];
+    const bridgeListeners = new Set<(event: Record<string, unknown>) => void>();
+    const prevBridge = window.ladyboxBrowser;
+    window.ladyboxBrowser = {
+      available: true,
+      onStateChange: (cb: (event: Record<string, unknown>) => void) => {
+        bridgeListeners.add(cb);
+        return () => {
+          bridgeListeners.delete(cb);
+        };
+      },
+    } as unknown as typeof window.ladyboxBrowser;
+
+    try {
+      mockReadyWorkspaceApi({
+        projects: ["/workspace/app"],
+        extra: (path, body) => {
+          if (path === "/browser/new") {
+            openedUrls.push(String((body as { url?: string })?.url ?? ""));
+            return {
+              active: "tab-ext",
+              tabs: [
+                {
+                  id: "tab-ext",
+                  kind: "web",
+                  title: "External",
+                  url: String((body as { url?: string })?.url ?? ""),
+                },
+              ],
+            };
+          }
+          return undefined;
+        },
+      });
+
+      renderApp();
+
+      await waitFor(() => {
+        expect(document.title).toBe("app · LadyBox");
+      });
+
+      // Switch to management page (box-status) so workspace is hidden
+      fireEvent.click(screen.getByRole("button", { name: "LadyBox" }));
+      await waitFor(() => {
+        expect(useWorkbenchStore.getState().managementPage).toBe("box-status");
+      });
+
+      // Dispatching cage-open-external-url must still open in isolated browser and exit management page
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent("cage-open-external-url", {
+            detail: { url: "https://claude.ai/login" },
+            cancelable: true,
+          }),
+        );
+      });
+
+      await waitFor(() => {
+        expect(openedUrls).toEqual(["https://claude.ai/login"]);
+        expect(useWorkbenchStore.getState().managementPage).toBe("");
+        expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
+      });
+
+      // Background account tab event should surface cleanly via toneToast.info
+      const infoSpy = vi.spyOn(toneToast, "info");
+      try {
+        act(() => {
+          for (const listener of bridgeListeners) {
+            listener({
+              type: "background-account-tab-opened",
+              accountId: "acc-2",
+              tabId: "tab-bg",
+              url: "https://claude.ai/oauth",
+            });
+          }
+        });
+        expect(infoSpy).toHaveBeenCalledWith("已在对应账号的独立分区后台打开链接");
+      } finally {
+        infoSpy.mockRestore();
+      }
+    } finally {
+      window.ladyboxBrowser = prevBridge;
+    }
   });
 });

@@ -1,13 +1,247 @@
-import { BrowserWindow } from "electron";
 import { randomUUID } from "node:crypto";
-import { DIAGNOSTIC_PROBE_HOST, DIAGNOSTIC_PROBE_HOSTS, partitionForAudit } from "./policy.mjs";
+import { createRequire } from "node:module";
+import {
+  DIAGNOSTIC_PROBE_HOST,
+  DIAGNOSTIC_PROBE_HOSTS,
+  expandAcceptLanguages,
+  partitionForAudit,
+} from "./policy.mjs";
+
+const _require = createRequire(import.meta.url);
+const defaultElectron = (() => {
+  try {
+    const mod = _require("electron");
+    return typeof mod === "object" && mod !== null ? mod : null;
+  } catch {
+    return null;
+  }
+})();
+
+function buildExpectedTimezoneOffsetSnippet(expectedTimezone) {
+  const tzLiteral = JSON.stringify(expectedTimezone || "");
+  return `(() => {
+    const now = new Date();
+    const actualOffset = now.getTimezoneOffset();
+    const targetTz = ${tzLiteral} || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    let canonicalTz = targetTz;
+    let expectedOffset = actualOffset;
+    try {
+      const fmt = new Intl.DateTimeFormat("en-US", {
+        timeZone: targetTz,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+      });
+      canonicalTz = fmt.resolvedOptions().timeZone || targetTz;
+      const parts = Object.fromEntries(fmt.formatToParts(now).map((p) => [p.type, p.value]));
+      const asUtcMs = Date.UTC(
+        Number(parts.year),
+        Number(parts.month) - 1,
+        Number(parts.day),
+        Number(parts.hour),
+        Number(parts.minute),
+        Number(parts.second),
+      );
+      const utcSecMs = Math.floor(now.getTime() / 1000) * 1000;
+      const diffMin = Math.round((utcSecMs - asUtcMs) / 60000);
+      expectedOffset = diffMin === 0 ? 0 : diffMin;
+    } catch {}
+    return {
+      actualOffset: actualOffset === 0 ? 0 : actualOffset,
+      expectedOffset,
+      canonicalTz,
+    };
+  })()`;
+}
+
+/**
+ * Bare (no-CDP) baseline observation executed BEFORE attaching CDP emulation
+ * so regressions in process-level TZ / --lang / --accept-lang / Partition
+ * Preferences are caught even when CDP is detached (e.g. during suspendForAuth).
+ */
+export function buildBareBaselineExpression(expectedTimezone) {
+  return `(() => {
+    const tzInfo = ${buildExpectedTimezoneOffsetSnippet(expectedTimezone)};
+    return {
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      expected_timezone: tzInfo.canonicalTz,
+      timezone_offset: tzInfo.actualOffset,
+      expected_timezone_offset: tzInfo.expectedOffset,
+      language: String(navigator.language || ""),
+      languages: Array.isArray(navigator.languages) ? [...navigator.languages].map((x) => String(x)) : [],
+      platform: String(navigator.platform || ""),
+      webdriver: Boolean(navigator.webdriver),
+      user_agent_data_brands: navigator.userAgentData?.brands
+        ? navigator.userAgentData.brands.map((item) => String(item.brand || ""))
+        : [],
+    };
+  })()`;
+}
+
+/**
+ * Evaluates a bare (no-CDP) WebContents observation against the expected account
+ * timezone, language chain, and process-level TZ environment variable.
+ */
+export function evaluateBareBaseline(
+  bare,
+  { expectedTimezone = "", expectedLanguage = "en-US", expectedAcceptLanguages = "", processTz = "" } = {},
+) {
+  const safeBare = bare && typeof bare === "object" ? bare : {};
+  const expectedTz = String(safeBare.expected_timezone || expectedTimezone || "").trim();
+  const observedTz = String(safeBare.timezone || "").trim();
+  const timezoneMatch = !expectedTz || (Boolean(observedTz) && observedTz === expectedTz);
+
+  const hasOffsets =
+    Number.isFinite(safeBare.timezone_offset) && Number.isFinite(safeBare.expected_timezone_offset);
+  const timezoneOffsetMatch = !expectedTz || (hasOffsets && safeBare.timezone_offset === safeBare.expected_timezone_offset);
+
+  const primaryExpected = String(expectedLanguage || "en-US").trim();
+  const allowedLangs = new Set(
+    expandAcceptLanguages(expectedAcceptLanguages || primaryExpected)
+      .split(",")
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  if (primaryExpected) {
+    allowedLangs.add(primaryExpected.toLowerCase());
+    const base = primaryExpected.split("-")[0].toLowerCase();
+    if (base) allowedLangs.add(base);
+  }
+
+  const observedLangs = Array.isArray(safeBare.languages)
+    ? safeBare.languages.map((item) => String(item || "").trim()).filter(Boolean)
+    : [];
+  const primaryObserved = String(safeBare.language || observedLangs[0] || "").trim();
+  const primaryMatches =
+    Boolean(primaryObserved) &&
+    (primaryObserved.toLowerCase() === primaryExpected.toLowerCase() ||
+      (primaryExpected.toLowerCase() === "ja-jp" && primaryObserved.toLowerCase() === "ja"));
+  const noForeignLanguages =
+    observedLangs.length > 0 && observedLangs.every((tag) => allowedLangs.has(tag.toLowerCase()));
+  const languagesMatch = primaryMatches && noForeignLanguages;
+
+  const trimmedProcessTz = String(processTz || "").trim();
+  const tzEnvMatch = !expectedTz || trimmedProcessTz === expectedTz || trimmedProcessTz === String(expectedTimezone || "").trim();
+
+  const webdriverExposed = safeBare.webdriver === true;
+  const webdriverClean = !webdriverExposed;
+  const observedBrands = Array.isArray(safeBare.user_agent_data_brands)
+    ? safeBare.user_agent_data_brands.map((item) => String(item || "").trim()).filter(Boolean)
+    : [];
+  const brandsClean = !observedBrands.some((brand) => /\b(?:electron|ladybox)\b/i.test(brand));
+
+  return {
+    timezone: observedTz,
+    expected_timezone: expectedTz,
+    timezone_offset: Number.isFinite(safeBare.timezone_offset) ? safeBare.timezone_offset : null,
+    expected_timezone_offset: Number.isFinite(safeBare.expected_timezone_offset)
+      ? safeBare.expected_timezone_offset
+      : null,
+    language: primaryObserved,
+    languages: observedLangs,
+    process_tz: trimmedProcessTz,
+    webdriver: webdriverExposed,
+    webdriver_clean: webdriverClean,
+    user_agent_data_brands: observedBrands,
+    brands_clean: brandsClean,
+    timezone_match: timezoneMatch,
+    timezone_offset_match: timezoneOffsetMatch,
+    languages_match: languagesMatch,
+    tz_env_match: tzEnvMatch,
+    passed: Boolean(
+      timezoneMatch && timezoneOffsetMatch && languagesMatch && tzEnvMatch && webdriverClean && brandsClean,
+    ),
+  };
+}
+
+function parseLoopbackProxyPort(resolvedProxy = "") {
+  const proxyStr = String(resolvedProxy || "").trim();
+  if (!proxyStr || /\bDIRECT\b/i.test(proxyStr)) return 0;
+  const match = /\bPROXY\s+127\.0\.0\.1:(\d+)\b/i.exec(proxyStr);
+  if (!match) return 0;
+  const port = Number(match[1]);
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 0;
+}
+
+/**
+ * Inspects actual Chromium runtime switches and resolved session proxy instead
+ * of returning hardcoded green booleans.
+ */
+export function inspectChromiumRuntimeFlags(electronApp, resolvedProxy = "") {
+  const cmdLine = electronApp?.commandLine;
+  const hasSwitch = (name) => Boolean(cmdLine && typeof cmdLine.hasSwitch === "function" && cmdLine.hasSwitch(name));
+  const getSwitch = (name) =>
+    hasSwitch(name) && typeof cmdLine.getSwitchValue === "function" ? String(cmdLine.getSwitchValue(name) || "") : "";
+
+  const hostResolverRules = getSwitch("host-resolver-rules");
+  const dnsLocalBlocked = hostResolverRules.includes("~NOTFOUND");
+  const quicDisabled = hasSwitch("disable-quic");
+  const webrtcPolicy = getSwitch("force-webrtc-ip-handling-policy").trim();
+  const proxyEnforced = parseLoopbackProxyPort(resolvedProxy) > 0;
+
+  return {
+    proxy_enforced: proxyEnforced,
+    dns_local_blocked: dnsLocalBlocked,
+    webrtc_policy: webrtcPolicy,
+    quic_disabled: quicDisabled,
+  };
+}
+
+/**
+ * Performs extended Chromium runtime anti-leak checks beyond the legacy 4 flags:
+ * exact proxy port verification (active proxy_port or sinkhole port 1) for both
+ * HTTPS and WS schemes, WebRTC IP permission check, AsyncDns/DoH disabled, and
+ * clean fallback User-Agent.
+ */
+export function inspectExtendedChromiumSecurity(
+  electronApp,
+  { resolvedProxy = "", resolvedWsProxy = "", expectedProxyPort = 0, userAgentFallback = "" } = {},
+) {
+  const cmdLine = electronApp?.commandLine;
+  const hasSwitch = (name) => Boolean(cmdLine && typeof cmdLine.hasSwitch === "function" && cmdLine.hasSwitch(name));
+  const getSwitch = (name) =>
+    hasSwitch(name) && typeof cmdLine.getSwitchValue === "function" ? String(cmdLine.getSwitchValue(name) || "") : "";
+
+  const httpPort = parseLoopbackProxyPort(resolvedProxy);
+  const wsPort = resolvedWsProxy ? parseLoopbackProxyPort(resolvedWsProxy) : httpPort;
+  const expectedPort = Number.isInteger(expectedProxyPort) && expectedProxyPort > 0 ? expectedProxyPort : 0;
+  const portAllowed = (port) =>
+    port > 0 && (expectedPort > 0 ? port === 1 || port === expectedPort : true);
+  const proxyPortMatched = portAllowed(httpPort) && portAllowed(wsPort) && httpPort === wsPort;
+
+  const disabledFeatures = new Set(
+    getSwitch("disable-features")
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean),
+  );
+  const webrtcPermissionCheck = hasSwitch("enforce-webrtc-ip-permission-check");
+  const asyncDnsDisabled = disabledFeatures.has("AsyncDns");
+  const dohDisabled = disabledFeatures.has("DnsOverHttps");
+  const fallbackUa = String(userAgentFallback || electronApp?.userAgentFallback || "");
+  const fallbackUaClean = !/\b(?:electron|ladybox)\b/i.test(fallbackUa);
+
+  return {
+    proxy_port_matched: proxyPortMatched,
+    resolved_proxy_port: httpPort,
+    ws_proxy_enforced: wsPort > 0,
+    webrtc_permission_check: webrtcPermissionCheck,
+    async_dns_disabled: asyncDnsDisabled,
+    doh_disabled: dohDisabled,
+    fallback_ua_clean: fallbackUaClean,
+  };
+}
 
 /**
  * Self-contained device & fingerprint observation script (aligned with
  * internal/cage/device-observation.mjs), executed only inside a disposable
  * hidden audit BrowserWindow.
  */
-function buildObservationExpression(expectedTimezone, includeDevice) {
+export function buildObservationExpression(expectedTimezone, includeDevice) {
   const deviceCollector = `async function collectDeviceObservation() {
     let webdriverNative = true;
     try {
@@ -152,18 +386,85 @@ function buildObservationExpression(expectedTimezone, includeDevice) {
     return result;
   }`;
 
-  const expectedTzExpr = expectedTimezone
-    ? `new Intl.DateTimeFormat('en', { timeZone: ${JSON.stringify(expectedTimezone)} }).resolvedOptions().timeZone`
-    : `Intl.DateTimeFormat().resolvedOptions().timeZone`;
-
   return `(async () => {
     ${includeDevice ? deviceCollector : ""}
+    const tzInfo = ${buildExpectedTimezoneOffsetSnippet(expectedTimezone)};
+    let intlLocale = "";
+    try { intlLocale = String(Intl.DateTimeFormat().resolvedOptions().locale || ""); } catch {}
+    let highEntropyBrands = [];
+    try {
+      if (typeof navigator.userAgentData?.getHighEntropyValues === "function") {
+        const he = await Promise.race([
+          navigator.userAgentData.getHighEntropyValues(["fullVersionList", "platform", "platformVersion", "architecture"]),
+          new Promise((resolve) => setTimeout(() => resolve(null), 800)),
+        ]);
+        if (Array.isArray(he?.fullVersionList)) {
+          highEntropyBrands = he.fullVersionList.map((item) => String(item.brand || ""));
+        }
+      }
+    } catch {}
+    const webrtcIceLeak = { checked: false, leaked: false, candidates: [] };
+    try {
+      if (typeof RTCPeerConnection === "function") {
+        webrtcIceLeak.checked = true;
+        const pc = new RTCPeerConnection({ iceServers: [] });
+        const found = new Set();
+        try {
+          pc.createDataChannel("ladybox-probe");
+          await new Promise((resolve) => {
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              resolve();
+            };
+            const timer = setTimeout(finish, 400);
+            pc.onicecandidate = (ev) => {
+              if (!ev || !ev.candidate) {
+                finish();
+                return;
+              }
+              const cand = String(ev.candidate.candidate || "");
+              const m = /candidate:\\S+\\s+\\d+\\s+\\S+\\s+\\d+\\s+(\\S+)\\s+\\d+\\s+typ\\s+(\\S+)/i.exec(cand);
+              const addr = m ? m[1] : "";
+              if (addr && !addr.endsWith(".local")) {
+                const isIpv4 = /^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(addr);
+                const isIpv6 = addr.includes(":");
+                if ((isIpv4 && addr !== "0.0.0.0") || (isIpv6 && addr !== "::")) {
+                  found.add(addr);
+                }
+              }
+            };
+            pc.onicegatheringstatechange = () => {
+              if (pc.iceGatheringState === "complete") finish();
+            };
+            pc.createOffer()
+              .then((offer) => pc.setLocalDescription(offer))
+              .catch(finish);
+          });
+        } finally {
+          try { pc.close(); } catch {}
+        }
+        webrtcIceLeak.candidates = [...found].slice(0, 8);
+        webrtcIceLeak.leaked = webrtcIceLeak.candidates.length > 0;
+      }
+    } catch {}
     const out = {
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      expected_timezone: ${expectedTzExpr},
+      expected_timezone: tzInfo.canonicalTz,
+      timezone_offset: tzInfo.actualOffset,
+      expected_timezone_offset: tzInfo.expectedOffset,
       language: navigator.language,
       languages: [...navigator.languages],
+      intl_locale: intlLocale,
       platform: navigator.platform,
+      webdriver: Boolean(navigator.webdriver),
+      user_agent_data_brands: navigator.userAgentData?.brands
+        ? navigator.userAgentData.brands.map((item) => String(item.brand || ""))
+        : [],
+      high_entropy_brands: highEntropyBrands,
+      webrtc_ice_leak: webrtcIceLeak,
     };
     ${includeDevice ? "out.device = await collectDeviceObservation();" : ""}
     return out;
@@ -172,18 +473,31 @@ function buildObservationExpression(expectedTimezone, includeDevice) {
 
 /**
  * Executes `POST /audit` in a completely disposable hidden BrowserWindow on an
- * ephemeral audit partition with the active policy's Fail-Closed proxy and CDP
- * emulation applied.
+ * ephemeral audit partition with:
+ * 1. A bare (no-CDP) baseline check validating process-level TZ, getTimezoneOffset,
+ *    and navigator.languages before CDP attaches.
+ * 2. Real runtime inspection of Chromium anti-leak switches and session proxy resolution.
+ * 3. Full CDP-emulated observation and optional EgressGate diagnostic probe.
  */
 export async function runHostBrowserAudit({
   browserManager,
   network = false,
   expectedTimezone = "",
   device = false,
+  electron = defaultElectron,
+  processEnv = process.env,
 }) {
+  if (!electron?.BrowserWindow) {
+    throw new Error("Electron BrowserWindow runtime API is required");
+  }
   const auditId = randomUUID();
   const partition = partitionForAudit(auditId);
-  const policy = browserManager.getPolicy();
+  const rawPolicy = browserManager.getPolicy();
+  const policy =
+    typeof browserManager.resolveAccountPolicy === "function"
+      ? browserManager.resolveAccountPolicy(rawPolicy.account_id)
+      : rawPolicy;
+  const targetTimezone = expectedTimezone || policy.timezone || "";
   const meta = {
     kind: "audit",
     accountId: policy.account_id,
@@ -191,7 +505,7 @@ export async function runHostBrowserAudit({
   };
   const ses = await browserManager.prepareIsolatedSession(partition, meta);
 
-  const win = new BrowserWindow({
+  const win = new electron.BrowserWindow({
     show: false,
     width: 1440,
     height: 900,
@@ -219,26 +533,69 @@ export async function runHostBrowserAudit({
   browserManager.registerAuditWebContents(wc, meta);
 
   try {
-    // Load about:blank first so the renderer target exists and CDP sendCommand
-    // resolves immediately (Electron queues sendCommand before initial navigation).
+    // Load about:blank first so the renderer target exists and can be audited
+    // BEFORE any CDP emulation attaches (verifying bare/no-CDP leak resistance).
     await win.loadURL("about:blank");
-    await browserManager.emulation.attach(wc, policy);
+
+    // Ensure no defensive web-contents-created hook left CDP attached before bare check.
+    browserManager.emulation.detach(wc);
+    const bareRaw = await wc.executeJavaScript(buildBareBaselineExpression(targetTimezone), true);
+    const bareBaseline = evaluateBareBaseline(bareRaw, {
+      expectedTimezone: targetTimezone,
+      expectedLanguage: policy.language,
+      expectedAcceptLanguages: policy.accept_languages,
+      processTz: processEnv?.TZ || "",
+    });
+
+    await browserManager.emulation.attach(wc, policy, { accountId: policy.account_id });
 
     const observation = await wc.executeJavaScript(
-      buildObservationExpression(expectedTimezone, device),
+      buildObservationExpression(targetTimezone, device),
       true,
     );
     if (!observation || typeof observation !== "object") {
       throw new Error("浏览器配置诊断未完成");
     }
 
+    let resolvedProxy = "";
+    let resolvedWsProxy = "";
+    try {
+      if (typeof ses.resolveProxy === "function") {
+        resolvedProxy = String((await ses.resolveProxy("https://example.com/")) || "");
+        resolvedWsProxy = String((await ses.resolveProxy("ws://example.com/")) || "");
+      }
+    } catch {}
+    const runtimeFlags = inspectChromiumRuntimeFlags(electron.app, resolvedProxy);
+    const extendedFlags = inspectExtendedChromiumSecurity(electron.app, {
+      resolvedProxy,
+      resolvedWsProxy,
+      expectedProxyPort: policy.proxy_port,
+      userAgentFallback: electron.app?.userAgentFallback,
+    });
+    const bootRestartRequired =
+      typeof browserManager.isBootRestartRequired === "function"
+        ? Boolean(browserManager.isBootRestartRequired(policy))
+        : false;
+
     const result = {
       ...observation,
       mode: "host-native",
-      proxy_enforced: true,
-      dns_local_blocked: true,
-      webrtc_policy: "disable_non_proxied_udp",
-      quic_disabled: true,
+      proxy_enforced: runtimeFlags.proxy_enforced,
+      proxy_port_matched: extendedFlags.proxy_port_matched,
+      dns_local_blocked: runtimeFlags.dns_local_blocked,
+      webrtc_policy: runtimeFlags.webrtc_policy,
+      quic_disabled: runtimeFlags.quic_disabled,
+      runtime_hardening: extendedFlags,
+      bare_baseline: bareBaseline,
+      intl_locale: typeof observation.intl_locale === "string" ? observation.intl_locale : "",
+      high_entropy_brands: Array.isArray(observation.high_entropy_brands)
+        ? observation.high_entropy_brands
+        : [],
+      webrtc_ice_leak:
+        observation.webrtc_ice_leak && typeof observation.webrtc_ice_leak === "object"
+          ? observation.webrtc_ice_leak
+          : { checked: false, leaked: false, candidates: [] },
+      boot_restart_required: bootRestartRequired,
     };
 
     if (network) {

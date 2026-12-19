@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import os from "node:os";
 import { pathToFileURL } from "node:url";
@@ -18,6 +20,77 @@ export const DEFAULT_PAGE_ZOOM = 1.0;
 export const MIN_PAGE_ZOOM = 0.5;
 export const MAX_PAGE_ZOOM = 2.0;
 export const PAGE_ZOOM_STEP = 0.1;
+export const FORBIDDEN_EXTENSION_PERMISSIONS = Object.freeze(
+  new Set(["proxy", "privacy", "nativeMessaging", "debugger", "vpnProvider"]),
+);
+
+export const FAIL_CLOSED_REASONS = Object.freeze({
+  GATE_CLOSED: "gate_closed",
+  HOST_PORT_BLOCKED: "host_port_blocked",
+  PRIVATE_NETWORK_BLOCKED: "private_network_blocked",
+  PROXY_APPLY_FAILED: "proxy_apply_failed",
+  WAKE_RECHECK: "wake_recheck",
+  SCHEME_BLOCKED: "scheme_blocked",
+});
+
+/**
+ * Maps internal `evaluateIsolatedRequest` verdict reasons to the canonical
+ * cross-layer `fail-closed-blocked` UI event reason enum.
+ */
+export function mapFailClosedReason(verdictReason = "") {
+  switch (verdictReason) {
+    case "host_port_blocked":
+      return FAIL_CLOSED_REASONS.HOST_PORT_BLOCKED;
+    case "loopback_blocked":
+      return FAIL_CLOSED_REASONS.PRIVATE_NETWORK_BLOCKED;
+    case "unsupported_scheme":
+    case "invalid_url":
+    case "scheme_blocked":
+      return FAIL_CLOSED_REASONS.SCHEME_BLOCKED;
+    case "proxy_apply_failed":
+      return FAIL_CLOSED_REASONS.PROXY_APPLY_FAILED;
+    case "wake_recheck":
+      return FAIL_CLOSED_REASONS.WAKE_RECHECK;
+    case "fail_closed":
+    case "probe_blocked":
+    case "gate_closed":
+    default:
+      return FAIL_CLOSED_REASONS.GATE_CLOSED;
+  }
+}
+
+/**
+ * Enforces an explicit navigation scheme allowlist for isolated WebContents
+ * (`will-navigate`), preventing macOS LaunchServices / custom protocol escapes.
+ * Permits only `http:`, `https:`, `about:blank`, and same-origin `chrome-extension:`
+ * navigations initiated from an already-open extension page.
+ */
+export function isAllowedIsolatedNavigationURL(rawUrl, currentUrl = "") {
+  if (typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  if (trimmed === "about:blank") return true;
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  const proto = parsed.protocol.toLowerCase();
+  if (proto === "http:" || proto === "https:") {
+    return true;
+  }
+  if (proto === "chrome-extension:" && typeof currentUrl === "string" && currentUrl.trim()) {
+    try {
+      const cur = new URL(currentUrl.trim());
+      if (cur.protocol.toLowerCase() === "chrome-extension:" && cur.origin === parsed.origin) {
+        return true;
+      }
+    } catch {}
+  }
+  return false;
+}
+
 export const DEAD_PROXY_RULES = "http://127.0.0.1:1";
 export const ISOLATED_PROXY_BYPASS_RULES = "<-loopback>";
 export const DIAGNOSTIC_PROBE_HOST = "192.0.2.254";
@@ -31,8 +104,8 @@ export const OFFICIAL_LOGIN_HOSTS = new Set([
 ]);
 
 /**
- * Shared Chromium network/privacy anti-leak switches enforced by BOTH the
- * embedded Electron runtime and any isolated external Chromium browser.
+ * Shared Chromium network/privacy anti-leak switches enforced by the embedded
+ * Electron runtime before app.whenReady().
  * Note: `EXCLUDE localhost` is required because the workbench main UI loads
  * `http://localhost:<expectedPort>`. All non-loopback domains are forced to
  * `~NOTFOUND` so local DNS resolution is completely disabled and external
@@ -48,7 +121,9 @@ export const CHROMIUM_SHARED_ANTI_LEAK_SWITCHES = Object.freeze([
   ["disable-component-update"],
   ["disable-domain-reliability"],
   ["no-pings"],
-  ["disable-features", "AsyncDns,DnsOverHttps"],
+  ["use-mock-keychain"],
+  ["disable-speech-api"],
+  ["disable-features", "AsyncDns,DnsOverHttps,MediaRouter,DialMediaRouteProvider"],
 ]);
 
 /**
@@ -166,7 +241,84 @@ export function isValidLoopbackPort(port) {
   return Number.isInteger(port) && port >= 1024 && port <= 65535;
 }
 
+const BCP47_TAG_RE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
+const POSIX_LOCALE_RE = /^[A-Za-z]{2,3}(?:_[A-Za-z0-9]{2,8})?(?:\.[A-Za-z0-9_-]+)?$/;
+
+function isValidIanaTimezone(raw) {
+  if (typeof raw !== "string") return false;
+  const tz = raw.trim();
+  if (!tz || tz.length > 128 || /[\x00-\x1f\x7f\s]/.test(tz)) return false;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: tz }).resolvedOptions();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Synchronously reads `~/.ladybox/config.json` BEFORE `app.whenReady()` so the
+ * main process can lock `process.env.TZ`/`LANG`/`LC_ALL`/`LANGUAGE` and Chromium
+ * `--lang`/`--accept-lang` switches before any Renderer or Worker spawns.
+ * Safely degrades to `UTC` + `en-US` + `en_US.UTF-8` on missing/corrupt config.
+ */
+export function readBootLocaleAndTimezone(configPath, { readFile = readFileSync } = {}) {
+  const fallback = {
+    timezone: "UTC",
+    language: "en-US",
+    acceptLanguages: "en-US,en",
+    locale: "en_US.UTF-8",
+  };
+  if (typeof configPath !== "string" || !configPath.trim()) {
+    return fallback;
+  }
+  try {
+    const raw = readFile(configPath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return fallback;
+    }
+
+    const timezone = isValidIanaTimezone(parsed.timezone) ? parsed.timezone.trim() : fallback.timezone;
+
+    const rawLang =
+      typeof parsed.browser_language === "string" && parsed.browser_language.trim()
+        ? parsed.browser_language.trim()
+        : typeof parsed.language === "string" && parsed.language.trim()
+          ? parsed.language.trim()
+          : "";
+    const firstLang = rawLang ? rawLang.split(",")[0].split(";")[0].trim() : "";
+    const language = BCP47_TAG_RE.test(firstLang) ? firstLang : fallback.language;
+    const acceptLanguages = expandAcceptLanguages(rawLang && BCP47_TAG_RE.test(firstLang) ? rawLang : language);
+
+    const rawLocale = typeof parsed.locale === "string" ? parsed.locale.trim() : "";
+    let locale = fallback.locale;
+    if (rawLocale && POSIX_LOCALE_RE.test(rawLocale)) {
+      locale = rawLocale;
+    } else if (language.includes("-")) {
+      const [base, ...rest] = language.split("-");
+      const region = rest.find((seg) => seg.length === 2 || /^\d{3}$/.test(seg));
+      locale = region ? `${base.toLowerCase()}_${region.toUpperCase()}.UTF-8` : fallback.locale;
+    }
+
+    return {
+      timezone,
+      language,
+      acceptLanguages,
+      locale,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
 export function normalizeRuntimePolicy(raw = {}, prev = {}) {
+  const prevAccountPolicies =
+    prev?.account_policies && typeof prev.account_policies === "object" && !Array.isArray(prev.account_policies)
+      ? Object.fromEntries(
+          Object.entries(prev.account_policies).map(([k, v]) => [k, v && typeof v === "object" ? { ...v } : v]),
+        )
+      : {};
   const base = {
     account_id: "default",
     proxy_enabled: false,
@@ -185,6 +337,7 @@ export function normalizeRuntimePolicy(raw = {}, prev = {}) {
     ide_port: 0,
     downloads_dir: "",
     ...prev,
+    account_policies: prevAccountPolicies,
   };
 
   const next = { ...base };
@@ -251,6 +404,71 @@ export function normalizeRuntimePolicy(raw = {}, prev = {}) {
   } else if (typeof raw.language === "string" && raw.language.trim()) {
     next.accept_languages = expandAcceptLanguages(raw.language);
   }
+  const hasExplicitAccountPolicies = Boolean(
+    raw.account_policies && typeof raw.account_policies === "object" && !Array.isArray(raw.account_policies),
+  );
+  // When raw.account_policies is explicitly supplied (authoritative snapshot from Go),
+  // replace rather than merge-keep deleted keys so accounts whose exit node was unbound
+  // immediately revert to following the active global timezone/language instead of staying
+  // locked on a stale country. Partial updates omitting account_policies preserve previous entries.
+  const mergedAccountPolicies = hasExplicitAccountPolicies ? {} : { ...prevAccountPolicies };
+  const explicitRawAccounts = new Set();
+  if (hasExplicitAccountPolicies) {
+    for (const [rawAcctId, entry] of Object.entries(raw.account_policies)) {
+      if (!isStrictAccountId(rawAcctId) || !entry || typeof entry !== "object" || Array.isArray(entry)) {
+        continue;
+      }
+      const acctId = rawAcctId.trim();
+      explicitRawAccounts.add(acctId);
+      const prevEntry = prevAccountPolicies[acctId] || {};
+      const tz =
+        typeof entry.timezone === "string" && entry.timezone.trim().length <= 128
+          ? entry.timezone.trim()
+          : prevEntry.timezone || "";
+      const lang =
+        typeof entry.language === "string" && entry.language.trim()
+          ? entry.language.trim().split(",")[0].trim() || ""
+          : prevEntry.language || "";
+      const acceptLangs =
+        typeof entry.accept_languages === "string" && entry.accept_languages.trim()
+          ? expandAcceptLanguages(entry.accept_languages)
+          : typeof entry.language === "string" && entry.language.trim()
+            ? expandAcceptLanguages(entry.language)
+            : prevEntry.accept_languages || (lang ? expandAcceptLanguages(lang) : "");
+      mergedAccountPolicies[acctId] = {
+        timezone: tz,
+        language: lang,
+        accept_languages: acceptLangs,
+      };
+    }
+  }
+  // Cache the active account's effective top-level timezone/language into account_policies
+  // ONLY for partial updates where account_policies was omitted (so legacy callers that switch
+  // accounts via top-level fields without an authoritative account_policies map keep isolation).
+  // When raw.account_policies IS explicitly provided, unbound accounts intentionally remain
+  // absent from account_policies so they immediately track top-level global timezone/language.
+  const activeAcct = next.account_id;
+  if (!hasExplicitAccountPolicies && !explicitRawAccounts.has(activeAcct)) {
+    const prevActiveEntry = mergedAccountPolicies[activeAcct] || {};
+    const hasTopTz = typeof raw.timezone === "string" && raw.timezone.trim().length > 0;
+    const hasTopLang = typeof raw.language === "string" && raw.language.trim().length > 0;
+    const hasTopAccept = typeof raw.accept_languages === "string" && raw.accept_languages.trim().length > 0;
+    const effectiveTz = hasTopTz ? next.timezone : prevActiveEntry.timezone || next.timezone;
+    const effectiveLang = hasTopLang ? next.language : prevActiveEntry.language || next.language;
+    const effectiveAccept = hasTopAccept
+      ? next.accept_languages
+      : hasTopLang
+        ? expandAcceptLanguages(effectiveLang)
+        : prevActiveEntry.accept_languages || next.accept_languages;
+    if (effectiveTz || effectiveLang || effectiveAccept) {
+      mergedAccountPolicies[activeAcct] = {
+        timezone: effectiveTz,
+        language: effectiveLang,
+        accept_languages: effectiveAccept,
+      };
+    }
+  }
+  next.account_policies = mergedAccountPolicies;
   if (typeof raw.probe_url === "string" && raw.probe_url.trim()) {
     try {
       const parsed = new URL(raw.probe_url.trim());
@@ -280,6 +498,45 @@ export function normalizeRuntimePolicy(raw = {}, prev = {}) {
     next.downloads_dir = raw.downloads_dir.trim();
   }
   return next;
+}
+
+/**
+ * Resolves the effective timezone/language/accept_languages policy for a specific
+ * account, consulting `policy.account_policies[accountId]` before falling back to
+ * top-level defaults so background accounts never inherit the active account's
+ * locale/timezone on switch.
+ */
+export function resolveAccountPolicyFromRuntime(policy = {}, accountId = "") {
+  const safeAccount = validateAccountId(accountId || policy?.account_id);
+  const override =
+    policy?.account_policies && typeof policy.account_policies === "object"
+      ? policy.account_policies[safeAccount]
+      : null;
+  const timezone =
+    (override && typeof override.timezone === "string" && override.timezone.trim()) ||
+    (typeof policy?.timezone === "string" ? policy.timezone.trim() : "");
+  const language =
+    (override && typeof override.language === "string" && override.language.trim()) ||
+    (typeof policy?.language === "string" && policy.language.trim()) ||
+    "en-US";
+  const accept_languages =
+    (override && typeof override.accept_languages === "string" && override.accept_languages.trim()
+      ? expandAcceptLanguages(override.accept_languages)
+      : "") ||
+    (override && typeof override.language === "string" && override.language.trim()
+      ? expandAcceptLanguages(override.language)
+      : "") ||
+    (typeof policy?.accept_languages === "string" && policy.accept_languages.trim()
+      ? expandAcceptLanguages(policy.accept_languages)
+      : expandAcceptLanguages(language));
+
+  return {
+    ...policy,
+    account_id: safeAccount,
+    timezone,
+    language,
+    accept_languages,
+  };
 }
 
 /**
@@ -567,14 +824,35 @@ export function formatAcceptLanguageHeader(acceptLanguages = "en-US,en") {
     .join(",");
 }
 
+let cachedMacOSPlatformVersion = "";
+
 export function detectMacOSPlatformVersion() {
+  if (cachedMacOSPlatformVersion) return cachedMacOSPlatformVersion;
+  if (process.platform === "darwin") {
+    try {
+      const raw = execFileSync("/usr/bin/sw_vers", ["-productVersion"], {
+        encoding: "utf8",
+        timeout: 1500,
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+      const parts = raw.split(".").map((n) => Number.parseInt(n, 10));
+      if (Number.isFinite(parts[0]) && parts[0] > 0) {
+        const major = parts[0];
+        const minor = Number.isFinite(parts[1]) ? parts[1] : 0;
+        const patch = Number.isFinite(parts[2]) ? parts[2] : 0;
+        cachedMacOSPlatformVersion = `${major}.${minor}.${patch}`;
+        return cachedMacOSPlatformVersion;
+      }
+    } catch {}
+  }
   try {
-    // Darwin major -> macOS major mapping (Darwin 23=14, 24=15, 25=16/26)
+    // Fallback Darwin major -> macOS major mapping (Darwin 23=14, 24=15, 25+=26+)
     const parts = os.release().split(".").map((n) => Number.parseInt(n, 10));
     const darwinMajor = Number.isFinite(parts[0]) ? parts[0] : 24;
-    const macMajor = darwinMajor >= 20 ? darwinMajor - 9 : 14;
+    const macMajor = darwinMajor >= 25 ? darwinMajor + 1 : darwinMajor >= 20 ? darwinMajor - 9 : 14;
     const macMinor = Number.isFinite(parts[1]) ? parts[1] : 0;
-    return `${macMajor}.${macMinor}.0`;
+    cachedMacOSPlatformVersion = `${macMajor}.${macMinor}.0`;
+    return cachedMacOSPlatformVersion;
   } catch {
     return "15.0.0";
   }
@@ -629,7 +907,11 @@ export function buildCleanChromeUserAgent(rawUA = "", chromeVersion = "") {
   return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${verMatch} Safari/537.36`;
 }
 
-export function buildUserAgentMetadata(chromeVersion = "134.0.0.0", platformVersion = detectMacOSPlatformVersion()) {
+export function buildUserAgentMetadata(
+  chromeVersion = "134.0.0.0",
+  platformVersion = detectMacOSPlatformVersion(),
+  arch = process.arch,
+) {
   const { fullVersion, brands, fullVersionList } = buildChromiumBrandLists(chromeVersion);
   return {
     brands,
@@ -637,7 +919,7 @@ export function buildUserAgentMetadata(chromeVersion = "134.0.0.0", platformVers
     fullVersion,
     platform: "macOS",
     platformVersion,
-    architecture: "arm",
+    architecture: arch === "arm64" ? "arm" : "x86",
     bitness: "64",
     model: "",
     mobile: false,

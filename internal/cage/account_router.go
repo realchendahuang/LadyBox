@@ -22,6 +22,10 @@ import (
 
 var (
 	errAccountRouteRevoked = errors.New("account egress route revoked")
+	// ErrAccountQuarantined is returned fail-closed when a single account's egress
+	// route has been isolated by the per-account circuit breaker while other healthy
+	// accounts remain unaffected.
+	ErrAccountQuarantined = errors.New("account egress route quarantined")
 	// ErrAccountRouteNotFound is returned fail-closed when an explicit non-empty
 	// account ID (other than an unbound "default") has no registered egress route.
 	ErrAccountRouteNotFound = errors.New("account egress route not configured")
@@ -110,17 +114,35 @@ type AccountRouteStatus struct {
 	ProxyPort int      `json:"proxy_port"`
 }
 
+// AccountHealthStatus reports the live per-account isolation / circuit-breaker
+// state for a registered concurrent egress route.
+type AccountHealthStatus struct {
+	AccountID   string    `json:"account_id"`
+	Aliases     []string  `json:"aliases,omitempty"`
+	GuestIP     string    `json:"guest_ip"`
+	ProxyPort   int       `json:"proxy_port"`
+	ActiveConns int       `json:"active_conns"`
+	Revoked     bool      `json:"revoked"`
+	Reason      string    `json:"reason,omitempty"`
+	RevokedAt   time.Time `json:"revoked_at,omitempty"`
+}
+
 type accountRouteEntry struct {
-	accountID string
-	aliases   []string
-	guestIP   netip.Addr
-	proxyPort int
-	proxyURL  string
-	dnsURL    string
-	egress    *Egress
-	ctx       context.Context
-	cancel    context.CancelFunc
-	revoked   atomic.Bool
+	accountID        string
+	aliases          []string
+	guestIP          netip.Addr
+	proxyPort        int
+	proxyURL         string
+	dnsURL           string
+	egress           *Egress
+	ctx              context.Context
+	cancel           context.CancelFunc
+	revoked          atomic.Bool
+	quarantined      atomic.Bool
+	quarantineCtx    context.Context
+	quarantineCancel context.CancelFunc
+	quarantineReason string
+	quarantineAt     time.Time
 }
 
 type trackedConn struct {
@@ -135,6 +157,9 @@ type trackedConn struct {
 
 func (c *trackedConn) checkValid() error {
 	if c.entry != nil {
+		if c.entry.quarantined.Load() {
+			return ErrAccountQuarantined
+		}
 		if c.entry.revoked.Load() || c.entry.ctx.Err() != nil {
 			return errAccountRouteRevoked
 		}
@@ -578,7 +603,7 @@ func (r *AccountEgressRouter) TotalActiveConns() int {
 	return total
 }
 
-func (r *AccountEgressRouter) trackConn(srcIP netip.Addr, entry *accountRouteEntry, conn net.Conn, globalEpoch uint64, onClose func()) (net.Conn, error) {
+func (r *AccountEgressRouter) trackConn(srcIP netip.Addr, entry *accountRouteEntry, quarantineCtx context.Context, conn net.Conn, globalEpoch uint64, onClose func()) (net.Conn, error) {
 	ip := srcIP.Unmap()
 	r.mu.RLock()
 	r.connMu.Lock()
@@ -586,7 +611,9 @@ func (r *AccountEgressRouter) trackConn(srcIP netip.Addr, entry *accountRouteEnt
 	if r.closed {
 		failErr = ErrGateClosed
 	} else if entry != nil {
-		if entry.revoked.Load() || entry.ctx.Err() != nil || r.routes[ip] != entry {
+		if entry.quarantined.Load() || (quarantineCtx != nil && quarantineCtx.Err() != nil) {
+			failErr = ErrAccountQuarantined
+		} else if entry.revoked.Load() || entry.ctx.Err() != nil || r.routes[ip] != entry {
 			failErr = errAccountRouteRevoked
 		} else if globalEpoch != 0 && (!r.globalAllowed || r.globalEpoch != globalEpoch || !r.graceClockWindowValidLocked()) {
 			failErr = ErrGateClosed
@@ -714,12 +741,16 @@ func (r *AccountEgressRouter) SetRoutes(specs []AccountRouteSpec) error {
 				if existing, ok := r.routes[e.guestIP]; !ok || existing != e {
 					e.revoked.Store(true)
 					e.cancel()
+					if e.quarantineCancel != nil {
+						e.quarantineCancel()
+					}
 				}
 			}
 			r.mu.Unlock()
 			return fmt.Errorf("init account egress for %q: %w", spec.AccountID, err)
 		}
 		ctx, cancel := context.WithCancel(context.Background())
+		qCtx, qCancel := context.WithCancel(context.Background())
 		port := 0
 		if u, err := url.Parse(spec.ProxyURL); err == nil {
 			if _, p, err := net.SplitHostPort(u.Host); err == nil {
@@ -727,15 +758,17 @@ func (r *AccountEgressRouter) SetRoutes(specs []AccountRouteSpec) error {
 			}
 		}
 		updated[ip] = &accountRouteEntry{
-			accountID: spec.AccountID,
-			aliases:   slices.Clone(spec.Aliases),
-			guestIP:   ip,
-			proxyPort: port,
-			proxyURL:  spec.ProxyURL,
-			dnsURL:    spec.DNSURL,
-			egress:    eg,
-			ctx:       ctx,
-			cancel:    cancel,
+			accountID:        spec.AccountID,
+			aliases:          slices.Clone(spec.Aliases),
+			guestIP:          ip,
+			proxyPort:        port,
+			proxyURL:         spec.ProxyURL,
+			dnsURL:           spec.DNSURL,
+			egress:           eg,
+			ctx:              ctx,
+			cancel:           cancel,
+			quarantineCtx:    qCtx,
+			quarantineCancel: qCancel,
 		}
 	}
 
@@ -812,6 +845,9 @@ func (r *AccountEgressRouter) SetRoutes(specs []AccountRouteSpec) error {
 
 	for _, old := range toClose {
 		old.cancel()
+		if old.quarantineCancel != nil {
+			old.quarantineCancel()
+		}
 		if old.egress != nil {
 			old.egress.ClearDNSCache()
 			if old.egress.client != nil {
@@ -852,6 +888,189 @@ func (r *AccountEgressRouter) Routes() []AccountRouteStatus {
 		})
 	}
 	return out
+}
+
+func (r *AccountEgressRouter) findEntryLocked(accountID string) *accountRouteEntry {
+	id := strings.TrimSpace(accountID)
+	if id == "" {
+		return nil
+	}
+	for _, entry := range r.routes {
+		if entry != nil && (entry.accountID == id || slices.Contains(entry.aliases, id)) {
+			return entry
+		}
+	}
+	return nil
+}
+
+// RevokeAccount triggers the per-account isolation circuit breaker for a single
+// account (matched by account_id or alias). It blocks new TCP/DNS traffic for
+// that account, severs ONLY that account's live connections, and flushes ONLY
+// that account's DNS cache and idle DoH sockets without disrupting other accounts.
+func (r *AccountEgressRouter) RevokeAccount(accountID, reason string) (int, bool) {
+	if r == nil {
+		return 0, false
+	}
+	r.mu.Lock()
+	entry := r.findEntryLocked(accountID)
+	if entry == nil {
+		r.mu.Unlock()
+		return 0, false
+	}
+	entry.quarantined.Store(true)
+	entry.quarantineReason = strings.TrimSpace(reason)
+	entry.quarantineAt = time.Now().UTC()
+	oldQCancel := entry.quarantineCancel
+	qCtx, qCancel := context.WithCancel(context.Background())
+	qCancel()
+	entry.quarantineCtx = qCtx
+	entry.quarantineCancel = qCancel
+
+	r.connMu.Lock()
+	connsMap := r.activeConns[entry.guestIP]
+	var killed []*trackedConn
+	if len(connsMap) > 0 {
+		killed = make([]*trackedConn, 0, len(connsMap))
+		for tc := range connsMap {
+			killed = append(killed, tc)
+		}
+		delete(r.activeConns, entry.guestIP)
+	}
+	r.connMu.Unlock()
+
+	eg := entry.egress
+	acctID := entry.accountID
+	guestIP := entry.guestIP.String()
+	cleanReason := entry.quarantineReason
+	logger := r.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	r.mu.Unlock()
+
+	if oldQCancel != nil {
+		oldQCancel()
+	}
+	if eg != nil {
+		eg.ClearDNSCache()
+	}
+	for _, tc := range killed {
+		_ = tc.Close()
+	}
+	logger.Info("account egress isolated",
+		slog.String("account_id", acctID),
+		slog.String("guest_ip", guestIP),
+		slog.String("reason", cleanReason),
+		slog.Int("closed_conns", len(killed)),
+	)
+	return len(killed), true
+}
+
+// ClearAccountRevoke lifts the per-account isolation circuit breaker for
+// accountID (matched by account_id or alias) so fresh connections can resume
+// once the account's exit passes verification again.
+func (r *AccountEgressRouter) ClearAccountRevoke(accountID string) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	entry := r.findEntryLocked(accountID)
+	if entry == nil {
+		r.mu.Unlock()
+		return false
+	}
+	oldQCancel := entry.quarantineCancel
+	qCtx, qCancel := context.WithCancel(context.Background())
+	entry.quarantineCtx = qCtx
+	entry.quarantineCancel = qCancel
+	entry.quarantineReason = ""
+	entry.quarantineAt = time.Time{}
+	entry.quarantined.Store(false)
+	r.mu.Unlock()
+
+	if oldQCancel != nil {
+		oldQCancel()
+	}
+	return true
+}
+
+// AccountHealth returns a sorted snapshot of all registered per-account routes
+// and their current isolation/quarantine state.
+func (r *AccountEgressRouter) AccountHealth() []AccountHealthStatus {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	r.connMu.Lock()
+	out := make([]AccountHealthStatus, 0, len(r.routes))
+	for _, entry := range r.routes {
+		if entry == nil {
+			continue
+		}
+		out = append(out, AccountHealthStatus{
+			AccountID:   entry.accountID,
+			Aliases:     slices.Clone(entry.aliases),
+			GuestIP:     entry.guestIP.String(),
+			ProxyPort:   entry.proxyPort,
+			ActiveConns: len(r.activeConns[entry.guestIP]),
+			Revoked:     entry.quarantined.Load(),
+			Reason:      entry.quarantineReason,
+			RevokedAt:   entry.quarantineAt,
+		})
+	}
+	r.connMu.Unlock()
+	r.mu.RUnlock()
+	slices.SortFunc(out, func(a, b AccountHealthStatus) int {
+		return strings.Compare(a.AccountID, b.AccountID)
+	})
+	return out
+}
+
+// DrainAll synchronously closes all active tracked connections across all
+// routes and flushes every route's DNS cache and idle DoH HTTP sockets (used
+// on host sleep/wake or uplink transitions).
+func (r *AccountEgressRouter) DrainAll(reason string) int {
+	if r == nil {
+		return 0
+	}
+	r.mu.RLock()
+	egresses := make([]*Egress, 0, len(r.routes))
+	for _, entry := range r.routes {
+		if entry != nil && entry.egress != nil {
+			egresses = append(egresses, entry.egress)
+		}
+	}
+	r.connMu.Lock()
+	var killed []*trackedConn
+	for ip, conns := range r.activeConns {
+		for tc := range conns {
+			killed = append(killed, tc)
+		}
+		delete(r.activeConns, ip)
+	}
+	r.connMu.Unlock()
+	logger := r.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	r.mu.RUnlock()
+
+	if r.primary != nil && r.primary.raw != nil {
+		r.primary.raw.ClearDNSCache()
+	}
+	for _, eg := range egresses {
+		eg.ClearDNSCache()
+	}
+	for _, tc := range killed {
+		_ = tc.Close()
+	}
+	if len(killed) > 0 {
+		logger.Info("account egress drained all connections",
+			slog.String("reason", strings.TrimSpace(reason)),
+			slog.Int("closed_conns", len(killed)),
+		)
+	}
+	return len(killed)
 }
 
 // Close cancels all active account egress contexts, stops primary gate watchers,
@@ -902,34 +1121,49 @@ func (r *AccountEgressRouter) Close() {
 }
 
 func (r *AccountEgressRouter) lookupByIP(srcIP netip.Addr) *accountRouteEntry {
-	ip := srcIP.Unmap()
-	r.mu.RLock()
-	entry := r.routes[ip]
-	r.mu.RUnlock()
+	entry, _, _ := r.lookupByIPWithQuarantine(srcIP)
 	return entry
 }
 
-func (r *AccountEgressRouter) lookupByAccountID(accountID string) *accountRouteEntry {
+func (r *AccountEgressRouter) lookup(ctx context.Context) *accountRouteEntry {
+	entry, _, _ := r.lookupWithQuarantine(ctx)
+	return entry
+}
+
+func (r *AccountEgressRouter) lookupByIPWithQuarantine(srcIP netip.Addr) (*accountRouteEntry, context.Context, bool) {
+	ip := srcIP.Unmap()
+	r.mu.RLock()
+	entry := r.routes[ip]
+	var qCtx context.Context
+	var quarantined bool
+	if entry != nil {
+		qCtx = entry.quarantineCtx
+		quarantined = entry.quarantined.Load()
+	}
+	r.mu.RUnlock()
+	return entry, qCtx, quarantined
+}
+
+func (r *AccountEgressRouter) lookupByAccountIDWithQuarantine(accountID string) (*accountRouteEntry, context.Context, bool) {
 	id := strings.TrimSpace(accountID)
 	if id == "" {
-		return nil
+		return nil, nil, false
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	for _, entry := range r.routes {
-		if entry != nil && (entry.accountID == id || slices.Contains(entry.aliases, id)) {
-			return entry
-		}
+	entry := r.findEntryLocked(id)
+	if entry == nil {
+		return nil, nil, false
 	}
-	return nil
+	return entry, entry.quarantineCtx, entry.quarantined.Load()
 }
 
-func (r *AccountEgressRouter) lookup(ctx context.Context) *accountRouteEntry {
+func (r *AccountEgressRouter) lookupWithQuarantine(ctx context.Context) (*accountRouteEntry, context.Context, bool) {
 	srcIP, ok := types.SourceIPFromContext(ctx)
 	if !ok {
-		return nil
+		return nil, nil, false
 	}
-	return r.lookupByIP(srcIP)
+	return r.lookupByIPWithQuarantine(srcIP)
 }
 
 // Allows delegates outbound policy checks to primary, enforcing fail-closed rules
@@ -983,7 +1217,15 @@ func (r *AccountEgressRouter) DialContext(ctx context.Context, network, addr str
 	srcIP, hasSrcIP := types.SourceIPFromContext(ctx)
 	if hasSrcIP {
 		srcIP = srcIP.Unmap()
-		if entry := r.lookupByIP(srcIP); entry != nil {
+		if entry, qCtx, quarantined := r.lookupByIPWithQuarantine(srcIP); entry != nil {
+			if quarantined || (qCtx != nil && qCtx.Err() != nil) {
+				if r.primary != nil {
+					r.primary.mu.Lock()
+					r.primary.state.Counters.TCPDenied++
+					r.primary.mu.Unlock()
+				}
+				return nil, ErrAccountQuarantined
+			}
 			if entry.revoked.Load() || entry.ctx.Err() != nil {
 				return nil, errAccountRouteRevoked
 			}
@@ -1015,15 +1257,15 @@ func (r *AccountEgressRouter) DialContext(ctx context.Context, network, addr str
 				}
 				return nil, ErrGateClosed
 			}
-			dialCtx, cancelDial := mergeCancel3(ctx, entry.ctx, dec.globalCtx)
+			dialCtx, cancelDial := mergeCancel4(ctx, entry.ctx, qCtx, dec.globalCtx)
 			defer cancelDial()
-			connCtx, cancelConn := mergeCancel(entry.ctx, dec.globalCtx)
+			connCtx, cancelConn := mergeCancel3(entry.ctx, qCtx, dec.globalCtx)
 			conn, err := entry.egress.DialContextWithLifetime(dialCtx, connCtx, network, dst.String())
 			if err != nil {
 				cancelConn()
 				return nil, err
 			}
-			return r.trackConn(srcIP, entry, conn, dec.epoch, cancelConn)
+			return r.trackConn(srcIP, entry, qCtx, conn, dec.epoch, cancelConn)
 		}
 	}
 	if r.primary == nil {
@@ -1034,7 +1276,7 @@ func (r *AccountEgressRouter) DialContext(ctx context.Context, network, addr str
 		return nil, err
 	}
 	if hasSrcIP {
-		return r.trackConn(srcIP, nil, conn, 0, nil)
+		return r.trackConn(srcIP, nil, nil, conn, 0, nil)
 	}
 	return conn, nil
 }
@@ -1099,7 +1341,7 @@ func (r *AccountEgressRouter) DialAccountHostContext(ctx context.Context, accoun
 	if acctID == "" {
 		return r.primary.DialHostContext(ctx, network, target)
 	}
-	entry := r.lookupByAccountID(acctID)
+	entry, qCtx, quarantined := r.lookupByAccountIDWithQuarantine(acctID)
 	if entry == nil {
 		// Only an explicitly unbound "default" partition (when no route claims
 		// the "default" key or alias) uses the global primary exit. Any other
@@ -1110,6 +1352,12 @@ func (r *AccountEgressRouter) DialAccountHostContext(ctx context.Context, accoun
 			return r.primary.DialHostContext(ctx, network, target)
 		}
 		return nil, fmt.Errorf("%w: %s", ErrAccountRouteNotFound, acctID)
+	}
+	if quarantined || (qCtx != nil && qCtx.Err() != nil) {
+		r.primary.mu.Lock()
+		r.primary.state.Counters.TCPDenied++
+		r.primary.mu.Unlock()
+		return nil, ErrAccountQuarantined
 	}
 	if entry.revoked.Load() || entry.ctx.Err() != nil {
 		return nil, errAccountRouteRevoked
@@ -1123,9 +1371,9 @@ func (r *AccountEgressRouter) DialAccountHostContext(ctx context.Context, accoun
 		return nil, err
 	}
 	defer gateDone()
-	dialCtx, cancelDial := mergeCancel(gateDialCtx, entry.ctx)
+	dialCtx, cancelDial := mergeCancel3(gateDialCtx, entry.ctx, qCtx)
 	defer cancelDial()
-	connCtx, cancelConn := mergeCancel(gateEpochCtx, entry.ctx)
+	connCtx, cancelConn := mergeCancel3(gateEpochCtx, entry.ctx, qCtx)
 
 	rawConn, err := entry.egress.DialContextWithLifetime(dialCtx, connCtx, network, target)
 	if err != nil {
@@ -1137,13 +1385,21 @@ func (r *AccountEgressRouter) DialAccountHostContext(ctx context.Context, accoun
 		cancelConn()
 		return nil, err
 	}
-	return r.trackConn(entry.guestIP, entry, gateTracked, 0, cancelConn)
+	return r.trackConn(entry.guestIP, entry, qCtx, gateTracked, 0, cancelConn)
 }
 
 // ExchangeDNS routes DNS queries from a dedicated account IP through that
 // account's dedicated DoH transport, and all other queries through primary.
 func (r *AccountEgressRouter) ExchangeDNS(ctx context.Context, query *dns.Msg) (*dns.Msg, error) {
-	if entry := r.lookup(ctx); entry != nil {
+	if entry, qCtx, quarantined := r.lookupWithQuarantine(ctx); entry != nil {
+		if quarantined || (qCtx != nil && qCtx.Err() != nil) {
+			if r.primary != nil {
+				r.primary.mu.Lock()
+				r.primary.state.Counters.DNSDenied++
+				r.primary.mu.Unlock()
+			}
+			return nil, ErrAccountQuarantined
+		}
 		if entry.revoked.Load() || entry.ctx.Err() != nil {
 			return nil, errAccountRouteRevoked
 		}
@@ -1156,13 +1412,16 @@ func (r *AccountEgressRouter) ExchangeDNS(ctx context.Context, query *dns.Msg) (
 			}
 			return nil, ErrGateClosed
 		}
-		dnsCtx, cancel := mergeCancel3(ctx, entry.ctx, dec.globalCtx)
+		dnsCtx, cancel := mergeCancel4(ctx, entry.ctx, qCtx, dec.globalCtx)
 		defer cancel()
 		reply, err := entry.egress.ExchangeDNS(dnsCtx, query)
 		if err != nil {
 			return nil, err
 		}
 		after := r.syncPrimaryGate()
+		if entry.quarantined.Load() || (qCtx != nil && qCtx.Err() != nil) {
+			return nil, ErrAccountQuarantined
+		}
 		if !after.allowed || after.fault || after.epoch != dec.epoch || entry.revoked.Load() || entry.ctx.Err() != nil {
 			return nil, ErrGateClosed
 		}
@@ -1174,22 +1433,48 @@ func (r *AccountEgressRouter) ExchangeDNS(ctx context.Context, query *dns.Msg) (
 	return r.primary.ExchangeDNS(ctx, query)
 }
 
-func mergeCancel(parent, routeCtx context.Context) (context.Context, context.CancelFunc) {
+func mergeCancel3(parent, ctxA, ctxB context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(parent)
-	stop := context.AfterFunc(routeCtx, cancel)
+	var stopA, stopB func() bool
+	if ctxA != nil {
+		stopA = context.AfterFunc(ctxA, cancel)
+	}
+	if ctxB != nil {
+		stopB = context.AfterFunc(ctxB, cancel)
+	}
 	return ctx, func() {
-		stop()
+		if stopB != nil {
+			stopB()
+		}
+		if stopA != nil {
+			stopA()
+		}
 		cancel()
 	}
 }
 
-func mergeCancel3(parent, ctxA, ctxB context.Context) (context.Context, context.CancelFunc) {
+func mergeCancel4(parent, ctxA, ctxB, ctxC context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(parent)
-	stopA := context.AfterFunc(ctxA, cancel)
-	stopB := context.AfterFunc(ctxB, cancel)
+	var stopA, stopB, stopC func() bool
+	if ctxA != nil {
+		stopA = context.AfterFunc(ctxA, cancel)
+	}
+	if ctxB != nil {
+		stopB = context.AfterFunc(ctxB, cancel)
+	}
+	if ctxC != nil {
+		stopC = context.AfterFunc(ctxC, cancel)
+	}
 	return ctx, func() {
-		stopB()
-		stopA()
+		if stopC != nil {
+			stopC()
+		}
+		if stopB != nil {
+			stopB()
+		}
+		if stopA != nil {
+			stopA()
+		}
 		cancel()
 	}
 }

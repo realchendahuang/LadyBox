@@ -154,6 +154,97 @@ func SyncAccountRoutes(ctx context.Context, haSockPath string, routes []cage.Acc
 	return nil
 }
 
+// QueryAccountEgressHealth fetches live per-account isolation / circuit-breaker
+// status from GET /v1/egress/account-health via ha.sock.
+func QueryAccountEgressHealth(ctx context.Context, haSockPath string) ([]cage.AccountHealthStatus, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://vz-hostagent/v1/egress/account-health", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := haHTTPClient(haSockPath, 5*time.Second).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("query account health HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var payload struct {
+		Accounts []cage.AccountHealthStatus `json:"accounts"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&payload); err != nil {
+		return nil, err
+	}
+	return payload.Accounts, nil
+}
+
+// RevokeAccountEgress isolates a single account's egress route via
+// POST /v1/egress/account-health (action="revoke") without affecting other accounts.
+func RevokeAccountEgress(ctx context.Context, haSockPath, accountID, reason string) (int, error) {
+	payload, err := json.Marshal(struct {
+		Action    string `json:"action"`
+		AccountID string `json:"account_id"`
+		Reason    string `json:"reason,omitempty"`
+	}{
+		Action:    "revoke",
+		AccountID: strings.TrimSpace(accountID),
+		Reason:    strings.TrimSpace(reason),
+	})
+	if err != nil {
+		return 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://vz-hostagent/v1/egress/account-health", bytes.NewReader(payload))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := haHTTPClient(haSockPath, 5*time.Second).Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return 0, fmt.Errorf("revoke account egress HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var out struct {
+		ClosedConns int `json:"closed_conns"`
+	}
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out)
+	return out.ClosedConns, nil
+}
+
+// ClearAccountEgressRevoke lifts the per-account isolation circuit breaker via
+// POST /v1/egress/account-health (action="clear").
+func ClearAccountEgressRevoke(ctx context.Context, haSockPath, accountID string) error {
+	payload, err := json.Marshal(struct {
+		Action    string `json:"action"`
+		AccountID string `json:"account_id"`
+	}{
+		Action:    "clear",
+		AccountID: strings.TrimSpace(accountID),
+	})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://vz-hostagent/v1/egress/account-health", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := haHTTPClient(haSockPath, 5*time.Second).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("clear account egress revoke HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return nil
+}
+
 // DialEgressViaHASock opens a fail-closed outbound TCP tunnel through the
 // running vz-hostagent's AccountEgressRouter / EgressGate via POST /v1/egress/dial.
 func DialEgressViaHASock(ctx context.Context, haSockPath, accountID, target string) (net.Conn, error) {

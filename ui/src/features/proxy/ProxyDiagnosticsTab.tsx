@@ -1,4 +1,5 @@
 import { RefreshCw, Square } from "lucide-react";
+import { memo } from "react";
 import { ToneButton, ToneInput } from "../../components/tone";
 import { isImeComposing } from "../../panel-helpers";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "../../stores";
@@ -17,7 +18,7 @@ export interface ProxyDiagnosticsTabProps {
 }
 
 /** Shows Mihomo proxy core logs and port/lifecycle controls. */
-export function ProxyDiagnosticsTab({
+export const ProxyDiagnosticsTab = memo(function ProxyDiagnosticsTab({
   proxy,
   status,
   logs,
@@ -87,7 +88,7 @@ export function ProxyDiagnosticsTab({
         </label>
         <div className="proxy-toolbar m-0 flex flex-wrap items-center gap-1.5">
           <ToneButton
-            variant="soft"
+            variant="secondary"
             size="sm"
             disabled={busy || !hasSelectedNode}
             title={restartDisabledReason}
@@ -124,4 +125,4 @@ export function ProxyDiagnosticsTab({
       </div>
     </>
   );
-}
+});

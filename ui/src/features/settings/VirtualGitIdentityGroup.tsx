@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, Trash2, UserCheck } from "lucide-react";
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, memo, useEffect, useId, useState } from "react";
 import { apiClient, unwrapApi } from "../../api";
 import { queryKeys } from "../../api/query-client";
 import { ToneAlert, ToneBadge, ToneButton, ToneInput } from "../../components/tone";
@@ -20,7 +20,7 @@ function getErrorMessage(error: unknown): string {
 }
 
 /** Displays and updates the guest-only virtual Git author identity persisted in the active profile. */
-export function VirtualGitIdentityGroup({
+export const VirtualGitIdentityGroup = memo(function VirtualGitIdentityGroup({
   ready,
   disabled = false,
   onNotify,
@@ -132,21 +132,23 @@ export function VirtualGitIdentityGroup({
       }}
     >
       <SettingsGroup
-        title="隐私与身份隔离"
+        title="虚拟 Git 身份"
         ariaLabel="隔离环境虚拟 Git 身份"
         searchId="network.gitIdentity"
       >
         <SettingsRow
-          label="隔离环境虚拟 Git 身份"
+          label="独立提交身份"
           meta={
             configured
-              ? `当前生效：${statusQuery.data?.name} <${statusQuery.data?.email}>（仅写入隔离环境，不修改宿主机仓库）`
-              : "为隔离环境内的 Git 提交设置独立虚拟姓名与邮箱，防止宿主机真实身份泄露"
+              ? `${statusQuery.data?.name} <${statusQuery.data?.email}>`
+              : "仅写入隔离环境，不修改宿主机仓库"
           }
           responsiveStack
         >
-          <ToneBadge tone={configured ? "success" : "neutral"} dot>
-            <UserCheck size={12} strokeWidth={1.5} aria-hidden="true" />
+          <ToneBadge
+            tone={configured ? "success" : "neutral"}
+            icon={<UserCheck size={12} strokeWidth={1.5} aria-hidden="true" />}
+          >
             {configured ? "已配置" : "未配置"}
           </ToneBadge>
         </SettingsRow>
@@ -195,9 +197,7 @@ export function VirtualGitIdentityGroup({
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-[var(--tone-ink-muted)]">
-              {!ready
-                ? "请先启动隔离环境后再写入或清除虚拟 Git 身份"
-                : savedNotice || "写入后立即对隔离环境内新建的 Git 提交生效"}
+              {!ready ? "请先启动隔离环境后再写入或清除" : savedNotice}
             </span>
             <div className="flex items-center gap-2">
               {configured && (
@@ -236,4 +236,4 @@ export function VirtualGitIdentityGroup({
       </SettingsGroup>
     </form>
   );
-}
+});

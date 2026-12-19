@@ -2,7 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { apiClient, unwrapApi } from "./api";
-import { ToneAlert, ToneBadge, ToneButton } from "./components/tone";
+import { ToneAlert, ToneBadge, ToneButton, ToneCheckbox } from "./components/tone";
 import { useSettingsSearchTarget } from "./features/settings/SettingsPrimitives";
 import { useActiveQueryClient } from "./panel-helpers";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "./stores";
@@ -225,10 +225,7 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
             </div>
           </div>
 
-          <ToneBadge
-            tone={inventory ? "neutral" : status.ready ? "success" : "neutral"}
-            dot={!inventory}
-          >
+          <ToneBadge tone={inventory ? "neutral" : status.ready ? "success" : "neutral"}>
             {inventory ? formatCacheSize(totalBytes) : status.ready ? "可扫描" : "需启动环境"}
           </ToneBadge>
         </div>
@@ -237,7 +234,7 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
           <ToneButton
             type="button"
             size="sm"
-            variant={inventory ? "ghost" : "soft"}
+            variant={inventory ? "ghost" : "secondary"}
             loading={scanning}
             disabled={disabled}
             onClick={() => inspectMutation.mutate()}
@@ -268,28 +265,33 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
 
           {visibleItems.map((item) => {
             const blocked = item.state !== "ready";
+            const checkboxId = `cache-item-${item.id}`;
             const reasonText = item.reason?.trim() || "";
             const showBlockedReason = item.state === "blocked" && Boolean(reasonText);
             return (
               <label
                 key={item.id}
+                htmlFor={checkboxId}
                 className={`check-line cache-item flex items-start justify-between gap-4 px-5 py-3 transition-colors duration-[var(--tone-dur-instant)] ${
                   blocked
                     ? "cursor-default bg-[var(--tone-bg-muted)]/40"
-                    : "cursor-[var(--control-cursor,default)] hover:bg-[var(--tone-bg-hover)]"
+                    : "cursor-[var(--control-cursor,pointer)] hover:bg-[var(--tone-bg-hover)]"
                 }`}
               >
                 <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                  <input
-                    type="checkbox"
-                    aria-label={item.title}
-                    className="tone-focus mt-0.5 h-3.5 w-3.5 flex-none accent-[var(--tone-accent)]"
+                  <ToneCheckbox
+                    id={checkboxId}
+                    size="sm"
+                    ariaLabel={item.title}
+                    className="mt-0.5"
                     checked={selected.includes(item.id)}
                     disabled={disabled || blocked}
-                    onChange={(event) =>
+                    onCheckedChange={(checked) =>
                       setSelected((previous) =>
-                        event.target.checked
-                          ? [...previous, item.id]
+                        checked
+                          ? previous.includes(item.id)
+                            ? previous
+                            : [...previous, item.id]
                           : previous.filter((id) => id !== item.id),
                       )
                     }
@@ -300,7 +302,7 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                         {item.title}
                       </span>
                       {item.state === "blocked" && (
-                        <ToneBadge tone="warning" dot className="flex-none">
+                        <ToneBadge tone="warning" className="flex-none">
                           暂不可清理
                         </ToneBadge>
                       )}
@@ -312,7 +314,7 @@ export function EnvironmentCache({ status, onConfirm, onExpandedChange }: Enviro
                       {item.location}
                     </div>
                     {showBlockedReason && (
-                      <p className="tone-wrap-phrase m-0 mt-1 text-xs leading-[1.5] text-[var(--tone-warning-ink)]">
+                      <p className="tone-wrap-phrase m-0 mt-1 text-[length:var(--tone-text-caption)] leading-[1.5] text-[var(--tone-warning-ink)]">
                         {reasonText}
                       </p>
                     )}

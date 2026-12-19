@@ -103,7 +103,7 @@ describe("InlineSelect", () => {
     fireEvent.click(toggleBtn);
 
     const listbox = screen.getByRole("listbox", { name: "默认模型选项" });
-    expect(listbox).toHaveClass("tone-glass-floating", "tone-chrome-glass");
+    expect(listbox).toHaveClass("tone-glass-floating");
     expect(listbox.className).toContain("font-mono");
     expect(listbox.className).toContain("text-xs");
     expect(screen.getByText("接口返回")).toBeInTheDocument();
@@ -115,5 +115,16 @@ describe("InlineSelect", () => {
 
     fireEvent.click(firstOption);
     expect(onValueChange).toHaveBeenCalledWith("group/deepseek-v4.1-flash");
+  });
+
+  it("supports compact size prop and Tone data-slot / focus hooks", () => {
+    render(
+      <InlineSelect aria-label="紧凑下拉" size="sm" value="auto" onValueChange={vi.fn()}>
+        <option value="auto">自动</option>
+      </InlineSelect>,
+    );
+    const trigger = screen.getByRole("combobox", { name: "紧凑下拉" });
+    expect(trigger).toHaveAttribute("data-slot", "select-trigger");
+    expect(trigger).toHaveClass("h-control-sm", "tone-focus");
   });
 });

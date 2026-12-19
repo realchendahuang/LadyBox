@@ -3,8 +3,10 @@ import { ArrowDownToLine, ExternalLink, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { native, nativeAvailable } from "./api";
 import { queryKeys } from "./api/query-client";
-import { ToneGlass, TonePortal } from "./components/tone";
+import { ToneButton, ToneGlass, TonePortal, ToneSpinner } from "./components/tone";
 import { useActiveQueryClient } from "./panel-helpers";
+import { useWorkbenchStore } from "./stores";
+import { useWindowVisibility } from "./window-visibility";
 
 declare global {
   interface Window {
@@ -97,6 +99,9 @@ export async function openReleaseDownload(version?: string): Promise<void> {
 export function useAppUpdates(): UseAppUpdatesResult {
   const activeQueryClient = useActiveQueryClient();
   const available = nativeAvailable();
+  const storeWindowVisible = useWorkbenchStore((state) => state.windowVisible);
+  const nativeWindowVisible = useWindowVisibility();
+  const windowVisible = storeWindowVisible && nativeWindowVisible;
   const [startupFailure, setStartupFailure] = useState("");
   const [installingPreflight, setInstallingPreflight] = useState(false);
   const [retryClock, setRetryClock] = useState<number>(Date.now);
@@ -258,6 +263,8 @@ export function useAppUpdates(): UseAppUpdatesResult {
     };
   }, [coolingDown, retryAt]);
 
+  const prevWindowVisibleRef = useRef(windowVisible);
+
   useEffect(() => {
     if (!available) return;
     const receive = (event: Event) => {
@@ -286,19 +293,22 @@ export function useAppUpdates(): UseAppUpdatesResult {
         void run("check");
       }
     };
+    const becameVisible = !prevWindowVisibleRef.current && windowVisible;
+    prevWindowVisibleRef.current = windowVisible;
     window.addEventListener("cage-app-update", receive);
     window.addEventListener("focus", check);
     window.addEventListener("cage-window-visibility", check);
     document.addEventListener("visibilitychange", check);
-    const timer = setInterval(check, 60 * 1000);
+    const timer = windowVisible ? setInterval(check, 60 * 1000) : undefined;
+    if (becameVisible) check();
     return () => {
-      clearInterval(timer);
+      if (timer !== undefined) clearInterval(timer);
       window.removeEventListener("cage-app-update", receive);
       window.removeEventListener("focus", check);
       window.removeEventListener("cage-window-visibility", check);
       document.removeEventListener("visibilitychange", check);
     };
-  }, [available, activeQueryClient, run]);
+  }, [available, activeQueryClient, run, windowVisible]);
 
   useEffect(() => {
     if (!startupFailure) return;
@@ -384,22 +394,19 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
           : `更新至 ${versionWithChannel}（安装后自动重启）`;
 
   const showDownloadPercent = downloading && percent !== null;
-  const circumference = 2 * Math.PI * 15;
   const miniCircumference = 2 * Math.PI * 6;
 
   return (
     <>
       {visible && (
-        <button
+        <ToneButton
           type="button"
-          className={`app-update-button tone-focus tone-pressable relative cursor-[var(--control-cursor,default)] rounded-full border-0 transition-[background-color,color,opacity,box-shadow] duration-[var(--tone-dur-micro)] disabled:cursor-progress disabled:opacity-100 ${
+          variant={failed ? "destructive" : "primary"}
+          size={showDownloadPercent ? "xs" : "icon-sm"}
+          className={`app-update-button relative rounded-full disabled:cursor-progress disabled:opacity-100 ${
             showDownloadPercent
-              ? "inline-flex h-[26px] min-h-[26px] flex-none items-center justify-center gap-1.5 px-2.5"
-              : "grid h-6 min-h-6 w-6 flex-[0_0_24px] place-items-center p-0"
-          } ${
-            failed
-              ? "bg-[var(--tone-danger-solid)] text-[var(--tone-ink-on-danger)] hover:enabled:opacity-90"
-              : "bg-[var(--tone-primary)] text-[var(--tone-ink-on-primary)] hover:enabled:bg-[var(--tone-primary-hover)]"
+              ? "h-[26px] min-h-[26px] flex-none gap-1.5 px-2.5"
+              : "h-6 min-h-6 w-6 flex-[0_0_24px] p-0"
           }${busy ? " busy" : ""}${failed ? " failed" : ""}`}
           aria-label={label}
           title={hint}
@@ -453,34 +460,7 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
               </span>
             </>
           ) : busy ? (
-            <svg
-              className="app-update-ring indeterminate absolute inset-0 h-full w-full animate-spin motion-reduce:animate-none"
-              viewBox="0 0 36 36"
-              role="progressbar"
-              aria-label={label}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-              <g transform="rotate(-90 18 18)">
-                <circle
-                  className="app-update-ring-track fill-none stroke-[color-mix(in_srgb,currentColor_28%,transparent)]"
-                  strokeWidth={2}
-                  cx="18"
-                  cy="18"
-                  r="15"
-                />
-                <circle
-                  className="app-update-ring-value linear fill-none stroke-current transition-[stroke-dashoffset] duration-180 motion-reduce:transition-none"
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                  cx="18"
-                  cy="18"
-                  r="15"
-                  strokeDasharray={circumference}
-                  strokeDashoffset={circumference * 0.75}
-                />
-              </g>
-            </svg>
+            <ToneSpinner size={14} label={label} />
           ) : failed ? (
             <RefreshCw size={13} strokeWidth={1.5} aria-hidden="true" />
           ) : manualDownload ? (
@@ -488,7 +468,7 @@ export function AppUpdateButton({ updates }: AppUpdateButtonProps) {
           ) : (
             <ArrowDownToLine size={13} strokeWidth={1.5} aria-hidden="true" />
           )}
-        </button>
+        </ToneButton>
       )}
       {(failure || startupFailure) && (
         <TonePortal>

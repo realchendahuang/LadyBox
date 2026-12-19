@@ -4,7 +4,7 @@ import { Popover as BasePopover } from "@base-ui/react/popover";
 import { X } from "lucide-react";
 import * as React from "react";
 import { useNativeOverlayMask } from "../../stores/native-overlay";
-import { ToneGlassSurfaceContext } from "./glass";
+import { ToneGlassSurfaceContext, ToneGlassTierContext } from "./glass";
 import { TONE_ICON_STROKE } from "./icon";
 import { resolveBaseUiButtonTrigger, useToneBasePortal, useToneLocale } from "./portal";
 import { toneCn } from "./utils";
@@ -61,6 +61,8 @@ export interface TonePopoverProps {
   trigger: React.ReactNode;
   children: React.ReactNode;
   title?: React.ReactNode;
+  ariaLabel?: string;
+  "aria-label"?: string;
   showClose?: boolean;
   open?: boolean;
   defaultOpen?: boolean;
@@ -80,6 +82,8 @@ export function TonePopover({
   trigger,
   children,
   title,
+  ariaLabel,
+  "aria-label": ariaLabelKebab,
   showClose = false,
   open: controlledOpen,
   defaultOpen = false,
@@ -103,6 +107,7 @@ export function TonePopover({
   const isZh = useToneLocale(localeProp) === "zh";
   const triggerSpec = resolveBaseUiButtonTrigger(trigger);
   const isSolid = surface === "solid";
+  const resolvedAriaLabel = ariaLabelKebab ?? ariaLabel;
 
   return (
     <span className={toneCn("contents", wrapperClassName)}>
@@ -137,8 +142,11 @@ export function TonePopover({
               style={{ zIndex: "var(--tone-z-popover, 60)" }}
             >
               <BasePopover.Popup
+                data-slot="popover"
+                aria-label={resolvedAriaLabel}
                 data-tone-surface={isSolid ? "solid" : undefined}
                 data-tone-glass-surface={!isSolid ? "true" : undefined}
+                data-tone-glass-tier={!isSolid ? "floating" : undefined}
                 style={
                   {
                     fontFamily: "var(--tone-font-sans)",
@@ -157,26 +165,28 @@ export function TonePopover({
               >
                 <div className="relative z-10">
                   <ToneGlassSurfaceContext.Provider value={!isSolid}>
-                    {(title || showClose) && (
-                      <div className="mb-2 flex items-center justify-between gap-2 border-b border-[var(--tone-border-subtle)] pb-2">
-                        {title ? (
-                          <BasePopover.Title className="truncate text-[length:var(--tone-text-caption)] font-semibold text-[var(--tone-ink)]">
-                            {title}
-                          </BasePopover.Title>
-                        ) : (
-                          <span />
-                        )}
-                        {showClose && (
-                          <BasePopover.Close
-                            aria-label={isZh ? "关闭浮窗" : "Close popover"}
-                            className="tone-focus tone-touch-target inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[var(--tone-radius-sm)] text-[var(--tone-ink-muted)] transition-colors hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
-                          >
-                            <X size={13} strokeWidth={TONE_ICON_STROKE} absoluteStrokeWidth />
-                          </BasePopover.Close>
-                        )}
-                      </div>
-                    )}
-                    {children}
+                    <ToneGlassTierContext.Provider value="floating">
+                      {(title || showClose) && (
+                        <div className="mb-2 flex items-center justify-between gap-2 border-b border-[var(--tone-border-subtle)] pb-2">
+                          {title ? (
+                            <BasePopover.Title className="truncate text-[length:var(--tone-text-caption)] font-semibold text-[var(--tone-ink)]">
+                              {title}
+                            </BasePopover.Title>
+                          ) : (
+                            <span />
+                          )}
+                          {showClose && (
+                            <BasePopover.Close
+                              aria-label={isZh ? "关闭浮窗" : "Close popover"}
+                              className="tone-focus tone-touch-target inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[var(--tone-radius-sm)] text-[var(--tone-ink-muted)] transition-colors hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+                            >
+                              <X size={13} strokeWidth={TONE_ICON_STROKE} absoluteStrokeWidth />
+                            </BasePopover.Close>
+                          )}
+                        </div>
+                      )}
+                      {children}
+                    </ToneGlassTierContext.Provider>
                   </ToneGlassSurfaceContext.Provider>
                 </div>
               </BasePopover.Popup>

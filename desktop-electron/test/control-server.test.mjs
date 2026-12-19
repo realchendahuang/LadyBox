@@ -7,10 +7,12 @@ function makeMockBrowserManager() {
   let activePolicy = { account_id: "default" };
   let lastLoginOpen = null;
   let lastLoginFinish = null;
+  let lastNewTab = null;
   let tabs = [{ id: "t1", title: "Example", url: "https://example.com/", loading: false, incognito: false, login: false, kind: "web" }];
   return {
     getLastLoginOpen: () => lastLoginOpen,
     getLastLoginFinish: () => lastLoginFinish,
+    getLastNewTab: () => lastNewTab,
     async ensureInitialTab() {},
     publicState() {
       return {
@@ -54,10 +56,11 @@ function makeMockBrowserManager() {
         requested_tab: input.tab_id || input.id || "",
       };
     },
-    async newTab(url, incognito) {
+    async newTab(url, incognito, accountId) {
+      lastNewTab = { url, incognito, accountId };
       const id = `t${tabs.length + 1}`;
       tabs.push({ id, url: url || "https://www.bing.com/", incognito, login: false, loading: false, title: "New", kind: "web" });
-      return { id, ...(incognito ? { incognito: true } : {}) };
+      return { id, ...(incognito ? { incognito: true } : {}), ...(accountId ? { account_id: accountId } : {}) };
     },
     async getInfo() {
       return { product: "Chrome/148.0.0.0", protocolVersion: "1.3", mode: "host-native", hostEmbedded: true };
@@ -242,6 +245,29 @@ test("HostControlServer enforces Host, Origin, and Bearer token authentication",
     assert.equal(loginFinishRes.status, 200);
     assert.equal(mockBM.getLastLoginFinish(), "0123456789abcdef01234567");
 
+    // Valid POST /new forwards account_id to prevent cross-account ws-open leaks
+    const newTabRes = await rawRequest({
+      port,
+      method: "POST",
+      path: "/new",
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        url: "https://billing.example.com/session",
+        incognito: false,
+        account_id: "0123456789abcdef01234567",
+      }),
+    });
+    assert.equal(newTabRes.status, 200);
+    assert.deepEqual(mockBM.getLastNewTab(), {
+      url: "https://billing.example.com/session",
+      incognito: false,
+      accountId: "0123456789abcdef01234567",
+    });
+
     const capRes = await rawRequest({
       port,
       method: "POST",
@@ -304,6 +330,21 @@ test("HostControlServer enforces Host, Origin, and Bearer token authentication",
     assert.equal(imeRes.status, 200);
     assert.deepEqual(JSON.parse(imeRes.body), { available: false });
     assert.equal(readJsonCalls, 0, "legacy VNC routes must never invoke _readJSONBody");
+
+    // Removed external host browser route must be rejected with 400 Unknown browser action
+    const removedExternalRoute = `/${["open", "isolated", "chrome"].join("-")}`;
+    const removedRes = await rawRequest({
+      port,
+      method: "POST",
+      path: removedExternalRoute,
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ url: "https://example.com/" }),
+    });
+    assert.equal(removedRes.status, 400);
   } finally {
     await srv.close();
   }

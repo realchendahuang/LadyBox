@@ -1000,7 +1000,7 @@ describe("SettingsPanel", () => {
     }
   });
 
-  it("preserves scanned EnvironmentCache inventory when purge fails and uses true-red BTN_QUIET_DANGER with danger confirm", async () => {
+  it("preserves scanned EnvironmentCache inventory when purge fails and uses Tone destructive styling with danger confirm", async () => {
     mockApi.mockImplementation(async (path: string) => {
       if (path === "/environment/cache/inventory") {
         return {
@@ -1207,12 +1207,15 @@ describe("SettingsPanel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "扫描" }));
     const blockedCheckbox = await screen.findByRole("checkbox", { name: "浏览器 · Cache" });
-    expect(blockedCheckbox).toBeDisabled();
+    expect(blockedCheckbox).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(blockedCheckbox);
+    expect(blockedCheckbox).toHaveAttribute("aria-checked", "false");
     expect(screen.getByText("暂不可清理")).toBeInTheDocument();
     expect(
       screen.getByText("相关客户端正在运行，缓存已保留；正常退出后可重新盘点。"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: "npm 缓存" })).toBeEnabled();
+    const readyCheckbox = screen.getByRole("checkbox", { name: "npm 缓存" });
+    expect(readyCheckbox).not.toHaveAttribute("aria-disabled", "true");
     expect(screen.queryByText("可再生成缓存；清理会保留恢复副本。")).toBeNull();
   });
 
@@ -1354,16 +1357,16 @@ describe("SettingsPanel", () => {
     );
 
     expect(screen.queryByText("无活动且低负载时自动保存内存状态并休眠")).toBeNull();
-    const group = screen.getByRole("group", { name: "闲置自动休眠" });
-    const offBtn = screen.getByRole("button", { name: "关闭" });
-    const m15Btn = screen.getByRole("button", { name: "15 分钟" });
-    const m30Btn = screen.getByRole("button", { name: "30 分钟" });
+    const group = screen.getByRole("radiogroup", { name: "闲置自动休眠" });
+    const offBtn = screen.getByRole("radio", { name: "关闭" });
+    const m15Btn = screen.getByRole("radio", { name: "15 分钟" });
+    const m30Btn = screen.getByRole("radio", { name: "30 分钟" });
     expect(group).toContainElement(offBtn);
-    expect(offBtn).toHaveAttribute("aria-pressed", "true");
+    expect(offBtn).toHaveAttribute("aria-checked", "true");
 
     // Selecting 30 分钟 marks dirty without requiring VM restart ("保存设置", not "保存并重启").
     fireEvent.click(m30Btn);
-    expect(m30Btn).toHaveAttribute("aria-pressed", "true");
+    expect(m30Btn).toHaveAttribute("aria-checked", "true");
     expect(screen.getByText("有未保存修改")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "保存设置" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "保存并重启" })).toBeNull();
@@ -1431,7 +1434,7 @@ describe("SettingsPanel", () => {
       expect(targetRow).not.toBeNull();
       expect(targetRow).toHaveAttribute("data-settings-search-highlighted", "true");
     });
-    expect(screen.getByRole("button", { name: "45 分钟" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("radio", { name: "45 分钟" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("renders extended resident project limit choices with clear contextual descriptions and search jump", async () => {
@@ -1453,18 +1456,18 @@ describe("SettingsPanel", () => {
     );
 
     expect(screen.getByText("同时驻留项目")).toBeInTheDocument();
-    const group = screen.getByRole("group", { name: "同时驻留项目数量" });
+    const group = screen.getByRole("radiogroup", { name: "同时驻留项目数量" });
     for (const label of ["1 个", "2 个", "3 个", "5 个", "8 个", "不限"]) {
-      expect(group).toContainElement(screen.getByRole("button", { name: label }));
+      expect(group).toContainElement(screen.getByRole("radio", { name: label }));
     }
-    expect(screen.getByRole("button", { name: "2 个" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("radio", { name: "2 个" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByText("默认 · 保留 2 个项目，切回免重载")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "5 个" }));
+    fireEvent.click(screen.getByRole("radio", { name: "5 个" }));
     expect(useIdeStore.getState().lruLimit).toBe(5);
     expect(screen.getByText("同时保留 5 个项目，内存占用较高")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "不限" }));
+    fireEvent.click(screen.getByRole("radio", { name: "不限" }));
     expect(useIdeStore.getState().lruLimit).toBe(IDE_LRU_LIMIT_UNLIMITED);
     expect(screen.getByText("不回收已打开项目，持续占用内存")).toBeInTheDocument();
 
@@ -1541,11 +1544,11 @@ describe("SettingsPanel", () => {
     );
 
     // Host-native mode hides VNC-only keyboard mapping.
-    expect(screen.queryByRole("group", { name: "键盘映射" })).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "键盘映射" })).toBeNull();
 
     // Update new general preferences -> hot save without VM restart prompt.
-    fireEvent.click(screen.getByRole("button", { name: "完整 IDE" }));
-    fireEvent.click(screen.getByRole("button", { name: "保留运行并退出" }));
+    fireEvent.click(screen.getByRole("radio", { name: "完整 IDE" }));
+    fireEvent.click(screen.getByRole("radio", { name: "保留运行并退出" }));
     fireEvent.click(screen.getByRole("switch", { name: "启动时自动拉起环境" }));
     fireEvent.click(screen.getByRole("switch", { name: "Claude 回复完成通知" }));
 

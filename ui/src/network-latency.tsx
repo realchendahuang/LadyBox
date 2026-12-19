@@ -3,6 +3,7 @@ import { Activity } from "lucide-react";
 import { apiClient, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
 import type { components } from "./api/schema";
+import { ToneButton } from "./components/tone";
 import { useWorkbenchStore } from "./stores";
 
 type ProxyStatusResponse = Partial<components["schemas"]["ProxyStatusResponse"]> & {
@@ -112,9 +113,11 @@ export function NetworkLatency({ enabled, revision, selected }: NetworkLatencyPr
   const { displaySample, refresh } = useNetworkLatency({ enabled, revision, selected });
 
   return (
-    <button
+    <ToneButton
       type="button"
-      className="status-latency tone-tabular inline-flex h-[22px] min-h-[22px] shrink-0 cursor-[var(--control-cursor,pointer)] items-center justify-center gap-1 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-1.5 font-sans text-[length:var(--tone-text-xs)] whitespace-nowrap text-inherit tabular-nums transition-colors duration-[var(--tone-dur-instant)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:opacity-45"
+      variant="ghost"
+      size="xs"
+      className="status-latency tone-tabular h-[22px] min-h-[22px] shrink-0 gap-1 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-1.5 font-sans text-[length:var(--tone-text-xs)] font-normal whitespace-nowrap text-inherit tabular-nums hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)]"
       aria-label={`网络延迟：${enabled ? displaySample?.label || "检测中" : "未连接"}`}
       title={enabled ? displaySample?.detail || "检测延迟中" : "连接代理后可测速"}
       disabled={!enabled}
@@ -122,6 +125,6 @@ export function NetworkLatency({ enabled, revision, selected }: NetworkLatencyPr
     >
       <Activity size={12} strokeWidth={1.5} aria-hidden="true" />
       <span>{enabled ? displaySample?.label || "测延迟…" : "延迟 —"}</span>
-    </button>
+    </ToneButton>
   );
 }

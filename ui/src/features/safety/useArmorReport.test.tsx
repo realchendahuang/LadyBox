@@ -66,4 +66,53 @@ describe("useArmorReport", () => {
     });
     expect(mockGet.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
+
+  it("immediately invalidates armor and status queries on cage-system-wake and host-resume-recheck events", async () => {
+    mockGet.mockResolvedValue({ score: 92, active_alerts: [], modules: [] });
+    let bridgeListener: ((event: Record<string, unknown>) => void) | null = null;
+    const prevBridge = window.ladyboxBrowser;
+    window.ladyboxBrowser = {
+      available: true,
+      onStateChange: (cb: (event: Record<string, unknown>) => void) => {
+        bridgeListener = cb;
+        return () => {
+          bridgeListener = null;
+        };
+      },
+    } as unknown as typeof window.ladyboxBrowser;
+
+    try {
+      const client = makeClient();
+      const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+      render(
+        <QueryClientProvider client={client}>
+          <ArmorHarness enabled poll={false} />
+        </QueryClientProvider>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(mockGet).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        window.dispatchEvent(
+          new CustomEvent("cage-system-wake", { detail: { suspendedMs: 42000 } }),
+        );
+        await Promise.resolve();
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["ladybox", "safety", "armor"] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["ladybox", "status"] });
+      expect(mockGet.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+      const callsAfterWake = mockGet.mock.calls.length;
+      await act(async () => {
+        bridgeListener?.({ type: "host-resume-recheck", suspendedMs: 18000 });
+        await Promise.resolve();
+      });
+      expect(mockGet.mock.calls.length).toBeGreaterThan(callsAfterWake);
+    } finally {
+      window.ladyboxBrowser = prevBridge;
+    }
+  });
 });

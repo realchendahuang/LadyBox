@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { ToneBadge, ToneButton, ToneSegmentedControl } from "../../components/tone";
 import {
   PROVIDER_CATEGORY_TABS,
@@ -18,7 +18,7 @@ export interface ProviderPresetBarProps {
 }
 
 /** Lightweight, borderless quick preset chips with on-demand expansion for long catalogs. */
-export function ProviderPresetBar({
+export const ProviderPresetBar = memo(function ProviderPresetBar({
   presets,
   disabled = false,
   onSelectPreset,
@@ -39,7 +39,7 @@ export function ProviderPresetBar({
   const hiddenCount = visiblePresets.length - displayedPresets.length;
 
   return (
-    <section className="settings-group" aria-label="从预设快速创建">
+    <section className="tone-settings-section" aria-label="从预设快速创建">
       <div className="mb-2.5 flex min-h-[28px] flex-wrap items-center justify-between gap-2.5 px-1">
         <div className="flex min-w-0 items-center gap-2">
           <h3 className="m-0 text-[13px] leading-[1.35] font-medium text-[var(--tone-ink-muted)]">
@@ -67,12 +67,13 @@ export function ProviderPresetBar({
           const parsedUrl = parseProviderBaseUrl(preset.default_base_url);
           const subtitle = parsedUrl.hostLabel || "";
           return (
-            <button
+            <ToneButton
               key={preset.id}
               type="button"
+              variant="ghost"
               disabled={disabled}
               onClick={() => onSelectPreset(preset)}
-              className="group tone-pressable flex min-h-[46px] cursor-[var(--control-cursor,pointer)] items-center gap-2.5 rounded-[var(--tone-radius-lg)] border border-transparent bg-[var(--tone-bg-subtle)]/70 px-3 py-2 text-left transition-colors duration-[var(--tone-dur-instant)] focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none hover:enabled:bg-[var(--tone-bg-hover)] disabled:cursor-default disabled:opacity-45"
+              className="group h-auto min-h-[46px] w-full justify-start gap-2.5 rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)]/70 px-3 py-2 text-left hover:enabled:bg-[var(--tone-bg-hover)]"
             >
               <ProviderIconBadge
                 iconKey={preset.icon_key}
@@ -107,7 +108,7 @@ export function ProviderPresetBar({
                 className="shrink-0 text-[var(--tone-ink-faint)] opacity-0 transition-[opacity,transform] duration-[var(--tone-dur-micro)] group-hover:translate-x-0.5 group-hover:opacity-100 motion-reduce:transform-none"
                 aria-hidden="true"
               />
-            </button>
+            </ToneButton>
           );
         })}
       </div>
@@ -134,4 +135,4 @@ export function ProviderPresetBar({
       )}
     </section>
   );
-}
+});

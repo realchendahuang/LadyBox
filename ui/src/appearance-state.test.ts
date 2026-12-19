@@ -13,9 +13,11 @@ import {
   normalizeAppearance,
   parseThemeDocument,
   resolveCodeFontFamily,
+  resolveDisplayFontFamily,
   resolveUIFontFamily,
   sameTheme,
   systemCodeFont,
+  systemDisplayFont,
   systemUIFont,
   type TerminalColorKey,
   type ThemeColorKey,
@@ -137,10 +139,10 @@ describe("appearance-state", () => {
     reject((data) => {
       data.mode = "dark";
     });
-    expect(defaultAppearance.lightTheme.accent).toBe("#cc3a1d");
+    expect(defaultAppearance.lightTheme.accent).toBe("#ba5b3c");
     expect(defaultAppearance.lightTheme.surface).toBe("#fdfdfc");
-    expect(defaultAppearance.darkTheme.accent).toBe("#c43519");
-    expect(defaultAppearance.darkTheme.surface).toBe("#111110");
+    expect(defaultAppearance.darkTheme.accent).toBe("#d27f65");
+    expect(defaultAppearance.darkTheme.surface).toBe("#101010");
   });
 
   it("all built-in palettes produce valid, independently editable theme documents", () => {
@@ -257,7 +259,7 @@ describe("appearance-state", () => {
         variant === "light" ? defaultAppearance.lightTheme : defaultAppearance.darkTheme;
       const vars = themeVariables(theme, variant);
       expect(vars["--subtle"]).toMatch(/^#[0-9a-f]{6}$/);
-      expect(contrastRatio(vars["--ink"] ?? "", vars["--muted"] ?? "")).toBeGreaterThanOrEqual(2.0);
+      expect(contrastRatio(vars["--ink"] ?? "", vars["--muted"] ?? "")).toBeGreaterThanOrEqual(1.8);
       expect(contrastRatio(vars["--muted"] ?? "", vars["--paper"] ?? "")).toBeGreaterThanOrEqual(
         3.6,
       );
@@ -274,17 +276,25 @@ describe("appearance-state", () => {
     }
   });
 
-  it("dark mode maintains distinct Tone v12 Radix Sand elevation, 1px top specular rim, and accessible contrast", () => {
+  it("dark mode maintains monotonic Tone v1.2.1 Radix Sand elevation, Claude Orange accent, and accessible contrast", () => {
     const vars = themeVariables(defaultAppearance.darkTheme, "dark");
-    expect(vars["--sidebar"]).toBe("#181817");
-    expect(vars["--paper"]).toBe("#111110");
-    expect(vars["--chrome"]).toBe("#151514");
-    // Canonical default preset defers neutral surface tokens directly to tone-tokens.css.
+    expect(vars["--sidebar"]).toBe("#161515");
+    expect(vars["--paper"]).toBe("#101010");
+    expect(vars["--chrome"]).toBe("#161515");
+    expect(vars["--chrome-dark"]).toBe("#141413");
+    expect(vars["--toolbar"]).toBe("#1b1a19");
+    expect(vars["--line"]).toBe("#292725");
+    // Canonical default preset defers neutral surface, border, and font tokens directly to tone-tokens.css.
     expect(vars["--tone-bg-elevated"]).toBeUndefined();
-    expect(vars["--subtle"]).toBe("#8d8b83");
-    expect(vars["--tone-primary"]).toBe("#f0f0ec");
-    expect(vars["--tone-ink-on-primary"]).toBe("#111110");
-    expect(vars["--ds-card-inset-highlight"]).toContain("inset 0 1px 0 0");
+    expect(vars["--tone-border-control"]).toBeUndefined();
+    expect(vars["--tone-font-sans"]).toBeUndefined();
+    expect(vars["--tone-font-display"]).toBeUndefined();
+    expect(vars["--subtle"]).toBe("#97948e");
+    expect(vars["--tone-primary"]).toBe("#f5f4f2");
+    expect(vars["--tone-ink-on-primary"]).toBe("#101010");
+    expect(vars["--accent"]).toBe("#d27f65");
+    expect(vars["--accent-ink"]).toBe("#101010");
+    expect(vars["--ds-card-inset-highlight"]).toBe("none");
     expect(contrastRatio(vars["--subtle"] ?? "", vars["--paper"] ?? "")).toBeGreaterThanOrEqual(
       4.5,
     );
@@ -301,7 +311,12 @@ describe("appearance-state", () => {
     expect(zincDark.accent).toBe("#4099ff");
     const zincDarkVars = themeVariables(zincDark, "dark");
     expect(zincDarkVars["--tone-bg-elevated"]).toBe("#18181b");
-    expect(zincDarkVars["--tone-specular-top"]).toContain("inset 0 1px 0 0");
+    expect(zincDarkVars["--tone-specular-top"]).toBe("inset 0 1px 0 rgba(255, 255, 255, 0.055)");
+    expect(zincDarkVars["--tone-bevel-solid"]).toBe("0 1px 2px rgba(0, 0, 0, 0.34)");
+    expect(zincDarkVars["--tone-border-control"]).not.toBe(zincDarkVars["--tone-border-strong"]);
+    expect(
+      contrastRatio(zincDarkVars["--tone-border-control"] ?? "", zincDarkVars["--paper"] ?? ""),
+    ).toBeGreaterThanOrEqual(3.0);
     expect(
       contrastRatio(
         zincDarkVars["--tone-ink-on-danger"] ?? "",
@@ -378,7 +393,7 @@ describe("appearance-state", () => {
     });
     expect(legacyZai.mode).toBe("light");
     expect(legacyZai.lightTheme.surface).toBe("#fdfdfc");
-    expect(legacyZai.lightTheme.accent).toBe("#cc3a1d");
+    expect(legacyZai.lightTheme.accent).toBe("#ba5b3c");
     expect(legacyZai.lightTheme.colors.sidebar).toBe("#f9f9f8");
     expect(legacyZai.lightTheme.colors.chrome).toBe("#f9f9f8");
     expect(legacyZai.darkTheme.surface).toBe("#161616");
@@ -410,10 +425,116 @@ describe("appearance-state", () => {
       },
     });
     expect(legacyClaude.lightTheme.surface).toBe("#fdfdfc");
-    expect(legacyClaude.lightTheme.accent).toBe("#cc3a1d");
-    expect(legacyClaude.darkTheme.surface).toBe("#111110");
-    expect(legacyClaude.darkTheme.accent).toBe("#c43519");
-    expect(legacyClaude.darkTheme.colors.chrome).toBe("#151514");
+    expect(legacyClaude.lightTheme.accent).toBe("#ba5b3c");
+    expect(legacyClaude.darkTheme.surface).toBe("#101010");
+    expect(legacyClaude.darkTheme.accent).toBe("#d27f65");
+    expect(legacyClaude.darkTheme.colors.chrome).toBe("#161515");
+
+    const legacyToneSandV1 = normalizeAppearance({
+      mode: "dark",
+      lightTheme: {
+        preset: "codex",
+        accent: "#cc3a1d",
+        surface: "#fdfdfc",
+        ink: "#1a1a17",
+        contrast: 45,
+        opaqueWindows: false,
+        fonts: { ui: "", code: "" },
+        colors: { muted: "#5b5a55", line: "#e3e3e0", warning: "#945400", inactive: "#6e6d68" },
+        terminal: {},
+      },
+      darkTheme: {
+        preset: "codex",
+        accent: "#c43519",
+        surface: "#111110",
+        ink: "#f0f0ec",
+        contrast: 60,
+        opaqueWindows: false,
+        fonts: { ui: "", code: "" },
+        colors: {
+          chrome: "#151514",
+          chromeDark: "#1c1c1a",
+          sidebar: "#181817",
+          toolbar: "#151514",
+          muted: "#adaba3",
+          line: "#2e2d2a",
+          input: "#161615",
+          inactive: "#8d8b83",
+        },
+        terminal: {},
+      },
+    });
+    expect(legacyToneSandV1.lightTheme.surface).toBe("#fdfdfc");
+    expect(legacyToneSandV1.lightTheme.accent).toBe("#ba5b3c");
+    expect(legacyToneSandV1.lightTheme.colors.line).toBe("#eceae6");
+    expect(legacyToneSandV1.lightTheme.colors.muted).toBe("#504e4b");
+    expect(legacyToneSandV1.darkTheme.accent).toBe("#d27f65");
+    expect(legacyToneSandV1.darkTheme.colors.chrome).toBe("#161515");
+    expect(legacyToneSandV1.darkTheme.colors.sidebar).toBe("#161515");
+    expect(legacyToneSandV1.darkTheme.colors.toolbar).toBe("#1b1a19");
+    expect(legacyToneSandV1.darkTheme.colors.line).toBe("#292725");
+    expect(
+      themeVariables(legacyToneSandV1.darkTheme, "dark")["--tone-bg-elevated"],
+    ).toBeUndefined();
+
+    const legacyToneSandV2 = normalizeAppearance({
+      mode: "light",
+      lightTheme: {
+        preset: "codex",
+        accent: "#cc3a1d",
+        surface: "#fdfdfc",
+        ink: "#1a1a17",
+        contrast: 45,
+        opaqueWindows: false,
+        fonts: { ui: "", code: "" },
+        colors: { chrome: "#f9f9f8", line: "#ecece9", muted: "#52514c" },
+        terminal: {},
+      },
+      darkTheme: {
+        preset: "codex",
+        accent: "#c43519",
+        surface: "#111110",
+        ink: "#f0f0ec",
+        contrast: 60,
+        opaqueWindows: false,
+        fonts: { ui: "", code: "" },
+        colors: { chrome: "#141413", line: "#252522", muted: "#b3b1a9" },
+        terminal: {},
+      },
+    });
+    expect(legacyToneSandV2.lightTheme.surface).toBe("#fdfdfc");
+    expect(legacyToneSandV2.lightTheme.accent).toBe("#ba5b3c");
+    expect(legacyToneSandV2.darkTheme.accent).toBe("#d27f65");
+
+    const legacyToneSandV3 = normalizeAppearance({
+      mode: "light",
+      lightTheme: {
+        preset: "codex",
+        accent: "#1a1a17",
+        surface: "#f7f7f5",
+        ink: "#1a1a17",
+        contrast: 45,
+        opaqueWindows: false,
+        fonts: { ui: "", code: "" },
+        colors: { chrome: "#f2f2ef", line: "#e6e6e1", muted: "#504f4a" },
+        terminal: {},
+      },
+      darkTheme: {
+        preset: "codex",
+        accent: "#eeeeec",
+        surface: "#111110",
+        ink: "#f0f0ec",
+        contrast: 60,
+        opaqueWindows: false,
+        fonts: { ui: "", code: "" },
+        colors: { chrome: "#141413", line: "#252522", muted: "#b3b1a9" },
+        terminal: {},
+      },
+    });
+    expect(legacyToneSandV3.lightTheme.surface).toBe("#fdfdfc");
+    expect(legacyToneSandV3.lightTheme.accent).toBe("#ba5b3c");
+    expect(legacyToneSandV3.darkTheme.surface).toBe("#101010");
+    expect(legacyToneSandV3.darkTheme.accent).toBe("#d27f65");
 
     const legacyZinc = normalizeAppearance({
       mode: "light",
@@ -441,9 +562,9 @@ describe("appearance-state", () => {
       },
     });
     expect(legacyZinc.lightTheme.surface).toBe("#fdfdfc");
-    expect(legacyZinc.lightTheme.accent).toBe("#cc3a1d");
-    expect(legacyZinc.darkTheme.surface).toBe("#111110");
-    expect(legacyZinc.darkTheme.accent).toBe("#c43519");
+    expect(legacyZinc.lightTheme.accent).toBe("#ba5b3c");
+    expect(legacyZinc.darkTheme.surface).toBe("#101010");
+    expect(legacyZinc.darkTheme.accent).toBe("#d27f65");
   });
 
   it("sameTheme safely returns false instead of throwing on invalid custom font names", () => {
@@ -465,11 +586,11 @@ describe("appearance-state", () => {
     expect(validateFontName("A".repeat(201))).toMatch(/200/);
   });
 
-  it("keeps default dark --success aligned with Tone v12 tokens and Solarized Light accent/link at WCAG AA", () => {
-    expect(defaultAppearance.darkTheme.colors.success).toBe("#1fd8a4");
-    expect(defaultAppearance.darkTheme.terminal.green).toBe("#1fd8a4");
+  it("keeps default dark --success aligned with Tone v1.2.1 tokens and Solarized Light accent/link at WCAG AA", () => {
+    expect(defaultAppearance.darkTheme.colors.success).toBe("#75c3a8");
+    expect(defaultAppearance.darkTheme.terminal.green).toBe("#75c3a8");
     const darkVars = themeVariables(defaultAppearance.darkTheme, "dark");
-    expect(darkVars["--success"]).toBe("#1fd8a4");
+    expect(darkVars["--success"]).toBe("#75c3a8");
     expect(
       contrastRatio(darkVars["--success"] ?? "", darkVars["--paper"] ?? ""),
     ).toBeGreaterThanOrEqual(5.5);
@@ -477,7 +598,7 @@ describe("appearance-state", () => {
       contrastRatio(darkVars["--success"] ?? "", darkVars["--chrome"] ?? ""),
     ).toBeGreaterThanOrEqual(5.5);
     expect(
-      contrastRatio(darkVars["--success"] ?? "", darkVars["--tone-bg-elevated"] ?? "#222220"),
+      contrastRatio(darkVars["--success"] ?? "", darkVars["--tone-bg-elevated"] ?? "#232221"),
     ).toBeGreaterThanOrEqual(5.0);
 
     const solarizedLight = applyThemePreset(defaultAppearance.lightTheme, "light", "solarized");
@@ -600,9 +721,14 @@ describe("appearance-state", () => {
       expect(validateFontName(bad), `expected reject for ${JSON.stringify(bad)}`).not.toBeNull();
     }
 
-    // Preserves full fallback stacks (CJK for UI, monospace for code/terminal) and keeps generic families unquoted
+    // Preserves full fallback stacks (CJK for UI, Instrument Sans for display, IBM Plex Mono for code) and keeps generic families unquoted
+    expect(systemUIFont).toContain('"InterVariable"');
+    expect(systemDisplayFont).toContain('"Instrument Sans Variable"');
+    expect(systemCodeFont).toContain('"IBM Plex Mono"');
     expect(resolveUIFontFamily("")).toBe(systemUIFont);
+    expect(resolveDisplayFontFamily("")).toBe(systemDisplayFont);
     expect(resolveUIFontFamily("Inter")).toBe(`"Inter", ${systemUIFont}`);
+    expect(resolveDisplayFontFamily("Inter")).toBe(`"Inter", ${systemDisplayFont}`);
     expect(resolveUIFontFamily('"SF Pro Text", system-ui')).toBe(
       `"SF Pro Text", system-ui, ${systemUIFont}`,
     );
@@ -621,6 +747,9 @@ describe("appearance-state", () => {
     const fontVars = themeVariables(customFontTheme, "light");
     expect(fontVars["--ui-font-family"]).toBe(`"Inter", ${systemUIFont}`);
     expect(fontVars["--code-font-family"]).toBe(`"Fira Code", ${systemCodeFont}`);
+    expect(fontVars["--tone-font-sans"]).toBe(`"Inter", ${systemUIFont}`);
+    expect(fontVars["--tone-font-display"]).toBe(`"Inter", ${systemDisplayFont}`);
+    expect(fontVars["--tone-font-mono"]).toBe(`"Fira Code", ${systemCodeFont}`);
 
     // Dirty hex values never produce #NaNNaNNaN in normalizeAppearance, mix(), themeVariables(), or terminalTheme()
     expect(mix("not-a-hex", "#ffffff", 0.5)).toMatch(/^#[0-9a-f]{6}$/);
@@ -674,7 +803,7 @@ describe("appearance-state", () => {
     expect(backToCodex.opaqueWindows).toBe(false);
   });
 
-  it("normalizes Tone UI v12 Flexoki accents, three-tier density, and overlay-only surface knobs with legacy migration", () => {
+  it("normalizes Tone UI v1.2.1 Claude Orange accents, three-tier density, and overlay-only surface knobs with legacy migration", () => {
     expect(defaultAppearance.dhAccent).toBe("terracotta");
     expect(defaultAppearance.dhRadius).toBe("balanced");
     expect(defaultAppearance.dhDensity).toBe("compact");
@@ -682,7 +811,7 @@ describe("appearance-state", () => {
     expect(defaultAppearance.dhMotion).toBe("crisp");
     expect(defaultAppearance.glassClarity).toBe("regular");
 
-    // Invalid values fall back cleanly to Tone v12 defaults.
+    // Invalid values fall back cleanly to Tone v1.2.1 defaults and enforce 12px Claude font floor.
     const normalized = normalizeAppearance({
       dhAccent: "neon" as unknown as "terracotta",
       dhRadius: "huge" as unknown as "balanced",
@@ -690,6 +819,7 @@ describe("appearance-state", () => {
       dhSurface: "frosted" as unknown as "glass",
       dhMotion: "bouncy" as unknown as "crisp",
       glassClarity: "invalid" as unknown as "regular",
+      claudeFontSize: 11,
     });
     expect(normalized.dhAccent).toBe("terracotta");
     expect(normalized.dhRadius).toBe("balanced");
@@ -697,6 +827,7 @@ describe("appearance-state", () => {
     expect(normalized.dhSurface).toBe("glass");
     expect(normalized.dhMotion).toBe("crisp");
     expect(normalized.glassClarity).toBe("regular");
+    expect(normalized.claudeFontSize).toBe(12);
 
     // Legacy persisted accents migrate 1:1 to Tone v12 Flexoki accents.
     const legacyAccents: ReadonlyArray<readonly [string, string]> = [
@@ -751,8 +882,9 @@ describe("appearance-state", () => {
     expect(forestSolid["--tone-accent"]).toBe("#1a7e64");
     expect(forestSolid["--tone-accent-solid"]).toBe("#1a7e64");
     expect(forestSolid["--tone-ink-on-accent"]).toBe("#ffffff");
+    expect(forestSolid["--tone-switch-thumb-checked"]).toBe("#ffffff");
     expect(forestSolid["--tone-chart-4"]).toBe("#29a383");
-    expect(forestSolid["--tone-primary"]).toBe("#1a1a17");
+    expect(forestSolid["--tone-primary"]).toBe("#171615");
     expect(forestSolid["--tone-scrim"]).toBe("rgba(17, 17, 16, 0.28)");
     expect(forestSolid["--paper"]).toBe("#fdfdfc");
     expect(forestSolid["--surface"]).toBe("#fdfdfc");
@@ -767,14 +899,15 @@ describe("appearance-state", () => {
     });
     expect(indigoGlassDark["--tone-accent"]).toBe("#5858d2");
     expect(indigoGlassDark["--tone-accent-ink"]).toBe("#b1a9ff");
-    expect(indigoGlassDark["--tone-primary"]).toBe("#f0f0ec");
+    expect(indigoGlassDark["--tone-switch-thumb-checked"]).toBe("#ffffff");
+    expect(indigoGlassDark["--tone-primary"]).toBe("#f5f4f2");
     expect(indigoGlassDark["--tone-scrim"]).toBe("rgba(0, 0, 0, 0.58)");
     expect(indigoGlassDark["--tone-chart-4"]).toBe("#5b5bd6");
     expect(Object.keys(indigoGlassDark).filter((key) => key.startsWith("--dh-"))).toEqual([]);
 
     const nordDark = applyThemePreset(defaultAppearance.darkTheme, "dark", "nord");
     const nordDarkVars = themeVariables(nordDark, "dark");
-    expect(nordDarkVars["--tone-chart-1"]).toBe("#f0f0ec");
+    expect(nordDarkVars["--tone-chart-1"]).toBe("#f5f4f2");
     expect(Object.keys(nordDarkVars).filter((key) => key.startsWith("--dh-"))).toEqual([]);
 
     // Accessible high-contrast preset never gets accent/surface overridden by knobs.

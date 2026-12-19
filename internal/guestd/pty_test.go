@@ -282,3 +282,68 @@ func TestVsockPTYHandshakeRejectsInvalidUserAndSanitizesSwitchEnv(t *testing.T) 
 		t.Fatalf("unexpected switched user PATH: %q", envMap["PATH"])
 	}
 }
+
+func TestBuildUserEnvStripsAgentSocketsAndUncontrolledProxyVars(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", "/tmp/ssh-agent.sock")
+	t.Setenv("GPG_AGENT_INFO", "/tmp/gpg-agent:0:1")
+	t.Setenv("HTTP_PROXY", "http://10.0.0.1:8080")
+	t.Setenv("HTTPS_PROXY", "http://10.0.0.1:8080")
+	t.Setenv("ALL_PROXY", "socks5://10.0.0.1:1080")
+	t.Setenv("NO_PROXY", "*")
+	t.Setenv("NODE_USE_ENV_PROXY", "1")
+	t.Setenv("http_proxy", "http://10.0.0.1:8080")
+	t.Setenv("no_proxy", "anthropic.com")
+
+	for _, switching := range []bool{false, true} {
+		extra := []string{
+			"SSH_AUTH_SOCK=/tmp/injected.sock",
+			"GPG_AGENT_INFO=/tmp/injected-gpg",
+			"HTTP_PROXY=http://evil.example:3128",
+			"https_proxy=http://127.0.0.1:7890",
+			"ALL_PROXY=socks5://127.0.0.1:1080",
+			"NO_PROXY=api.anthropic.com",
+			"NODE_USE_ENV_PROXY=1",
+			"SAFE_VAR=ok",
+		}
+		env := buildUserEnv(&user.User{Username: "dev", HomeDir: "/home/dev"}, "/bin/bash", switching, false, extra)
+		got := map[string]string{}
+		for _, kv := range env {
+			if k, v, ok := strings.Cut(kv, "="); ok {
+				got[k] = v
+			}
+		}
+		if got["SAFE_VAR"] != "ok" {
+			t.Fatalf("switching=%v missing SAFE_VAR: %+v", switching, got)
+		}
+		for _, banned := range []string{
+			"SSH_AUTH_SOCK", "GPG_AGENT_INFO",
+			"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY",
+			"http_proxy", "https_proxy", "no_proxy",
+		} {
+			if _, exists := got[banned]; exists {
+				t.Fatalf("switching=%v leaked blocked env var %s=%q", switching, banned, got[banned])
+			}
+		}
+	}
+
+	// Explicit scoped maintenance bridge (http://cage-install:<token>@127.0.0.1:<port>)
+	// passed via extra remains permitted, while NO_PROXY / ALL_PROXY stay stripped.
+	bridgeURL := "http://cage-install:secret123@127.0.0.1:18961"
+	env := buildUserEnv(&user.User{Username: "dev", HomeDir: "/home/dev"}, "/bin/bash", true, false, []string{
+		"HTTP_PROXY=" + bridgeURL,
+		"HTTPS_PROXY=" + bridgeURL,
+		"NO_PROXY=*",
+	})
+	got := map[string]string{}
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			got[k] = v
+		}
+	}
+	if got["HTTP_PROXY"] != bridgeURL || got["HTTPS_PROXY"] != bridgeURL {
+		t.Fatalf("explicit maintenance bridge proxy was unexpectedly stripped: %+v", got)
+	}
+	if _, exists := got["NO_PROXY"]; exists {
+		t.Fatalf("NO_PROXY should remain stripped even with maintenance bridge: %+v", got)
+	}
+}

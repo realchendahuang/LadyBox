@@ -431,22 +431,18 @@ export function EnvironmentStorage({
     directory.trim() !== location?.directory;
 
   const statusBadge = recovery?.required ? (
-    <ToneBadge tone="danger">
-      <ShieldAlert size={11} strokeWidth={1.5} aria-hidden="true" />
+    <ToneBadge
+      tone="destructive"
+      icon={<ShieldAlert size={12} strokeWidth={1.5} aria-hidden="true" />}
+    >
       需要恢复
     </ToneBadge>
   ) : !location ? (
-    <ToneBadge tone="neutral" dot>
-      读取中
-    </ToneBadge>
+    <ToneBadge tone="neutral">读取中</ToneBadge>
   ) : location.has_environment ? (
-    <ToneBadge tone="success" dot>
-      已有环境数据
-    </ToneBadge>
+    <ToneBadge tone="success">已有环境数据</ToneBadge>
   ) : (
-    <ToneBadge tone="neutral" dot>
-      尚未创建
-    </ToneBadge>
+    <ToneBadge tone="neutral">尚未创建</ToneBadge>
   );
 
   return (
@@ -792,7 +788,10 @@ export function EnvironmentStorage({
                 </ToneButton>
               </div>
               {snapshotNotice && (
-                <p role="status" className="m-0 text-xs text-[var(--tone-success-ink)]">
+                <p
+                  role="status"
+                  className="m-0 text-[length:var(--tone-text-caption)] text-[var(--tone-success-ink)]"
+                >
                   {snapshotNotice}
                 </p>
               )}
@@ -876,7 +875,7 @@ export function EnvironmentStorage({
                   );
                 })}
                 {!snapshotsQuery.data.snapshots?.length && (
-                  <p className="m-0 px-3 py-3 text-center text-xs text-[var(--tone-ink-muted)]">
+                  <p className="m-0 px-3 py-3 text-center text-[length:var(--tone-text-caption)] text-[var(--tone-ink-muted)]">
                     暂无快照
                   </p>
                 )}
@@ -887,7 +886,10 @@ export function EnvironmentStorage({
       )}
 
       {storageJob && job?.running && (
-        <p role="status" className="m-0 text-xs break-words text-[var(--tone-ink-muted)]">
+        <p
+          role="status"
+          className="m-0 text-[length:var(--tone-text-caption)] break-words text-[var(--tone-ink-muted)]"
+        >
           {job.message}
         </p>
       )}

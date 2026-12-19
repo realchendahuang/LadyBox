@@ -1,6 +1,5 @@
 import {
   ChevronDown,
-  ChevronRight,
   CircleCheck,
   CircleX,
   Moon,
@@ -21,7 +20,7 @@ import {
   themeVariables,
   validateFontName,
 } from "../../appearance-state";
-import { ToneButton, ToneColorPicker, ToneSlider } from "../../components/tone";
+import { ToneButton, ToneCollapsible, ToneColorPicker, ToneSlider } from "../../components/tone";
 import { InlineSelect } from "../../inline-select";
 import { AnimatedDisclosure } from "../../motion";
 
@@ -107,7 +106,7 @@ function FontField({ label, ariaLabel, value, placeholder, onChange, children }:
   };
 
   return (
-    <div className="flex flex-col gap-1 text-xs font-medium text-strong">
+    <div className="flex flex-col gap-1 text-xs font-medium text-[var(--tone-ink)]">
       <span>{label}</span>
       <InlineSelect
         editable
@@ -120,7 +119,10 @@ function FontField({ label, ariaLabel, value, placeholder, onChange, children }:
         {children}
       </InlineSelect>
       {error && (
-        <small role="alert" className="theme-font-error text-xs font-normal text-danger">
+        <small
+          role="alert"
+          className="theme-font-error text-xs font-normal text-[var(--tone-danger-ink)]"
+        >
           {error}
         </small>
       )}
@@ -207,13 +209,15 @@ function ThemePresetStrip({ variant, value, active, selected, onSelect }: ThemeP
           : "bg-transparent hover:bg-[var(--tone-bg-hover)]/60"
       }`}
     >
-      <button
+      <ToneButton
         type="button"
+        variant="ghost"
+        size="sm"
         aria-pressed={selected}
-        className={`theme-variant-tab tone-focus inline-flex min-h-control-xs min-w-0 flex-1 cursor-[var(--control-cursor,default)] items-center justify-start gap-1.5 rounded-full border-0 bg-transparent px-2.5 py-1 text-sm transition-colors duration-[var(--tone-dur-instant)] ${
+        className={`theme-variant-tab min-h-control-xs min-w-0 flex-1 justify-start gap-1.5 rounded-full bg-transparent px-2.5 py-1 text-sm hover:bg-transparent ${
           selected
             ? "font-medium text-[var(--tone-ink)]"
-            : "text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
+            : "font-normal text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
         }`}
         onClick={onSelect}
       >
@@ -227,9 +231,9 @@ function ThemePresetStrip({ variant, value, active, selected, onSelect }: ThemeP
         <span className="ml-1 truncate text-xs font-normal text-[var(--tone-ink-muted)]">
           {presetLabel}
         </span>
-      </button>
+      </ToneButton>
       <section
-        className="theme-status-preview inline-flex shrink-0 flex-wrap items-center gap-3 rounded-[var(--tone-radius-sm)] px-2.5 py-[5px] ring-1 ring-black/6 dark:ring-white/10"
+        className="theme-status-preview inline-flex shrink-0 flex-wrap items-center gap-3 rounded-[var(--tone-radius-sm)] px-2.5 py-[5px]"
         aria-label={`${label}状态配色预览`}
         style={{ background: value.surface }}
       >
@@ -358,7 +362,7 @@ export function ThemeCard({
       aria-label="配色方案编辑器"
     >
       <fieldset
-        className="theme-card-top m-0 grid gap-1.5 border-0 border-b border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-3 py-2.5"
+        className="theme-card-top m-0 grid gap-1.5 border-0 bg-[var(--tone-bg-subtle)] px-3 py-2.5"
         aria-label="编辑配色模式"
       >
         {(["light", "dark"] as const).map((key) => (
@@ -375,7 +379,7 @@ export function ThemeCard({
 
       <div className="theme-overview-row grid grid-cols-1 items-center gap-3 p-3 md:grid-cols-[148px_minmax(0,1fr)]">
         <div
-          className="theme-miniature flex h-[68px] overflow-hidden rounded-sm border border-line"
+          className="theme-miniature flex h-[68px] overflow-hidden rounded-[var(--tone-radius-sm)] shadow-[var(--tone-shadow-border)]"
           aria-hidden="true"
           style={{ ...(vars as CSSProperties), background: value.surface, color: value.ink }}
         >
@@ -394,17 +398,23 @@ export function ThemeCard({
             />
             <span className="h-[3px] w-[75%] rounded-full bg-current opacity-20" />
             <div
-              className="mt-auto flex h-[18px] w-full items-center gap-[5px] rounded-xs border px-1 py-[3px]"
-              style={{ borderColor: vars["--line"], background: vars["--input"] }}
+              className="mt-auto flex h-[18px] w-full items-center gap-[5px] rounded-[var(--tone-radius-sm)] px-1 py-[3px]"
+              style={{
+                boxShadow: `inset 0 0 0 1px ${vars["--line"]}`,
+                background: vars["--input"],
+              }}
             >
               <i className="h-[3px] w-1/2 bg-current opacity-18" />
-              <b className="ml-auto h-2.5 w-2.5 rounded-xs" style={{ background: value.accent }} />
+              <b
+                className="ml-auto h-2.5 w-2.5 rounded-[var(--tone-radius-sm)]"
+                style={{ background: value.accent }}
+              />
             </div>
           </div>
         </div>
         <div className="theme-preset-summary flex flex-wrap items-center justify-between gap-2">
-          <div className="theme-editing-caption text-xs text-strong">
-            <strong>正在调整：{label}</strong>
+          <div className="theme-editing-caption text-xs text-[var(--tone-ink)]">
+            <strong className="font-medium">{label}</strong>
           </div>
           {hasModifications && (
             <ToneButton
@@ -449,37 +459,33 @@ export function ThemeCard({
         ))}
       </div>
 
-      <button
+      <ToneButton
         type="button"
-        data-no-press="true"
-        className="theme-customize tone-focus flex min-h-control-md w-full cursor-[var(--control-cursor,default)] items-center justify-between rounded-none border-0 border-t border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-3 py-[7px] text-xs text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-micro)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+        variant="ghost"
+        size="sm"
+        className="theme-customize min-h-control-md w-full justify-between rounded-none border-0 border-t border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-3 py-[7px] text-xs font-normal text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
         onClick={() => setAdvanced(!advanced)}
         aria-expanded={advanced}
       >
-        <span>自定义高级颜色与字体（{label}）</span>
+        <span>自定义高级颜色与字体</span>
         <ChevronDown
           size={13}
           strokeWidth={1.5}
           aria-hidden="true"
           className={`transition-transform duration-[var(--tone-dur-control)] ${advanced ? "rotated rotate-180" : ""}`}
         />
-      </button>
+      </ToneButton>
       <AnimatedDisclosure open={advanced}>
-        <div className="theme-options border-t border-[var(--tone-border-subtle)] p-3">
+        <div className="theme-options p-3">
           {colorGroups.map((group) => (
-            <details
-              className="group theme-color-group border-t border-[var(--tone-border-subtle)] first:border-t-0"
+            <ToneCollapsible
               key={group.label}
+              variant="flush"
+              className="theme-color-group border-t border-[var(--tone-border-subtle)] first:border-t-0"
+              triggerClassName="py-[7px] text-sm font-medium"
+              panelClassName="pt-0 pb-1.5"
+              trigger={group.label}
             >
-              <summary className="tone-focus flex cursor-[var(--control-cursor,default)] list-none items-center justify-between gap-2 py-[7px] text-sm font-medium hover:text-[var(--tone-accent-ink)] [&::-webkit-details-marker]:hidden">
-                <span>{group.label}</span>
-                <ChevronRight
-                  size={13}
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                  className="shrink-0 text-[var(--tone-ink-muted)] transition-transform duration-[var(--tone-dur-control)] group-open:rotate-90"
-                />
-              </summary>
               {group.entries.map(([key, name]) => {
                 const colorKey = key as ThemeColorKey;
                 const tokenName = colorTokens[colorKey];
@@ -493,7 +499,7 @@ export function ThemeCard({
                   />
                 );
               })}
-            </details>
+            </ToneCollapsible>
           ))}
           {Object.keys(value.colors || {}).length > 0 && (
             <ToneButton
@@ -534,20 +540,23 @@ export function ThemeCard({
               label="界面字体"
               ariaLabel={`${label}界面字体`}
               value={value.fonts.ui}
-              placeholder="Geist + Tone CJK Sans"
+              placeholder="Inter + MiSans VF"
               onChange={(next) => patch({ fonts: { ...value.fonts, ui: next } })}
             >
-              <option value="Geist" />
+              <option value="Inter" />
+              <option value="MiSans VF" />
+              <option value="Instrument Sans" />
+              <option value="HarmonyOS Sans" />
+              <option value="OPPO Sans 4.0" />
               <option value="PingFang SC" />
               <option value="system-ui" />
-              <option value="Helvetica Neue" />
             </FontField>
             <FontField
               key={`${variant}-code`}
               label="代码字体"
               ariaLabel={`${label}代码字体`}
               value={value.fonts.code}
-              placeholder="Geist Mono"
+              placeholder="IBM Plex Mono"
               onChange={(next) => patch({ fonts: { ...value.fonts, code: next } })}
             >
               {codeFonts.map((name) => (

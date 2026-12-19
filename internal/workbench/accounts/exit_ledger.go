@@ -315,7 +315,7 @@ func (s *Service) markAccountBannedInLedgerLocked(accountID string, banned bool,
 	_ = s.saveExitLedgerLocked(ledger)
 }
 
-func (s *Service) removeAccountFromLedgerLocked(accountID, guestID string, remainingAccounts []ClaudeAccount, now time.Time) {
+func (s *Service) removeAccountFromLedgerLocked(accountID, guestID string, wasBanned bool, remainingAccounts []ClaudeAccount, now time.Time) {
 	ledger := s.loadExitLedgerLocked()
 	changed := false
 	removedIPs := map[string]bool{}
@@ -337,40 +337,187 @@ func (s *Service) removeAccountFromLedgerLocked(accountID, guestID string, remai
 	if guestID != "" && guestID != "default" && guestID != accountID {
 		collectAndDelete(guestID)
 	}
-	if len(removedIPs) > 0 && len(ledger.BannedIPs) > 0 {
-		otherBannedIPs := map[string]bool{}
-		for _, a := range remainingAccounts {
-			if !a.Banned || a.ID == accountID {
-				continue
-			}
-			for _, obs := range ledger.ByAccount[a.ID] {
-				if obs.IP != "" {
-					otherBannedIPs[obs.IP] = true
-				}
-			}
-			if gid := a.guestID(); gid != "" && gid != "default" && gid != a.ID {
-				for _, obs := range ledger.ByAccount[gid] {
-					if obs.IP != "" {
-						otherBannedIPs[obs.IP] = true
-					}
-				}
-			}
-		}
+	// Preserve 180-day banned-IP tombstones when deleting a banned account so
+	// deleting the account record never erases contagion protection. Only an
+	// explicit unmark_banned action (or 180-day TTL expiry) clears BannedIPs.
+	if wasBanned && len(removedIPs) > 0 {
 		for ip := range removedIPs {
-			if !otherBannedIPs[ip] {
-				if _, exists := ledger.BannedIPs[ip]; exists {
-					delete(ledger.BannedIPs, ip)
-					changed = true
-				}
+			if ledger.BannedIPs[ip] == 0 {
+				ledger.BannedIPs[ip] = now.Unix()
+				changed = true
 			}
 		}
 	}
+	_ = remainingAccounts
 	if pruneBannedIPsLocked(&ledger, now) {
 		changed = true
 	}
 	if changed {
 		_ = s.saveExitLedgerLocked(ledger)
 	}
+}
+
+// IsBannedExitIP reports whether ip hits a still-valid banned-account exit IP
+// tombstone or any currently banned account's recorded exit history.
+func (s *Service) IsBannedExitIP(ip string) bool {
+	target := strings.TrimSpace(ip)
+	if target == "" {
+		return false
+	}
+	m := &s.state
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ledger := s.loadExitLedgerLocked()
+	now := time.Now()
+	if pruneBannedIPsLocked(&ledger, now) {
+		_ = s.saveExitLedgerLocked(ledger)
+	}
+	if _, ok := ledger.BannedIPs[target]; ok {
+		return true
+	}
+	if list, err := s.loadClaudeAccounts(); err == nil {
+		for _, a := range list.Accounts {
+			if !a.Banned {
+				continue
+			}
+			for _, obs := range ledger.ByAccount[a.ID] {
+				if obs.IP == target {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// RecordAccountLiveExit records a live probed exit observation for accountID
+// (accepting account ID, guest ProfileID, or "default") and evaluates whether
+// this live exit hits a banned IP tombstone or triggers a 2h cross-country jump.
+func (s *Service) RecordAccountLiveExit(accountID, ip, country, asn string, isHosting bool) (bannedHit bool, crossCountryHit bool, detail string) {
+	ip = strings.TrimSpace(ip)
+	country = strings.ToUpper(strings.TrimSpace(country))
+	asn = strings.TrimSpace(asn)
+	if ip == "" {
+		return false, false, ""
+	}
+	now := time.Now()
+	m := &s.state
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	list, _ := s.loadClaudeAccounts()
+	acctKey := strings.TrimSpace(accountID)
+	if acctKey == "" {
+		acctKey = "default"
+	} else if acctKey != "default" {
+		if a := list.findByIDOrGuestID(acctKey); a != nil {
+			acctKey = a.ID
+		}
+	} else {
+		for i := range list.Accounts {
+			if list.Accounts[i].Source == "default" && !list.Accounts[i].Archived && !list.Accounts[i].Banned {
+				acctKey = list.Accounts[i].ID
+				break
+			}
+		}
+	}
+
+	ledger := s.loadExitLedgerLocked()
+	pruneBannedIPsLocked(&ledger, now)
+
+	// Check banned-IP contagion before mutating history.
+	if _, ok := ledger.BannedIPs[ip]; ok {
+		bannedHit = true
+		detail = fmt.Sprintf("出口 IP（%s）命中已封禁账号黑名单（180 天冷却隔离）", ip)
+	} else {
+		for _, a := range list.Accounts {
+			if !a.Banned {
+				continue
+			}
+			for _, obs := range ledger.ByAccount[a.ID] {
+				if obs.IP == ip {
+					bannedHit = true
+					detail = fmt.Sprintf("出口 IP（%s）曾关联已封禁账号，存在高风险连坐隐患", ip)
+					break
+				}
+			}
+			if bannedHit {
+				break
+			}
+		}
+	}
+
+	// Check 2-hour cross-country travel guard against existing account history.
+	if country != "" {
+		for _, obs := range ledger.ByAccount[acctKey] {
+			if now.Sub(obs.LastSeen) <= crossCountryWindow && obs.CountryCode != "" && !strings.EqualFold(obs.CountryCode, country) {
+				crossCountryHit = true
+				if detail == "" {
+					detail = fmt.Sprintf("账号 2 小时内出口国家由 %s 跳变至 %s，触发跨国瞬移风控保护", obs.CountryCode, country)
+				}
+				break
+			}
+		}
+	}
+
+	s.recordAccountExitIPLocked(acctKey, ip, country, asn, isHosting, now)
+	return bannedHit, crossCountryHit, detail
+}
+
+func (s *Service) targetAccountExitMetaLocked(list claudeAccountList, accountKey, boundNode string) (ip, country string) {
+	bound := strings.TrimSpace(boundNode)
+	if bound != "" {
+		if profile := s.profileDir(); profile != "" {
+			if store, err := managedproxy.Load(profile); err == nil {
+				if target, ok := store.FindByIDOrName(bound); ok {
+					if store.Selected == "" || target.ID != store.Selected {
+						if pol, hasPol := store.ExitPolicies[target.ID]; hasPol {
+							pol = pol.Normalized()
+							return strings.TrimSpace(pol.IP), strings.ToUpper(strings.TrimSpace(pol.CountryCode))
+						}
+						return "", ""
+					}
+				}
+			}
+		}
+	}
+	curIP, curCountry, _, _ := s.effectiveAccountExitMetaLocked(list, accountKey)
+	return curIP, curCountry
+}
+
+func (s *Service) preflightAccountExitSafetyLocked(list claudeAccountList, accountKey, targetIP, targetCountry string, now time.Time) error {
+	targetIP = strings.TrimSpace(targetIP)
+	targetCountry = strings.ToUpper(strings.TrimSpace(targetCountry))
+	if targetIP == "" && targetCountry == "" {
+		return nil
+	}
+	ledger := s.loadExitLedgerLocked()
+	if pruneBannedIPsLocked(&ledger, now) {
+		_ = s.saveExitLedgerLocked(ledger)
+	}
+	if targetIP != "" {
+		if _, banned := ledger.BannedIPs[targetIP]; banned {
+			return fmt.Errorf("当前出口 IP（%s）曾关联已封禁账号（180 天黑名单隔离），已拒绝启动或切换；请更换全新干净出口节点", targetIP)
+		}
+		for _, a := range list.Accounts {
+			if !a.Banned {
+				continue
+			}
+			for _, obs := range ledger.ByAccount[a.ID] {
+				if obs.IP == targetIP {
+					return fmt.Errorf("当前出口 IP（%s）曾关联已封禁账号，已拒绝启动或切换；请更换全新干净出口节点", targetIP)
+				}
+			}
+		}
+	}
+	if targetCountry != "" && accountKey != "" {
+		for _, obs := range ledger.ByAccount[accountKey] {
+			if now.Sub(obs.LastSeen) <= crossCountryWindow && obs.CountryCode != "" && !strings.EqualFold(obs.CountryCode, targetCountry) {
+				return fmt.Errorf("该账号在 2 小时内刚在 %s 使用过，当前目标出口位于 %s，触发跨国瞬移保护；请切回同地区节点或等待冷却后再操作", obs.CountryCode, targetCountry)
+			}
+		}
+	}
+	return nil
 }
 
 func evaluateExitLedgerAlerts(
@@ -454,7 +601,7 @@ func evaluateExitLedgerAlerts(
 			}
 			_, asnHosting := exitpolicy.ClassifyHostingASN(obs.ASN)
 			_, orgHosting := exitpolicy.ClassifyHostingOrg(obs.ASN)
-			isHost := obs.IsHosting || asnHosting || orgHosting
+			isHost := obs.IsHosting || asnHosting || orgHosting || (currentHosting && currentIP != "" && obs.IP == currentIP)
 			if isHost && age <= rapidHostingSwitchWindow && obs.IP != "" {
 				recentHostingIPs[obs.IP] = true
 			}
@@ -937,6 +1084,11 @@ func (s *Service) atomicSwitchAccount(ctx context.Context, requestedID string) e
 			}
 		}
 	}
+	targetIP, targetCountry := s.targetAccountExitMetaLocked(list, accountKey, boundNode)
+	if preflightErr := s.preflightAccountExitSafetyLocked(list, accountKey, targetIP, targetCountry, time.Now()); preflightErr != nil {
+		m.mu.Unlock()
+		return preflightErr
+	}
 	m.mu.Unlock()
 
 	// 1. When changing bound exit nodes, close the egress gate first so zero
@@ -1115,6 +1267,7 @@ func (s *Service) mutateAccountLifecycle(ctx context.Context, action, id string)
 		}
 		removedSource := acct.Source
 		removedGuestID := acct.guestID()
+		removedWasBanned := acct.Banned
 		needsGuestCleanup := removedSource != "default" && core.ValidClaudeID(removedGuestID)
 		online := s.deps.Guest != nil && s.deps.Runtime != nil && s.deps.Runtime.IsReady()
 		if needsGuestCleanup && online {
@@ -1174,7 +1327,7 @@ func (s *Service) mutateAccountLifecycle(ctx context.Context, action, id string)
 		if removedGuestID != "" && removedGuestID != "default" && m.activeBrowserAccount == removedGuestID {
 			m.activeBrowserAccount = "default"
 		}
-		s.removeAccountFromLedgerLocked(id, removedGuestID, list.Accounts, now)
+		s.removeAccountFromLedgerLocked(id, removedGuestID, removedWasBanned, list.Accounts, now)
 	default:
 		m.mu.Unlock()
 		return badRequest("未知账号生命周期操作")

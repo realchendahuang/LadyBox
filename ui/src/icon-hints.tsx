@@ -3,10 +3,10 @@ import { rectsIntersect } from "./native-browser";
 import { getActiveNativeBrowserBounds } from "./stores/native-overlay";
 
 const HINT_CLASS =
-  "icon-hint tone-glass-floating tone-chrome-glass fixed z-[var(--tone-z-tooltip)] inline-flex items-center gap-1.5 max-w-[min(280px,calc(100vw-16px))] px-2.5 py-[5px] border border-[var(--tone-border)] rounded-[var(--tone-radius-sm)] bg-[var(--tone-bg-popover)] text-[var(--tone-ink)] shadow-[var(--tone-shadow-popover)] text-[length:var(--tone-text-xs)] leading-[1.4] whitespace-pre-line break-words pointer-events-none opacity-0 translate-y-[2px] transition-[opacity,transform] duration-[var(--tone-dur-micro)] ease-out motion-reduce:transition-none data-[visible=true]:opacity-100 data-[visible=true]:translate-y-0 [&[hidden]]:hidden";
+  "icon-hint tone-glass-floating fixed z-[var(--tone-z-tooltip)] inline-flex items-center gap-1.5 max-w-[min(280px,calc(100vw-16px))] px-2.5 py-[5px] border rounded-[var(--tone-radius-md)] text-[var(--tone-ink)] text-[length:var(--tone-text-xs)] leading-[1.4] whitespace-pre-line break-words pointer-events-none opacity-0 translate-y-[2px] transition-[opacity,transform] duration-[var(--tone-dur-micro)] ease-[var(--tone-ease-out)] motion-reduce:transition-none data-[visible=true]:opacity-100 data-[visible=true]:translate-y-0 [&[hidden]]:hidden";
 
 const KBD_CLASS =
-  "inline-flex items-center shrink-0 px-1 py-px rounded-[var(--tone-radius-xs)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] font-mono tone-tabular text-[length:var(--tone-text-xs)] leading-[1.2] text-[var(--tone-ink-muted)]";
+  "inline-flex items-center shrink-0 px-1 py-px rounded-[var(--tone-radius-sm)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] font-mono tone-tabular text-[length:var(--tone-text-xs)] leading-[1.2] text-[var(--tone-ink-secondary)]";
 
 const INITIAL_HOVER_DELAY_MS = 360;
 const CONTINUOUS_HOVER_DELAY_MS = 120;
@@ -41,6 +41,8 @@ export function IconHints(): null {
   useEffect(() => {
     const hint = document.createElement("div");
     hint.className = HINT_CLASS;
+    hint.dataset.toneGlassSurface = "true";
+    hint.dataset.toneGlassTier = "floating";
     hint.setAttribute("role", "tooltip");
     hint.hidden = true;
     document.body.append(hint);

@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MotionRoot } from "../../motion";
@@ -6,8 +7,12 @@ import { useNativeOverlayStore } from "../../stores/native-overlay";
 import {
   createToneDiffHunks,
   formatToneNumber,
+  ToneCheckbox,
+  ToneCodeBlock,
+  ToneCollapsible,
   ToneConfirmDialog,
   ToneCopyButton,
+  ToneDescriptions,
   ToneDialog,
   ToneDiffViewer,
   ToneFluidPill,
@@ -21,10 +26,17 @@ import {
   ToneKbd,
   TonePopover,
   TonePortal,
+  ToneProgress,
   ToneProgressiveBlur,
+  ToneRadioGroup,
   ToneSegmentedControl,
+  ToneSelect,
+  ToneSeparator,
   ToneSheet,
+  ToneSkeleton,
   ToneSlider,
+  ToneSpinner,
+  ToneStatusIcon,
   ToneSwitch,
   ToneTabPanel,
   ToneTabs,
@@ -50,7 +62,7 @@ function TabsHarness() {
   );
 }
 
-describe("Tone UI v12.0 Pure-CSS Glass, Base UI Overlays & Native Mask Kit", () => {
+describe("Tone UI v1.3 Pure-CSS Glass, Base UI Overlays & Native Mask Kit", () => {
   afterEach(() => {
     delete document.documentElement.dataset.windowVisible;
     delete document.documentElement.dataset.reducedMotion;
@@ -91,8 +103,10 @@ describe("Tone UI v12.0 Pure-CSS Glass, Base UI Overlays & Native Mask Kit", () 
     render(<ToneProgressiveBlur data-testid="top-blur" edge="top" intensity="regular" />);
     const blur = screen.getByTestId("top-blur");
     expect(blur).toHaveAttribute("data-tone-progressive-blur", "top");
+    expect(blur).toHaveAttribute("data-intensity", "regular");
+    expect(blur).toHaveClass("tone-progressive-blur");
     expect(blur).not.toHaveAttribute("data-tone-surface", "solid");
-    expect(blur.style.backdropFilter).toContain("blur(14px)");
+    expect(blur.style.backdropFilter).toBe("");
     expect(blur.style.maskImage || blur.style.webkitMaskImage).toContain("linear-gradient");
   });
 
@@ -369,5 +383,256 @@ describe("Tone UI v12.0 Pure-CSS Glass, Base UI Overlays & Native Mask Kit", () 
     expect(customCopy).toHaveBeenCalledTimes(1);
     expect(customCopy).toHaveBeenCalledWith("secret-cookie-value");
     expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("renders chromeless 1.5px optical ToneStatusIcon, ToneSpinner, and toast status glyphs without status dots", () => {
+    const { container } = render(
+      <MotionRoot reducedMotion="always">
+        <ToneStatusIcon tone="success" label="正常" />
+        <ToneStatusIcon tone="warning" />
+        <ToneStatusIcon tone="ai" />
+        <ToneSpinner label="加载中" />
+        <ToneToaster />
+      </MotionRoot>,
+    );
+
+    expect(screen.getByRole("img", { name: "正常" })).toHaveAttribute("data-slot", "status-icon");
+    const spinner = screen.getByRole("status", { name: "加载中" });
+    expect(spinner).toHaveAttribute("data-slot", "spinner");
+    expect(spinner).not.toHaveClass("tone-spinner");
+
+    act(() => {
+      toneToast.success("配置已保存");
+    });
+    const toastRow = document.body.querySelector('[data-slot="toast"]');
+    expect(toastRow).not.toBeNull();
+    expect(toastRow?.querySelector('[data-slot="status-icon"]')).not.toBeNull();
+    expect(container.querySelector(".h-2.w-2.rounded-full")).toBeNull();
+  });
+
+  it("renders ToneCheckbox (checked/indeterminate), ToneRadioGroup (list/cards), and ToneSelect (Base UI + mobileSheet + native overlay mask)", async () => {
+    const user = userEvent.setup();
+    const onCheck = vi.fn();
+    const onRadio = vi.fn();
+    const onSelect = vi.fn();
+
+    render(
+      <MotionRoot reducedMotion="always">
+        <ToneCheckbox
+          checked="indeterminate"
+          onCheckedChange={onCheck}
+          label="仅清理构建缓存"
+          description="保留已下载的镜像层"
+        />
+        <ToneRadioGroup
+          ariaLabel="代理模式"
+          variant="cards"
+          value="rule"
+          onValueChange={onRadio}
+          options={[
+            { value: "rule", label: "规则分流", description: "按域名与 GEOIP 自动路由" },
+            { value: "global", label: "全局代理" },
+            { value: "direct", label: "直连模式", disabled: true },
+          ]}
+        />
+        <ToneSelect
+          ariaLabel="默认节点组"
+          value="auto"
+          onValueChange={onSelect}
+          mobileSheet={false}
+          options={[
+            { value: "auto", label: "自动选择", group: "推荐" },
+            { value: "hk", label: "香港 01", group: "区域" },
+          ]}
+        />
+        <ToneSelect
+          ariaLabel="移动端选择器"
+          value="a"
+          onValueChange={onSelect}
+          forceMobileSheet
+          mobileTitle="选择模型"
+          options={[
+            { value: "a", label: "选项 A" },
+            { value: "b", label: "选项 B" },
+          ]}
+        />
+      </MotionRoot>,
+    );
+
+    const checkbox = screen.getByRole("checkbox", { name: "仅清理构建缓存" });
+    expect(checkbox).toHaveAttribute("data-slot", "checkbox");
+    expect(checkbox).toHaveAttribute("data-state", "indeterminate");
+    fireEvent.click(checkbox);
+    expect(onCheck).toHaveBeenCalledWith(true);
+
+    const radioGroup = screen.getByRole("radiogroup", { name: "代理模式" });
+    expect(radioGroup).toHaveAttribute("data-slot", "radio-group");
+    fireEvent.click(screen.getByRole("radio", { name: "全局代理" }));
+    expect(onRadio).toHaveBeenCalledWith("global");
+
+    const selectTrigger = screen.getByRole("combobox", { name: "默认节点组" });
+    expect(selectTrigger).toHaveAttribute("data-slot", "select-trigger");
+    expect(selectTrigger).toHaveTextContent("自动选择");
+    fireEvent.click(selectTrigger);
+    expect(useNativeOverlayStore.getState().maskCount).toBe(1);
+    const hkOption = screen.getByRole("option", { name: "香港 01" });
+    await user.click(hkOption);
+    expect(onSelect).toHaveBeenCalledWith("hk");
+    expect(useNativeOverlayStore.getState().maskCount).toBe(0);
+
+    const mobileTrigger = screen.getByRole("combobox", { name: "移动端选择器" });
+    fireEvent.click(mobileTrigger);
+    expect(screen.getByText("选择模型")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("option", { name: "选项 B" }));
+    expect(onSelect).toHaveBeenCalledWith("b");
+  });
+
+  it("supports TonePopover ariaLabel/data-slot and ToneDialog onOpenChange/headerExtra/data-slot", () => {
+    const onDialogOpenChange = vi.fn();
+
+    render(
+      <MotionRoot reducedMotion="always">
+        <TonePopover open ariaLabel="状态浮层" trigger={<button type="button">触发</button>}>
+          浮层正文
+        </TonePopover>
+        <ToneDialog
+          open
+          onOpenChange={onDialogOpenChange}
+          title="v1.3 对话框"
+          headerExtra={<span>附加标签</span>}
+        >
+          内容
+        </ToneDialog>
+      </MotionRoot>,
+    );
+
+    expect(document.body.querySelector('[data-slot="popover"]')).toHaveAttribute(
+      "aria-label",
+      "状态浮层",
+    );
+    expect(document.body.querySelector('[data-slot="dialog"]')).not.toBeNull();
+    expect(screen.getByText("附加标签")).toBeInTheDocument();
+    act(() => {
+      document.dispatchEvent(new Event("cage-close-modal"));
+    });
+    expect(onDialogOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("synchronously disables ToneSpinner and ToneProgress animations on first mount under data-tone-motion='instant'", () => {
+    document.documentElement.dataset.toneMotion = "instant";
+    const { container } = render(
+      <MotionRoot reducedMotion="never">
+        <ToneSpinner label="瞬时加载" />
+        <ToneProgress value={65} ariaLabel="瞬时进度" />
+      </MotionRoot>,
+    );
+
+    const spinner = screen.getByRole("status", { name: "瞬时加载" });
+    expect(spinner).not.toHaveClass("tone-spinner");
+
+    const progress = screen.getByRole("progressbar", { name: "瞬时进度" });
+    expect(progress).toHaveAttribute("data-slot", "progress");
+    expect(container.querySelector(".transition-colors")).toBeNull();
+  });
+
+  it("supports Wave 2 ToneSelect displayLabel/triggerClassName, ToneDialog 3xl/seamless/hideCloseButton, and ToneSkeleton data-slot", () => {
+    const { container } = render(
+      <MotionRoot reducedMotion="always">
+        <ToneSelect
+          ariaLabel="自定义标签选择"
+          value="jp"
+          displayLabel={<span>东京节点</span>}
+          triggerClassName="max-w-[180px]"
+          mobileSheet={false}
+          options={[{ value: "jp", label: "Japan 01" }]}
+        />
+        <ToneSkeleton variant="text" lines={2} />
+      </MotionRoot>,
+    );
+
+    const selectTrigger = screen.getByRole("combobox", { name: "自定义标签选择" });
+    expect(selectTrigger).toHaveTextContent("东京节点");
+    expect(selectTrigger).toHaveClass("max-w-[180px]");
+    expect(container.querySelector('[data-slot="skeleton"]')).not.toBeNull();
+
+    render(
+      <MotionRoot reducedMotion="always">
+        <ToneDialog open maxWidth="3xl" seamless title="锁定进度对话框">
+          处理中
+        </ToneDialog>
+      </MotionRoot>,
+    );
+    const dialog = document.body.querySelector('[data-slot="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.className).toContain("max-w-[780px]");
+    expect(screen.queryByRole("button", { name: "关闭对话框" })).toBeNull();
+  });
+
+  it("renders ToneSeparator, ToneCodeBlock (with copyable/onCopy), ToneCollapsible variants, ToneKbd size, ToneDescriptions compact, and ToneSegmentedControl disabled", () => {
+    const onCopy = vi.fn();
+    const onSegChange = vi.fn();
+
+    const { container } = render(
+      <MotionRoot reducedMotion="always">
+        <ToneSeparator orientation="vertical" aria-label="调整抽屉宽度" />
+        <ToneSeparator label="更多选项" />
+        <ToneCodeBlock
+          title="执行日志"
+          language="log"
+          code={"line 1\nline 2"}
+          showLineNumbers
+          copyable
+          onCopy={onCopy}
+        />
+        <ToneCollapsible
+          variant="subtle"
+          defaultOpen={false}
+          trigger="观测参数"
+          data-settings-search-id="device.raw"
+        >
+          <ToneDescriptions
+            bordered={false}
+            compact
+            columns={1}
+            items={[{ id: "ua", label: "User Agent", value: "LadyBox/1.0", mono: true }]}
+          />
+        </ToneCollapsible>
+        <ToneKbd size="sm">⌘N</ToneKbd>
+        <ToneSegmentedControl
+          ariaLabel="禁用分段"
+          disabled
+          value="a"
+          onChange={onSegChange}
+          options={[
+            { value: "a", label: "模式 A", title: "说明 A" },
+            { value: "b", label: "模式 B" },
+          ]}
+        />
+      </MotionRoot>,
+    );
+
+    expect(screen.getByRole("separator", { name: "调整抽屉宽度" })).toHaveAttribute(
+      "data-slot",
+      "separator",
+    );
+    expect(screen.getByText("更多选项")).toBeInTheDocument();
+    expect(container.querySelector('[data-slot="code-block"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "复制" }));
+    expect(onCopy).toHaveBeenCalledWith("line 1\nline 2");
+
+    const collapsible = container.querySelector('[data-slot="collapsible"]');
+    expect(collapsible).toHaveAttribute("data-settings-search-id", "device.raw");
+    fireEvent.click(screen.getByRole("button", { name: "观测参数" }));
+    expect(container.querySelector('[data-slot="descriptions"]')).not.toBeNull();
+    expect(screen.getByText("LadyBox/1.0")).toBeInTheDocument();
+
+    const kbd = screen.getByText("⌘N");
+    expect(kbd).toHaveAttribute("data-slot", "kbd");
+    expect(kbd).toHaveClass("h-[18px]");
+
+    const radioB = screen.getByRole("radio", { name: "模式 B" });
+    expect(radioB).toBeDisabled();
+    fireEvent.click(radioB);
+    expect(onSegChange).not.toHaveBeenCalled();
   });
 });

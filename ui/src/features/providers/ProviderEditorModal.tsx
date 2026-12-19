@@ -1,15 +1,16 @@
-import { ChevronRight, Eye, EyeOff, Lock, RotateCcw, Trash2, Unplug } from "lucide-react";
+import { ChevronRight, Eye, EyeOff, KeyRound, Lock, RotateCcw, Trash2, Unplug } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ToneAlert,
   ToneBadge,
   ToneButton,
+  ToneDialog,
   ToneInput,
   ToneSegmentedControl,
+  ToneSelect,
   ToneSwitch,
 } from "../../components/tone";
 import { InlineSelect } from "../../inline-select";
-import { Modal } from "../../modal";
 import { isImeComposing } from "../../panel-helpers";
 import {
   countModelOverrides,
@@ -442,11 +443,14 @@ export function ProviderEditorModal({
   const effectiveRouteLabel = formatEffectiveRouteLabel(testResult?.effective_route);
 
   return (
-    <Modal
+    <ToneDialog
+      open
       title={mode === "edit" ? `编辑供应商 · ${editing?.name || ""}` : "添加模型供应商"}
-      wide
+      maxWidth="xl"
       seamless
-      onClose={saving ? undefined : onClose}
+      closeDisabled={saving}
+      hideCloseButton={saving}
+      onClose={onClose}
       footer={
         <>
           <ToneButton
@@ -461,7 +465,7 @@ export function ProviderEditorModal({
           {mode === "create" ? (
             <>
               <ToneButton
-                variant="soft"
+                variant="secondary"
                 size="md"
                 disabled={saving}
                 onClick={() => void handleSubmit(undefined, { activateAfterSave: false })}
@@ -521,24 +525,23 @@ export function ProviderEditorModal({
             >
               预设模板
             </label>
-            <InlineSelect
+            <ToneSelect
               id="provider-preset-select"
-              aria-label="选择预设模板"
+              size="sm"
+              mobileSheet={false}
+              ariaLabel="选择预设模板"
               value={draft.preset_id || "custom"}
               disabled={saving}
-              className="min-w-0 flex-1 text-xs"
+              className="min-w-0 flex-1"
+              options={groupedPresets.flatMap((group) =>
+                group.items.map((preset) => ({
+                  value: preset.id,
+                  label: preset.name,
+                  group: group.label,
+                })),
+              )}
               onValueChange={applyPreset}
-            >
-              {groupedPresets.map((group) => (
-                <optgroup key={group.category} label={group.label}>
-                  {group.items.map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.name}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </InlineSelect>
+            />
           </div>
         )}
 
@@ -594,7 +597,7 @@ export function ProviderEditorModal({
               className="font-mono text-xs"
             />
             {baseUrlHint && (
-              <p className="m-0 text-xs leading-[1.45] text-[var(--tone-warning-ink)]">
+              <p className="m-0 text-[length:var(--tone-text-caption)] leading-[1.45] text-[var(--tone-warning-ink)]">
                 {baseUrlHint}
               </p>
             )}
@@ -610,10 +613,14 @@ export function ProviderEditorModal({
               </label>
               <div className="flex items-center gap-2.5 text-xs">
                 <span className="inline-flex items-center gap-1.5 text-[var(--tone-ink-muted)]">
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      keyConfigured ? "bg-[var(--tone-success)]" : "bg-[var(--tone-ink-faint)]/60"
-                    }`}
+                  <KeyRound
+                    size={12}
+                    strokeWidth={1.5}
+                    className={
+                      keyConfigured
+                        ? "shrink-0 text-[var(--tone-success)]"
+                        : "shrink-0 text-[var(--tone-ink-faint)]"
+                    }
                     aria-hidden="true"
                   />
                   <span>
@@ -700,9 +707,9 @@ export function ProviderEditorModal({
             {parsedUrl.isLoopback ? (
               <div
                 role="status"
-                className="inline-flex items-center gap-2 rounded-[var(--tone-radius-md)] bg-[var(--tone-info-soft)] px-2.5 py-1 text-xs leading-[1.4]"
+                className="inline-flex items-center gap-2 rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-subtle)] px-2.5 py-1 text-xs leading-[1.4]"
               >
-                <span className="inline-flex items-center gap-1.5 font-medium text-strong">
+                <span className="inline-flex items-center gap-1.5 font-medium text-[var(--tone-ink)]">
                   <Lock
                     size={12}
                     strokeWidth={1.5}
@@ -711,7 +718,7 @@ export function ProviderEditorModal({
                   />
                   本机桥接（自动锁定）
                 </span>
-                <span className="text-[var(--tone-info-ink)]/60" aria-hidden="true">
+                <span className="text-[var(--tone-ink-faint)]" aria-hidden="true">
                   ·
                 </span>
                 <span className="font-medium text-[var(--tone-info-ink)]">免代理</span>
@@ -725,7 +732,7 @@ export function ProviderEditorModal({
               />
             )}
             {!parsedUrl.isLoopback && isAnthropicOfficial && cloudNetworkValue !== "proxy" && (
-              <p className="m-0 w-full text-xs leading-[1.45] text-[var(--tone-warning-ink)]">
+              <p className="m-0 w-full text-[length:var(--tone-text-caption)] leading-[1.45] text-[var(--tone-warning-ink)]">
                 官方 Anthropic 接口建议选择「经代理」，避免受限地区宿主机 IP 直连触发风控。
               </p>
             )}
@@ -739,7 +746,7 @@ export function ProviderEditorModal({
               模型配置
             </h3>
             <ToneButton
-              variant="soft"
+              variant="secondary"
               size="xs"
               loading={testing}
               disabled={testing || saving}
@@ -801,20 +808,20 @@ export function ProviderEditorModal({
                 {quickModels.map((modelId) => {
                   const selected = draft.default_model === modelId;
                   return (
-                    <button
+                    <ToneButton
                       key={modelId}
                       type="button"
+                      size="xs"
+                      variant={selected ? "primary" : "ghost"}
                       disabled={saving}
                       onClick={() => update({ default_model: modelId })}
-                      className={`tone-pressable tone-focus max-w-full cursor-[var(--control-cursor,pointer)] truncate rounded-[var(--tone-radius-sm)] border px-2 py-0.5 font-mono text-xs transition-[border-color,background-color,color] duration-[var(--tone-dur-instant)] ${
-                        selected
-                          ? "border-transparent bg-[var(--tone-primary)] font-medium text-[var(--tone-ink-on-primary)]"
-                          : "border-transparent bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+                      className={`h-6 max-w-full truncate rounded-[var(--tone-radius-sm)] px-2 font-mono text-xs ${
+                        selected ? "" : "bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-muted)]"
                       }`}
                       title={modelId}
                     >
                       {modelId}
-                    </button>
+                    </ToneButton>
                   );
                 })}
                 {discoveredModels.length > 6 && (
@@ -833,12 +840,14 @@ export function ProviderEditorModal({
 
           {/* Lightweight inline disclosure for advanced overrides */}
           <div className="pt-0.5">
-            <button
+            <ToneButton
               type="button"
+              variant="ghost"
+              size="sm"
               data-no-press="true"
               aria-expanded={advancedOpen}
               onClick={() => setAdvancedOpen((prev) => !prev)}
-              className="-mx-2 flex w-[calc(100%+16px)] cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-md)] border-0 bg-transparent px-2 py-1.5 text-xs font-medium text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-micro)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)] focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none"
+              className="-mx-2 h-8 w-[calc(100%+16px)] justify-between gap-2 rounded-[var(--tone-radius-md)] px-2 py-1.5 text-xs font-medium text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
             >
               <span className="inline-flex items-center gap-1.5">
                 <ChevronRight
@@ -852,7 +861,7 @@ export function ProviderEditorModal({
                 <span>高级模型映射与选项</span>
               </span>
               {overrideCount > 0 && <ToneBadge tone="neutral">{overrideCount} 项映射</ToneBadge>}
-            </button>
+            </ToneButton>
 
             {advancedOpen && (
               <div className="mt-2 space-y-3.5 rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)]/70 p-3.5">
@@ -869,9 +878,7 @@ export function ProviderEditorModal({
                       editable
                       aria-label="Opus 模型"
                       value={draft.opus_model ?? ""}
-                      placeholder={
-                        isAnthropicOfficial ? "留空使用官方默认档位" : "留空自动跟随默认模型"
-                      }
+                      placeholder="默认"
                       disabled={saving}
                       className="w-full [&_input]:font-mono [&_input]:text-xs"
                       popupClassName="font-mono text-xs"
@@ -893,9 +900,7 @@ export function ProviderEditorModal({
                       editable
                       aria-label="Sonnet 模型"
                       value={draft.sonnet_model ?? ""}
-                      placeholder={
-                        isAnthropicOfficial ? "留空使用官方默认档位" : "留空自动跟随默认模型"
-                      }
+                      placeholder="默认"
                       disabled={saving}
                       className="w-full [&_input]:font-mono [&_input]:text-xs"
                       popupClassName="font-mono text-xs"
@@ -917,9 +922,7 @@ export function ProviderEditorModal({
                       editable
                       aria-label="Haiku 模型"
                       value={draft.haiku_model ?? ""}
-                      placeholder={
-                        isAnthropicOfficial ? "留空使用官方默认档位" : "留空自动跟随默认模型"
-                      }
+                      placeholder="默认"
                       disabled={saving}
                       className="w-full [&_input]:font-mono [&_input]:text-xs"
                       popupClassName="font-mono text-xs"
@@ -941,9 +944,7 @@ export function ProviderEditorModal({
                       editable
                       aria-label="轻量快速模型"
                       value={draft.small_fast_model ?? ""}
-                      placeholder={
-                        isAnthropicOfficial ? "留空使用官方默认档位" : "留空自动跟随默认模型"
-                      }
+                      placeholder="默认"
                       disabled={saving}
                       className="w-full [&_input]:font-mono [&_input]:text-xs"
                       popupClassName="font-mono text-xs"
@@ -1063,19 +1064,22 @@ export function ProviderEditorModal({
                       >
                         推理深度
                       </label>
-                      <InlineSelect
+                      <ToneSelect
                         id="provider-env-effort"
-                        aria-label="推理深度"
+                        size="sm"
+                        mobileSheet={false}
+                        ariaLabel="推理深度"
                         value={draft.extra_env?.CLAUDE_CODE_EFFORT_LEVEL ?? ""}
                         disabled={saving}
-                        className="w-full text-xs"
+                        className="w-full"
+                        options={[
+                          { value: "", label: "默认" },
+                          { value: "low", label: "低（快速响应）" },
+                          { value: "medium", label: "中（均衡）" },
+                          { value: "high", label: "高（深度推理）" },
+                        ]}
                         onValueChange={(next) => updateExtraEnv("CLAUDE_CODE_EFFORT_LEVEL", next)}
-                      >
-                        <option value="">默认</option>
-                        <option value="low">低（快速响应）</option>
-                        <option value="medium">中（均衡）</option>
-                        <option value="high">高（深度推理）</option>
-                      </InlineSelect>
+                      />
                     </div>
                   </div>
                 </div>
@@ -1086,6 +1090,6 @@ export function ProviderEditorModal({
 
         {error && <ToneAlert tone="destructive">{error}</ToneAlert>}
       </form>
-    </Modal>
+    </ToneDialog>
   );
 }

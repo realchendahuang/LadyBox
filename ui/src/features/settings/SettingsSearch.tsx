@@ -1,7 +1,9 @@
+import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { Search, X } from "lucide-react";
-import { type AnimationPlaybackControlsWithThen, animate as animateElement } from "motion";
 import {
+  type CSSProperties,
   type KeyboardEvent,
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -9,10 +11,17 @@ import {
   useRef,
   useState,
 } from "react";
-import { ToneGlass, ToneKbd, TonePortal } from "../../components/tone";
+import {
+  ToneButton,
+  ToneGlass,
+  ToneInput,
+  ToneKbd,
+  useCageCloseModal,
+  useModalStack,
+  useToneBasePortal,
+} from "../../components/tone";
 import { isKeyboardModality } from "../../focus-modality";
-import { isReducedMotionActive, MOTION_EASE } from "../../motion";
-import { isImeComposing, MODAL_SCRIM } from "../../panel-helpers";
+import { isImeComposing } from "../../panel-helpers";
 import { primaryModifier } from "../../platform";
 import { useNativeOverlayMask } from "../../stores/native-overlay";
 import {
@@ -54,32 +63,28 @@ export interface SettingsSearchProps {
 }
 
 /** Command search trigger and dialog for jumping across settings sections and rows. */
-export function SettingsSearch({
+export const SettingsSearch = memo(function SettingsSearch({
   onSelect,
   hostNativeBrowser = false,
   globalPaletteActive = false,
 }: SettingsSearchProps) {
   const [open, setOpen] = useState(false);
-  const [rendered, setRendered] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const scrimRef = useRef<HTMLDivElement>(null);
-  const dialogRef = useRef<HTMLElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const skipFocusRestoreRef = useRef(false);
-  const animControlsRef = useRef<AnimationPlaybackControlsWithThen[]>([]);
-  const exitTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const portal = useToneBasePortal();
 
   const results = useMemo(
     () => filterSettingsSearchItems(query, { hostNativeBrowser }),
     [hostNativeBrowser, query],
   );
 
-  const shouldMount = open || rendered;
-  useNativeOverlayMask(shouldMount);
+  useNativeOverlayMask(open);
 
   const openDialog = useCallback(() => {
     previousFocusRef.current =
@@ -93,6 +98,12 @@ export function SettingsSearch({
     skipFocusRestoreRef.current = !restoreFocus;
     setOpen(false);
   }, []);
+
+  const handleStackClose = useCallback(() => {
+    closeDialog(true);
+  }, [closeDialog]);
+  const { isTop, zIndex } = useModalStack(open, handleStackClose, "modal");
+  useCageCloseModal(open, isTop, handleStackClose);
 
   useEffect(() => {
     if (globalPaletteActive) return undefined;
@@ -118,58 +129,9 @@ export function SettingsSearch({
   }, [globalPaletteActive, open, openDialog, closeDialog]);
 
   useLayoutEffect(() => {
-    clearTimeout(exitTimerRef.current);
-    for (const control of animControlsRef.current) control.stop();
-    animControlsRef.current = [];
-
-    if (open) {
-      setRendered(true);
-      if (scrimRef.current) scrimRef.current.style.opacity = "";
-      if (dialogRef.current) {
-        dialogRef.current.style.opacity = "";
-        dialogRef.current.style.transform = "";
-      }
-      inputRef.current?.focus({ preventScroll: true });
-      return undefined;
-    }
-
-    if (!rendered) return undefined;
-    if (isReducedMotionActive("user") || (!scrimRef.current && !dialogRef.current)) {
-      setRendered(false);
-      return undefined;
-    }
-
-    const controls: AnimationPlaybackControlsWithThen[] = [];
-    if (scrimRef.current) {
-      controls.push(
-        animateElement(scrimRef.current, { opacity: 0 }, { duration: 0.11, ease: MOTION_EASE }),
-      );
-    }
-    if (dialogRef.current) {
-      controls.push(
-        animateElement(
-          dialogRef.current,
-          { opacity: 0, y: -4, scale: 0.985 },
-          { duration: 0.11, ease: MOTION_EASE },
-        ),
-      );
-    }
-    animControlsRef.current = controls;
-    exitTimerRef.current = setTimeout(() => setRendered(false), 130);
-    Promise.all(controls.map((control) => control.finished))
-      .then(() => {
-        if (animControlsRef.current === controls) {
-          clearTimeout(exitTimerRef.current);
-          setRendered(false);
-        }
-      })
-      .catch(() => {});
-
-    return () => {
-      clearTimeout(exitTimerRef.current);
-      for (const control of controls) control.stop();
-    };
-  }, [open, rendered]);
+    if (!open) return;
+    inputRef.current?.focus({ preventScroll: true });
+  }, [open]);
 
   useEffect(() => {
     if (!open) {
@@ -225,21 +187,11 @@ export function SettingsSearch({
         }
       }
     };
-    const onCloseModal = () => {
-      if (
-        [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].at(-1) ===
-        dialogRef.current
-      ) {
-        closeDialog(true);
-      }
-    };
     document.addEventListener("mousedown", onOutsideMouseDown);
-    document.addEventListener("cage-close-modal", onCloseModal);
     window.addEventListener("keydown", onOpenKeyDown, true);
     return () => {
       cancelAnimationFrame(id);
       document.removeEventListener("mousedown", onOutsideMouseDown);
-      document.removeEventListener("cage-close-modal", onCloseModal);
       window.removeEventListener("keydown", onOpenKeyDown, true);
     };
   }, [open, closeDialog]);
@@ -294,13 +246,15 @@ export function SettingsSearch({
 
   return (
     <>
-      <button
+      <span ref={portal.probeRef} style={{ display: "none" }} aria-hidden="true" />
+      <ToneButton
         ref={triggerRef}
         type="button"
-        data-no-press="true"
+        variant="ghost"
+        size="sm"
         data-testid="settings-search-open"
         aria-label="搜索设置"
-        className="tone-focus tone-pressable flex h-9 w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-full border-0 bg-[var(--tone-bg-subtle)] px-3.5 text-left text-[13px] text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+        className="h-9 w-full justify-between rounded-full border-0 border-transparent bg-[var(--tone-bg-subtle)] px-3.5 text-left text-[13px] font-normal text-[var(--tone-ink-muted)] shadow-none hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
         onClick={openDialog}
       >
         <span className="flex min-w-0 items-center gap-2">
@@ -313,120 +267,152 @@ export function SettingsSearch({
           <span className="truncate">搜索设置</span>
         </span>
         <ToneKbd>⌘K</ToneKbd>
-      </button>
+      </ToneButton>
 
-      {shouldMount && (
-        <TonePortal>
+      <BaseDialog.Root
+        open={open}
+        modal={false}
+        disablePointerDismissal
+        onOpenChange={(_next, details) => {
+          details.cancel();
+        }}
+      >
+        <BaseDialog.Portal container={portal.container}>
           <div
-            ref={scrimRef}
-            aria-hidden={!open || undefined}
-            data-macos-no-drag="true"
-            className={`${MODAL_SCRIM} macos-titlebar-no-drag tone-overscroll-contain fixed inset-0 z-[var(--tone-z-modal)] flex items-start justify-center px-4 pt-[14vh] ${
-              open ? "" : "pointer-events-none"
-            }`.trim()}
+            data-tone-portal-layer="true"
+            {...portal.attrs}
+            className={portal.className || undefined}
+            style={{
+              display: "contents",
+              ...(portal.inlineVars as CSSProperties),
+            }}
           >
-            <ToneGlass
-              ref={dialogRef}
-              as="section"
-              tier="floating"
-              preset="dialog"
-              rounded="2xl"
-              role="dialog"
-              aria-modal="true"
-              aria-label="搜索设置"
-              data-testid={open ? "settings-search-dialog" : undefined}
-              className="w-full max-w-[540px] overflow-visible !rounded-[28px] border-[var(--tone-border-strong)] shadow-[var(--tone-shadow-lg)]"
+            <BaseDialog.Viewport
+              data-macos-no-drag="true"
+              style={zIndex > 50 ? { zIndex } : undefined}
+              className="tone-modal-scrim macos-titlebar-no-drag tone-overscroll-contain fixed inset-0 z-tone-modal flex items-start justify-center bg-[var(--tone-scrim)] px-4 pt-[14vh]"
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget) {
+                  closeDialog(false);
+                }
+              }}
             >
-              <div className="relative z-10 overflow-hidden rounded-[inherit]">
-                <div className="relative flex h-12 items-center border-b border-[var(--tone-border)] px-4">
-                  <Search
-                    size={15}
-                    strokeWidth={1.5}
-                    className="mr-3 shrink-0 text-[var(--tone-ink-muted)]"
-                    aria-hidden="true"
+              <BaseDialog.Popup
+                ref={dialogRef}
+                initialFocus={false}
+                finalFocus={false}
+                data-slot="dialog"
+                aria-modal="true"
+                aria-label="搜索设置"
+                data-testid="settings-search-dialog"
+                render={
+                  <ToneGlass
+                    as="div"
+                    tier="floating"
+                    preset="dialog"
+                    rounded="xl"
+                    className="w-full max-w-[540px] overflow-visible !rounded-[28px] border-[var(--tone-border-strong)] shadow-[var(--tone-shadow-lg)]"
                   />
-                  <input
-                    ref={inputRef}
-                    type="search"
-                    value={query}
-                    aria-label="搜索设置"
-                    placeholder="搜索设置…"
-                    data-testid={open ? "settings-search-input" : undefined}
-                    className="h-full min-w-0 flex-1 border-0 bg-transparent text-sm text-[var(--tone-ink)] placeholder:text-[var(--tone-ink-faint)] focus-visible:outline-none [&::-webkit-search-cancel-button]:appearance-none"
-                    onChange={(event) => {
-                      setQuery(event.target.value);
-                      setActiveIndex(0);
-                    }}
-                    onKeyDown={handleKeyDown}
-                  />
-                  {query && (
-                    <button
-                      type="button"
-                      aria-label="清空搜索"
-                      data-testid={open ? "settings-search-clear" : undefined}
-                      className="tone-focus inline-flex size-6 items-center justify-center rounded-[var(--tone-radius-xs)] border-0 bg-transparent text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
-                      onClick={() => {
-                        setQuery("");
+                }
+              >
+                <div className="relative z-10 overflow-hidden rounded-[inherit]">
+                  <div className="relative flex h-12 items-center border-b border-[var(--tone-border)] px-4">
+                    <Search
+                      size={15}
+                      strokeWidth={1.5}
+                      className="mr-3 shrink-0 text-[var(--tone-ink-muted)]"
+                      aria-hidden="true"
+                    />
+                    <ToneInput
+                      ref={inputRef}
+                      type="search"
+                      size="sm"
+                      surface="ghost"
+                      data-slot="search-input"
+                      value={query}
+                      aria-label="搜索设置"
+                      placeholder="搜索设置…"
+                      data-testid="settings-search-input"
+                      wrapperClassName="min-w-0 flex-1"
+                      className="h-8 border-0 bg-transparent px-1 text-sm shadow-none hover:bg-transparent focus:border-transparent focus:bg-transparent focus:shadow-none focus-visible:shadow-[var(--tone-shadow-focus)] [&::-webkit-search-cancel-button]:appearance-none"
+                      onChange={(event) => {
+                        setQuery(event.target.value);
                         setActiveIndex(0);
-                        inputRef.current?.focus();
                       }}
-                    >
-                      <X size={13} strokeWidth={1.5} aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
+                      onKeyDown={handleKeyDown}
+                    />
+                    {query && (
+                      <ToneButton
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label="清空搜索"
+                        data-testid="settings-search-clear"
+                        className="size-6 rounded-[var(--tone-radius-sm)] text-[var(--tone-ink-muted)]"
+                        onClick={() => {
+                          setQuery("");
+                          setActiveIndex(0);
+                          inputRef.current?.focus();
+                        }}
+                      >
+                        <X size={13} strokeWidth={1.5} aria-hidden="true" />
+                      </ToneButton>
+                    )}
+                  </div>
 
-                <div
-                  ref={listRef}
-                  role="listbox"
-                  aria-label="搜索结果"
-                  className="tone-scrollbar flex max-h-[52vh] flex-col gap-0.5 overflow-x-hidden overflow-y-auto p-2"
-                >
-                  {results.length === 0 ? (
-                    <p
-                      role="status"
-                      data-testid={open ? "settings-search-empty" : undefined}
-                      className="m-0 py-10 text-center text-xs text-[var(--tone-ink-muted)]"
-                    >
-                      未找到相关设置
-                    </p>
-                  ) : (
-                    results.map((entry, index) => {
-                      const active = index === activeIndex;
-                      const key = entry.setting ?? `section:${entry.section}`;
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          data-no-press="true"
-                          role="option"
-                          aria-selected={active}
-                          data-settings-search-index={index}
-                          data-settings-search-result={entry.setting ?? entry.section}
-                          className={`tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-3 rounded-[var(--tone-radius-md)] border-0 px-3 py-2 text-left transition-colors duration-[var(--tone-dur-instant)] ${
-                            active
-                              ? "bg-[var(--tone-bg-selected)] text-[var(--tone-ink)]"
-                              : "bg-transparent text-[var(--tone-ink-secondary)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
-                          }`}
-                          onMouseEnter={() => setActiveIndex(index)}
-                          onClick={() => pick(entry)}
-                        >
-                          <span className="min-w-0 truncate text-[13.5px] font-medium">
-                            {entry.label}
-                          </span>
-                          <span className="shrink-0 text-xs text-[var(--tone-ink-muted)]">
-                            {entry.setting ? entry.sectionLabel : "设置分类"}
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
+                  <div
+                    ref={listRef}
+                    role="listbox"
+                    aria-label="搜索结果"
+                    className="tone-scrollbar flex max-h-[52vh] flex-col gap-0.5 overflow-x-hidden overflow-y-auto p-2"
+                  >
+                    {results.length === 0 ? (
+                      <p
+                        role="status"
+                        data-testid="settings-search-empty"
+                        className="m-0 py-10 text-center text-[length:var(--tone-text-caption)] text-[var(--tone-ink-muted)]"
+                      >
+                        未找到相关设置
+                      </p>
+                    ) : (
+                      results.map((entry, index) => {
+                        const active = index === activeIndex;
+                        const key = entry.setting ?? `section:${entry.section}`;
+                        return (
+                          <ToneButton
+                            key={key}
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            role="option"
+                            aria-selected={active}
+                            data-settings-search-index={index}
+                            data-settings-search-result={entry.setting ?? entry.section}
+                            className={`tone-menu-item h-auto min-h-[36px] w-full justify-between gap-3 rounded-[var(--tone-radius-md)] border-0 px-3 py-2 text-left font-normal ${
+                              active
+                                ? "bg-[var(--tone-bg-selected)] text-[var(--tone-ink)] hover:bg-[var(--tone-bg-selected)]"
+                                : "bg-transparent text-[var(--tone-ink-secondary)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+                            }`}
+                            onMouseEnter={() => setActiveIndex(index)}
+                            onClick={() => pick(entry)}
+                          >
+                            <span className="min-w-0 truncate text-[13.5px] font-medium">
+                              {entry.label}
+                            </span>
+                            <span className="shrink-0 text-xs text-[var(--tone-ink-muted)]">
+                              {entry.setting ? entry.sectionLabel : "设置分类"}
+                            </span>
+                          </ToneButton>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
-              </div>
-            </ToneGlass>
+              </BaseDialog.Popup>
+            </BaseDialog.Viewport>
           </div>
-        </TonePortal>
-      )}
+        </BaseDialog.Portal>
+      </BaseDialog.Root>
     </>
   );
-}
+});

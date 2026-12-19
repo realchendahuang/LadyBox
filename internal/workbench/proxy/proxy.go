@@ -57,6 +57,7 @@ type Service struct {
 	mu          sync.Mutex
 	mutateMu    sync.Mutex
 	networkLost bool
+	lastUplink  managedproxy.UplinkSnapshot
 }
 
 var _ core.ProxyGateController = (*Service)(nil)
@@ -713,6 +714,9 @@ func (s *Service) CheckProxyHealth(ctx context.Context) error {
 		_ = s.CloseProxyGate("内置代理已中断或节点状态变化，请重试应用节点")
 	}
 	if s.deps.Safety != nil {
+		if hr, ok := s.deps.Safety.(core.HardRevokeController); ok {
+			hr.ClearHardRevoke()
+		}
 		s.deps.Safety.SetMonitorError("内置代理未就绪；外网保持关闭")
 	}
 	return nil

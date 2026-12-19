@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-tone-surface="liquid-glass" data-dh-surface="liquid-glass">
+<html lang="zh-CN" class="tone-app" data-tone-surface="glass" data-tone-accent="terracotta">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
@@ -8,11 +8,11 @@
     <title>LadyBox</title>
     <style>
       html {
-        color: #09090b;
+        color: var(--tone-ink, #171615);
         min-height: 100dvh;
       }
       html:not([data-translucent="true"]) {
-        background: #edf1f8;
+        background: var(--tone-bg, #fdfdfc);
       }
       body {
         margin: 0;
@@ -20,10 +20,10 @@
       }
       @media (prefers-color-scheme: dark) {
         html:not([data-theme="light"]) {
-          color: #fafafa;
+          color: var(--tone-ink, #f5f4f2);
         }
         html:not([data-theme="light"]):not([data-translucent="true"]) {
-          background: #06070c;
+          background: var(--tone-bg, #101010);
         }
       }
     </style>

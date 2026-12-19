@@ -1,4 +1,4 @@
-import { LoaderCircle, RotateCcw } from "lucide-react";
+import { RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAppearance } from "./appearance";
 import {
@@ -23,7 +23,14 @@ import {
   TONE_SURFACE_OPTIONS,
   themeCatalog,
 } from "./appearance-state";
-import { ToneAlert, ToneButton, ToneSwitch } from "./components/tone";
+import {
+  ToneAlert,
+  ToneButton,
+  ToneCodeBlock,
+  ToneSelect,
+  ToneSpinner,
+  ToneSwitch,
+} from "./components/tone";
 import {
   CLAUDE_FONT_SUGGESTIONS,
   CODE_FONT_SUGGESTIONS,
@@ -41,7 +48,6 @@ import {
   SettingsRow,
   SettingsSegmented,
 } from "./features/settings/SettingsPrimitives";
-import { InlineSelect } from "./inline-select";
 
 const APPEARANCE_MODE_OPTIONS: ReadonlyArray<{ value: AppearanceMode; label: string }> = [
   { value: "system", label: "跟随系统" },
@@ -55,7 +61,7 @@ const REDUCED_MOTION_OPTIONS: ReadonlyArray<{ value: ReducedMotionPreference; la
   { value: "off", label: "关闭" },
 ];
 
-/** Settings page for Tone UI v12 theme selection, overlay glass material, density, typography, and motion options. */
+/** Settings page for Tone UI v1.3 theme selection, overlay glass material, density, typography, and motion options. */
 export function AppearanceSettings() {
   const { appearance, theme, variant, loading, saving, error, update, retry } = useAppearance();
   const [editingVariant, setEditingVariant] = useState<ThemeVariant>(variant);
@@ -123,12 +129,7 @@ export function AppearanceSettings() {
       className="inline-flex items-center gap-1.5 text-xs text-[var(--tone-ink-muted)]"
       role="status"
     >
-      <LoaderCircle
-        size={12}
-        strokeWidth={1.5}
-        className="animate-spin motion-reduce:animate-none"
-        aria-hidden="true"
-      />
+      <ToneSpinner size={12} />
       保存中
     </span>
   ) : error ? (
@@ -163,61 +164,73 @@ export function AppearanceSettings() {
           </SettingsRow>
 
           <SettingsRow label="浅色主题" searchId="appearance.lightTheme">
-            <InlineSelect
-              aria-label="浅色主题"
+            <ToneSelect
+              size="sm"
+              mobileSheet={false}
+              ariaLabel="浅色主题"
               value={appearance.lightTheme.preset}
-              className="w-[216px] text-sm"
+              className="w-[216px]"
+              triggerClassName="text-sm"
+              options={[
+                ...presetGroups.flatMap((group) =>
+                  themeCatalog
+                    .filter((item) => item.group === group && presets.light[item.id])
+                    .map((item) => ({
+                      value: item.id,
+                      label: presetDisplayName(item, "light"),
+                      group,
+                    })),
+                ),
+                ...(!presets.light[appearance.lightTheme.preset]
+                  ? [
+                      {
+                        value: appearance.lightTheme.preset,
+                        label: getPresetDisplayName(appearance.lightTheme.preset, "light"),
+                        disabled: true,
+                      },
+                    ]
+                  : []),
+              ]}
               onValueChange={(next) => {
                 markPresetSwitched();
                 void patch({ lightTheme: applyThemePreset(appearance.lightTheme, "light", next) });
               }}
-            >
-              {presetGroups.map((group) => (
-                <optgroup key={group} label={group}>
-                  {themeCatalog
-                    .filter((item) => item.group === group && presets.light[item.id])
-                    .map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {presetDisplayName(item, "light")}
-                      </option>
-                    ))}
-                </optgroup>
-              ))}
-              {!presets.light[appearance.lightTheme.preset] && (
-                <option value={appearance.lightTheme.preset} disabled>
-                  {getPresetDisplayName(appearance.lightTheme.preset, "light")}
-                </option>
-              )}
-            </InlineSelect>
+            />
           </SettingsRow>
 
           <SettingsRow label="深色主题" searchId="appearance.darkTheme">
-            <InlineSelect
-              aria-label="深色主题"
+            <ToneSelect
+              size="sm"
+              mobileSheet={false}
+              ariaLabel="深色主题"
               value={appearance.darkTheme.preset}
-              className="w-[216px] text-sm"
+              className="w-[216px]"
+              triggerClassName="text-sm"
+              options={[
+                ...presetGroups.flatMap((group) =>
+                  themeCatalog
+                    .filter((item) => item.group === group && presets.dark[item.id])
+                    .map((item) => ({
+                      value: item.id,
+                      label: presetDisplayName(item, "dark"),
+                      group,
+                    })),
+                ),
+                ...(!presets.dark[appearance.darkTheme.preset]
+                  ? [
+                      {
+                        value: appearance.darkTheme.preset,
+                        label: getPresetDisplayName(appearance.darkTheme.preset, "dark"),
+                        disabled: true,
+                      },
+                    ]
+                  : []),
+              ]}
               onValueChange={(next) => {
                 markPresetSwitched();
                 void patch({ darkTheme: applyThemePreset(appearance.darkTheme, "dark", next) });
               }}
-            >
-              {presetGroups.map((group) => (
-                <optgroup key={group} label={group}>
-                  {themeCatalog
-                    .filter((item) => item.group === group && presets.dark[item.id])
-                    .map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {presetDisplayName(item, "dark")}
-                      </option>
-                    ))}
-                </optgroup>
-              ))}
-              {!presets.dark[appearance.darkTheme.preset] && (
-                <option value={appearance.darkTheme.preset} disabled>
-                  {getPresetDisplayName(appearance.darkTheme.preset, "dark")}
-                </option>
-              )}
-            </InlineSelect>
+            />
           </SettingsRow>
 
           <SettingsRow
@@ -269,27 +282,29 @@ export function AppearanceSettings() {
               {TONE_ACCENT_OPTIONS.map((option) => {
                 const selected = appearance.dhAccent === option.value;
                 return (
-                  <button
+                  <ToneButton
                     key={option.value}
                     type="button"
+                    size="xs"
+                    variant="ghost"
                     aria-pressed={selected}
                     aria-label={option.label}
                     title={option.label}
                     disabled={!isDefaultCodexTheme}
                     onClick={() => patch({ dhAccent: option.value })}
-                    className={`tone-focus tone-pressable inline-flex h-7 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-full border-0 px-2.5 text-xs font-medium transition-[background-color,color,box-shadow] duration-[var(--tone-dur-micro)] ${
+                    className={`h-7 gap-1.5 rounded-full px-2.5 text-xs font-medium ${
                       selected
-                        ? "bg-[var(--tone-bg-selected)] text-[var(--tone-ink)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--tone-primary)_35%,transparent)]"
-                        : "bg-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+                        ? "bg-[var(--tone-bg-selected)] text-[var(--tone-ink)] ring-1 ring-[var(--tone-accent-border)] ring-inset"
+                        : "text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
                     }`}
                   >
                     <span
                       data-tone-accent={option.value}
-                      className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--tone-accent)] ring-1 ring-black/10 ring-inset dark:ring-white/20"
+                      className="inline-block h-3 w-3 shrink-0 rounded-[4px] bg-[var(--tone-accent)]"
                       aria-hidden="true"
                     />
                     <span>{option.label}</span>
-                  </button>
+                  </ToneButton>
                 );
               })}
             </fieldset>
@@ -331,16 +346,11 @@ export function AppearanceSettings() {
             />
           </SettingsRow>
 
-          <SettingsRow
-            label="界面字体"
-            meta="留空使用 Geist + Tone CJK Sans"
-            searchId="appearance.uiFontFamily"
-            responsiveStack
-          >
+          <SettingsRow label="界面字体" searchId="appearance.uiFontFamily" responsiveStack>
             <FontFamilySelect
               ariaLabel="界面字体"
               value={uiFontValue}
-              placeholder="默认（Geist + Tone CJK Sans）"
+              placeholder="默认（Inter + MiSans VF）"
               suggestions={UI_FONT_SUGGESTIONS}
               onChange={(next) => void patchBothFonts("ui", next)}
             />
@@ -354,7 +364,7 @@ export function AppearanceSettings() {
             <FontSizeInput
               label="Claude 对话字号"
               value={appearance.claudeFontSize}
-              min={11}
+              min={12}
               max={22}
               onChange={(value) => patch({ claudeFontSize: value })}
             />
@@ -362,7 +372,6 @@ export function AppearanceSettings() {
 
           <SettingsRow
             label="Claude 对话字体"
-            meta="留空跟随界面字体"
             searchId="appearance.claudeFontFamily"
             responsiveStack
           >
@@ -389,16 +398,11 @@ export function AppearanceSettings() {
             />
           </SettingsRow>
 
-          <SettingsRow
-            label="代码与终端字体"
-            meta="留空使用 Geist Mono"
-            searchId="appearance.codeFontFamily"
-            responsiveStack
-          >
+          <SettingsRow label="代码与终端字体" searchId="appearance.codeFontFamily" responsiveStack>
             <FontFamilySelect
               ariaLabel="代码与终端字体"
               value={codeFontValue}
-              placeholder="默认（Geist Mono）"
+              placeholder="默认（IBM Plex Mono）"
               suggestions={CODE_FONT_SUGGESTIONS}
               onChange={(next) => void patchBothFonts("code", next)}
             />
@@ -407,9 +411,6 @@ export function AppearanceSettings() {
           <div className="bg-[var(--tone-bg-subtle)] px-5 py-4">
             <div className="mb-2 flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-[var(--tone-ink-muted)]">排版预览</span>
-              <span className="tone-tabular font-mono text-xs text-[var(--tone-ink-faint)] tabular-nums">
-                对话 {appearance.claudeFontSize}px · 代码 {appearance.codeFontSize}px
-              </span>
             </div>
             <div
               className="space-y-2 rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-surface)] p-3.5"
@@ -421,15 +422,15 @@ export function AppearanceSettings() {
               <p className="m-0 leading-[1.55] text-[var(--tone-ink)]">
                 代码编辑与 Claude 对话排版实时同步。
               </p>
-              <pre
-                className="tone-code-surface m-0 overflow-x-auto rounded-[var(--tone-radius-md)] px-3 py-2 leading-[1.5] text-[var(--tone-ink)]"
-                style={{
+              <ToneCodeBlock
+                compact
+                preStyle={{
                   fontFamily: resolveCodeFontFamily(codeFontValue),
                   fontSize: `${appearance.codeFontSize}px`,
                 }}
-              >
-                <code>{`const sync = { claude: ${appearance.claudeFontSize}, editor: ${appearance.codeFontSize} };`}</code>
-              </pre>
+                preClassName="overflow-x-auto leading-[1.5]"
+                code={`const sync = { claude: ${appearance.claudeFontSize}, editor: ${appearance.codeFontSize} };`}
+              />
             </div>
           </div>
         </SettingsGroup>

@@ -29,14 +29,22 @@ export interface SafetyOverviewState {
 
 const ALERT_TO_MODULE_MAP: Record<string, string> = {
   protocol_isolation_fault: "airlock_protocol",
+  wake_recheck_failed: "airlock_protocol",
   dns_leak_fault: "dns_zero_leak",
   filesystem_boundary_fault: "account_container",
   custom_anthropic_base_url: "host_sanitization",
+  anthropic_api_direct_host_ip: "host_sanitization",
+  guest_env_leaked: "host_sanitization",
+  vm_clock_skew: "host_sanitization",
+  localtime_is_symlink: "host_sanitization",
   browser_leak_or_automation: "browser_stealth",
+  browser_bare_baseline_leak: "browser_stealth",
   browser_settings_mismatch: "browser_stealth",
   unsupported_exit_region: "exit_purity",
   hosting_exit_blocked: "exit_purity",
   exit_policy_mismatch: "exit_purity",
+  exit_ip_drifted: "exit_purity",
+  exit_country_flipped: "exit_purity",
   high_risk_exit_ip: "exit_purity",
   hosting_exit_ip: "exit_purity",
   missing_timezone: "timezone_locale",
@@ -44,6 +52,10 @@ const ALERT_TO_MODULE_MAP: Record<string, string> = {
   timezone_exit_mismatch: "timezone_locale",
   shared_exit_accounts: "account_exit_escort",
   high_concurrent_sessions: "account_exit_escort",
+  impossible_travel_risk: "account_exit_escort",
+  account_exit_conflict: "account_exit_escort",
+  banned_exit_tainted: "account_exit_escort",
+  dedicated_exit_revoked: "account_exit_escort",
   git_secret_leak: "project_guard",
   git_identity_leak: "project_guard",
 };
@@ -112,6 +124,8 @@ export function resolveSafetyTarget(input: {
         legacyRoute: "proxy",
       };
     case "exit_policy_mismatch":
+    case "exit_ip_drifted":
+    case "exit_country_flipped":
       return {
         kind: "settings",
         section: "network",
@@ -178,6 +192,10 @@ export function resolveSafetyTarget(input: {
       };
     case "shared_exit_accounts":
     case "high_concurrent_sessions":
+    case "impossible_travel_risk":
+    case "account_exit_conflict":
+    case "banned_exit_tainted":
+    case "dedicated_exit_revoked":
       return {
         kind: "accounts",
         label: "Claude 账号",
@@ -188,6 +206,11 @@ export function resolveSafetyTarget(input: {
     case "filesystem_boundary_fault":
     case "custom_anthropic_base_url":
     case "browser_leak_or_automation":
+    case "browser_bare_baseline_leak":
+    case "vm_clock_skew":
+    case "localtime_is_symlink":
+    case "wake_recheck_failed":
+    case "guest_env_leaked":
       return {
         kind: "checks",
         label: "查看实测",

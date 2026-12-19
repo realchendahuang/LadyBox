@@ -87,13 +87,15 @@ export function ToneKpiCard({
   href,
   appearance = "default",
   variant = "default",
-  live = false,
-  backdropRef,
+  live: _live = false,
+  backdropRef: _backdropRef,
   animateNumber = true,
   loading = false,
   locale: localeProp,
   className = "",
 }: ToneKpiCardProps) {
+  void _live;
+  void _backdropRef;
   const isZh = useToneLocale(localeProp) === "zh";
   const sparkId = React.useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const motionMode = useToneMotionMode();
@@ -395,8 +397,6 @@ export function ToneKpiCard({
     return (
       <ToneCard
         variant={variant}
-        live={live}
-        backdropRef={backdropRef}
         interactive
         role="button"
         tabIndex={0}
@@ -410,12 +410,7 @@ export function ToneKpiCard({
   }
 
   return (
-    <ToneCard
-      variant={variant}
-      live={live}
-      backdropRef={backdropRef}
-      className={toneCn("p-[var(--tone-card-p)]", className)}
-    >
+    <ToneCard variant={variant} className={toneCn("p-[var(--tone-card-p)]", className)}>
       {innerContent}
     </ToneCard>
   );

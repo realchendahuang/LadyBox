@@ -1,0 +1,10 @@
+/* ==========================================================================
+ * Tone UI Self-Hosted Bilingual Fonts (SIL OFL 1.1 + MiSans License)
+ * - Bundled locally inside the site via npm (zero external CDN / zero hotlinking)
+ * - Installed packages: @fontsource-variable/instrument-sans, inter-ui, @luzixu/mi-sans, @ibm/plex-mono
+ * ========================================================================== */
+@import "@luzixu/mi-sans/wght.css";
+@import "@fontsource-variable/instrument-sans/wght.css";
+@import "@fontsource-variable/instrument-sans/wght-italic.css";
+@import "inter-ui/inter-variable.css";
+@import "@ibm/plex-mono/css/ibm-plex-mono-default.min.css";

@@ -7,6 +7,7 @@ import { themeVariables } from "../../appearance-state";
 import type { ClaudeAccountProfile, ClaudeQuotaSnapshot } from "../../claude-accounts";
 import { getActiveTheme, getEffectiveVariant, useAppearanceStore } from "../../stores/appearance";
 import { type IdeLayoutMode, useIdeStore } from "../../stores/ide";
+import { useWorkbenchStore } from "../../stores/workbench";
 import type { ClaudeProviderActivateResponse } from "../providers/types";
 
 export type IdeStatus = components["schemas"]["IDEStatusResponse"];
@@ -172,12 +173,14 @@ export const ideDiffQueryKey = (project: string) =>
   [...queryKeys.ide.all(), "diff", project] as const;
 
 export function useIdeProjectDiff(project: string, enabled: boolean) {
+  const windowVisible = useWorkbenchStore((state) => state.windowVisible);
   return useQuery<IdeDiffResponse | null>({
     queryKey: ideDiffQueryKey(project),
     enabled: Boolean(enabled && project),
     retry: false,
     staleTime: 6_000,
-    refetchInterval: enabled && project ? 12_000 : false,
+    refetchInterval: enabled && project && windowVisible ? 12_000 : false,
+    refetchIntervalInBackground: false,
     queryFn: async ({ signal }) => {
       if (!project) return null;
       const raw = await api<Partial<IdeDiffResponse>>(

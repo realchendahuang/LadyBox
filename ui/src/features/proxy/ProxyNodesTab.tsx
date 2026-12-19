@@ -14,22 +14,24 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, memo, useState } from "react";
 import type { components } from "../../api/schema";
 import {
   ToneAlert,
   ToneBadge,
   ToneButton,
+  ToneConfirmDialog,
   ToneDropdownMenu,
   type ToneDropdownMenuItem,
   ToneEmptyState,
   ToneGlass,
   ToneInput,
   ToneSegmentedControl,
+  ToneSelect,
 } from "../../components/tone";
-import { InlineSelect } from "../../inline-select";
 import { isImeComposing } from "../../panel-helpers";
 import { SafetyMessage } from "../../safety-message";
+import type { ConfirmDialogOptions, ConfirmDialogResult } from "../../stores";
 import type { FlatProxyNode, ProxyView, SourceMode } from "./types";
 
 export type ProxyPurityReport = components["schemas"]["PurityReport"];
@@ -66,11 +68,12 @@ export interface ProxyNodesTabProps {
   onCancelMeasure?: () => void;
   onProbePurity?: (nodeId: string) => Promise<void>;
   onCancelProbePurity?: () => void;
+  onConfirm?: (options: ConfirmDialogOptions) => Promise<ConfirmDialogResult | boolean>;
   onOpenAddSource: (initialMode?: SourceMode) => void;
 }
 
 /** Proxy node selector, chain builder, search bar, and HTTP delay test panel with progressive disclosure. */
-export function ProxyNodesTab({
+export const ProxyNodesTab = memo(function ProxyNodesTab({
   proxy,
   allNodes,
   nodes,
@@ -101,10 +104,16 @@ export function ProxyNodesTab({
   onCancelMeasure,
   onProbePurity,
   onCancelProbePurity,
+  onConfirm,
   onOpenAddSource,
 }: ProxyNodesTabProps) {
   const [openRowMenuId, setOpenRowMenuId] = useState<string | null>(null);
   const [toolbarMenuOpen, setToolbarMenuOpen] = useState(false);
+  const [pendingBlockedApply, setPendingBlockedApply] = useState<{
+    route: string[];
+    nodeName: string;
+    summary: string;
+  } | null>(null);
 
   const exitHopId = route.at(-1) ?? "";
   const transitHopIds = route.slice(0, -1);
@@ -213,51 +222,47 @@ export function ProxyNodesTab({
                   }`}
                 >
                   <span
-                    className={`proxy-hop-number tone-tabular mb-[5px] grid h-5 w-5 flex-none place-items-center rounded-full border text-xs tabular-nums ${
+                    className={`proxy-hop-number tone-tabular mb-[5px] grid h-5 w-5 flex-none place-items-center rounded-full text-xs font-medium tabular-nums ${
                       final
-                        ? "border-[var(--tone-primary)] bg-[var(--tone-primary)] text-[var(--tone-ink-on-primary)]"
-                        : "border-[var(--tone-border)] text-[var(--tone-ink-muted)]"
+                        ? "bg-[var(--tone-primary)] text-[var(--tone-ink-on-primary)]"
+                        : "bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-muted)]"
                     }`}
                     aria-hidden="true"
                   >
                     {index + 1}
                   </span>
-                  <div className="proxy-hop-control min-w-0 flex-1 [&_.inline-select]:block [&_.inline-select]:w-full [&_.inline-select-trigger]:h-[32px] [&_.inline-select-trigger]:w-full [&_.inline-select-trigger]:rounded-[var(--tone-radius-md)] [&_.inline-select-trigger]:border [&_.inline-select-trigger]:border-[var(--tone-border)] [&_.inline-select-trigger]:bg-[var(--tone-bg-input)] [&_.inline-select-trigger]:px-2.5 [&_.inline-select-trigger]:py-1 [&_.inline-select-trigger]:text-left [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger]:font-normal [&_.inline-select-trigger]:text-[var(--tone-ink)]">
+                  <div className="proxy-hop-control min-w-0 flex-1">
                     <label
                       htmlFor={`proxy-hop-${index}`}
                       className="mx-0 mt-0 mb-[3px] block text-xs font-medium text-[var(--tone-ink-muted)]"
                     >
                       {label}
                     </label>
-                    <InlineSelect
+                    <ToneSelect
                       id={`proxy-hop-${index}`}
-                      aria-label={label}
+                      size="sm"
+                      mobileSheet={false}
+                      ariaLabel={label}
                       value={id}
+                      placeholder={`请选择${label}`}
                       disabled={busy}
+                      className="block w-full"
+                      triggerClassName="w-full text-left text-sm"
+                      options={[
+                        ...(id && !allNodes.some((n) => n.id === id)
+                          ? [{ value: id, label: "节点已被移除，请重新选择", disabled: true }]
+                          : []),
+                        ...proxy.sources.flatMap((src) =>
+                          src.nodes.map((n) => ({
+                            value: n.id,
+                            label: n.name,
+                            group: src.name,
+                            disabled: route.some((hop, i) => i !== index && hop === n.id),
+                          })),
+                        ),
+                      ]}
                       onValueChange={(next) => updateHop(index, next)}
-                    >
-                      <option value="" disabled>
-                        请选择{label}
-                      </option>
-                      {Boolean(id) && !allNodes.some((n) => n.id === id) && (
-                        <option value={id} disabled>
-                          节点已被移除，请重新选择
-                        </option>
-                      )}
-                      {proxy.sources.map((src) => (
-                        <optgroup key={src.id} label={src.name}>
-                          {src.nodes.map((n) => (
-                            <option
-                              key={n.id}
-                              value={n.id}
-                              disabled={route.some((hop, i) => i !== index && hop === n.id)}
-                            >
-                              {n.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </InlineSelect>
+                    />
                   </div>
                   {!final && (
                     <ToneButton
@@ -317,7 +322,7 @@ export function ProxyNodesTab({
       )}
 
       {allNodes.length > 0 && (
-        <div className="proxy-toolbar my-2 flex flex-wrap items-center gap-1.5 [&_.inline-select]:max-w-[150px]">
+        <div className="proxy-toolbar my-2 flex flex-wrap items-center gap-1.5">
           <ToneInput
             size="sm"
             aria-label="搜索节点"
@@ -333,33 +338,37 @@ export function ProxyNodesTab({
             wrapperClassName="proxy-search min-w-[140px] flex-1"
           />
           {proxy.sources.length > 1 && (
-            <InlineSelect
-              aria-label="节点来源"
+            <ToneSelect
+              size="sm"
+              mobileSheet={false}
+              className="max-w-[150px]"
+              ariaLabel="节点来源"
               value={source}
+              options={[
+                { value: "", label: "全部来源" },
+                ...proxy.sources.map((src) => ({ value: src.id, label: src.name })),
+              ]}
               onValueChange={(next) => onSourceChange(next)}
-            >
-              <option value="">全部来源</option>
-              {proxy.sources.map((src) => (
-                <option key={src.id} value={src.id}>
-                  {src.name}
-                </option>
-              ))}
-            </InlineSelect>
+            />
           )}
           {onSortModeChange && (
-            <InlineSelect
-              aria-label="节点排序"
+            <ToneSelect
+              size="sm"
+              mobileSheet={false}
+              className="max-w-[150px]"
+              ariaLabel="节点排序"
               value={sortMode}
+              options={[
+                { value: "default", label: "默认排序" },
+                { value: "delay", label: "延迟从低到高" },
+                { value: "purity", label: "纯净度从高到低" },
+              ]}
               onValueChange={(next) => onSortModeChange(next as ProxyNodeSortMode)}
-            >
-              <option value="default">默认排序</option>
-              <option value="delay">延迟从低到高</option>
-              <option value="purity">纯净度从高到低</option>
-            </InlineSelect>
+            />
           )}
           {measuring && onCancelMeasure ? (
             <ToneButton
-              variant="soft"
+              variant="secondary"
               size="sm"
               className="tone-tabular tabular-nums"
               onClick={onCancelMeasure}
@@ -396,7 +405,7 @@ export function ProxyNodesTab({
           )}
           {probingPurityId && onCancelProbePurity && (
             <ToneButton
-              variant="soft"
+              variant="secondary"
               size="sm"
               title="取消正在进行的纯净度体检"
               onClick={onCancelProbePurity}
@@ -453,12 +462,12 @@ export function ProxyNodesTab({
           selectedPurity.verdict === "recommended"
             ? "success"
             : selectedPurity.verdict === "blocked"
-              ? "danger"
+              ? "destructive"
               : "warning";
         return (
-          <div className="tone-card mb-2 flex flex-wrap items-center justify-between gap-2 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-3 py-2 text-xs">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)] px-3.5 py-2 text-xs">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <ToneBadge tone={purityTone} dot>
+              <ToneBadge tone={purityTone}>
                 {isFullPurity
                   ? `完整体检 ${selectedPurity.purity_score}/100`
                   : `仅测连通 ${selectedPurity.purity_score}/60`}
@@ -499,11 +508,11 @@ export function ProxyNodesTab({
                 <Globe2 size={14} strokeWidth={1.5} aria-hidden="true" />
                 导入订阅链接
               </ToneButton>
-              <ToneButton variant="soft" size="sm" onClick={() => onOpenAddSource("file")}>
+              <ToneButton variant="secondary" size="sm" onClick={() => onOpenAddSource("file")}>
                 <FileText size={14} strokeWidth={1.5} aria-hidden="true" />
                 导入配置文件
               </ToneButton>
-              <ToneButton variant="soft" size="sm" onClick={() => onOpenAddSource("manual")}>
+              <ToneButton variant="secondary" size="sm" onClick={() => onOpenAddSource("manual")}>
                 <Plus size={14} strokeWidth={1.5} aria-hidden="true" />
                 手动添加节点
               </ToneButton>
@@ -511,7 +520,7 @@ export function ProxyNodesTab({
           }
         />
       ) : (
-        <div className="proxy-node-list tone-card tone-scrollbar max-h-[300px] overflow-x-hidden overflow-y-auto rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
+        <div className="proxy-node-list tone-card tone-scrollbar max-h-[300px] divide-y divide-[var(--tone-border-subtle)] overflow-x-hidden overflow-y-auto rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
           {nodes.map((n) => {
             const isSelectedExit = n.id === exitHopId;
             const isTransit = transitHopIds.includes(n.id);
@@ -546,14 +555,16 @@ export function ProxyNodesTab({
 
             return (
               <div
-                className={`group proxy-node flex items-center gap-1.5 border-b border-[var(--tone-border-subtle)] pr-2.5 transition-colors duration-[var(--tone-dur-instant)] last:border-b-0 ${
+                className={`group proxy-node flex items-center gap-1.5 pr-2.5 transition-colors duration-[var(--tone-dur-instant)] ${
                   isSelectedExit ? "selected bg-[var(--tone-bg-selected)]" : ""
                 }`}
                 key={n.id}
               >
-                <button
+                <ToneButton
                   type="button"
-                  className="proxy-node-choice tone-focus flex min-h-[36px] min-w-0 flex-1 cursor-[var(--control-cursor,pointer)] items-center justify-start gap-2.5 rounded-none border-0 bg-transparent px-3 py-1.5 text-left text-inherit transition-colors duration-[var(--tone-dur-instant)] enabled:hover:bg-[var(--tone-bg-hover)] disabled:cursor-default"
+                  variant="ghost"
+                  size="sm"
+                  className="proxy-node-choice min-h-[36px] min-w-0 flex-1 justify-start gap-2.5 rounded-none border-0 bg-transparent px-3 py-1.5 text-left font-normal text-inherit hover:enabled:bg-[var(--tone-bg-hover)]"
                   disabled={busy || !proxy.core_available || isTransit}
                   title={isTransit ? "此节点已用作中转" : "选为最终出口"}
                   onClick={() => updateHop(route.length - 1, n.id)}
@@ -561,10 +572,10 @@ export function ProxyNodesTab({
                   aria-label={`选择节点 ${n.name}`}
                 >
                   <span
-                    className={`proxy-radio grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full border transition-[background-color,border-color] duration-[var(--tone-dur-instant)] ${
+                    className={`proxy-radio grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full transition-[background-color,box-shadow] duration-[var(--tone-dur-instant)] ${
                       isSelectedExit
-                        ? "border-[var(--tone-primary)] bg-[var(--tone-primary)] text-[var(--tone-ink-on-primary)]"
-                        : "border-[var(--tone-border-strong)]"
+                        ? "bg-[var(--tone-accent)] text-[var(--tone-ink-on-accent)]"
+                        : "bg-[var(--tone-bg-subtle)] ring-1 ring-[var(--tone-border-strong)] ring-inset"
                     }`}
                   >
                     {isSelectedExit && <Check size={10} strokeWidth={1.5} absoluteStrokeWidth />}
@@ -581,7 +592,7 @@ export function ProxyNodesTab({
                   >
                     {n.source} · {n.type.toUpperCase()}
                   </small>
-                </button>
+                </ToneButton>
                 {savedRoute.includes(n.id) && (
                   <ToneBadge tone="neutral" className="proxy-node-role">
                     {n.id === proxy.selected ? "出口" : "中转"}
@@ -604,10 +615,10 @@ export function ProxyNodesTab({
                     nodePurity.verdict === "recommended"
                       ? "success"
                       : nodePurity.verdict === "blocked"
-                        ? "danger"
+                        ? "destructive"
                         : "neutral";
                   return (
-                    <ToneBadge tone={nodeTone} dot title={nodePurity.summary}>
+                    <ToneBadge tone={nodeTone} title={nodePurity.summary}>
                       {classPrefix}
                       {nodePurity.purity_score}/{isFull ? 100 : 60}
                     </ToneBadge>
@@ -705,12 +716,11 @@ export function ProxyNodesTab({
         <ToneGlass
           as="div"
           tier="floating"
-          variant="elevated"
           rounded="pill"
-          className={`proxy-apply-bar proxy-route-actions tone-floating-bar sticky bottom-2 z-[var(--tone-z-sticky)] mt-3 flex items-center justify-between gap-2.5 py-2 pr-2 pl-4 transition-[border-color,box-shadow,background-color] duration-[var(--tone-dur-control)] max-[640px]:flex-col max-[640px]:items-start max-[640px]:rounded-2xl max-[640px]:px-3.5 ${
+          className={`proxy-apply-bar proxy-route-actions tone-floating-bar sticky bottom-2 z-[var(--tone-z-sticky)] mt-3 flex items-center justify-between gap-2.5 py-2 pr-2 pl-4 transition-[border-color,box-shadow,background-color] duration-[var(--tone-dur-control)] max-[640px]:flex-col max-[640px]:items-start max-[640px]:rounded-[var(--tone-radius-xl)] max-[640px]:px-3.5 ${
             routeChanged || !proxy.active
               ? "border-[var(--tone-border-strong)] shadow-[var(--tone-shadow-sm)]"
-              : "border-[var(--tone-glass-border)] shadow-[var(--tone-shadow-xs)]"
+              : "border-[var(--tone-border)] shadow-[var(--tone-shadow-xs)]"
           }`}
         >
           <span
@@ -738,12 +748,34 @@ export function ProxyNodesTab({
               </ToneButton>
             )}
             <ToneButton
-              variant={routeChanged || !proxy.active ? "primary" : "soft"}
+              variant={routeChanged || !proxy.active ? "primary" : "secondary"}
               size="sm"
               className="rounded-full"
               loading={pending === "route"}
               disabled={busy || !proxy.core_available || !routeValid}
-              onClick={() => void onApplyRoute(route)}
+              onClick={() => {
+                const exitPurity = purities[exitHopId];
+                if (exitPurity?.verdict === "blocked") {
+                  const nodeName = routeName(exitHopId);
+                  const summary =
+                    exitPurity.summary ||
+                    "该出口已被判定高风险或受限地区，应用后可能触发拦截或封号风险。";
+                  if (onConfirm) {
+                    void onConfirm({
+                      title: `确认应用高风险出口「${nodeName}」？`,
+                      body: summary,
+                      confirm: "仍要应用",
+                      danger: true,
+                    }).then((ok) => {
+                      if (ok === true) void onApplyRoute(route);
+                    });
+                    return;
+                  }
+                  setPendingBlockedApply({ route: [...route], nodeName, summary });
+                  return;
+                }
+                void onApplyRoute(route);
+              }}
             >
               {pending !== "route" &&
                 (!routeChanged && proxy.active ? (
@@ -767,6 +799,23 @@ export function ProxyNodesTab({
           <SafetyMessage message={activeError} />
         </ToneAlert>
       )}
+      <ToneConfirmDialog
+        open={Boolean(pendingBlockedApply)}
+        title={
+          pendingBlockedApply
+            ? `确认应用高风险出口「${pendingBlockedApply.nodeName}」？`
+            : "确认应用高风险出口？"
+        }
+        message={pendingBlockedApply?.summary}
+        confirmLabel="仍要应用"
+        destructive
+        onClose={() => setPendingBlockedApply(null)}
+        onConfirm={() => {
+          const target = pendingBlockedApply?.route;
+          setPendingBlockedApply(null);
+          if (target) void onApplyRoute(target);
+        }}
+      />
     </>
   );
-}
+});

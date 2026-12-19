@@ -28,6 +28,9 @@ var claudeAccountHelper string
 //go:embed ws-account-ns.py
 var accountNamespaceHelper string
 
+//go:embed ws-secure-browser.py
+var secureBrowserHelper string
+
 //go:embed client_runtime.py
 var ClientRuntimeHelper string
 
@@ -165,8 +168,21 @@ func guestOpenScript() string {
 		"sudo tee /usr/local/bin/ws-open >/dev/null <<'CAGE_OPEN_URL'\n" + guestOpen + "\nCAGE_OPEN_URL\nsudo chmod 0755 /usr/local/bin/ws-open\nsudo ln -sf /usr/local/bin/ws-open /usr/local/bin/xdg-open\n"
 }
 
+func secureBrowserScript() string {
+	return "sudo install -d -m 0755 /usr/local/libexec /usr/local/lib\n" +
+		"sudo tee /usr/local/libexec/ws-secure-browser >/dev/null <<'WS_SECURE_BROWSER_SCRIPT'\n" + secureBrowserHelper + "\nWS_SECURE_BROWSER_SCRIPT\n" +
+		"sudo chown root:root /usr/local/libexec/ws-secure-browser\nsudo chmod 0755 /usr/local/libexec/ws-secure-browser\n" +
+		"sudo tee /usr/local/lib/ws-install-secure-browser.sh >/dev/null <<'WS_INSTALL_SECURE_BROWSER'\n#!/usr/bin/env bash\nset -euo pipefail\n" + toolInstallFunctions() + "\ncage_install_secure_browser\nWS_INSTALL_SECURE_BROWSER\n" +
+		"sudo chown root:root /usr/local/lib/ws-install-secure-browser.sh\nsudo chmod 0755 /usr/local/lib/ws-install-secure-browser.sh\n" +
+		`cage_sb_user="$(id -un)"
+printf '%s ALL=(root) NOPASSWD: /usr/local/libexec/ws-secure-browser status, /usr/local/libexec/ws-secure-browser ensure-installed, /usr/local/libexec/ws-secure-browser open, /usr/local/libexec/ws-secure-browser open *, /usr/local/libexec/ws-secure-browser resize *, /usr/local/libexec/ws-secure-browser close, /usr/local/libexec/ws-secure-browser close *, /usr/local/libexec/ws-secure-browser cleanup-account *\n' "$cage_sb_user" | sudo tee /etc/sudoers.d/ws-secure-browser >/dev/null
+sudo chmod 0440 /etc/sudoers.d/ws-secure-browser
+`
+}
+
 func browserServices() string {
 	return deviceObservationScript() +
+		secureBrowserScript() +
 		"sudo tee /usr/local/lib/ws-vnc-passwd.py >/dev/null <<'CAGE_VNC_PASSWD'\n" + vncPasswd + "\nCAGE_VNC_PASSWD\n" +
 		"sudo tee /usr/local/lib/ws-wait-services.py >/dev/null <<'CAGE_WAIT_SERVICES'\n" + guestWaitServices + "\nCAGE_WAIT_SERVICES\n" +
 		toolInstallFunctions() + "\n" +
@@ -330,6 +346,7 @@ if [ -r /etc/workbench/components.json ] && \
    grep -Fq '"protocol":1' /etc/workbench/components.json 2>/dev/null && \
    ( [ "${CAGE_HEADLESS_VM:-0}" = "1" ] || ( [ -x /usr/bin/chromium ] && command -v Xkasmvnc >/dev/null 2>&1 && command -v openbox >/dev/null 2>&1 ) ) && \
    [ -x /usr/local/libexec/ws-account-ns ] && \
+   [ -x /usr/local/libexec/ws-secure-browser ] && \
    [ -f /usr/local/lib/ws-browser-agent.mjs ] && \
    [ -f /usr/local/lib/ws-wait-services.py ]; then
   cage_components_current=1

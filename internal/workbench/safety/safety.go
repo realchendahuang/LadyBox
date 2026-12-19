@@ -47,6 +47,21 @@ type Deps struct {
 	OnGatePublished func(cage.GateStatus)
 }
 
+// DedicatedExitHealth captures the latest live verification and isolation
+// status for a single account's dedicated concurrent Mihomo listener (17900-17999).
+type DedicatedExitHealth struct {
+	AccountID   string    `json:"account_id"`
+	ListenerID  string    `json:"listener_id,omitempty"`
+	Port        int       `json:"port,omitempty"`
+	ExitIP      string    `json:"exit_ip,omitempty"`
+	CountryCode string    `json:"country_code,omitempty"`
+	ExitClass   string    `json:"exit_class,omitempty"`
+	Revoked     bool      `json:"revoked"`
+	AlertCode   string    `json:"alert_code,omitempty"`
+	Reason      string    `json:"reason,omitempty"`
+	CheckedAt   time.Time `json:"checked_at,omitempty"`
+}
+
 // Service owns network safety checks, gate publishing, network recovery,
 // exit/location evidence, monitor timing, and device isolation verification.
 type Service struct {
@@ -57,47 +72,67 @@ type Service struct {
 	bgCancel context.CancelFunc
 	bgGroup  errgroup.Group
 
-	mu                           sync.Mutex
-	networkPaused                bool
-	pauseVersion                 uint64
-	proxyNetworkLost             bool
-	networkIntentError           string
-	exitProbeError               string
-	locationError                string
-	safetyError                  string
-	monitorError                 string
-	gate                         *cage.GateStatus
-	report                       *cage.SafetyReport
-	exitIP                       string
-	verifiedAt                   time.Time
-	lastExitProbeAt              time.Time
-	nextExitProbeDelay           time.Duration
-	lastTraceVerifiedAt          time.Time
-	nextTraceVerifyDelay         time.Duration
-	lastTraceVerifiedIP          string
-	lastTraceConfig              string
-	consecutiveExitProbeFailures int
-	lastClockSyncAt              time.Time
-	location                     *core.Location
-	locations                    map[string]core.Location
-	locationAccess               map[string]uint64
-	locationSeq                  uint64
-	terminalExit                 map[string]core.NetworkObservation
-	browserExit                  map[string]core.NetworkObservation
-	recovery                     networkRecoveryState
-	consecutiveLockSkips         int
-	checkCancel                  context.CancelFunc
-	monitorCancel                context.CancelFunc
-	monitorInFlight              atomic.Bool
-	gitGuardCacheAt              time.Time
-	gitGuardCacheKey             string
-	gitGuardCacheProjects        int
-	gitGuardCacheSecrets         int
-	gitGuardCacheIdentity        int
-	lastMonitorState             map[string]string
+	mu                            sync.Mutex
+	networkPaused                 bool
+	pauseVersion                  uint64
+	proxyNetworkLost              bool
+	hardRevoked                   bool
+	hardRevokeReason              string
+	networkIntentError            string
+	exitProbeError                string
+	locationError                 string
+	safetyError                   string
+	monitorError                  string
+	gate                          *cage.GateStatus
+	report                        *cage.SafetyReport
+	exitIP                        string
+	verifiedAt                    time.Time
+	lastExitProbeAt               time.Time
+	nextExitProbeDelay            time.Duration
+	lastTraceVerifiedAt           time.Time
+	nextTraceVerifyDelay          time.Duration
+	lastTraceVerifiedIP           string
+	lastTraceConfig               string
+	consecutiveExitProbeFailures  int
+	lastClockSyncAt               time.Time
+	lastGuestProbeAt              time.Time
+	lastGuestClockSkewMs          *int64
+	lastLeakedEnvVars             []string
+	lastLocaltimeIsSymlink        *bool
+	lastBrowserBareBaselineFailed bool
+	lastBrowserLeakDetail         string
+	lastGlobalIPDrifted           bool
+	lastGlobalDriftDetail         string
+	lastCountryFlipped            bool
+	lastCountryFlipDetail         string
+	wakeRecheckFailed             bool
+	wakeRecheckDetail             string
+	dedicatedExits                map[string]DedicatedExitHealth
+	lastDedicatedProbeAt          time.Time
+	dedicatedProbeCursor          int
+	location                      *core.Location
+	locations                     map[string]core.Location
+	locationAccess                map[string]uint64
+	locationSeq                   uint64
+	terminalExit                  map[string]core.NetworkObservation
+	browserExit                   map[string]core.NetworkObservation
+	recovery                      networkRecoveryState
+	consecutiveLockSkips          int
+	checkCancel                   context.CancelFunc
+	monitorCancel                 context.CancelFunc
+	monitorInFlight               atomic.Bool
+	gitGuardCacheAt               time.Time
+	gitGuardCacheKey              string
+	gitGuardCacheProjects         int
+	gitGuardCacheSecrets          int
+	gitGuardCacheIdentity         int
+	lastMonitorState              map[string]string
 }
 
-var _ core.SafetyController = (*Service)(nil)
+var (
+	_ core.SafetyController     = (*Service)(nil)
+	_ core.HardRevokeController = (*Service)(nil)
+)
 
 // SafetyPauseResponse is returned by POST /api/safety/close.
 type SafetyPauseResponse struct {
@@ -122,6 +157,8 @@ type guestObservation struct {
 	SystemTimezone         string                  `json:"system_timezone"`
 	LocaleValid            bool                    `json:"locale_valid"`
 	LocaltimeTarget        string                  `json:"localtime_target,omitempty"`
+	LocaltimeIsSymlink     *bool                   `json:"localtime_is_symlink,omitempty"`
+	LeakedEnvVars          []string                `json:"leaked_env_vars,omitempty"`
 	UnixTimeMs             *int64                  `json:"unix_time_ms,omitempty"`
 	UTCOffsetExpected      *int                    `json:"utc_offset_expected,omitempty"`
 	UTCOffsetActual        *int                    `json:"utc_offset_actual,omitempty"`
@@ -154,19 +191,32 @@ type resolverObservation struct {
 }
 
 type browserObservation struct {
-	Mode                string                  `json:"mode,omitempty"`
-	Device              *DeviceObservation      `json:"device,omitempty"`
-	Timezone            string                  `json:"timezone"`
-	ExpectedTimezone    string                  `json:"expected_timezone"`
-	Language            string                  `json:"language"`
-	Platform            string                  `json:"platform"`
-	WebDriver           *bool                   `json:"webdriver,omitempty"`
-	ProxyEnforced       *bool                   `json:"proxy_enforced,omitempty"`
-	DNSLocalBlocked     *bool                   `json:"dns_local_blocked,omitempty"`
-	WebRTCPolicy        string                  `json:"webrtc_policy,omitempty"`
-	QUICDisabled        *bool                   `json:"quic_disabled,omitempty"`
-	UserAgentDataBrands []string                `json:"user_agent_data_brands,omitempty"`
-	Network             core.NetworkObservation `json:"network"`
+	Mode                string             `json:"mode,omitempty"`
+	Device              *DeviceObservation `json:"device,omitempty"`
+	Timezone            string             `json:"timezone"`
+	ExpectedTimezone    string             `json:"expected_timezone"`
+	Language            string             `json:"language"`
+	Platform            string             `json:"platform"`
+	WebDriver           *bool              `json:"webdriver,omitempty"`
+	ProxyEnforced       *bool              `json:"proxy_enforced,omitempty"`
+	DNSLocalBlocked     *bool              `json:"dns_local_blocked,omitempty"`
+	WebRTCPolicy        string             `json:"webrtc_policy,omitempty"`
+	QUICDisabled        *bool              `json:"quic_disabled,omitempty"`
+	UserAgentDataBrands []string           `json:"user_agent_data_brands,omitempty"`
+	BareBaseline        *struct {
+		Passed         bool `json:"passed"`
+		WebDriverClean bool `json:"webdriver_clean"`
+		BrandsClean    bool `json:"brands_clean"`
+	} `json:"bare_baseline,omitempty"`
+	WebRTCICELeak *struct {
+		Checked    bool     `json:"checked"`
+		Leaked     bool     `json:"leaked"`
+		Candidates []string `json:"candidates,omitempty"`
+	} `json:"webrtc_ice_leak,omitempty"`
+	RuntimeHardening *struct {
+		ProxyPortMatched bool `json:"proxy_port_matched"`
+	} `json:"runtime_hardening,omitempty"`
+	Network core.NetworkObservation `json:"network"`
 }
 
 // New constructs a safety Service with a structured domain logger and background errgroup.
@@ -193,6 +243,7 @@ func New(deps Deps) *Service {
 		locationAccess: make(map[string]uint64),
 		terminalExit:   make(map[string]core.NetworkObservation),
 		browserExit:    make(map[string]core.NetworkObservation),
+		dedicatedExits: make(map[string]DedicatedExitHealth),
 	}
 }
 
@@ -483,8 +534,34 @@ func (s *Service) ClearExitObservations() {
 	s.lastTraceVerifiedIP = ""
 	s.lastTraceConfig = ""
 	s.consecutiveExitProbeFailures = 0
+	s.hardRevoked = false
+	s.hardRevokeReason = ""
+	s.lastGlobalIPDrifted = false
+	s.lastGlobalDriftDetail = ""
+	s.lastCountryFlipped = false
+	s.lastCountryFlipDetail = ""
+	s.wakeRecheckFailed = false
+	s.wakeRecheckDetail = ""
+	s.dedicatedExits = make(map[string]DedicatedExitHealth)
 	s.mu.Unlock()
 	s.publishSafety()
+}
+
+// ClearHardRevoke lifts policy hard-revoke suppression so controlled network
+// recovery can resume after a proxy/node switch, Mihomo crash, or uplink change.
+func (s *Service) ClearHardRevoke() {
+	s.mu.Lock()
+	s.hardRevoked = false
+	s.hardRevokeReason = ""
+	s.mu.Unlock()
+}
+
+// HardRevoked reports whether the gate is currently closed due to a hard
+// policy/reputation/banned-IP failure that must not auto-retry every 60s.
+func (s *Service) HardRevoked() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hardRevoked
 }
 
 // SetMonitorError sets the latest background network monitor diagnostic message.

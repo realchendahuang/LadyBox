@@ -3,6 +3,7 @@ set -euo pipefail
 
 export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 export VSCODE_PROXY_URI=""
+unset SSH_AUTH_SOCK GPG_AGENT_INFO HTTP_PROXY HTTPS_PROXY ALL_PROXY FTP_PROXY GRPC_PROXY NO_PROXY NODE_USE_ENV_PROXY http_proxy https_proxy all_proxy ftp_proxy grpc_proxy no_proxy
 export CODE_SERVER_RECONNECTION_GRACE_TIME=45
 export VSCODE_RECONNECTION_GRACE_TIME=45000
 export BROWSER="/usr/local/bin/ws-open"
@@ -74,12 +75,39 @@ PY_READ_IDE_ENV
   unset _ide_env_key _ide_env_val
 fi
 
-if [ "${_WS_IDE_NS_ACTIVE:-}" != "1" ] && [ -z "${IDE_PROVIDER_ID:-}" ] && [ -n "${IDE_ACCOUNT_ID:-}" ] && [ "${IDE_ACCOUNT_ID}" != "default" ] && [ -x /usr/local/libexec/ws-account-ns ]; then
+_ide_need_ns=0
+if [ "${_WS_IDE_NS_ACTIVE:-}" != "1" ] && [ -z "${IDE_PROVIDER_ID:-}" ] && [ -n "${IDE_ACCOUNT_ID:-}" ] && [ -x /usr/local/libexec/ws-account-ns ]; then
+  if [ "${IDE_ACCOUNT_ID}" != "default" ]; then
+    _ide_need_ns=1
+  elif /usr/bin/python3 -I - <<'PY_CHECK_DEFAULT_NETNS'
+import json, re, stat
+from pathlib import Path
+
+p = Path("/etc/workbench/account-netns.json")
+try:
+    st = p.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != 0:
+        raise SystemExit(1)
+    data = json.loads(p.read_text(encoding="utf-8"))
+    entry = data.get("default") if isinstance(data, dict) else None
+    ip = str(entry.get("ip", "")).strip() if isinstance(entry, dict) else ""
+    if re.fullmatch(r"192\.168\.105\.(?:1\d\d|2[0-4]\d)", ip):
+        raise SystemExit(0)
+except Exception:
+    pass
+raise SystemExit(1)
+PY_CHECK_DEFAULT_NETNS
+  then
+    _ide_need_ns=1
+  fi
+fi
+if [ "$_ide_need_ns" = "1" ]; then
   if sudo -n /usr/local/libexec/ws-account-ns --probe >/dev/null 2>&1; then
     export _WS_IDE_NS_ACTIVE=1
     exec sudo -n --preserve-env=_WS_IDE_NS_ACTIVE,LANG,LC_ALL,TZ,PATH /usr/local/libexec/ws-account-ns "$IDE_ACCOUNT_ID" -- /usr/local/bin/ws-ide-start "$@"
   fi
 fi
+unset _ide_need_ns
 if [ "${_WS_IDE_NS_ACTIVE:-}" = "1" ]; then
   unset _WS_IDE_NS_ACTIVE IDE_ACCOUNT_ID IDE_PROVIDER_ID IDE_PROVIDER_NAME CLAUDE_CONFIG_DIR GIT_CONFIG_GLOBAL
 else

@@ -1,7 +1,8 @@
 "use client";
 
-import { AlertCircle, AlertTriangle, CheckCircle2, Info, Sparkles, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
 import * as React from "react";
+import { WarmRayMark } from "../WarmRayMark";
 import { useToneLocale } from "./portal";
 import { ToneCollapse } from "./presence";
 import { type ToneLocale, toneCn } from "./utils";
@@ -44,76 +45,69 @@ export const ToneAlert = React.forwardRef<HTMLDivElement, ToneAlertProps>(functi
   const [dismissed, setDismissed] = React.useState(false);
 
   const resolvedTone = tone === "danger" ? "destructive" : tone;
+  const hasMultiBlock = Boolean(title && children);
   const toneMap = {
     neutral: {
-      surfaceClass: "border-[var(--tone-border)] bg-[var(--tone-bg-surface)]",
       titleInk: "var(--tone-ink)",
       icon: (
         <Info
           size={15}
           strokeWidth={1.5}
           absoluteStrokeWidth
-          className="mt-0.5 shrink-0 text-[var(--tone-ink-muted)]"
+          className="tone-control-row-leading shrink-0 text-[var(--tone-ink-muted)]"
         />
       ),
     },
     info: {
-      surfaceClass: "border-[var(--tone-info-border)] bg-[var(--tone-info-soft)]",
-      titleInk: "var(--tone-info-ink)",
+      titleInk: "var(--tone-ink)",
       icon: (
         <Info
           size={15}
           strokeWidth={1.5}
           absoluteStrokeWidth
-          className="mt-0.5 shrink-0 text-[var(--tone-info)]"
+          className="tone-control-row-leading shrink-0 text-[var(--tone-info)]"
         />
       ),
     },
     success: {
-      surfaceClass: "border-[var(--tone-success-border)] bg-[var(--tone-success-soft)]",
-      titleInk: "var(--tone-success-ink)",
+      titleInk: "var(--tone-ink)",
       icon: (
         <CheckCircle2
           size={15}
           strokeWidth={1.5}
           absoluteStrokeWidth
-          className="mt-0.5 shrink-0 text-[var(--tone-success)]"
+          className="tone-control-row-leading shrink-0 text-[var(--tone-success)]"
         />
       ),
     },
     warning: {
-      surfaceClass: "border-[var(--tone-warning-border)] bg-[var(--tone-warning-soft)]",
-      titleInk: "var(--tone-warning-ink)",
+      titleInk: "var(--tone-ink)",
       icon: (
         <AlertTriangle
           size={15}
           strokeWidth={1.5}
           absoluteStrokeWidth
-          className="mt-0.5 shrink-0 text-[var(--tone-warning)]"
+          className="tone-control-row-leading shrink-0 text-[var(--tone-warning)]"
         />
       ),
     },
     destructive: {
-      surfaceClass: "border-[var(--tone-danger-border)] bg-[var(--tone-danger-soft)]",
       titleInk: "var(--tone-danger-ink)",
       icon: (
         <AlertCircle
           size={15}
           strokeWidth={1.5}
           absoluteStrokeWidth
-          className="mt-0.5 shrink-0 text-[var(--tone-danger)]"
+          className="tone-control-row-leading shrink-0 text-[var(--tone-danger)]"
         />
       ),
     },
     ai: {
-      surfaceClass: "border-[var(--tone-ai-border)] bg-[var(--tone-ai-soft)]",
-      titleInk: "var(--tone-ai-ink)",
+      titleInk: "var(--tone-ink)",
       icon: (
-        <Sparkles
+        <WarmRayMark
           size={15}
-          strokeWidth={1.5}
-          absoluteStrokeWidth
-          className="mt-0.5 shrink-0 text-[var(--tone-ai)]"
+          className="tone-control-row-leading shrink-0 text-[var(--tone-ai)]"
         />
       ),
     },
@@ -128,17 +122,24 @@ export const ToneAlert = React.forwardRef<HTMLDivElement, ToneAlertProps>(functi
     <div
       ref={ref}
       role={resolvedTone === "destructive" ? "alert" : "status"}
+      data-slot="alert"
+      data-tone={resolvedTone}
+      data-variant={resolvedTone}
       style={{ fontFamily: "var(--tone-font-sans)", ...style }}
       className={toneCn(
-        "flex items-start justify-between gap-3 rounded-[var(--tone-radius-lg)] border px-3.5 py-2.5 text-[length:var(--tone-text-caption)] text-[var(--tone-ink-secondary)]",
-        toneMap.surfaceClass,
+        "tone-alert-surface flex justify-between gap-3 px-3.5 py-2.5 text-[length:var(--tone-text-caption)] text-[var(--tone-ink-secondary)]",
+        hasMultiBlock ? "items-start" : "items-center",
         className,
       )}
       {...rest}
     >
-      <div className="flex min-w-0 items-start gap-2.5">
+      <div
+        data-multiline={hasMultiBlock ? "true" : undefined}
+        style={{ "--tone-control-size": "15px" } as React.CSSProperties}
+        className="tone-control-row min-w-0 flex-1"
+      >
         {toneMap.icon}
-        <div className="min-w-0 space-y-0.5">
+        <div className="tone-control-row-body min-w-0 space-y-0.5">
           {title && (
             <div style={{ color: toneMap.titleInk }} className="font-semibold">
               {title}
@@ -155,7 +156,7 @@ export const ToneAlert = React.forwardRef<HTMLDivElement, ToneAlertProps>(functi
               type="button"
               onClick={handleDismiss}
               aria-label={isZh ? "关闭提示" : "Dismiss"}
-              className="tone-focus tone-touch-target cursor-pointer rounded p-0.5 text-[var(--tone-ink-muted)] opacity-75 transition-opacity hover:opacity-100"
+              className="tone-focus tone-touch-target cursor-pointer rounded p-0.5 text-[var(--tone-ink-secondary)] transition-colors hover:text-[var(--tone-ink)]"
             >
               <X size={14} strokeWidth={1.5} absoluteStrokeWidth />
             </button>

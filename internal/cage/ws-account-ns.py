@@ -1404,18 +1404,54 @@ def run_in_namespace(account_id: str, command: list[str]) -> int:
     except OSError:
         os.chdir(real_home)
 
-    env = os.environ.copy()
-    drops = ("SUDO_COMMAND", "SUDO_USER", "SUDO_UID", "SUDO_GID", "GIT_CONFIG_GLOBAL")
-    if account_id != "default":
-        drops = (*drops, "CLAUDE_CONFIG_DIR")
-    for drop in drops:
-        env.pop(drop, None)
-    env["HOME"] = str(real_home)
-    env["USER"] = pw.pw_name
-    env["LOGNAME"] = pw.pw_name
-    apply_account_locale_env(env, netns_entry)
+    env = sanitize_namespace_env(os.environ, account_id, pw.pw_name, real_home, netns_entry)
     os.execvpe(command[0], command, env)
     return 1
+
+
+_STRIPPED_NS_ENV_KEYS = frozenset({
+    "SUDO_COMMAND",
+    "SUDO_USER",
+    "SUDO_UID",
+    "SUDO_GID",
+    "GIT_CONFIG_GLOBAL",
+    "SSH_AUTH_SOCK",
+    "GPG_AGENT_INFO",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "FTP_PROXY",
+    "GRPC_PROXY",
+    "NO_PROXY",
+    "NODE_USE_ENV_PROXY",
+})
+
+
+def sanitize_namespace_env(
+    raw_env: dict[str, str] | os._Environ[str],
+    account_id: str,
+    pw_name: str,
+    real_home: Path,
+    netns_entry: dict | None,
+) -> dict[str, str]:
+    """Return a clean child environment for an isolated account namespace.
+
+    Strips sudo metadata, host agent sockets (SSH_AUTH_SOCK, GPG_AGENT_INFO),
+    and uncontrolled proxy-bypass variables (case-insensitively) so guest
+    processes cannot sidestep transparent netns/egress enforcement.
+    """
+    env = {
+        k: v
+        for k, v in raw_env.items()
+        if k.upper() not in _STRIPPED_NS_ENV_KEYS
+    }
+    if account_id != "default":
+        env.pop("CLAUDE_CONFIG_DIR", None)
+    env["HOME"] = str(real_home)
+    env["USER"] = pw_name
+    env["LOGNAME"] = pw_name
+    apply_account_locale_env(env, netns_entry)
+    return env
 
 
 def format_sanitized_error(exc: Exception) -> str:

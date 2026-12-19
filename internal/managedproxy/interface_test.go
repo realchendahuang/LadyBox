@@ -81,3 +81,46 @@ func TestBindingPreservesProxyChainAndReplacesStaleNodeBinding(t *testing.T) {
 		t.Fatal("unbound fallback accepted")
 	}
 }
+
+func TestPhysicalUplinkDetectsSameInterfaceIPOrGatewayChange(t *testing.T) {
+	hardware := "Hardware Port: Wi-Fi\nDevice: en0\nHardware Port: USB Ethernet\nDevice: en7\n"
+	nwi := "IPv4 network interface information\n en0 : flags : 0x7\n reach : 0x00000002 (Reachable)\n en7 : flags : 0x7\n reach : 0x00000002 (Reachable)\nIPv6 network interface information\n"
+
+	homeRoute := "   route to: default\n    gateway: 192.168.1.1\n  interface: en0\n"
+	hotspotRoute := "   route to: default\n    gateway: 172.20.10.1\n  interface: en0\n"
+	vpnRoute := "   route to: default\n    gateway: link#18\n  interface: utun7\n"
+
+	homeSnap, err := selectPhysicalUplink(homeRoute, hardware, nwi, map[string]string{"en0": "192.168.1.24"})
+	if err != nil {
+		t.Fatalf("home selectPhysicalUplink failed: %v", err)
+	}
+	if homeSnap.Name != "en0" || homeSnap.IPv4 != "192.168.1.24" || homeSnap.Gateway != "192.168.1.1" {
+		t.Fatalf("unexpected home snapshot: %+v", homeSnap)
+	}
+
+	hotspotSnap, err := selectPhysicalUplink(hotspotRoute, hardware, nwi, map[string]string{"en0": "172.20.10.3"})
+	if err != nil {
+		t.Fatalf("hotspot selectPhysicalUplink failed: %v", err)
+	}
+	if homeSnap.Equal(hotspotSnap) || homeSnap.Fingerprint() == hotspotSnap.Fingerprint() {
+		t.Fatalf("expected Wi-Fi -> hotspot switch on same en0 to change fingerprint: home=%+v hotspot=%+v", homeSnap, hotspotSnap)
+	}
+
+	// Same interface & gateway, only DHCP IPv4 changed.
+	dhcpSnap, err := selectPhysicalUplink(homeRoute, hardware, nwi, map[string]string{"en0": "192.168.1.88"})
+	if err != nil {
+		t.Fatalf("dhcp selectPhysicalUplink failed: %v", err)
+	}
+	if homeSnap.Equal(dhcpSnap) {
+		t.Fatalf("expected IPv4 change on same en0 to differ: %+v vs %+v", homeSnap, dhcpSnap)
+	}
+
+	// When global default route points to utun7, physical interface falls back to en0 with empty gateway (no virtual gateway pollution).
+	vpnSnap, err := selectPhysicalUplink(vpnRoute, hardware, nwi, map[string]string{"en0": "192.168.1.24", "utun7": "198.18.0.1"})
+	if err != nil {
+		t.Fatalf("vpn selectPhysicalUplink failed: %v", err)
+	}
+	if vpnSnap.Name != "en0" || vpnSnap.IPv4 != "192.168.1.24" || vpnSnap.Gateway != "" {
+		t.Fatalf("unexpected vpn physical fallback snapshot: %+v", vpnSnap)
+	}
+}

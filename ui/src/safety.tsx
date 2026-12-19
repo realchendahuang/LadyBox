@@ -2,7 +2,6 @@ import { useMutation } from "@tanstack/react-query";
 import {
   ArrowUpRight,
   Check,
-  ChevronDown,
   CircleHelp,
   Copy,
   LoaderCircle,
@@ -20,14 +19,15 @@ import {
   ToneAlert,
   ToneBadge,
   ToneButton,
+  ToneCollapsible,
   ToneDescriptions,
+  ToneDialog,
   ToneTabs,
 } from "./components/tone";
 import { DeviceChecks } from "./device-checks";
 import { SafetyOverviewSection } from "./features/safety/ArmorCenterModal";
 import type { SafetyNavigationTarget } from "./features/safety/safetyHelpers";
 import { type ArmorReport, useArmorReport } from "./features/safety/useArmorReport";
-import { Modal } from "./modal";
 import { useActiveQueryClient } from "./panel-helpers";
 import {
   networkState,
@@ -222,11 +222,25 @@ export function SafetyPanel({
     if (check.state === "passed") return null;
     switch (check.id) {
       case "guest_settings":
-      case "browser_settings":
         return {
           label: "前往语言与时区",
           onClick: () => onSettings("region", "region.autoTimezone"),
         };
+      case "browser_settings": {
+        const isSecurityFault =
+          /WebRTC|QUIC|本地防泄露代理|本地 DNS|Electron|自动化标记|裸基线|bare_baseline|ICE/i.test(
+            `${check.evidence ?? ""} ${check.remedy ?? ""}`,
+          );
+        if (isSecurityFault) {
+          return status.vm_running
+            ? { label: "重启环境并重检", onClick: () => void restart() }
+            : null;
+        }
+        return {
+          label: "前往语言与时区",
+          onClick: () => onSettings("region", "region.autoTimezone"),
+        };
+      }
       case "proxy_transport":
       case "exit_consistency":
       case "third_party_reputation": {
@@ -362,7 +376,7 @@ export function SafetyPanel({
           status.ready &&
           safety.gate && (
             <ToneButton
-              variant="soft"
+              variant="secondary"
               size="sm"
               loading={restartMutation.isPending}
               disabled={actionBusy}
@@ -402,9 +416,11 @@ export function SafetyPanel({
     ) : undefined;
 
   return (
-    <Modal
+    <ToneDialog
+      open
       title="安全中心"
-      size="lg"
+      maxWidth="3xl"
+      className="lg w-[min(780px,100%)]"
       headerExtra={headerTabs}
       onClose={onClose}
       footer={checksFooter}
@@ -432,7 +448,7 @@ export function SafetyPanel({
       ) : (
         <div className="modal-body tn-prose-cjk safety-body flex flex-col gap-4 [&>*]:shrink-0">
           <div
-            className={`safety-summary ${network.mode} flex items-center gap-3.5 rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-3.5`}
+            className={`safety-summary ${network.mode} flex items-center gap-3.5 rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-subtle)]/70 px-5 py-3.5`}
           >
             {online ? (
               <ShieldCheck
@@ -460,13 +476,13 @@ export function SafetyPanel({
               />
             )}
             <div className="min-w-0 flex-1">
-              <h3 className="m-0 text-[15px] font-semibold tracking-[-0.015em] text-[var(--tone-ink)]">
+              <h3 className="m-0 text-[15px] font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)]">
                 {network.label}
               </h3>
               {(busy
                 ? status.job?.message
                 : status.network_error || (!online && (safety.error || safety.gate?.reason))) && (
-                <p className="tone-wrap-phrase m-0 mt-0.5 text-xs leading-normal text-[var(--tone-ink-muted)]">
+                <p className="tone-wrap-phrase m-0 mt-0.5 text-[length:var(--tone-text-caption)] leading-normal text-[var(--tone-ink-muted)]">
                   {busy
                     ? status.job?.message
                     : status.network_error || safety.error || safety.gate?.reason}
@@ -513,7 +529,7 @@ export function SafetyPanel({
               )}
             </div>
             {report && (
-              <div className="safety-checks divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
+              <div className="safety-checks divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-subtle)]/70">
                 {criticalChecks.map((check) => {
                   const Icon =
                     check.state === "passed" ? Check : check.state === "failed" ? X : CircleHelp;
@@ -527,7 +543,7 @@ export function SafetyPanel({
                     check.state === "passed"
                       ? "success"
                       : check.state === "failed"
-                        ? "danger"
+                        ? "destructive"
                         : "neutral";
                   const quickAction = checkQuickAction(check);
                   const descItems = [
@@ -559,64 +575,60 @@ export function SafetyPanel({
                       : []),
                   ];
                   return (
-                    <details
-                      className={`safety-check group ${check.state}`}
+                    <ToneCollapsible
                       key={check.id}
-                      open={check.state === "failed"}
+                      variant="flush"
+                      defaultOpen={check.state === "failed"}
+                      className={`safety-check ${check.state}`}
+                      triggerClassName="rounded-none px-5 py-2.5 transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+                      panelClassName="px-5 pt-0.5 pb-3 pl-[46px]"
+                      trigger={
+                        <span className="grid grid-cols-[16px_1fr_auto] items-center gap-2.5">
+                          <Icon
+                            size={14}
+                            strokeWidth={TONE_ICON_STROKE}
+                            absoluteStrokeWidth
+                            className={iconColor}
+                            aria-hidden="true"
+                          />
+                          <strong className="text-[13px] font-medium text-[var(--tone-ink)]">
+                            {check.title}
+                          </strong>
+                          <ToneBadge tone={badgeTone}>
+                            {check.state === "passed"
+                              ? "通过"
+                              : check.state === "failed"
+                                ? "未通过"
+                                : busy && check.checked_at === report.created_at
+                                  ? "待检查"
+                                  : "未知"}
+                          </ToneBadge>
+                        </span>
+                      }
                     >
-                      <summary className="grid cursor-[var(--control-cursor,pointer)] list-none grid-cols-[16px_1fr_auto_14px] items-center gap-2.5 px-5 py-2.5 transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)] [&::-webkit-details-marker]:hidden">
-                        <Icon
-                          size={14}
-                          strokeWidth={TONE_ICON_STROKE}
-                          absoluteStrokeWidth
-                          className={iconColor}
-                          aria-hidden="true"
-                        />
-                        <strong className="text-[13px] font-medium text-[var(--tone-ink)]">
-                          {check.title}
-                        </strong>
-                        <ToneBadge tone={badgeTone} dot>
-                          {check.state === "passed"
-                            ? "通过"
-                            : check.state === "failed"
-                              ? "未通过"
-                              : busy && check.checked_at === report.created_at
-                                ? "待检查"
-                                : "未知"}
-                        </ToneBadge>
-                        <ChevronDown
-                          size={13}
-                          strokeWidth={TONE_ICON_STROKE}
-                          absoluteStrokeWidth
-                          className="text-[var(--tone-ink-faint)] transition-transform group-open:rotate-180"
-                          aria-hidden="true"
-                        />
-                      </summary>
-                      <div className="px-5 pt-0.5 pb-3 pl-[46px]">
-                        {descItems.length > 0 && (
-                          <ToneDescriptions bordered={false} columns={1} items={descItems} />
-                        )}
-                        {check.state !== "passed" && quickAction && (
-                          <div className="check-remedy mt-2 flex justify-end">
-                            <ToneButton
-                              variant="ghost"
-                              size="xs"
-                              disabled={actionBusy}
-                              onClick={quickAction.onClick}
-                            >
-                              {quickAction.label}
-                            </ToneButton>
-                          </div>
-                        )}
-                      </div>
-                    </details>
+                      {descItems.length > 0 && (
+                        <ToneDescriptions bordered={false} columns={1} items={descItems} />
+                      )}
+                      {check.state !== "passed" && quickAction && (
+                        <div className="check-remedy mt-2 flex justify-end">
+                          <ToneButton
+                            variant="ghost"
+                            size="xs"
+                            disabled={actionBusy}
+                            onClick={quickAction.onClick}
+                          >
+                            {quickAction.label}
+                          </ToneButton>
+                        </div>
+                      )}
+                    </ToneCollapsible>
                   );
                 })}
               </div>
             )}
           </div>
           {report?.checks?.some((check) => !check.critical) && (
-            <div className="safety-advisories grid gap-2.5 rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-3.5">
+            <div className="safety-advisories grid gap-2.5 rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-subtle)]/70 px-5 py-3.5">
               {report.checks
                 .filter((check) => !check.critical)
                 .map((check) => {
@@ -672,11 +684,12 @@ export function SafetyPanel({
             </div>
           )}
           <DeviceChecks disabled={busy || !status.vm_running} compact />
-          <details className="safety-scope px-1 pt-1 text-xs">
-            <summary className="cursor-[var(--control-cursor,pointer)] text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]">
-              外部站点自检
-            </summary>
-            <div className="safety-sources mt-2 flex flex-wrap items-center gap-2">
+          <ToneCollapsible
+            variant="subtle"
+            className="safety-scope px-1 pt-1 text-xs"
+            trigger="外部站点自检"
+          >
+            <div className="safety-sources flex flex-wrap items-center gap-2">
               {EXTERNAL_TOOLS.map((site) => (
                 <ToneButton
                   key={site.url}
@@ -695,9 +708,9 @@ export function SafetyPanel({
                 </ToneButton>
               ))}
             </div>
-          </details>
+          </ToneCollapsible>
         </div>
       )}
-    </Modal>
+    </ToneDialog>
   );
 }

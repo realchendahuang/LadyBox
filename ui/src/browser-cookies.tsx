@@ -7,11 +7,12 @@ import {
   TONE_ICON_STROKE,
   ToneAlert,
   ToneButton,
-  ToneCopyButton,
+  ToneCodeBlock,
   ToneDropdownMenu,
   type ToneDropdownMenuItem,
   ToneEmptyState,
   ToneInput,
+  ToneSelect,
   ToneSkeleton,
   ToneTable,
   ToneTableBody,
@@ -21,7 +22,6 @@ import {
   ToneTableRow,
 } from "./components/tone";
 import { SettingsSegmented } from "./features/settings/SettingsPrimitives";
-import { InlineSelect } from "./inline-select";
 import { isImeComposing } from "./panel-helpers";
 import type { WorkspaceTab } from "./stores";
 
@@ -245,7 +245,7 @@ export function BrowserCookies({
       className={`browser-cookies ${
         embedded
           ? "space-y-3 px-5 py-4"
-          : "tone-card space-y-3 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4"
+          : "tone-card space-y-3 rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4"
       } text-sm`}
       aria-label="Cookie 管理"
     >
@@ -265,21 +265,21 @@ export function BrowserCookies({
         )}
 
         {!isSessionScoped && (
-          <InlineSelect
+          <ToneSelect
+            size="sm"
             className="min-w-[116px]"
-            aria-label="Cookie 网站范围"
+            ariaLabel="Cookie 网站范围"
             value={scope}
             disabled={busy}
             onValueChange={(next) => {
               setScope(next === "site" ? "site" : "all");
               setPage(0);
             }}
-          >
-            <option value="site" disabled={!isHttp}>
-              当前网站
-            </option>
-            <option value="all">所有网站</option>
-          </InlineSelect>
+            options={[
+              { value: "site", label: "当前网站", disabled: !isHttp },
+              { value: "all", label: "所有网站" },
+            ]}
+          />
         )}
 
         <ToneInput
@@ -317,7 +317,7 @@ export function BrowserCookies({
               <ToneButton
                 variant="ghost"
                 size="icon-sm"
-                className="h-8 w-8 rounded-md text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
+                className="h-8 w-8 rounded-[var(--tone-radius-sm)] text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
                 aria-label="更多 Cookie 操作"
                 title="更多 Cookie 操作"
                 disabled={busy}
@@ -332,7 +332,7 @@ export function BrowserCookies({
       {/* Inline danger confirmation banner */}
       {confirmClear && (
         <ToneAlert
-          tone="danger"
+          tone="destructive"
           className="cookie-confirm items-center text-xs"
           action={
             <div className="flex flex-none items-center gap-1">
@@ -370,7 +370,7 @@ export function BrowserCookies({
       {/* Clean inline error state with retry */}
       {errorMessage && (
         <ToneAlert
-          tone="danger"
+          tone="destructive"
           className="cookie-error items-center text-xs"
           action={
             <ToneButton
@@ -394,7 +394,7 @@ export function BrowserCookies({
             className={
               embedded
                 ? "space-y-2.5 py-2"
-                : "space-y-2.5 rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4"
+                : "space-y-2.5 rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-subtle)] p-4"
             }
           >
             <ToneSkeleton variant="text" lines={3} />
@@ -468,7 +468,7 @@ export function BrowserCookies({
                           className={`inline-flex items-center justify-end gap-0.5 transition-opacity duration-[var(--tone-dur-instant)] ${
                             isRevealed
                               ? "opacity-100"
-                              : "opacity-0 group-focus-within/cookie-row:opacity-100 group-hover/cookie-row:opacity-100"
+                              : "tone-hover-reveal opacity-0 group-focus-within/cookie-row:opacity-100 group-hover/cookie-row:opacity-100"
                           }`}
                         >
                           <ToneButton
@@ -511,20 +511,18 @@ export function BrowserCookies({
                     {isRevealed && (
                       <ToneTableRow className="bg-[var(--tone-bg-subtle)]/50 hover:bg-[var(--tone-bg-subtle)]/50">
                         <ToneTableCell colSpan={3} className="py-2">
-                          <div className="group/val relative">
-                            <pre className="cookie-value tone-code-surface tone-scrollbar m-0 max-h-[92px] overflow-auto rounded-md p-2 pr-9 font-mono text-xs break-all whitespace-pre-wrap text-[var(--tone-ink)] select-text">
-                              {revealed.value || "（空值）"}
-                            </pre>
-                            {revealed.value && (
-                              <ToneCopyButton
-                                value={revealed.value}
-                                variant="ghost"
-                                size="icon-sm"
-                                onCopy={writeClipboard}
-                                className="absolute top-1.5 right-1.5 h-6 w-6 rounded-sm text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] [&_svg]:size-3"
-                              />
-                            )}
-                          </div>
+                          <ToneCodeBlock
+                            compact
+                            wrap
+                            copyable={Boolean(revealed.value)}
+                            copyValue={revealed.value}
+                            onCopy={async (text) => {
+                              await writeClipboard(text);
+                            }}
+                            maxHeight="92px"
+                            preClassName="cookie-value break-all"
+                            code={revealed.value || "（空值）"}
+                          />
                         </ToneTableCell>
                       </ToneTableRow>
                     )}

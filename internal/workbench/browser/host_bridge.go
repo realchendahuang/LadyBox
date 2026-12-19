@@ -18,8 +18,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/clipboardfiles"
+	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
+	wbproxy "github.com/sylvinus/agent-vm/internal/workbench/proxy"
 )
 
 const (
@@ -39,26 +41,35 @@ type HostBrowserConfig struct {
 	Mode  string `json:"host_browser_mode"`
 }
 
+// AccountBrowserPolicy holds per-account timezone and language settings pushed
+// to the host Electron browser so multi-account partitions never share locale state.
+type AccountBrowserPolicy struct {
+	Timezone        string `json:"timezone"`
+	Language        string `json:"language"`
+	AcceptLanguages string `json:"accept_languages"`
+}
+
 // RuntimePolicy is pushed via POST /runtime-policy to the host Electron browser
 // control server on startup, reconnect, gate transitions, proxy switches,
 // account switches, and loopback allowlist updates.
 type RuntimePolicy struct {
-	AccountID         string `json:"account_id"`
-	ProxyEnabled      bool   `json:"proxy_enabled"`
-	ProxyHost         string `json:"proxy_host"`
-	ProxyPort         int    `json:"proxy_port"`
-	ProxyToken        string `json:"proxy_token"`
-	ProxyURL          string `json:"proxy_url"`
-	EgressOpen        bool   `json:"egress_open"`
-	EgressChecking    bool   `json:"egress_checking"`
-	Timezone          string `json:"timezone"`
-	Language          string `json:"language"`
-	AcceptLanguages   string `json:"accept_languages"`
-	ProbeURL          string `json:"probe_url"`
-	AllowedLocalPorts []int  `json:"allowed_local_ports"`
-	WorkbenchPort     int    `json:"workbench_port"`
-	IDEPort           int    `json:"ide_port"`
-	DownloadsDir      string `json:"downloads_dir"`
+	AccountID         string                          `json:"account_id"`
+	ProxyEnabled      bool                            `json:"proxy_enabled"`
+	ProxyHost         string                          `json:"proxy_host"`
+	ProxyPort         int                             `json:"proxy_port"`
+	ProxyToken        string                          `json:"proxy_token"`
+	ProxyURL          string                          `json:"proxy_url"`
+	EgressOpen        bool                            `json:"egress_open"`
+	EgressChecking    bool                            `json:"egress_checking"`
+	Timezone          string                          `json:"timezone"`
+	Language          string                          `json:"language"`
+	AcceptLanguages   string                          `json:"accept_languages"`
+	AccountPolicies   map[string]AccountBrowserPolicy `json:"account_policies,omitempty"`
+	ProbeURL          string                          `json:"probe_url"`
+	AllowedLocalPorts []int                           `json:"allowed_local_ports"`
+	WorkbenchPort     int                             `json:"workbench_port"`
+	IDEPort           int                             `json:"ide_port"`
+	DownloadsDir      string                          `json:"downloads_dir"`
 }
 
 // LoopbackPortRequest registers or revokes an explicit VM localhost preview port
@@ -203,6 +214,9 @@ func (s *Service) SetHostBrowser(rawURL, token, mode string) error {
 			return startErr
 		}
 		s.hostProxy = proxy
+		for acctID, reason := range s.revokedAccounts {
+			proxy.RevokeAccountEgress(acctID, reason)
+		}
 	}
 	if s.guestOpenBridge == nil {
 		bridge, startErr := StartGuestOpenBridge(s, s.logger)
@@ -461,6 +475,8 @@ func (s *Service) BuildRuntimePolicy() RuntimePolicy {
 		downloadsDir = filepath.Join(core.EnvironmentWorkspace(s.deps.Runtime.Profile()), "Downloads")
 	}
 
+	accountPolicies := s.buildAccountPolicies(tz, lang)
+
 	return RuntimePolicy{
 		AccountID:         accountID,
 		ProxyEnabled:      hasManagedProxy && proxyPort > 0,
@@ -473,11 +489,187 @@ func (s *Service) BuildRuntimePolicy() RuntimePolicy {
 		Timezone:          tz,
 		Language:          lang,
 		AcceptLanguages:   expandAcceptLanguages(lang),
+		AccountPolicies:   accountPolicies,
 		ProbeURL:          "http://" + cage.DiagnosticHost + "/",
 		AllowedLocalPorts: allowedPorts,
 		WorkbenchPort:     workbenchPort,
 		IDEPort:           s.deps.IDEPort,
 		DownloadsDir:      downloadsDir,
+	}
+}
+
+var defaultCountryTimezones = map[string]string{
+	"US": "America/Los_Angeles",
+	"GB": "Europe/London",
+	"CA": "America/Toronto",
+	"AU": "Australia/Sydney",
+	"NZ": "Pacific/Auckland",
+	"IE": "Europe/Dublin",
+	"SG": "Asia/Singapore",
+	"IN": "Asia/Kolkata",
+	"PH": "Asia/Manila",
+	"ZA": "Africa/Johannesburg",
+	"JP": "Asia/Tokyo",
+	"KR": "Asia/Seoul",
+	"CN": "Asia/Shanghai",
+	"TW": "Asia/Taipei",
+	"HK": "Asia/Hong_Kong",
+	"DE": "Europe/Berlin",
+	"AT": "Europe/Vienna",
+	"CH": "Europe/Zurich",
+	"FR": "Europe/Paris",
+	"BE": "Europe/Brussels",
+	"NL": "Europe/Amsterdam",
+	"SE": "Europe/Stockholm",
+	"FI": "Europe/Helsinki",
+	"NO": "Europe/Oslo",
+	"DK": "Europe/Copenhagen",
+	"ES": "Europe/Madrid",
+	"MX": "America/Mexico_City",
+	"AR": "America/Argentina/Buenos_Aires",
+	"CL": "America/Santiago",
+	"PT": "Europe/Lisbon",
+	"BR": "America/Sao_Paulo",
+	"IT": "Europe/Rome",
+	"PL": "Europe/Warsaw",
+	"CZ": "Europe/Prague",
+	"RO": "Europe/Bucharest",
+	"HU": "Europe/Budapest",
+	"GR": "Europe/Athens",
+	"ID": "Asia/Jakarta",
+	"MY": "Asia/Kuala_Lumpur",
+	"VN": "Asia/Ho_Chi_Minh",
+	"IL": "Asia/Jerusalem",
+	"TR": "Europe/Istanbul",
+	"UA": "Europe/Kyiv",
+	"RU": "Europe/Moscow",
+	"AE": "Asia/Dubai",
+	"SA": "Asia/Riyadh",
+	"TH": "Asia/Bangkok",
+}
+
+func (s *Service) buildAccountPolicies(defaultTZ, defaultLang string) map[string]AccountBrowserPolicy {
+	policies := map[string]AccountBrowserPolicy{
+		"default": {
+			Timezone:        defaultTZ,
+			Language:        defaultLang,
+			AcceptLanguages: expandAcceptLanguages(defaultLang),
+		},
+	}
+
+	if s.deps.Runtime != nil {
+		if profileDir := strings.TrimSpace(s.deps.Runtime.Profile()); profileDir != "" {
+			s.populateAccountPoliciesFromProfile(profileDir, defaultTZ, defaultLang, policies)
+		}
+	}
+
+	if s.deps.ResolveAccountPolicies != nil {
+		for id, pol := range s.deps.ResolveAccountPolicies() {
+			cleanID := strings.TrimSpace(id)
+			if cleanID == "" {
+				continue
+			}
+			tz := strings.TrimSpace(pol.Timezone)
+			if tz == "" {
+				tz = defaultTZ
+			}
+			lang := strings.TrimSpace(pol.Language)
+			if lang == "" {
+				lang = defaultLang
+			}
+			accept := strings.TrimSpace(pol.AcceptLanguages)
+			if accept == "" {
+				accept = expandAcceptLanguages(lang)
+			}
+			policies[cleanID] = AccountBrowserPolicy{
+				Timezone:        tz,
+				Language:        lang,
+				AcceptLanguages: accept,
+			}
+		}
+	}
+	return policies
+}
+
+func (s *Service) populateAccountPoliciesFromProfile(profileDir, defaultTZ, defaultLang string, dst map[string]AccountBrowserPolicy) {
+	acctRaw, err := os.ReadFile(filepath.Join(profileDir, "claude-accounts.json"))
+	if err != nil {
+		return
+	}
+	var acctFile struct {
+		Accounts []struct {
+			ID            string `json:"id"`
+			ProfileID     string `json:"profile_id"`
+			Enabled       bool   `json:"enabled"`
+			Archived      bool   `json:"archived"`
+			Banned        bool   `json:"banned"`
+			BoundExitNode string `json:"bound_exit_node"`
+		} `json:"accounts"`
+	}
+	if json.Unmarshal(acctRaw, &acctFile) != nil || len(acctFile.Accounts) == 0 {
+		return
+	}
+	store, err := managedproxy.Load(profileDir)
+	if err != nil {
+		return
+	}
+	var activeLoc *core.Location
+	if s.deps.Safety != nil {
+		activeLoc = s.deps.Safety.LocationSnapshot()
+	}
+
+	for _, acct := range acctFile.Accounts {
+		if !acct.Enabled || acct.Archived || acct.Banned {
+			continue
+		}
+		nodeRef := strings.TrimSpace(acct.BoundExitNode)
+		if nodeRef == "" {
+			continue
+		}
+		nodeID := nodeRef
+		if resolvedNode, found := store.FindByIDOrName(nodeRef); found && strings.TrimSpace(resolvedNode.ID) != "" {
+			nodeID = strings.TrimSpace(resolvedNode.ID)
+		}
+		tz := ""
+		country := ""
+		if pol, ok := store.ExitPolicies[nodeID]; ok {
+			pol = pol.Normalized()
+			tz = strings.TrimSpace(pol.Timezone)
+			country = strings.ToUpper(strings.TrimSpace(pol.CountryCode))
+		}
+		if store.Selected != "" && nodeID == store.Selected && activeLoc != nil {
+			if tz == "" {
+				tz = strings.TrimSpace(activeLoc.Timezone)
+			}
+			if country == "" {
+				country = strings.ToUpper(strings.TrimSpace(activeLoc.CountryCode))
+			}
+		}
+		if tz == "" && country != "" {
+			tz = defaultCountryTimezones[country]
+		}
+		lang := ""
+		if country != "" {
+			_, browserLang := wbproxy.LanguageSuggestion(country)
+			lang = strings.TrimSpace(browserLang)
+		}
+		if tz == "" {
+			tz = defaultTZ
+		}
+		if lang == "" {
+			lang = defaultLang
+		}
+		entry := AccountBrowserPolicy{
+			Timezone:        tz,
+			Language:        lang,
+			AcceptLanguages: expandAcceptLanguages(lang),
+		}
+		if id := strings.TrimSpace(acct.ID); id != "" {
+			dst[id] = entry
+		}
+		if pid := strings.TrimSpace(acct.ProfileID); pid != "" && pid != acct.ID {
+			dst[pid] = entry
+		}
 	}
 }
 
@@ -530,6 +722,52 @@ func (s *Service) CloseActiveProxyConnections() {
 	}
 }
 
+// RevokeAccountProxyEgress mirrors a per-account VM egress quarantine onto the
+// host browser loopback proxy, immediately closing that account's live tunnels
+// and rejecting new public dials until ClearAccountProxyEgressRevoke is called.
+func (s *Service) RevokeAccountProxyEgress(accountID, reason string) {
+	if s == nil {
+		return
+	}
+	id := strings.TrimSpace(accountID)
+	if id == "" {
+		return
+	}
+	cleanReason := strings.TrimSpace(reason)
+	if cleanReason == "" {
+		cleanReason = "account egress revoked"
+	}
+	s.mu.Lock()
+	if s.revokedAccounts == nil {
+		s.revokedAccounts = make(map[string]string)
+	}
+	s.revokedAccounts[id] = cleanReason
+	proxy := s.hostProxy
+	s.mu.Unlock()
+	if proxy != nil {
+		proxy.RevokeAccountEgress(id, cleanReason)
+	}
+}
+
+// ClearAccountProxyEgressRevoke restores host browser proxy egress for an
+// account after its dedicated exit recovers.
+func (s *Service) ClearAccountProxyEgressRevoke(accountID string) {
+	if s == nil {
+		return
+	}
+	id := strings.TrimSpace(accountID)
+	if id == "" {
+		return
+	}
+	s.mu.Lock()
+	delete(s.revokedAccounts, id)
+	proxy := s.hostProxy
+	s.mu.Unlock()
+	if proxy != nil {
+		proxy.ClearAccountEgressRevoke(id)
+	}
+}
+
 // SwitchHostAccount switches the host Electron browser's active account
 // partition, immediately cuts prior active connections, and pushes the updated
 // runtime policy.
@@ -547,14 +785,29 @@ func (s *Service) SwitchHostAccount(ctx context.Context, accountID string) error
 	return s.PushRuntimePolicy(ctx)
 }
 
-// CleanupHostAccount notifies the host Electron browser to wipe the removed
-// account's session partition (`persist:ladybox-acct-<account_id>`).
+// CleanupHostAccount wipes the removed account's host Electron session
+// partition (`persist:ladybox-acct-<account_id>`) and its in-VM secure login
+// pod Firefox profile (`/home/webuser/secure-profiles/<account_id>`).
 func (s *Service) CleanupHostAccount(ctx context.Context, accountID string) error {
-	if !s.IsHostBrowserMode() {
-		return nil
-	}
 	id := strings.TrimSpace(accountID)
 	if id == "" || id == "default" {
+		return nil
+	}
+	s.ClearAccountProxyEgressRevoke(id)
+	s.mu.Lock()
+	if s.hostProxy != nil {
+		s.hostProxy.CloseAccountConnections(id)
+	}
+	s.mu.Unlock()
+	// Best-effort cleanup of the account's in-VM secure login Firefox profile.
+	if err := s.CleanupSecureLoginAccount(ctx, id); err != nil {
+		s.logger.Warn("cleanup in-VM secure login profile failed",
+			slog.String("source", "browser"),
+			slog.String("account_id", id),
+			slog.Any("error", err),
+		)
+	}
+	if !s.IsHostBrowserMode() {
 		return nil
 	}
 	client, tok, isHost := s.activeClientAndToken("")
@@ -628,19 +881,21 @@ func (s *Service) handleLoginLoopbackHooks(ctx context.Context, path string, bod
 		if acctID == "" && loginTrimmed != defaultDesktopLoginSentinel {
 			acctID = proxy.ActiveAccount()
 		}
-		if loginTrimmed != "" && acctID != "" {
+		if loginTrimmed != "" && loginTrimmed != defaultDesktopLoginSentinel && acctID != "" {
 			proxy.BindLoginAccount(loginTrimmed, acctID)
 		}
-		if port, ok := ExtractOAuthCallbackPort(payload.URL); ok {
-			if err := proxy.AllowOAuthCallback(loginTrimmed, acctID, port, defaultOAuthCallbackTTL); err != nil {
-				s.logger.Warn("refused OAuth callback port allowlist",
-					slog.String("source", "browser"),
-					slog.Int("port", port),
-					slog.Any("error", err),
-				)
-				return
+		if loginTrimmed != "" && loginTrimmed != defaultDesktopLoginSentinel {
+			if port, ok := ExtractOAuthCallbackPort(payload.URL); ok {
+				if err := proxy.AllowOAuthCallback(loginTrimmed, acctID, port, defaultOAuthCallbackTTL); err != nil {
+					s.logger.Warn("refused OAuth callback port allowlist",
+						slog.String("source", "browser"),
+						slog.Int("port", port),
+						slog.Any("error", err),
+					)
+					return
+				}
+				_ = s.PushRuntimePolicy(ctx)
 			}
-			_ = s.PushRuntimePolicy(ctx)
 		}
 	case "/login-finish":
 		var payload struct {
@@ -668,7 +923,7 @@ func (s *Service) handleLoopbackPorts(c *gin.Context) {
 	}
 	switch strings.ToLower(strings.TrimSpace(req.Action)) {
 	case "allow", "add":
-		if err := proxy.AllowPreviewPort(req.Port, defaultPreviewPortTTL); err != nil {
+		if err := proxy.AllowPreviewPortForAccount(proxy.ActiveAccount(), req.Port, defaultPreviewPortTTL); err != nil {
 			core.AbortError(c, http.StatusBadRequest, err.Error())
 			return
 		}

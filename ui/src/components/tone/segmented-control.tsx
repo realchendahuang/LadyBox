@@ -10,6 +10,7 @@ export interface ToneSegmentedOption<T extends string> {
   value: T;
   label: React.ReactNode;
   icon?: React.ReactNode;
+  title?: string;
   disabled?: boolean;
 }
 
@@ -20,6 +21,7 @@ export interface ToneSegmentedControlProps<T extends string> {
   defaultValue?: T;
   onChange?: (value: T) => void;
   size?: "sm" | "md";
+  disabled?: boolean;
   /** @deprecated Retained as a no-op for backward compatibility. */
   surface?: "default" | "glass";
   appearance?: "surface" | "solid";
@@ -45,6 +47,7 @@ export function ToneSegmentedControl<T extends string>({
   defaultValue,
   onChange,
   size = "sm",
+  disabled: groupDisabled = false,
   surface = "glass",
   appearance = "surface",
   rounded,
@@ -68,7 +71,7 @@ export function ToneSegmentedControl<T extends string>({
   const motionMode = useToneMotionMode();
   const reduced = motionMode !== "normal";
   const isSolid = appearance === "solid";
-  const isPill = rounded === "pill";
+  const isPill = rounded !== "default";
   const trackRadiusClass = isPill
     ? "rounded-[var(--tone-radius-pill)]"
     : "rounded-[var(--tone-radius-md)]";
@@ -111,10 +114,12 @@ export function ToneSegmentedControl<T extends string>({
       ? "h-[calc(var(--tone-control-h-sm)-8px)] px-3 text-[length:var(--tone-text-sm)]"
       : "h-[calc(var(--tone-control-h-md)-8px)] px-3.5 text-[length:var(--tone-text-caption)]";
 
-  const enabledIndices = options.map((o, i) => (o.disabled ? -1 : i)).filter((i) => i >= 0);
+  const enabledIndices = options
+    .map((o, i) => (groupDisabled || o.disabled ? -1 : i))
+    .filter((i) => i >= 0);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
-    if (enabledIndices.length === 0) return;
+    if (groupDisabled || enabledIndices.length === 0) return;
     let nextIdx: number | null = null;
     if (e.key === "ArrowRight" || e.key === "ArrowDown") {
       const pos = enabledIndices.indexOf(idx);
@@ -130,19 +135,20 @@ export function ToneSegmentedControl<T extends string>({
     if (nextIdx !== null) {
       e.preventDefault();
       const target = options[nextIdx];
-      if (target && !target.disabled) {
+      if (target && !groupDisabled && !target.disabled) {
         selectValue(target.value);
         tabRefs.current[nextIdx]?.focus();
       }
     }
   };
 
-  const hasActive = options.some((o) => o.value === value && !o.disabled);
+  const hasActive = options.some((o) => o.value === value && !groupDisabled && !o.disabled);
   const firstEnabledIdx = enabledIndices[0] ?? 0;
 
   const radioButtons = options.map((opt, idx) => {
+    const itemDisabled = groupDisabled || Boolean(opt.disabled);
     const active = opt.value === value;
-    const hovered = hoveredVal === opt.value && !active && !opt.disabled;
+    const hovered = hoveredVal === opt.value && !active && !itemDisabled;
     const isFocusable = active || (!hasActive && idx === firstEnabledIdx);
     return (
       // biome-ignore lint/a11y/useSemanticElements: segmented control uses custom button radios with spring pill indicator
@@ -153,29 +159,33 @@ export function ToneSegmentedControl<T extends string>({
         }}
         type="button"
         role="radio"
-        tabIndex={opt.disabled ? -1 : isFocusable ? 0 : -1}
-        disabled={opt.disabled}
+        title={opt.title}
+        data-slot="segmented-item"
+        data-state={active ? "checked" : "unchecked"}
+        data-motion-pill="true"
+        tabIndex={itemDisabled ? -1 : isFocusable ? 0 : -1}
+        disabled={itemDisabled}
         aria-checked={active}
         onMouseEnter={() => {
-          if (!opt.disabled) setHoveredVal(opt.value);
+          if (!itemDisabled) setHoveredVal(opt.value);
         }}
         onPointerDown={(e) => {
-          if (!opt.disabled && e.button === 0) setPressedVal(opt.value);
+          if (!itemDisabled && e.button === 0) setPressedVal(opt.value);
         }}
         onKeyDown={(e) => handleKeyDown(e, idx)}
         onClick={() => {
-          if (!opt.disabled) selectValue(opt.value);
+          if (!itemDisabled) selectValue(opt.value);
         }}
         className={toneCn(
-          "tone-focus relative inline-flex items-center justify-center gap-1.5 font-medium whitespace-nowrap transition-colors duration-[var(--tone-dur-micro)] ease-[var(--tone-ease-out)]",
+          "tone-segmented-item tone-focus relative inline-flex items-center justify-center gap-1.5 font-medium whitespace-nowrap transition-colors duration-[var(--tone-dur-micro)] ease-[var(--tone-ease-out)]",
           itemRadiusClass,
           fullWidth && "min-w-0 flex-1",
           active
             ? isSolid
               ? "text-[var(--tone-ink-on-primary)]"
               : "text-[var(--tone-ink)]"
-            : "text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]",
-          opt.disabled ? "cursor-not-allowed opacity-45" : "cursor-pointer",
+            : "text-[var(--tone-ink-secondary)] hover:text-[var(--tone-ink)]",
+          itemDisabled ? "cursor-not-allowed opacity-45" : "cursor-pointer",
           padClass,
         )}
       >
@@ -201,7 +211,7 @@ export function ToneSegmentedControl<T extends string>({
               itemRadiusClass,
               isSolid
                 ? "bg-[var(--tone-primary)] shadow-[var(--tone-shadow-xs)]"
-                : "tone-glass-pill-active bg-[var(--tone-control-thumb)]",
+                : "tone-segmented-pill",
             )}
           />
         )}
@@ -229,11 +239,12 @@ export function ToneSegmentedControl<T extends string>({
       <div
         ref={ref}
         role="radiogroup"
+        data-slot="segmented-control"
         aria-label={resolvedAriaLabel}
         onMouseLeave={() => setHoveredVal(null)}
         style={{ fontFamily: "var(--tone-font-sans)" }}
         className={toneCn(
-          "relative max-w-full items-center gap-0.5 overflow-visible bg-[var(--tone-control-track)] p-1 select-none",
+          "tone-segmented relative max-w-full items-center gap-1 overflow-visible bg-transparent p-0.5 select-none",
           trackRadiusClass,
           fullWidth ? "flex w-full" : "inline-flex",
           className,

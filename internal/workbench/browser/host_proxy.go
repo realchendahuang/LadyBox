@@ -93,12 +93,13 @@ type HostBrowserProxy struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	mu            sync.Mutex
-	closed        bool
-	activeAccount string
-	loginAccounts map[string]string       // loginID -> accountID
-	loopbackAllow map[int][]loopbackGrant // port -> active grants
-	activeConns   map[*trackedProxyConn]struct{}
+	mu              sync.Mutex
+	closed          bool
+	activeAccount   string
+	loginAccounts   map[string]string       // loginID -> accountID
+	revokedAccounts map[string]string       // accountID -> quarantine reason
+	loopbackAllow   map[int][]loopbackGrant // port -> active grants
+	activeConns     map[*trackedProxyConn]struct{}
 }
 
 // StartHostBrowserProxy starts a Fail-Closed loopback proxy on 127.0.0.1:0.
@@ -121,17 +122,18 @@ func StartHostBrowserProxy(parent context.Context, cfg HostBrowserProxyConfig) (
 	}
 	ctx, cancel := context.WithCancel(parent)
 	p := &HostBrowserProxy{
-		cfg:           cfg,
-		logger:        logger,
-		ln:            ln,
-		port:          tcpAddr.Port,
-		token:         core.RandomToken(),
-		ctx:           ctx,
-		cancel:        cancel,
-		activeAccount: "default",
-		loginAccounts: make(map[string]string),
-		loopbackAllow: make(map[int][]loopbackGrant),
-		activeConns:   make(map[*trackedProxyConn]struct{}),
+		cfg:             cfg,
+		logger:          logger,
+		ln:              ln,
+		port:            tcpAddr.Port,
+		token:           core.RandomToken(),
+		ctx:             ctx,
+		cancel:          cancel,
+		activeAccount:   "default",
+		loginAccounts:   make(map[string]string),
+		revokedAccounts: make(map[string]string),
+		loopbackAllow:   make(map[int][]loopbackGrant),
+		activeConns:     make(map[*trackedProxyConn]struct{}),
 	}
 	p.wg.Add(1)
 	go p.acceptLoop()
@@ -262,11 +264,17 @@ func (p *HostBrowserProxy) AllowOAuthCallback(loginID, accountID string, port in
 	if p.isForbiddenHostPort(port) {
 		return fmt.Errorf("loopback port %d is forbidden", port)
 	}
+	loginID = strings.TrimSpace(loginID)
+	if loginID == "" || loginID == defaultDesktopLoginSentinel {
+		return errors.New("oauth callback requires an explicit dynamic login session id")
+	}
 	if ttl <= 0 {
 		ttl = defaultOAuthCallbackTTL
 	}
-	loginID = strings.TrimSpace(loginID)
 	accountID = strings.TrimSpace(accountID)
+	if accountID == "" {
+		accountID = "default"
+	}
 	now := time.Now()
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -349,8 +357,19 @@ func (p *HostBrowserProxy) RevokeOAuthLogin(loginID string) {
 	}
 }
 
-// AllowPreviewPort registers an explicit VM localhost preview port forwarded via AF_VSOCK:9002.
+// AllowPreviewPort registers an explicit VM localhost preview port bound to
+// the currently active account and forwarded via AF_VSOCK:9002.
 func (p *HostBrowserProxy) AllowPreviewPort(port int, ttl time.Duration) error {
+	if p == nil {
+		return errors.New("host browser proxy unavailable")
+	}
+	return p.AllowPreviewPortForAccount(p.ActiveAccount(), port, ttl)
+}
+
+// AllowPreviewPortForAccount registers an explicit VM localhost preview port
+// bound strictly to accountID so sibling accounts, incognito, and audit
+// partitions cannot reach it.
+func (p *HostBrowserProxy) AllowPreviewPortForAccount(accountID string, port int, ttl time.Duration) error {
 	if p == nil {
 		return errors.New("host browser proxy unavailable")
 	}
@@ -360,6 +379,10 @@ func (p *HostBrowserProxy) AllowPreviewPort(port int, ttl time.Duration) error {
 	if ttl <= 0 {
 		ttl = defaultPreviewPortTTL
 	}
+	acct := strings.TrimSpace(accountID)
+	if acct == "" {
+		acct = "default"
+	}
 	now := time.Now()
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -367,7 +390,7 @@ func (p *HostBrowserProxy) AllowPreviewPort(port int, ttl time.Duration) error {
 	grants := p.loopbackAllow[port]
 	updated := false
 	for i := range grants {
-		if grants[i].kind == "preview" {
+		if grants[i].kind == "preview" && grants[i].accountID == acct {
 			grants[i].expiresAt = now.Add(ttl)
 			updated = true
 			break
@@ -377,6 +400,7 @@ func (p *HostBrowserProxy) AllowPreviewPort(port int, ttl time.Duration) error {
 		grants = append(grants, loopbackGrant{
 			port:      port,
 			kind:      "preview",
+			accountID: acct,
 			expiresAt: now.Add(ttl),
 		})
 	}
@@ -384,12 +408,16 @@ func (p *HostBrowserProxy) AllowPreviewPort(port int, ttl time.Duration) error {
 	return nil
 }
 
-// RevokePreviewPort removes a VM localhost preview port from the loopback allowlist.
+// RevokePreviewPort removes a VM localhost preview port from the loopback
+// allowlist and immediately severs all active connections targeting that port
+// that are no longer authorized by an active OAuth login grant.
 func (p *HostBrowserProxy) RevokePreviewPort(port int) {
 	if p == nil {
 		return
 	}
+	var toClose []*trackedProxyConn
 	p.mu.Lock()
+	remainingOAuthLogins := make(map[string]bool)
 	if grants, ok := p.loopbackAllow[port]; ok {
 		kept := grants[:0]
 		for _, g := range grants {
@@ -397,6 +425,9 @@ func (p *HostBrowserProxy) RevokePreviewPort(port int) {
 				continue
 			}
 			kept = append(kept, g)
+			if g.kind == "oauth" && g.loginID != "" {
+				remainingOAuthLogins["login:"+g.loginID] = true
+			}
 		}
 		if len(kept) == 0 {
 			delete(p.loopbackAllow, port)
@@ -404,7 +435,21 @@ func (p *HostBrowserProxy) RevokePreviewPort(port int) {
 			p.loopbackAllow[port] = kept
 		}
 	}
+	for tc := range p.activeConns {
+		if tc.loopbackPort == port && !remainingOAuthLogins[tc.username] {
+			toClose = append(toClose, tc)
+			delete(p.activeConns, tc)
+		}
+	}
 	p.mu.Unlock()
+	for _, tc := range toClose {
+		if tc.client != nil {
+			_ = tc.client.Close()
+		}
+		if tc.upstream != nil {
+			_ = tc.upstream.Close()
+		}
+	}
 }
 
 // AllowedLoopbackPorts returns the sorted list of currently allowlisted VM loopback ports.
@@ -447,6 +492,10 @@ func (p *HostBrowserProxy) lookupAllowedLoopback(username string, port int) (acc
 		return "", false
 	}
 	u := strings.TrimSpace(username)
+	// Never allow incognito or audit partitions to reach VM loopback ports.
+	if u == "audit" || strings.HasPrefix(u, "audit:") || strings.HasPrefix(u, "incognito:") {
+		return "", false
+	}
 	callerLoginID := ""
 	if rest, hasLogin := strings.CutPrefix(u, "login:"); hasLogin {
 		callerLoginID = strings.TrimSpace(rest)
@@ -463,28 +512,50 @@ func (p *HostBrowserProxy) lookupAllowedLoopback(username string, port int) (acc
 	}
 	for _, g := range grants {
 		if g.kind == "preview" {
-			return callerAcct, true
-		}
-		if g.kind == "oauth" {
-			if u == "audit" || strings.HasPrefix(u, "audit:") || strings.HasPrefix(u, "incognito:") {
-				continue
-			}
-			if callerLoginID != "" && g.loginID != "" && callerLoginID != g.loginID {
+			// Preview ports are strictly bound to their owning regular account
+			// partition; login/incognito/audit/sibling accounts are rejected.
+			if callerLoginID != "" {
 				continue
 			}
 			grantAcct := strings.TrimSpace(g.accountID)
 			if grantAcct == "" {
 				grantAcct = "default"
 			}
-			if callerLoginID != "" && callerLoginID == g.loginID {
-				return grantAcct, true
-			}
 			if callerAcct == grantAcct {
 				return grantAcct, true
 			}
 		}
+		if g.kind == "oauth" {
+			// OAuth callback ports are restricted strictly to the matching
+			// ephemeral login:<loginID> session; regular web pages cannot probe them.
+			if callerLoginID == "" || g.loginID == "" || callerLoginID != g.loginID {
+				continue
+			}
+			grantAcct := strings.TrimSpace(g.accountID)
+			if grantAcct == "" {
+				grantAcct = "default"
+			}
+			return grantAcct, true
+		}
 	}
 	return "", false
+}
+
+func isAllowedOAuthCallbackPath(rawPath string) bool {
+	p := strings.TrimSpace(rawPath)
+	if strings.Contains(p, "..") {
+		return false
+	}
+	if p == "" || p == "/" {
+		return true
+	}
+	lower := strings.ToLower(p)
+	for _, prefix := range []string{"/callback", "/oauth/callback", "/auth/callback", "/cb"} {
+		if lower == prefix || strings.HasPrefix(lower, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // ExtractOAuthCallbackPort parses a Claude OAuth authorization URL's redirect_uri
@@ -505,6 +576,9 @@ func ExtractOAuthCallbackPort(rawURL string) (int, bool) {
 	}
 	host := strings.ToLower(ru.Hostname())
 	if host != "localhost" && host != "127.0.0.1" && host != "::1" {
+		return 0, false
+	}
+	if !isAllowedOAuthCallbackPath(ru.Path) {
 		return 0, false
 	}
 	port, err := strconv.Atoi(ru.Port())
@@ -566,6 +640,75 @@ func (p *HostBrowserProxy) CloseAccountConnections(accountID string) {
 	}
 }
 
+// RevokeAccountEgress quarantines accountID in the host browser proxy: all
+// live tunnels belonging to accountID are immediately severed and future public
+// egress dials for accountID fail closed with cage.ErrGateClosed until cleared.
+func (p *HostBrowserProxy) RevokeAccountEgress(accountID, reason string) int {
+	if p == nil {
+		return 0
+	}
+	id := strings.TrimSpace(accountID)
+	if id == "" {
+		return 0
+	}
+	cleanReason := strings.TrimSpace(reason)
+	if cleanReason == "" {
+		cleanReason = "account egress revoked"
+	}
+	var conns []*trackedProxyConn
+	p.mu.Lock()
+	if p.revokedAccounts == nil {
+		p.revokedAccounts = make(map[string]string)
+	}
+	p.revokedAccounts[id] = cleanReason
+	for tc := range p.activeConns {
+		if tc.accountID == id {
+			conns = append(conns, tc)
+			delete(p.activeConns, tc)
+		}
+	}
+	p.mu.Unlock()
+	for _, tc := range conns {
+		if tc.client != nil {
+			_ = tc.client.Close()
+		}
+		if tc.upstream != nil {
+			_ = tc.upstream.Close()
+		}
+	}
+	return len(conns)
+}
+
+// ClearAccountEgressRevoke lifts a per-account egress quarantine previously
+// installed via RevokeAccountEgress.
+func (p *HostBrowserProxy) ClearAccountEgressRevoke(accountID string) {
+	if p == nil {
+		return
+	}
+	id := strings.TrimSpace(accountID)
+	if id == "" {
+		return
+	}
+	p.mu.Lock()
+	delete(p.revokedAccounts, id)
+	p.mu.Unlock()
+}
+
+// AccountRevoked reports whether accountID is currently quarantined.
+func (p *HostBrowserProxy) AccountRevoked(accountID string) (string, bool) {
+	if p == nil {
+		return "", false
+	}
+	id := strings.TrimSpace(accountID)
+	if id == "" {
+		return "", false
+	}
+	p.mu.Lock()
+	reason, ok := p.revokedAccounts[id]
+	p.mu.Unlock()
+	return reason, ok
+}
+
 // Close stops accepting new proxy connections and closes all active tunnels.
 func (p *HostBrowserProxy) Close() error {
 	if p == nil {
@@ -594,7 +737,8 @@ func (p *HostBrowserProxy) trackConn(username, accountID string, loopbackPort in
 		upstream:     upstream,
 	}
 	p.mu.Lock()
-	if p.closed {
+	_, accountRevoked := p.revokedAccounts[accountID]
+	if p.closed || (loopbackPort == 0 && accountID != "" && accountRevoked) {
 		p.mu.Unlock()
 		_ = client.Close()
 		_ = upstream.Close()
@@ -788,6 +932,9 @@ func (p *HostBrowserProxy) dialTarget(ctx context.Context, username, host string
 		return nil, "", 0, cage.ErrGateClosed
 	}
 	accountID := p.resolveAccountForProxyUser(username)
+	if reason, revoked := p.AccountRevoked(accountID); revoked {
+		return nil, "", 0, fmt.Errorf("%w: %s", cage.ErrGateClosed, reason)
+	}
 	conn, err := p.cfg.DialEgress(ctx, accountID, target)
 	if err != nil {
 		return nil, "", 0, err

@@ -11,10 +11,16 @@ import {
   useState,
 } from "react";
 import { normalizeURL, writeClipboard } from "../../api";
+import {
+  closeSecureLogin,
+  getSecureLoginStatus,
+  openSecureLogin,
+  type SecureLoginSource,
+} from "../../api/secure-login";
 import type { DownloadItem } from "../../browser-downloads";
 import type { ClaudeAccountProfile, ClaudeExitNode } from "../../claude-accounts";
 import { AnimatePresence, MOTION_EASE, m } from "../../motion";
-import { isNativeBrowserAvailable } from "../../native-browser";
+import { type FailClosedBlockReason, isNativeBrowserAvailable } from "../../native-browser";
 import { isGuestLocalURL } from "../../safety-state";
 import {
   DEFAULT_BROWSER_DRAWER_WIDTH,
@@ -211,13 +217,27 @@ export function IdeWorkspaceView({
   const setBrowserDrawerExpanded = useIdeStore((state) => state.setBrowserDrawerExpanded);
   const browserDisplayMode = useIdeStore((state) => state.browserDisplayMode);
   const setBrowserDisplayMode = useIdeStore((state) => state.setBrowserDisplayMode);
+  const secureLoginState = useIdeStore((state) => state.secureLoginState);
+  const secureLoginEventSeq = useIdeStore((state) => state.secureLoginEventSeq);
+  const applySecureLoginState = useIdeStore((state) => state.applySecureLoginState);
+  const resetSecureLoginState = useIdeStore((state) => state.resetSecureLoginState);
   const nativeBrowser = isNativeBrowserAvailable();
 
+  const [secureLoginBusy, setSecureLoginBusy] = useState(false);
   const [drawerZoom, setDrawerZoom] = useState(1);
   const [drawerAddress, setDrawerAddress] = useState("");
   const [bypassOfflineUrl, setBypassOfflineUrl] = useState("");
   const [nativeLoading, setNativeLoading] = useState(false);
-  const [failClosedBlocked, setFailClosedBlocked] = useState(false);
+  const [failClosedBlock, setFailClosedBlock] = useState<{
+    blocked: boolean;
+    reason?: FailClosedBlockReason;
+  }>({ blocked: false });
+  const handleBlockedChange = useCallback(
+    (blocked: boolean, detail?: { reason?: FailClosedBlockReason }) => {
+      setFailClosedBlock(blocked ? { blocked: true, reason: detail?.reason } : { blocked: false });
+    },
+    [],
+  );
   const [isResizingDrawer, setIsResizingDrawer] = useState(false);
   const [dragDrawerWidth, setDragDrawerWidth] = useState<number | null>(null);
   const [findOpen, setFindOpen] = useState(false);
@@ -623,9 +643,11 @@ export function IdeWorkspaceView({
   useEffect(() => {
     if (!workspaceVisible) return undefined;
     const onExternalUrl = (event: Event) => {
+      if (event.defaultPrevented) return;
       const detail = (event as CustomEvent<{ url?: unknown }>).detail;
       const url = typeof detail?.url === "string" ? detail.url.trim() : "";
       if (!url || !/^https?:\/\//i.test(url)) return;
+      event.preventDefault();
       setBrowserDrawerOpen(true);
       if (!ready) {
         onNotify("浏览器尚未就绪");
@@ -636,6 +658,120 @@ export function IdeWorkspaceView({
     window.addEventListener("cage-open-external-url", onExternalUrl);
     return () => window.removeEventListener("cage-open-external-url", onExternalUrl);
   }, [onBrowserAction, onNotify, ready, setBrowserDrawerOpen, workspaceVisible]);
+
+  // Hydrate initial VM Secure Login Pod status when the workspace becomes ready, and clear on stop.
+  useEffect(() => {
+    if (!ready || !running) {
+      resetSecureLoginState();
+      return undefined;
+    }
+    if (!workspaceVisible) return undefined;
+    let cancelled = false;
+    void getSecureLoginStatus()
+      .then((status) => {
+        if (cancelled || !status || typeof status.active !== "boolean") return;
+        applySecureLoginState(status);
+      })
+      .catch(() => {
+        // Ignore hydration failures when backend is restarting or in mocked tests.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [applySecureLoginState, ready, resetSecureLoginState, running, workspaceVisible]);
+
+  // Auto-open the browser drawer when Control WS activates the VM Secure Login Pod (e.g. Claude CLI OAuth).
+  const prevSecureLoginActiveRef = useRef(false);
+  const prevSecureLoginSeqRef = useRef(secureLoginEventSeq);
+  useEffect(() => {
+    const wasActive = prevSecureLoginActiveRef.current;
+    const prevSeq = prevSecureLoginSeqRef.current;
+    prevSecureLoginActiveRef.current = secureLoginState.active;
+    prevSecureLoginSeqRef.current = secureLoginEventSeq;
+
+    if (!workspaceVisible || !secureLoginState.active) return;
+    const justActivated = !wasActive;
+    const freshOAuthPush =
+      secureLoginEventSeq !== prevSeq &&
+      secureLoginState.source === "oauth" &&
+      (secureLoginState.phase === "installing" ||
+        secureLoginState.phase === "starting" ||
+        secureLoginState.phase === "ready");
+    if (justActivated || freshOAuthPush) {
+      setBrowserDrawerOpen(true);
+    }
+  }, [
+    secureLoginEventSeq,
+    secureLoginState.active,
+    secureLoginState.phase,
+    secureLoginState.source,
+    setBrowserDrawerOpen,
+    workspaceVisible,
+  ]);
+
+  const activeAccountId = ideStatus?.active_account_id || "default";
+
+  const handleOpenSecureLogin = useCallback(
+    (url?: string, source: SecureLoginSource = "manual", accountId?: string) => {
+      if (secureLoginBusy) return;
+      setSecureLoginBusy(true);
+      const targetAccountId = accountId || activeAccountId;
+      void openSecureLogin({
+        ...(url ? { url } : {}),
+        ...(targetAccountId ? { account_id: targetAccountId } : {}),
+        source,
+      })
+        .then((res) => {
+          if (!mountedRef.current) return;
+          if (res && typeof res.active === "boolean") {
+            applySecureLoginState(res);
+          } else {
+            applySecureLoginState({
+              active: true,
+              phase: "starting",
+              engine: "",
+              account_id: targetAccountId,
+              ...(url ? { url } : {}),
+              source,
+            });
+          }
+          setBrowserDrawerOpen(true);
+        })
+        .catch((error) => {
+          if (!mountedRef.current) return;
+          onNotify(error instanceof Error ? error.message : String(error));
+        })
+        .finally(() => {
+          if (mountedRef.current) {
+            setSecureLoginBusy(false);
+          }
+        });
+    },
+    [activeAccountId, applySecureLoginState, onNotify, secureLoginBusy, setBrowserDrawerOpen],
+  );
+
+  const handleCloseSecureLogin = useCallback(() => {
+    if (secureLoginBusy) return;
+    setSecureLoginBusy(true);
+    void closeSecureLogin({ stop_display: true })
+      .then((res) => {
+        if (!mountedRef.current) return;
+        if (res && typeof res.active === "boolean") {
+          applySecureLoginState(res);
+        } else {
+          resetSecureLoginState();
+        }
+      })
+      .catch((error) => {
+        if (!mountedRef.current) return;
+        onNotify(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => {
+        if (mountedRef.current) {
+          setSecureLoginBusy(false);
+        }
+      });
+  }, [applySecureLoginState, onNotify, resetSecureLoginState, secureLoginBusy]);
 
   const projects = sessionsData?.projects ?? [];
   const activeProjectMeta = useMemo(
@@ -776,7 +912,7 @@ export function IdeWorkspaceView({
   }, [browserDrawerOpen, browserDrawerExpanded, browserDisplayMode, useVerticalTabs]);
 
   const handleDrawerResizePointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLHRElement>) => {
+    (event: ReactPointerEvent<HTMLElement>) => {
       if (event.button !== 0) return;
       event.preventDefault();
       const target = event.currentTarget;
@@ -798,7 +934,7 @@ export function IdeWorkspaceView({
   );
 
   const handleDrawerResizePointerMove = useCallback(
-    (event: ReactPointerEvent<HTMLHRElement>) => {
+    (event: ReactPointerEvent<HTMLElement>) => {
       const drag = dragStartRef.current;
       if (!drag) return;
       const delta = drag.startX - event.clientX;
@@ -814,7 +950,7 @@ export function IdeWorkspaceView({
   );
 
   const finishDrawerResize = useCallback(
-    (event: ReactPointerEvent<HTMLHRElement>) => {
+    (event: ReactPointerEvent<HTMLElement>) => {
       const drag = dragStartRef.current;
       if (!drag) return;
       try {
@@ -929,6 +1065,121 @@ export function IdeWorkspaceView({
   const activeSessionDisplayTitle =
     activeSessionMeta?.custom_title?.trim() || activeSessionMeta?.title;
 
+  const handleNewConversationCb = useCallback(
+    (proj?: string) => {
+      void newConversation(proj);
+    },
+    [newConversation],
+  );
+  const handleSelectProjectCb = useCallback(
+    (proj: string) => {
+      void selectProject(proj);
+    },
+    [selectProject],
+  );
+  const handleSelectSessionCb = useCallback(
+    (proj: string, sessId: string) => {
+      void openSession(proj, sessId);
+    },
+    [openSession],
+  );
+  const handleManageSessionCb = useCallback(
+    (
+      proj: string,
+      sessId: string,
+      action: "pin" | "unpin" | "rename" | "delete",
+      title?: string,
+    ) => {
+      void manageSession(proj, sessId, action, title);
+    },
+    [manageSession],
+  );
+  const handleRefreshSessionsCb = useCallback(() => {
+    void sessionsQuery.refetch();
+  }, [sessionsQuery]);
+  const handleSwitchAccountCb = useCallback(
+    (id: string) => {
+      void switchAccount(id);
+    },
+    [switchAccount],
+  );
+  const handleActivateProviderCb = useCallback(
+    (id: string) => {
+      void switchProvider(id);
+    },
+    [switchProvider],
+  );
+  const handleSwitchProviderModelCb = useMemo(
+    () =>
+      onSwitchProviderModel
+        ? (id: string, model: string) => {
+            void onSwitchProviderModel(id, model);
+          }
+        : undefined,
+    [onSwitchProviderModel],
+  );
+  const handleOpenProjectTerminalCb = useCallback(
+    (proj: string) => {
+      void toggleTerminal(proj);
+    },
+    [toggleTerminal],
+  );
+  const handleToggleLayoutModeCb = useCallback(() => {
+    void toggleLayoutMode();
+  }, [toggleLayoutMode]);
+  const handleToggleTerminalCb = useCallback(() => {
+    void toggleTerminal();
+  }, [toggleTerminal]);
+  const handleNewTerminalCb = useCallback(() => {
+    void newTerminal();
+  }, [newTerminal]);
+  const handleAttachImageCb = useCallback(() => {
+    void handleAttachImage();
+  }, [handleAttachImage]);
+  const handleReloadViewportCb = useCallback(() => {
+    void selectProject(activeProject, true);
+  }, [activeProject, selectProject]);
+  const handleRefreshDiffCb = useCallback(() => {
+    void diffQuery.refetch();
+  }, [diffQuery]);
+  const handleCloseDiffDrawerCb = useCallback(() => {
+    setDiffDrawerOpen(false);
+  }, []);
+  const handleRefreshHandoffCb = useCallback(() => {
+    void fetchHandoff();
+  }, [fetchHandoff]);
+  const handleCopyHandoffCb = useCallback(
+    (summary: string) => {
+      void writeClipboard(summary)
+        .then(() => onNotify("已复制上下文接力摘要"))
+        .catch(() => onFallbackClipboard(summary, "已复制上下文接力摘要"));
+    },
+    [onFallbackClipboard, onNotify],
+  );
+  const handleInjectCurrentHandoffCb = useCallback(
+    (summary: string) => {
+      setHandoffOpen(false);
+      void deliverPromptToClaude(`${summary.trimEnd()}\n\n`, {
+        insertedToast: "已注入上下文接力",
+        copiedToast: "已复制上下文接力摘要",
+        project: activeProject,
+      });
+    },
+    [activeProject, deliverPromptToClaude],
+  );
+  const handleSwitchAndHandoffCb = useCallback(
+    (
+      target: { kind: "account"; id: string } | { kind: "provider"; id: string },
+      summary: string,
+    ) => {
+      void handleSwitchAndHandoff(target, summary);
+    },
+    [handleSwitchAndHandoff],
+  );
+  const handleCloseHandoffCb = useCallback(() => {
+    setHandoffOpen(false);
+  }, []);
+
   return (
     <div className="ide-workspace-shell flex min-h-0 min-w-0 flex-1 overflow-hidden bg-transparent">
       <input
@@ -976,28 +1227,22 @@ export function IdeWorkspaceView({
                 sessionsQuery.error ? sessionsQuery.error.message : sessionsData?.error || ""
               }
               busy={busy}
-              onNewConversation={(proj) => void newConversation(proj)}
-              onSelectProject={(proj) => void selectProject(proj)}
-              onSelectSession={(proj, sessId) => void openSession(proj, sessId)}
-              onManageSession={(proj, sessId, action, title) =>
-                void manageSession(proj, sessId, action, title)
-              }
+              onNewConversation={handleNewConversationCb}
+              onSelectProject={handleSelectProjectCb}
+              onSelectSession={handleSelectSessionCb}
+              onManageSession={handleManageSessionCb}
               onOpenHandoff={handleOpenHandoff}
-              onRefreshSessions={() => void sessionsQuery.refetch()}
+              onRefreshSessions={handleRefreshSessionsCb}
               onOpenProject={onOpenProject}
               onCreateProject={onCreateProject}
               onManageProject={onManageProject}
-              onSwitchAccount={(id) => void switchAccount(id)}
-              onActivateProvider={(id) => void switchProvider(id)}
-              onSwitchProviderModel={
-                onSwitchProviderModel
-                  ? (id, model) => void onSwitchProviderModel(id, model)
-                  : undefined
-              }
+              onSwitchAccount={handleSwitchAccountCb}
+              onActivateProvider={handleActivateProviderCb}
+              onSwitchProviderModel={handleSwitchProviderModelCb}
               onRefreshProviders={onRefreshProviders}
               onManageAccounts={onManageAccounts}
               onManageProviders={onManageProviders}
-              onOpenProjectTerminal={(proj) => void toggleTerminal(proj)}
+              onOpenProjectTerminal={handleOpenProjectTerminalCb}
               onOpenSettings={onOpenSettings}
             />
           </m.div>
@@ -1014,7 +1259,7 @@ export function IdeWorkspaceView({
           ref={mainFrameRef}
           aria-hidden={isFullBrowser || undefined}
           inert={isFullBrowser || undefined}
-          className={`ide-main-frame relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] ${
+          className={`ide-main-frame relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] ${
             isResizingDrawer ? "pointer-events-none" : ""
           } ${isFullBrowser ? "pointer-events-none invisible absolute inset-0 -z-10" : ""}`}
         >
@@ -1047,21 +1292,17 @@ export function IdeWorkspaceView({
             modePending={modePending}
             setupProxy={setupProxy}
             isOffline={isOffline}
-            onToggleLayoutMode={() => void toggleLayoutMode()}
-            onToggleTerminal={() => void toggleTerminal()}
-            onNewTerminal={() => void newTerminal()}
-            onAttachImage={() => void handleAttachImage()}
+            onToggleLayoutMode={handleToggleLayoutModeCb}
+            onToggleTerminal={handleToggleTerminalCb}
+            onNewTerminal={handleNewTerminalCb}
+            onAttachImage={handleAttachImageCb}
             onToggleDiffDrawer={toggleDiffDrawer}
             onOpenHandoff={handleOpenHandoff}
-            onSwitchAccount={(id) => void switchAccount(id)}
-            onActivateProvider={(id) => void switchProvider(id)}
-            onSwitchProviderModel={
-              onSwitchProviderModel
-                ? (id, model) => void onSwitchProviderModel(id, model)
-                : undefined
-            }
+            onSwitchAccount={handleSwitchAccountCb}
+            onActivateProvider={handleActivateProviderCb}
+            onSwitchProviderModel={handleSwitchProviderModelCb}
             onManageAccounts={onManageAccounts}
-            onReloadViewport={() => void selectProject(activeProject, true)}
+            onReloadViewport={handleReloadViewportCb}
             onManageProviders={onManageProviders}
             onConfigureProxy={onConfigureProxy}
             onOpenSafety={onOpenSafety}
@@ -1105,9 +1346,9 @@ export function IdeWorkspaceView({
                       : ""
                   }
                   revertingPath={revertingDiffPath}
-                  onRefresh={() => void diffQuery.refetch()}
+                  onRefresh={handleRefreshDiffCb}
                   onRevertFile={handleRevertDiffFile}
-                  onClose={() => setDiffDrawerOpen(false)}
+                  onClose={handleCloseDiffDrawerCb}
                 />
               )}
             </AnimatePresence>
@@ -1191,8 +1432,9 @@ export function IdeWorkspaceView({
                 zoom={drawerZoom}
                 onZoomChange={setDrawerZoom}
                 onLoadingChange={setNativeLoading}
-                failClosedBlocked={failClosedBlocked}
-                onBlockedChange={setFailClosedBlocked}
+                failClosedBlocked={failClosedBlock.blocked}
+                failClosedReason={failClosedBlock.reason}
+                onBlockedChange={handleBlockedChange}
                 isOffline={isOffline}
                 setupProxy={setupProxy}
                 showOfflineOverlay={showDrawerOfflineOverlay}
@@ -1264,6 +1506,10 @@ export function IdeWorkspaceView({
                 onOpenSettings={onOpenSettings}
                 onNotify={onNotify}
                 onFallbackClipboard={onFallbackClipboard}
+                secureLoginState={secureLoginState}
+                secureLoginBusy={secureLoginBusy}
+                onOpenSecureLogin={handleOpenSecureLogin}
+                onCloseSecureLogin={handleCloseSecureLogin}
                 onResizePointerDown={handleDrawerResizePointerDown}
                 onResizePointerMove={handleDrawerResizePointerMove}
                 onResizePointerEnd={finishDrawerResize}
@@ -1293,22 +1539,11 @@ export function IdeWorkspaceView({
         activeAccountId={ideStatus?.active_account_id || "default"}
         activeProviderId={resolvedActiveProviderId}
         switchingTarget={handoffSwitching}
-        onRefresh={() => void fetchHandoff()}
-        onCopy={(summary) => {
-          void writeClipboard(summary)
-            .then(() => onNotify("已复制上下文接力摘要"))
-            .catch(() => onFallbackClipboard(summary, "已复制上下文接力摘要"));
-        }}
-        onInjectCurrent={(summary) => {
-          setHandoffOpen(false);
-          void deliverPromptToClaude(`${summary.trimEnd()}\n\n`, {
-            insertedToast: "已注入上下文接力",
-            copiedToast: "已复制上下文接力摘要",
-            project: activeProject,
-          });
-        }}
-        onSwitchAndHandoff={(target, summary) => void handleSwitchAndHandoff(target, summary)}
-        onClose={() => setHandoffOpen(false)}
+        onRefresh={handleRefreshHandoffCb}
+        onCopy={handleCopyHandoffCb}
+        onInjectCurrent={handleInjectCurrentHandoffCb}
+        onSwitchAndHandoff={handleSwitchAndHandoffCb}
+        onClose={handleCloseHandoffCb}
       />
     </div>
   );

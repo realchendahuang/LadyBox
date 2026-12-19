@@ -1,4 +1,5 @@
 import { ArrowRightLeft, LoaderCircle, RefreshCw, Send } from "lucide-react";
+import { memo } from "react";
 import type { ClaudeAccountProfile } from "../../claude-accounts";
 import {
   ToneAlert,
@@ -39,7 +40,7 @@ function accountGuestKey(acc: ClaudeAccountProfile): string {
   return acc.source === "default" ? "default" : acc.profile_id || acc.id;
 }
 
-export function IdeHandoffPopover({
+export const IdeHandoffPopover = memo(function IdeHandoffPopover({
   open,
   loading = false,
   error = "",
@@ -222,4 +223,4 @@ export function IdeHandoffPopover({
       </div>
     </ToneDialog>
   );
-}
+});

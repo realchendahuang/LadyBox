@@ -136,8 +136,9 @@ describe("BrowserDownloads", () => {
       expect(screen.getByText("bundle.zip")).toBeInTheDocument();
       expect(screen.getByText(/正在下载 · 50%/)).toBeInTheDocument();
       const progress = screen.getByRole("progressbar", { name: "bundle.zip 下载进度" });
-      expect(progress).toHaveAttribute("value", "1024");
-      expect(progress).toHaveAttribute("max", "2048");
+      expect(progress).toHaveAttribute("data-slot", "progress");
+      expect(progress).toHaveAttribute("aria-valuenow", "50");
+      expect(progress).toHaveAttribute("aria-valuemax", "100");
     });
   });
 

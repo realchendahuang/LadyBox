@@ -54,12 +54,15 @@ export interface NativeAppearancePayload {
 interface ThemeSwitchState {
   signature: string;
   appliedKeys: Set<string>;
+  lastConfigMotion?: string;
+  lastWrittenMotion?: string;
   raf1?: number;
   raf2?: number;
   fallbackTimer?: ReturnType<typeof setTimeout>;
 }
 
 const documentThemeSwitchState = new WeakMap<Document, ThemeSwitchState>();
+let motionApplyIntent: "passive" | "explicit" | null = null;
 
 function cancelPendingSwitchCleanup(win: Window | null, state: ThemeSwitchState | undefined): void {
   if (!state) return;
@@ -179,6 +182,23 @@ export function applyAppearanceToDocument(
     const resolvedSurface: ToneSurfaceMode =
       !translucent || normalizeToneSurface(appearance.dhSurface) === "solid" ? "solid" : "glass";
     const resolvedMotion = appearance.dhMotion ?? "crisp";
+    const motionIntent = motionApplyIntent;
+    motionApplyIntent = null;
+    const isExplicitMotionChange =
+      motionIntent === "explicit" ||
+      (motionIntent !== "passive" &&
+        prevState?.lastConfigMotion !== undefined &&
+        prevState.lastConfigMotion !== resolvedMotion);
+    // Preserve an externally forced `data-tone-motion="instant"` attribute (e.g., motion audit
+    // harness) during passive hydration or non-motion re-renders; explicit user motion updates
+    // still take effect immediately.
+    const externallyForcedInstant =
+      root.dataset.toneMotion === "instant" &&
+      prevState?.lastWrittenMotion !== "instant" &&
+      !isExplicitMotionChange;
+    const nextWrittenMotion = externallyForcedInstant
+      ? prevState?.lastWrittenMotion
+      : resolvedMotion;
     root.dataset.theme = variant;
     root.dataset.toneMode = variant;
     root.classList.toggle("dark", variant === "dark");
@@ -186,7 +206,9 @@ export function applyAppearanceToDocument(
     root.dataset.toneRadius = appearance.dhRadius;
     root.dataset.toneDensity = resolvedDensity;
     root.dataset.toneSurface = resolvedSurface;
-    root.dataset.toneMotion = resolvedMotion;
+    if (!externallyForcedInstant) {
+      root.dataset.toneMotion = resolvedMotion;
+    }
     root.dataset.toneGlassClarity = appearance.glassClarity ?? "regular";
     root.dataset.highContrast = String(highContrast);
     root.dataset.translucent = String(translucent);
@@ -211,9 +233,19 @@ export function applyAppearanceToDocument(
     root.style.colorScheme = variant;
 
     if (!prevState) {
-      documentThemeSwitchState.set(doc, { signature: nextSignature, appliedKeys: nextKeys });
+      documentThemeSwitchState.set(doc, {
+        signature: nextSignature,
+        appliedKeys: nextKeys,
+        lastConfigMotion: resolvedMotion,
+        lastWrittenMotion: nextWrittenMotion,
+      });
     } else if (isThemeSwitch) {
-      const nextState: ThemeSwitchState = { signature: nextSignature, appliedKeys: nextKeys };
+      const nextState: ThemeSwitchState = {
+        signature: nextSignature,
+        appliedKeys: nextKeys,
+        lastConfigMotion: resolvedMotion,
+        lastWrittenMotion: nextWrittenMotion,
+      };
       documentThemeSwitchState.set(doc, nextState);
 
       const finishSwitch = () => {
@@ -244,10 +276,14 @@ export function applyAppearanceToDocument(
       prevState.fallbackTimer === undefined
     ) {
       prevState.appliedKeys = nextKeys;
+      prevState.lastConfigMotion = resolvedMotion;
+      prevState.lastWrittenMotion = nextWrittenMotion;
       // Preserve in-flight cleanup state on same-signature re-renders; otherwise clear any stray flag.
       delete root.dataset.themeSwitching;
     } else {
       prevState.appliedKeys = nextKeys;
+      prevState.lastConfigMotion = resolvedMotion;
+      prevState.lastWrittenMotion = nextWrittenMotion;
     }
   }
 
@@ -298,7 +334,12 @@ export const useAppearanceStore = create<AppearanceStoreState>()((set, get) => (
   error: "",
 
   setAppearance: (next) => {
-    set({ appearance: normalizeAppearance(next) });
+    const current = get().appearance;
+    const normalized = normalizeAppearance(next);
+    if (normalized.dhMotion !== current.dhMotion) {
+      motionApplyIntent = "explicit";
+    }
+    set({ appearance: normalized });
   },
 
   setSystemDark: (systemDark) => set({ systemDark }),
@@ -313,6 +354,7 @@ export const useAppearanceStore = create<AppearanceStoreState>()((set, get) => (
     try {
       const value = await fetcher();
       const normalized = normalizeAppearance(value);
+      motionApplyIntent = "passive";
       set({ appearance: normalized, loading: false, error: "" });
       try {
         globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(normalized));
@@ -331,6 +373,16 @@ export const useAppearanceStore = create<AppearanceStoreState>()((set, get) => (
       typeof next === "function"
         ? normalizeAppearance(next(current))
         : normalizeAppearance({ ...current, ...next });
+    const explicitMotionUpdate =
+      resolved.dhMotion !== current.dhMotion ||
+      (typeof next === "object" &&
+        next !== null &&
+        next !== current &&
+        "dhMotion" in next &&
+        next.dhMotion !== undefined);
+    if (explicitMotionUpdate) {
+      motionApplyIntent = "explicit";
+    }
     set({ appearance: resolved, saving: true, error: "" });
     const revision = ++updateRevision;
 
@@ -389,6 +441,10 @@ export const useAppearanceStore = create<AppearanceStoreState>()((set, get) => (
   reset: () => {
     updateRevision = 0;
     updateQueue = Promise.resolve(true);
+    motionApplyIntent = null;
+    if (globalThis.document) {
+      documentThemeSwitchState.delete(globalThis.document);
+    }
     set({
       appearance: defaultAppearance,
       systemDark: queryMatches("(prefers-color-scheme: dark)"),

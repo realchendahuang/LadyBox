@@ -54,7 +54,7 @@ export function ToneConfirmDialog({
       maxWidth="sm"
       footer={
         <>
-          <ToneButton variant="outline" size="sm" disabled={loading} onClick={onClose}>
+          <ToneButton variant="secondary" size="sm" disabled={loading} onClick={onClose}>
             {cancelLabel ?? (isZh ? "取消" : "Cancel")}
           </ToneButton>
           <ToneButton

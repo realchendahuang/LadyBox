@@ -18,9 +18,10 @@ import (
 
 // Compile-time checks ensuring Service satisfies its core domain interfaces.
 var (
-	_ core.GuestAPIExecutor    = (*Service)(nil)
-	_ core.BrowserController   = (*Service)(nil)
-	_ core.HostBrowserProvider = (*Service)(nil)
+	_ core.GuestAPIExecutor                 = (*Service)(nil)
+	_ core.BrowserController                = (*Service)(nil)
+	_ core.HostBrowserProvider              = (*Service)(nil)
+	_ core.AccountProxyQuarantineController = (*Service)(nil)
 )
 
 var (
@@ -67,19 +68,20 @@ type BrowserPreferencesDTO struct {
 
 // Deps supplies external dependencies required by the browser domain service.
 type Deps struct {
-	Runtime           core.RuntimeContext
-	Preferences       core.PreferencesProvider
-	Guest             core.GuestExecutor
-	Projects          core.ProjectResolver
-	Files             core.FilesBridge
-	Display           core.DisplayViewController
-	Safety            core.SafetyController
-	Events            core.EventPublisher
-	Logger            *slog.Logger
+	Runtime                  core.RuntimeContext
+	Preferences              core.PreferencesProvider
+	Guest                    core.GuestExecutor
+	Projects                 core.ProjectResolver
+	Files                    core.FilesBridge
+	Display                  core.DisplayViewController
+	Safety                   core.SafetyController
+	Events                   core.EventPublisher
+	Logger                   *slog.Logger
 	IDEPort                  int
 	ResolveHostEgressAccount func(accountID string) string
+	ResolveAccountPolicies   func() map[string]AccountBrowserPolicy
 	DialHostEgress           func(ctx context.Context, accountID, target string) (net.Conn, error)
-	DialGuestLoopback func(ctx context.Context, accountID string, port int) (net.Conn, error)
+	DialGuestLoopback        func(ctx context.Context, accountID string, port int) (net.Conn, error)
 }
 
 // Service owns guest/host browser lifecycle, HTTP/SSE/RFB transports, and extensions.
@@ -94,7 +96,9 @@ type Service struct {
 	hostBrowserPort   int
 	hostControl       *browserClient
 	hostProxy         *HostBrowserProxy
+	revokedAccounts   map[string]string
 	guestOpenBridge   *GuestOpenBridge
+	secureLogin       *secureLoginController
 }
 
 // New constructs a browser domain Service.
@@ -166,6 +170,40 @@ func (s *Service) RegisterRoutes(registry *openapi.Registry) {
 		Errors:      []int{http.StatusBadRequest, http.StatusForbidden, http.StatusConflict, http.StatusBadGateway, http.StatusServiceUnavailable},
 	}, s.handleCaptureFeedback)
 
+	registry.GET("/api/browser/secure-login", openapi.Operation{
+		OperationID: "getSecureLoginStatus",
+		Summary:     "Get in-VM clean Firefox secure login pod status",
+		Tags:        []string{"browser"},
+		Response:    SecureLoginStatusResponse{},
+	}, s.handleGetSecureLogin)
+
+	registry.POST("/api/browser/secure-login/open", openapi.Operation{
+		OperationID: "openSecureLogin",
+		Summary:     "Open the in-VM clean Firefox secure login pod for an account",
+		Tags:        []string{"browser"},
+		Request:     SecureLoginOpenRequest{},
+		Response:    SecureLoginStatusResponse{},
+		Errors:      []int{http.StatusBadRequest, http.StatusConflict, http.StatusBadGateway},
+	}, s.handleOpenSecureLogin)
+
+	registry.POST("/api/browser/secure-login/close", openapi.Operation{
+		OperationID: "closeSecureLogin",
+		Summary:     "Close the in-VM secure login pod and reclaim VM display memory",
+		Tags:        []string{"browser"},
+		Request:     SecureLoginCloseRequest{},
+		Response:    SecureLoginStatusResponse{},
+		Errors:      []int{http.StatusBadGateway},
+	}, s.handleCloseSecureLogin)
+
+	registry.POST("/api/browser/secure-login/resize", openapi.Operation{
+		OperationID: "resizeSecureLogin",
+		Summary:     "Resize the in-VM secure login pod display via xrandr",
+		Tags:        []string{"browser"},
+		Request:     SecureLoginResizeRequest{},
+		Response:    SecureLoginResizeResponse{},
+		Errors:      []int{http.StatusBadRequest, http.StatusConflict, http.StatusBadGateway},
+	}, s.handleResizeSecureLogin)
+
 	registry.POST("/api/browser/:action", openapi.Operation{
 		OperationID: "runBrowserAction",
 		Summary:     "Execute a guest browser navigation, tab, cookie, editor, or extension action",
@@ -229,6 +267,7 @@ func (s *Service) SetBrowserTransportForTest(ctx context.Context, rt http.RoundT
 // Close tears down cached browser control connections, the local host browser
 // fail-closed proxy, and the guest ws-open reverse receiver.
 func (s *Service) Close() {
+	s.closeSecureLoginOnShutdown()
 	s.mu.Lock()
 	linuxClient := s.browserControl
 	hostClient := s.hostControl

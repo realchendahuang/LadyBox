@@ -11,6 +11,7 @@ import {
 import {
   type Dispatch,
   type FormEvent,
+  memo,
   type SetStateAction,
   useEffect,
   useRef,
@@ -19,14 +20,17 @@ import {
 import {
   ToneAlert,
   ToneButton,
+  ToneCollapsible,
   ToneDropdownMenu,
   type ToneDropdownMenuItem,
   ToneEmptyState,
   ToneInput,
   ToneSegmentedControl,
+  ToneSelect,
+  ToneSwitch,
+  ToneTextarea,
 } from "../../components/tone";
-import { InlineSelect } from "../../inline-select";
-import { isImeComposing, TEXTAREA_BASE } from "../../panel-helpers";
+import { isImeComposing } from "../../panel-helpers";
 import { ProxyYAMLInput } from "../../proxy-yaml-input";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "../../stores";
 import {
@@ -63,7 +67,7 @@ export interface ProxySourcesTabProps {
 }
 
 /** Manages proxy subscription sources, local YAML imports, and manual proxy/SSH node entry. */
-export function ProxySourcesTab({
+export const ProxySourcesTab = memo(function ProxySourcesTab({
   proxy,
   nodeCount,
   hostRefresh,
@@ -120,7 +124,7 @@ export function ProxySourcesTab({
           {proxy.sources.length} 个来源 · {nodeCount} 个节点
         </span>
         <ToneButton
-          variant="soft"
+          variant="secondary"
           size="sm"
           disabled={busy}
           onClick={() => {
@@ -227,11 +231,13 @@ export function ProxySourcesTab({
                     </ToneAlert>
                   )}
                   {src.skipped && src.skipped.length > 0 && (
-                    <details className="proxy-source-skipped mt-1 text-xs leading-[1.5]">
-                      <summary className="tone-tabular cursor-[var(--control-cursor,default)] text-[var(--tone-ink-muted)] tabular-nums">
-                        跳过 {src.skipped.length} 个 · 查看原因
-                      </summary>
-                      <ul className="mt-1 mb-0 pl-[18px]">
+                    <ToneCollapsible
+                      variant="subtle"
+                      className="proxy-source-skipped mt-1 text-xs leading-[1.5]"
+                      triggerClassName="tone-tabular tabular-nums"
+                      trigger={`跳过 ${src.skipped.length} 个 · 查看原因`}
+                    >
+                      <ul className="m-0 pl-[18px]">
                         {src.skipped.map((issue) => (
                           <li key={issue.index}>
                             #{issue.index}
@@ -240,7 +246,7 @@ export function ProxySourcesTab({
                           </li>
                         ))}
                       </ul>
-                    </details>
+                    </ToneCollapsible>
                   )}
                 </div>
                 <ToneDropdownMenu
@@ -260,8 +266,8 @@ export function ProxySourcesTab({
                       title="更多操作"
                       className={
                         menuOpen
-                          ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)] opacity-100"
-                          : "text-[var(--tone-ink-muted)] opacity-60 transition-opacity duration-[var(--tone-dur-instant)] group-hover:opacity-100 focus-visible:opacity-100"
+                          ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)]"
+                          : "text-[var(--tone-ink-faint)] transition-colors duration-[var(--tone-dur-instant)] group-hover:text-[var(--tone-ink-secondary)] hover:text-[var(--tone-ink)] focus-visible:text-[var(--tone-ink)]"
                       }
                     >
                       <MoreHorizontal size={14} strokeWidth={1.5} aria-hidden="true" />
@@ -294,7 +300,7 @@ export function ProxySourcesTab({
                 导入订阅链接
               </ToneButton>
               <ToneButton
-                variant="soft"
+                variant="secondary"
                 size="sm"
                 disabled={busy}
                 onClick={() => {
@@ -306,7 +312,7 @@ export function ProxySourcesTab({
                 导入配置文件
               </ToneButton>
               <ToneButton
-                variant="soft"
+                variant="secondary"
                 size="sm"
                 disabled={busy}
                 onClick={() => {
@@ -331,9 +337,11 @@ export function ProxySourcesTab({
             }
           }}
           onSubmit={handleFormSubmit}
-          className="proxy-import tone-card mt-3 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-4 [&_.inline-select-trigger]:h-8 [&_.inline-select-trigger]:rounded-[var(--tone-radius-md)] [&_.inline-select-trigger]:border [&_.inline-select-trigger]:border-[var(--tone-border)] [&_.inline-select-trigger]:bg-[var(--tone-bg-input)] [&_.inline-select-trigger]:px-2.5 [&_.inline-select-trigger]:py-1 [&_.inline-select-trigger]:text-sm [&_.inline-select-trigger]:font-normal [&_.inline-select-trigger]:text-[var(--tone-ink)]"
+          className="proxy-import tone-card mt-3 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-4"
         >
-          <h4 className="mx-0 mt-0 mb-2 text-md">{form.id ? "编辑来源" : "添加节点来源"}</h4>
+          <h4 className="mx-0 mt-0 mb-2 text-sm font-medium text-[var(--tone-ink)]">
+            {form.id ? "编辑来源" : "添加节点来源"}
+          </h4>
           {!form.id && (
             <div className="mb-3">
               <ToneSegmentedControl
@@ -378,36 +386,34 @@ export function ProxySourcesTab({
                 </label>
                 <div className={IMPORT_LABEL_CLASS}>
                   <span>自动更新间隔</span>
-                  <InlineSelect
-                    aria-label="自动更新间隔"
-                    value={form.interval_hours}
+                  <ToneSelect
+                    size="sm"
+                    mobileSheet={false}
+                    triggerClassName="text-sm"
+                    ariaLabel="自动更新间隔"
+                    value={String(form.interval_hours)}
+                    options={[
+                      { value: "0", label: "仅手动更新" },
+                      { value: "1", label: "每小时" },
+                      { value: "6", label: "每 6 小时" },
+                      { value: "24", label: "每天" },
+                      { value: "168", label: "每周" },
+                    ]}
                     onValueChange={(next) =>
                       onFormChange({ ...form, interval_hours: Number(next) })
                     }
-                  >
-                    {[
-                      [0, "仅手动更新"],
-                      [1, "每小时"],
-                      [6, "每 6 小时"],
-                      [24, "每天"],
-                      [168, "每周"],
-                    ].map(([v, label]) => (
-                      <option value={v} key={v}>
-                        {label}
-                      </option>
-                    ))}
-                  </InlineSelect>
+                  />
                 </div>
               </div>
               {!form.id && (
-                <label className="check-line inline-flex items-center gap-2 text-sm text-ink">
-                  <input
-                    type="checkbox"
+                <div className="check-line inline-flex items-center gap-2 py-1 text-sm text-[var(--tone-ink)]">
+                  <ToneSwitch
+                    ariaLabel="通过主机网络下载"
                     checked={form.host_download}
-                    onChange={(e) => onFormChange({ ...form, host_download: e.target.checked })}
+                    onCheckedChange={(checked) => onFormChange({ ...form, host_download: checked })}
                   />
-                  通过主机网络下载
-                </label>
+                  <span>通过主机网络下载</span>
+                </div>
               )}
             </>
           )}
@@ -450,9 +456,17 @@ export function ProxySourcesTab({
                 </label>
                 <div className={IMPORT_LABEL_CLASS}>
                   <span>协议</span>
-                  <InlineSelect
-                    aria-label="协议"
+                  <ToneSelect
+                    size="sm"
+                    mobileSheet={false}
+                    triggerClassName="text-sm"
+                    ariaLabel="协议"
                     value={manual.type}
+                    options={[
+                      { value: "socks5", label: "SOCKS5" },
+                      { value: "http", label: "HTTP CONNECT" },
+                      { value: "ssh", label: "SSH" },
+                    ]}
                     onValueChange={(next) => {
                       const nextType = next as ManualNodeFormState["type"];
                       onManualChange({
@@ -466,11 +480,7 @@ export function ProxySourcesTab({
                             : manual.port,
                       });
                     }}
-                  >
-                    <option value="socks5">SOCKS5</option>
-                    <option value="http">HTTP CONNECT</option>
-                    <option value="ssh">SSH</option>
-                  </InlineSelect>
+                  />
                 </div>
               </div>
 
@@ -503,9 +513,16 @@ export function ProxySourcesTab({
               {manualSSH && (
                 <div className={IMPORT_LABEL_CLASS}>
                   <span>认证方式</span>
-                  <InlineSelect
-                    aria-label="认证方式"
+                  <ToneSelect
+                    size="sm"
+                    mobileSheet={false}
+                    triggerClassName="text-sm"
+                    ariaLabel="认证方式"
                     value={manual.sshAuth}
+                    options={[
+                      { value: "password", label: "密码" },
+                      { value: "private-key", label: "私钥" },
+                    ]}
                     onValueChange={(next) => {
                       const nextAuth = next as ManualNodeFormState["sshAuth"];
                       onManualChange({
@@ -516,10 +533,7 @@ export function ProxySourcesTab({
                           : {}),
                       });
                     }}
-                  >
-                    <option value="password">密码</option>
-                    <option value="private-key">私钥</option>
-                  </InlineSelect>
+                  />
                 </div>
               )}
 
@@ -553,9 +567,11 @@ export function ProxySourcesTab({
                 <>
                   {manual.sshAuth === "private-key" && (
                     <>
-                      <label className={IMPORT_LABEL_CLASS}>
+                      <label htmlFor="proxy-manual-private-key" className={IMPORT_LABEL_CLASS}>
                         私钥内容（必填）
-                        <textarea
+                        <ToneTextarea
+                          id="proxy-manual-private-key"
+                          size="sm"
                           aria-label="私钥内容（必填）"
                           value={manual.privateKey}
                           rows={5}
@@ -569,7 +585,7 @@ export function ProxySourcesTab({
                             })
                           }
                           placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-                          className={`${TEXTAREA_BASE} w-full resize-y px-2.5 py-2 font-mono text-xs leading-[1.5]`}
+                          className="w-full resize-y font-mono text-xs leading-[1.5]"
                         />
                       </label>
                       <label htmlFor="proxy-manual-passphrase" className={IMPORT_LABEL_CLASS}>
@@ -590,9 +606,11 @@ export function ProxySourcesTab({
                       </label>
                     </>
                   )}
-                  <label className={IMPORT_LABEL_CLASS}>
+                  <label htmlFor="proxy-manual-host-key" className={IMPORT_LABEL_CLASS}>
                     服务器公钥（可选）
-                    <textarea
+                    <ToneTextarea
+                      id="proxy-manual-host-key"
+                      size="sm"
                       aria-label="服务器公钥（可选）"
                       value={manual.hostKey}
                       rows={2}
@@ -600,7 +618,7 @@ export function ProxySourcesTab({
                       autoCapitalize="none"
                       onChange={(e) => onManualChange({ ...manual, hostKey: e.target.value })}
                       placeholder="ssh-ed25519 AAAA…"
-                      className={`${TEXTAREA_BASE} w-full resize-y px-2.5 py-2 font-mono text-xs leading-[1.5]`}
+                      className="w-full resize-y font-mono text-xs leading-[1.5]"
                     />
                   </label>
                 </>
@@ -634,4 +652,4 @@ export function ProxySourcesTab({
       )}
     </>
   );
-}
+});

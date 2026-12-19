@@ -75,3 +75,57 @@ func TestScanIdentityLeaksSupportsWorktreeExtraHeaderAndCommitHistory(t *testing
 		t.Fatalf("expected worktree scan to detect extraheader and commit history email, got %+v", leaks)
 	}
 }
+
+func TestScanIdentityLeaksDetectsClaudeOAuthTokensAndNpmrcAuthToken(t *testing.T) {
+	dir := t.TempDir()
+	envContent := "" +
+		"CUSTOM_TOKEN=sk-ant-oat01-secretAccessTokenValue123\n" +
+		"REFRESH_CRED=sk-ant-ort01-secretRefreshTokenValue456\n" +
+		"CLAUDE_CODE_OAUTH_TOKEN=opaque-oauth-token-value\n" +
+		"SAFE_PLACEHOLDER=${CLAUDE_CODE_OAUTH_TOKEN}\n"
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(envContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	npmrcContent := "" +
+		"; comment line\n" +
+		"//registry.npmjs.org/:_authToken=npm_SuperSecretToken789\n" +
+		"//npm.pkg.github.com/:_authToken=${GITHUB_NPM_TOKEN}\n"
+	if err := os.WriteFile(filepath.Join(dir, ".npmrc"), []byte(npmrcContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	leaks := ScanIdentityLeaks(context.Background(), dir)
+	foundKeys := map[string]string{}
+	for _, l := range leaks {
+		foundKeys[l.Key] = l.Kind
+		for _, secret := range []string{"secretAccessTokenValue123", "secretRefreshTokenValue456", "opaque-oauth-token-value", "npm_SuperSecretToken789"} {
+			if l.Detail != "" && (l.Key == secret || containsString(l.Detail, secret) || containsString(l.Key, secret)) {
+				t.Fatalf("identity leak exposed raw secret value: %+v", l)
+			}
+		}
+	}
+	for _, wantKey := range []string{
+		".env:CUSTOM_TOKEN",
+		".env:REFRESH_CRED",
+		".env:CLAUDE_CODE_OAUTH_TOKEN",
+		".npmrc://registry.npmjs.org/:_authToken",
+	} {
+		if foundKeys[wantKey] != "env_secret" {
+			t.Fatalf("missing expected env_secret leak for %q; got %+v", wantKey, leaks)
+		}
+	}
+	if _, flaggedPlaceholder := foundKeys[".npmrc://npm.pkg.github.com/:_authToken"]; flaggedPlaceholder {
+		t.Fatalf("placeholder ${GITHUB_NPM_TOKEN} in .npmrc must not be flagged: %+v", leaks)
+	}
+}
+
+func containsString(s, substr string) bool {
+	return len(substr) > 0 && len(s) >= len(substr) && func() bool {
+		for i := 0; i+len(substr) <= len(s); i++ {
+			if s[i:i+len(substr)] == substr {
+				return true
+			}
+		}
+		return false
+	}()
+}

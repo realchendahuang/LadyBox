@@ -283,6 +283,14 @@ type HostBrowserProvider interface {
 	CloseActiveProxyConnections()
 }
 
+// AccountProxyQuarantineController is an optional interface implemented by
+// browser.Service to mirror per-account VM egress revocation onto the host
+// Electron browser proxy (severing live tunnels and failing closed on new dials).
+type AccountProxyQuarantineController interface {
+	RevokeAccountProxyEgress(accountID, reason string)
+	ClearAccountProxyEgressRevoke(accountID string)
+}
+
 // DisplayViewController coordinates display demand and shared RFB WebSocket streaming.
 type DisplayViewController interface {
 	AcquireBrowserView() (release func(), err error)
@@ -358,9 +366,24 @@ type AccountInspector interface {
 	EvaluateSharedExitWarningForAccounts() string
 }
 
+// HardRevokeController is an optional interface implemented by safety.Service
+// so proxy uplink changes, Mihomo core crashes, and wake transitions can lift
+// policy hard-revoke backoff suppression and allow controlled recovery.
+type HardRevokeController interface {
+	ClearHardRevoke()
+}
+
 // ExitLedgerInspector is an optional interface exposed by accounts.Service for armor scoring.
 type ExitLedgerInspector interface {
 	ExitLedgerAlerts() []ExitLedgerAlert
+}
+
+// DedicatedExitLedger is an optional interface exposed by accounts.Service so
+// safety monitoring can record live per-account exit observations and check
+// banned-IP tombstones / cross-country travel constraints.
+type DedicatedExitLedger interface {
+	RecordAccountLiveExit(accountID, ip, country, asn string, isHosting bool) (bannedHit bool, crossCountryHit bool, detail string)
+	IsBannedExitIP(ip string) bool
 }
 
 // AccountManager exposes full Claude account selection, switching, and guest probing across domains.

@@ -19,19 +19,28 @@ import { ToneSheet } from "./sheet";
 import { toneCn, triggerToneSound } from "./utils";
 import { useToneVisualViewport } from "./visual-viewport";
 
-export type ToneDialogMaxWidth = "sm" | "md" | "lg" | "xl" | "2xl" | "full";
+export type ToneDialogMaxWidth = "sm" | "md" | "lg" | "xl" | "2xl" | "3xl" | "4xl" | "full";
 export type ToneDialogSurface = "glass" | "solid";
-export type ToneDialogActionTone = "default" | "primary" | "destructive";
+export type ToneDialogActionTone =
+  | "default"
+  | "primary"
+  | "secondary"
+  | "ghost"
+  | "destructive"
+  | "link"
+  | "accent";
 
 export interface ToneDialogActionProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   tone?: ToneDialogActionTone;
+  variant?: ToneDialogActionTone;
   loading?: boolean;
 }
 
 export const ToneDialogAction = React.forwardRef<HTMLButtonElement, ToneDialogActionProps>(
   function ToneDialogAction(
     {
-      tone = "default",
+      tone,
+      variant,
       loading = false,
       disabled = false,
       type = "button",
@@ -43,12 +52,20 @@ export const ToneDialogAction = React.forwardRef<HTMLButtonElement, ToneDialogAc
     },
     ref,
   ) {
+    const resolvedTone: ToneDialogActionTone = tone ?? variant ?? "default";
     const isDisabled = disabled || loading;
     const toneClass: Record<ToneDialogActionTone, string> = {
       default:
         "border border-[var(--tone-border-control)] bg-[var(--tone-secondary)] text-[var(--tone-ink-on-secondary)] hover:border-[var(--tone-border-hover)] hover:bg-[var(--tone-secondary-hover)]",
+      secondary:
+        "border border-[var(--tone-border-control)] bg-[var(--tone-secondary)] text-[var(--tone-ink-on-secondary)] hover:border-[var(--tone-border-hover)] hover:bg-[var(--tone-secondary-hover)]",
+      ghost:
+        "border border-transparent bg-transparent text-[var(--tone-ink-secondary)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]",
+      link: "border border-transparent bg-transparent text-[var(--tone-accent-ink)] underline-offset-4 hover:underline",
       primary:
-        "tone-bevel-cta border border-transparent bg-[var(--tone-accent-solid)] text-[var(--tone-ink-on-accent)] shadow-[var(--tone-bevel-primary,var(--tone-shadow-sm))] hover:bg-[var(--tone-accent-solid-hover)] active:bg-[var(--tone-accent-active,var(--tone-accent-hover))]",
+        "tone-bevel-cta border border-transparent bg-[var(--tone-accent-solid)] text-[var(--tone-ink-on-accent)] shadow-[var(--tone-bevel-solid)] hover:bg-[var(--tone-accent-solid-hover)] active:bg-[var(--tone-accent-active)] active:shadow-[var(--tone-bevel-pressed)]",
+      accent:
+        "tone-bevel-cta border border-transparent bg-[var(--tone-accent-solid)] text-[var(--tone-ink-on-accent)] shadow-[var(--tone-bevel-solid)] hover:bg-[var(--tone-accent-solid-hover)] active:bg-[var(--tone-accent-active)] active:shadow-[var(--tone-bevel-pressed)]",
       destructive:
         "border border-[var(--tone-danger-border)] bg-[var(--tone-danger-soft)] text-[var(--tone-danger-ink)] hover:brightness-[0.97]",
     };
@@ -64,14 +81,14 @@ export const ToneDialogAction = React.forwardRef<HTMLButtonElement, ToneDialogAc
             e.preventDefault();
             return;
           }
-          if (tone === "primary") triggerToneSound("tick");
-          else if (tone === "destructive") triggerToneSound("pop");
+          if (resolvedTone === "primary" || resolvedTone === "accent") triggerToneSound("tick");
+          else if (resolvedTone === "destructive") triggerToneSound("pop");
           onClick?.(e);
         }}
         style={{ fontFamily: "var(--tone-font-sans)", ...style }}
         className={toneCn(
           "tone-pressable tone-focus relative inline-flex h-10 min-w-[92px] flex-1 items-center justify-center gap-2 rounded-[var(--tone-radius-md)] px-4 text-[length:var(--tone-text-caption)] font-medium whitespace-nowrap select-none sm:flex-initial",
-          toneClass[tone],
+          toneClass[resolvedTone],
           isDisabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
           className,
         )}
@@ -107,13 +124,17 @@ ToneDialogAction.displayName = "ToneDialogAction";
 
 export interface ToneDialogProps {
   open: boolean;
-  onClose: () => void;
+  onClose?: () => void;
+  onOpenChange?: (open: boolean) => void;
   title?: string;
   description?: string;
+  headerExtra?: React.ReactNode;
   children?: React.ReactNode;
   footer?: React.ReactNode;
   maxWidth?: ToneDialogMaxWidth;
   surface?: ToneDialogSurface;
+  seamless?: boolean;
+  hideCloseButton?: boolean;
   mobileSheet?: boolean;
   forceMobileSheet?: boolean;
   role?: "dialog" | "alertdialog";
@@ -182,12 +203,16 @@ export function ToneDialogFooter({
 export function ToneDialog({
   open,
   onClose,
+  onOpenChange,
   title,
   description,
+  headerExtra,
   children,
   footer,
   maxWidth = "md",
   surface = "glass",
+  seamless = false,
+  hideCloseButton,
   mobileSheet = false,
   forceMobileSheet = false,
   role = "dialog",
@@ -222,12 +247,17 @@ export function ToneDialog({
   const descriptionId = description ? `${dialogId}-desc` : undefined;
   const resolvedDescribedBy =
     [ariaDescribedbyKebab, ariaDescribedby, descriptionId].filter(Boolean).join(" ") || undefined;
+  const closeDialog = React.useCallback(() => {
+    onOpenChange?.(false);
+    onClose?.();
+  }, [onClose, onOpenChange]);
+
   const handleStackEscape = React.useCallback(() => {
-    if (closeOnEscape && !closeDisabled) onClose();
-  }, [closeOnEscape, closeDisabled, onClose]);
+    if (closeOnEscape && !closeDisabled) closeDialog();
+  }, [closeOnEscape, closeDisabled, closeDialog]);
   const { isTop, zIndex } = useModalStack(open && !useSheet, handleStackEscape, "modal");
 
-  useCageCloseModal(open && !useSheet && closeOnEscape && !closeDisabled, isTop, onClose);
+  useCageCloseModal(open && !useSheet && closeOnEscape && !closeDisabled, isTop, closeDialog);
 
   const widthClass: Record<ToneDialogMaxWidth, string> = {
     sm: "max-w-sm",
@@ -235,8 +265,11 @@ export function ToneDialog({
     lg: "max-w-lg",
     xl: "max-w-xl",
     "2xl": "max-w-2xl",
+    "3xl": "max-w-[780px]",
+    "4xl": "max-w-[1020px]",
     full: "max-w-[calc(100vw-2rem)]",
   };
+  const showCloseButton = !(hideCloseButton ?? (!onClose && !onOpenChange));
 
   const isSolid = surface === "solid";
   const panelSurfaceClass = isSolid
@@ -262,9 +295,9 @@ export function ToneDialog({
         details.cancel();
         return;
       }
-      onClose();
+      closeDialog();
     },
-    [closeDisabled, isTop, closeOnEscape, closeOnBackdropClick, onClose],
+    [closeDisabled, isTop, closeOnEscape, closeOnBackdropClick, closeDialog],
   );
 
   React.useEffect(() => {
@@ -272,12 +305,12 @@ export function ToneDialog({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey && e.key === ".") {
         e.preventDefault();
-        onClose();
+        closeDialog();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, useSheet, isTop, closeOnEscape, closeDisabled, onClose]);
+  }, [open, useSheet, isTop, closeOnEscape, closeDisabled, closeDialog]);
 
   const resolveInitialFocus = React.useCallback((): HTMLElement | null => {
     const panel = panelRef.current;
@@ -293,7 +326,7 @@ export function ToneDialog({
       <ToneSheet
         side="bottom"
         open={open}
-        onClose={closeDisabled ? () => {} : onClose}
+        onClose={closeDisabled ? () => {} : closeDialog}
         title={title}
         subtitle={description}
         footer={footer}
@@ -315,93 +348,102 @@ export function ToneDialog({
     <div className="relative z-10 overflow-hidden rounded-[inherit]">
       <ToneGlassSurfaceContext.Provider value={!isSolid}>
         {title && (
-          <div className="flex items-start justify-between gap-3 px-6 pt-6 pb-2">
-            <div className="min-w-0 space-y-1">
-              {portal.isInline ? (
-                <h2
-                  id={titleId}
-                  className="truncate text-[length:var(--tone-text-base)] font-semibold tracking-[-0.015em]"
-                >
-                  {title}
-                </h2>
-              ) : role === "alertdialog" ? (
-                <AlertDialog.Title
-                  id={titleId}
-                  className="truncate text-[length:var(--tone-text-base)] font-semibold tracking-[-0.015em]"
-                >
-                  {title}
-                </AlertDialog.Title>
-              ) : (
-                <BaseDialog.Title
-                  id={titleId}
-                  className="truncate text-[length:var(--tone-text-base)] font-semibold tracking-[-0.015em]"
-                >
-                  {title}
-                </BaseDialog.Title>
-              )}
-              {description &&
-                (portal.isInline ? (
-                  <p
-                    id={descriptionId}
-                    className="text-[length:var(--tone-text-caption)] leading-relaxed text-[var(--tone-ink-muted)]"
-                  >
-                    {description}
-                  </p>
-                ) : role === "alertdialog" ? (
-                  <AlertDialog.Description
-                    id={descriptionId}
-                    className="text-[length:var(--tone-text-caption)] leading-relaxed text-[var(--tone-ink-muted)]"
-                  >
-                    {description}
-                  </AlertDialog.Description>
-                ) : (
-                  <BaseDialog.Description
-                    id={descriptionId}
-                    className="text-[length:var(--tone-text-caption)] leading-relaxed text-[var(--tone-ink-muted)]"
-                  >
-                    {description}
-                  </BaseDialog.Description>
-                ))}
-            </div>
-            {portal.isInline ? (
-              <ToneButton
-                variant="ghost"
-                size="icon-sm"
-                disabled={closeDisabled}
-                onClick={onClose}
-                aria-label={isZh ? "关闭对话框" : "Close dialog"}
-              >
-                <X size={15} strokeWidth={1.5} absoluteStrokeWidth />
-              </ToneButton>
-            ) : role === "alertdialog" ? (
-              <AlertDialog.Close
-                disabled={closeDisabled}
-                render={
-                  <ToneButton
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={closeDisabled}
-                    aria-label={isZh ? "关闭对话框" : "Close dialog"}
-                  />
-                }
-              >
-                <X size={15} strokeWidth={1.5} absoluteStrokeWidth />
-              </AlertDialog.Close>
-            ) : (
-              <BaseDialog.Close
-                disabled={closeDisabled}
-                render={
-                  <ToneButton
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={closeDisabled}
-                    aria-label={isZh ? "关闭对话框" : "Close dialog"}
-                  />
-                }
-              >
-                <X size={15} strokeWidth={1.5} absoluteStrokeWidth />
-              </BaseDialog.Close>
+          <div
+            className={toneCn(
+              "flex items-start justify-between gap-3 px-6",
+              seamless ? "pt-5 pb-2" : "pt-6 pb-2",
             )}
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="min-w-0 space-y-1">
+                {portal.isInline ? (
+                  <h2
+                    id={titleId}
+                    className="truncate text-[length:var(--tone-text-base)] font-semibold tracking-[var(--tone-tracking-heading)]"
+                  >
+                    {title}
+                  </h2>
+                ) : role === "alertdialog" ? (
+                  <AlertDialog.Title
+                    id={titleId}
+                    className="truncate text-[length:var(--tone-text-base)] font-semibold tracking-[var(--tone-tracking-heading)]"
+                  >
+                    {title}
+                  </AlertDialog.Title>
+                ) : (
+                  <BaseDialog.Title
+                    id={titleId}
+                    className="truncate text-[length:var(--tone-text-base)] font-semibold tracking-[var(--tone-tracking-heading)]"
+                  >
+                    {title}
+                  </BaseDialog.Title>
+                )}
+                {description &&
+                  (portal.isInline ? (
+                    <p
+                      id={descriptionId}
+                      className="text-[length:var(--tone-text-caption)] leading-relaxed text-[var(--tone-ink-muted)]"
+                    >
+                      {description}
+                    </p>
+                  ) : role === "alertdialog" ? (
+                    <AlertDialog.Description
+                      id={descriptionId}
+                      className="text-[length:var(--tone-text-caption)] leading-relaxed text-[var(--tone-ink-muted)]"
+                    >
+                      {description}
+                    </AlertDialog.Description>
+                  ) : (
+                    <BaseDialog.Description
+                      id={descriptionId}
+                      className="text-[length:var(--tone-text-caption)] leading-relaxed text-[var(--tone-ink-muted)]"
+                    >
+                      {description}
+                    </BaseDialog.Description>
+                  ))}
+              </div>
+              {headerExtra && <div className="flex shrink-0 items-center gap-2">{headerExtra}</div>}
+            </div>
+            {showCloseButton &&
+              (portal.isInline ? (
+                <ToneButton
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={closeDisabled}
+                  onClick={closeDialog}
+                  aria-label={isZh ? "关闭对话框" : "Close dialog"}
+                >
+                  <X size={15} strokeWidth={1.5} absoluteStrokeWidth />
+                </ToneButton>
+              ) : role === "alertdialog" ? (
+                <AlertDialog.Close
+                  disabled={closeDisabled}
+                  render={
+                    <ToneButton
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={closeDisabled}
+                      aria-label={isZh ? "关闭对话框" : "Close dialog"}
+                    />
+                  }
+                >
+                  <X size={15} strokeWidth={1.5} absoluteStrokeWidth />
+                </AlertDialog.Close>
+              ) : (
+                <BaseDialog.Close
+                  disabled={closeDisabled}
+                  render={
+                    <ToneButton
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={closeDisabled}
+                      aria-label={isZh ? "关闭对话框" : "Close dialog"}
+                    />
+                  }
+                >
+                  <X size={15} strokeWidth={1.5} absoluteStrokeWidth />
+                </BaseDialog.Close>
+              ))}
           </div>
         )}
         {hasBody &&
@@ -418,8 +460,11 @@ export function ToneDialog({
         {footer && (
           <div
             className={toneCn(
-              "flex flex-wrap items-center justify-end gap-2.5 px-6 pt-3 pb-6",
-              isSolid && "border-t border-[var(--tone-border)] bg-[var(--tone-bg-subtle)]",
+              "flex flex-wrap items-center justify-end gap-2.5 px-6",
+              seamless ? "bg-transparent pt-2 pb-5" : "pt-3 pb-6",
+              isSolid &&
+                !seamless &&
+                "border-t border-[var(--tone-border)] bg-[var(--tone-bg-subtle)]",
             )}
           >
             {footer}
@@ -442,19 +487,20 @@ export function ToneDialog({
             data-tone-modal-stack="true"
             aria-labelledby={titleId}
             aria-describedby={resolvedDescribedBy}
-            onClick={closeOnBackdropClick && !closeDisabled ? onClose : undefined}
+            onClick={closeOnBackdropClick && !closeDisabled ? closeDialog : undefined}
             style={{
               backgroundColor: "var(--tone-scrim)",
               fontFamily: "var(--tone-font-sans)",
               zIndex,
             }}
-            className="tone-modal-scrim fixed inset-0 flex items-center justify-center p-4 pb-[max(1rem,calc(1rem+var(--tone-keyboard-inset,0px)))] antialiased"
+            className="tone-modal-scrim fixed inset-0 flex items-center justify-center p-4 pb-[max(1rem,calc(1rem+var(--tone-keyboard-inset,0px)))]"
           >
             {/* biome-ignore lint/a11y/noStaticElementInteractions: prevents clicks inside modal panel from reaching backdrop */}
             {/* biome-ignore lint/a11y/useKeyWithClickEvents: panel only stops click propagation */}
             <div
               ref={panelRef}
               tabIndex={-1}
+              data-slot="dialog"
               data-tone-surface={isSolid ? "solid" : undefined}
               data-tone-glass-surface={!isSolid ? "true" : undefined}
               onClick={(e) => e.stopPropagation()}
@@ -496,22 +542,25 @@ export function ToneDialog({
               }}
             >
               <AlertDialog.Backdrop
-                onClick={closeOnBackdropClick && !closeDisabled ? onClose : undefined}
+                data-macos-no-drag="true"
+                onClick={closeOnBackdropClick && !closeDisabled ? closeDialog : undefined}
                 style={{
                   backgroundColor: "var(--tone-scrim)",
                   zIndex,
                 }}
-                className="tone-modal-scrim tone-scrim-motion fixed inset-0"
+                className="tone-modal-scrim tone-scrim-motion macos-titlebar-no-drag fixed inset-0"
               />
               <AlertDialog.Viewport
+                data-macos-no-drag="true"
                 style={{
                   fontFamily: "var(--tone-font-sans)",
                   zIndex,
                 }}
-                className="pointer-events-none fixed inset-0 flex items-center justify-center p-4 pb-[max(1rem,calc(1rem+var(--tone-keyboard-inset,0px)))] antialiased"
+                className="macos-titlebar-no-drag pointer-events-none fixed inset-0 flex items-center justify-center p-4 pb-[max(1rem,calc(1rem+var(--tone-keyboard-inset,0px)))]"
               >
                 <AlertDialog.Popup
                   ref={panelRef}
+                  data-slot="dialog"
                   initialFocus={resolveInitialFocus}
                   aria-labelledby={titleId}
                   aria-describedby={resolvedDescribedBy}
@@ -562,21 +611,24 @@ export function ToneDialog({
             }}
           >
             <BaseDialog.Backdrop
+              data-macos-no-drag="true"
               style={{
                 backgroundColor: "var(--tone-scrim)",
                 zIndex,
               }}
-              className="tone-modal-scrim tone-scrim-motion fixed inset-0"
+              className="tone-modal-scrim tone-scrim-motion macos-titlebar-no-drag fixed inset-0"
             />
             <BaseDialog.Viewport
+              data-macos-no-drag="true"
               style={{
                 fontFamily: "var(--tone-font-sans)",
                 zIndex,
               }}
-              className="pointer-events-none fixed inset-0 flex items-center justify-center p-4 antialiased"
+              className="macos-titlebar-no-drag pointer-events-none fixed inset-0 flex items-center justify-center p-4"
             >
               <BaseDialog.Popup
                 ref={panelRef}
+                data-slot="dialog"
                 initialFocus={resolveInitialFocus}
                 aria-labelledby={titleId}
                 aria-describedby={resolvedDescribedBy}

@@ -313,4 +313,46 @@ describe("appearance store", () => {
     expect(root.style.getPropertyValue("--tone-ui-font-size")).toBe("18px");
     expect(root.style.getPropertyValue("--dh-ui-font-size")).toBe("");
   });
+
+  it("preserves externally set data-tone-motion=instant across passive hydration while honoring explicit motion updates", async () => {
+    const root = document.documentElement;
+
+    // 1. External instant flag set before initial mount must survive first apply.
+    root.dataset.toneMotion = "instant";
+    applyAppearanceToDocument(defaultAppearance, false, false, document);
+    expect(root.dataset.toneMotion).toBe("instant");
+
+    // 2. Async GET /api/appearance hydration (even with a different saved preset) must NOT clobber external instant.
+    await useAppearanceStore.getState().load(async () => ({
+      mode: "light",
+      dhMotion: "fluid",
+      uiFontSize: 14,
+    }));
+    applyAppearanceToDocument(useAppearanceStore.getState().appearance, false, false, document);
+    expect(root.dataset.toneMotion).toBe("instant");
+
+    // 3. Subsequent non-motion updates (e.g. dark mode) continue preserving external instant.
+    await useAppearanceStore.getState().update({ mode: "dark" });
+    applyAppearanceToDocument(useAppearanceStore.getState().appearance, false, false, document);
+    expect(root.dataset.toneMotion).toBe("instant");
+
+    // 4. Explicit user motion change in Appearance Settings must update data-tone-motion immediately.
+    await useAppearanceStore.getState().update({ dhMotion: "crisp" });
+    applyAppearanceToDocument(useAppearanceStore.getState().appearance, false, false, document);
+    expect(root.dataset.toneMotion).toBe("crisp");
+
+    // 5. After normal apply, an externally injected instant flag still survives a late passive load().
+    root.dataset.toneMotion = "instant";
+    await useAppearanceStore.getState().load(async () => ({
+      mode: "dark",
+      dhMotion: "crisp",
+    }));
+    applyAppearanceToDocument(useAppearanceStore.getState().appearance, false, false, document);
+    expect(root.dataset.toneMotion).toBe("instant");
+
+    // 6. Explicit user selection of the same preset ("crisp") still overrides an external instant flag.
+    await useAppearanceStore.getState().update({ dhMotion: "crisp" });
+    applyAppearanceToDocument(useAppearanceStore.getState().appearance, false, false, document);
+    expect(root.dataset.toneMotion).toBe("crisp");
+  });
 });

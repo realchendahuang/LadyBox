@@ -13,21 +13,42 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// PhysicalInterface uses the system's preferred reachable IPv4 hardware port.
-// A route through utun is not a physical uplink, even when it is the default.
-func PhysicalInterface(ctx context.Context) (string, error) {
+// UplinkSnapshot fingerprints the active physical IPv4 uplink so callers can
+// detect Wi-Fi/hotspot/router switches even when the BSD device name (e.g. en0) stays unchanged.
+type UplinkSnapshot struct {
+	Name    string `json:"name"`
+	IPv4    string `json:"ipv4"`
+	Gateway string `json:"gateway"`
+}
+
+// Equal reports whether two uplink snapshots represent the exact same physical interface, IPv4, and gateway.
+func (u UplinkSnapshot) Equal(other UplinkSnapshot) bool {
+	return u.Name == other.Name && u.IPv4 == other.IPv4 && u.Gateway == other.Gateway
+}
+
+// Fingerprint returns a canonical non-empty key for comparing uplink transitions.
+func (u UplinkSnapshot) Fingerprint() string {
+	if u.Name == "" && u.IPv4 == "" && u.Gateway == "" {
+		return ""
+	}
+	return u.Name + "|" + u.IPv4 + "|" + u.Gateway
+}
+
+// PhysicalUplink resolves the system's preferred reachable IPv4 hardware uplink
+// together with its current local IPv4 address and IPv4 gateway.
+func PhysicalUplink(ctx context.Context) (UplinkSnapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	hardware, err := exec.CommandContext(ctx, "/usr/sbin/networksetup", "-listallhardwareports").Output()
 	if err != nil {
-		return "", errors.New("无法读取物理网卡，请检查主机网络后重试")
+		return UplinkSnapshot{}, errors.New("无法读取物理网卡，请检查主机网络后重试")
 	}
 	route, _ := exec.CommandContext(ctx, "/sbin/route", "-n", "get", "default").Output()
 	nwi, _ := exec.CommandContext(ctx, "/usr/sbin/scutil", "--nwi").Output()
-	usable := map[string]bool{}
+	usableIPs := map[string]string{}
 	interfaces, err := net.Interfaces()
 	if err != nil {
-		return "", err
+		return UplinkSnapshot{}, err
 	}
 	for _, iface := range interfaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
@@ -37,11 +58,77 @@ func PhysicalInterface(ctx context.Context) (string, error) {
 		for _, address := range addresses {
 			ip, _, err := net.ParseCIDR(address.String())
 			if err == nil && ip.To4() != nil && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() {
-				usable[iface.Name] = true
+				if _, exists := usableIPs[iface.Name]; !exists {
+					usableIPs[iface.Name] = ip.To4().String()
+				}
 			}
 		}
 	}
-	return selectPhysicalInterface(string(route), string(hardware), string(nwi), usable)
+	snap, err := selectPhysicalUplink(string(route), string(hardware), string(nwi), usableIPs)
+	if err != nil {
+		return UplinkSnapshot{}, err
+	}
+	// If the global default route currently points to a host VPN tunnel (utun*),
+	// query the scoped physical route so Wi-Fi/router switches on en0 still change Gateway.
+	if snap.Gateway == "" && snap.Name != "" {
+		if scopedRoute, scopedErr := exec.CommandContext(ctx, "/sbin/route", "-n", "get", "-ifscope", snap.Name, "default").Output(); scopedErr == nil {
+			if scopedIface, scopedGW := parseDefaultRoute(string(scopedRoute)); scopedGW != "" && (scopedIface == "" || scopedIface == snap.Name) {
+				snap.Gateway = scopedGW
+			}
+		}
+	}
+	return snap, nil
+}
+
+// PhysicalInterface uses the system's preferred reachable IPv4 hardware port.
+// A route through utun is not a physical uplink, even when it is the default.
+func PhysicalInterface(ctx context.Context) (string, error) {
+	snap, err := PhysicalUplink(ctx)
+	if err != nil {
+		return "", err
+	}
+	return snap.Name, nil
+}
+
+func parseDefaultRoute(route string) (iface string, gateway string) {
+	for _, line := range strings.Split(route, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		switch fields[0] {
+		case "interface:":
+			iface = fields[1]
+		case "gateway:":
+			if ip := net.ParseIP(fields[1]); ip != nil && ip.To4() != nil {
+				gateway = ip.To4().String()
+			}
+		}
+	}
+	return iface, gateway
+}
+
+func selectPhysicalUplink(route, hardware, nwi string, usableIPs map[string]string) (UplinkSnapshot, error) {
+	usable := make(map[string]bool, len(usableIPs))
+	for name, ip := range usableIPs {
+		if strings.TrimSpace(ip) != "" {
+			usable[name] = true
+		}
+	}
+	name, err := selectPhysicalInterface(route, hardware, nwi, usable)
+	if err != nil {
+		return UplinkSnapshot{}, err
+	}
+	routeIface, routeGW := parseDefaultRoute(route)
+	gw := ""
+	if routeIface == name {
+		gw = routeGW
+	}
+	return UplinkSnapshot{
+		Name:    name,
+		IPv4:    strings.TrimSpace(usableIPs[name]),
+		Gateway: gw,
+	}, nil
 }
 
 // macOS also exposes packet tunnels, bridges, VM links, AWDL and other

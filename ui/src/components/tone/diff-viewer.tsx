@@ -764,7 +764,7 @@ export function ToneDiffViewer({
           >
             {activeFile.filename}
           </code>
-          {activeFile.language && <ToneBadge tone="outline">{activeFile.language}</ToneBadge>}
+          {activeFile.language && <ToneBadge tone="neutral">{activeFile.language}</ToneBadge>}
           <span
             style={{ fontFamily: "var(--tone-font-mono)", fontSize: "var(--tone-text-sm)" }}
             className="tone-tabular inline-flex shrink-0 items-center gap-1.5"
@@ -831,7 +831,7 @@ export function ToneDiffViewer({
                   {decision === "pending" ? (
                     <>
                       <ToneButton
-                        variant="outline"
+                        variant="secondary"
                         size="sm"
                         onClick={() => handleDecision(hunk.id, "rejected")}
                       >
@@ -849,11 +849,7 @@ export function ToneDiffViewer({
                     </>
                   ) : (
                     <div className="inline-flex items-center gap-2">
-                      <ToneBadge
-                        variant="plain"
-                        tone={decision === "accepted" ? "success" : "danger"}
-                        dot
-                      >
+                      <ToneBadge tone={decision === "accepted" ? "success" : "destructive"}>
                         {decision === "accepted"
                           ? isZh
                             ? "已接受"
@@ -891,6 +887,7 @@ export function ToneDiffViewer({
                           <button
                             key={entry.collapseKey}
                             type="button"
+                            data-slot="diff-expand"
                             onClick={() => expandContextBlock(entry.collapseKey)}
                             style={{ fontSize: "var(--tone-text-sm)" }}
                             className="tone-focus flex w-full cursor-pointer items-center justify-center gap-1.5 border-y border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-3 py-1 font-sans text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-micro)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
@@ -962,6 +959,7 @@ export function ToneDiffViewer({
                           <button
                             key={row.collapseKey}
                             type="button"
+                            data-slot="diff-expand"
                             onClick={() => expandContextBlock(row.collapseKey)}
                             style={{ fontSize: "var(--tone-text-sm)" }}
                             className="tone-focus flex w-full cursor-pointer items-center justify-center gap-1.5 border-y border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)] px-3 py-1 font-sans text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-micro)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"

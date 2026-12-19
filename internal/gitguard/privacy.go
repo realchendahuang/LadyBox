@@ -188,10 +188,41 @@ func ScanIdentityLeaks(ctx context.Context, project string) []IdentityLeak {
 			if vu == "" || strings.HasPrefix(vu, "${") || strings.EqualFold(vu, "changeme") || strings.EqualFold(vu, "example") || strings.HasPrefix(strings.ToLower(vu), "your_") {
 				continue
 			}
-			if strings.HasPrefix(vu, "sk-ant-") || strings.HasPrefix(vu, "ghp_") || strings.HasPrefix(vu, "github_pat_") ||
+			if strings.HasPrefix(vu, "sk-ant-oat01-") || strings.HasPrefix(vu, "sk-ant-ort01-") ||
+				strings.Contains(vu, "sk-ant-oat01-") || strings.Contains(vu, "sk-ant-ort01-") ||
+				ku == "CLAUDE_CODE_OAUTH_TOKEN" {
+				add(envName+":"+ku, "env_secret", envName+" 包含 Claude OAuth 令牌字段 "+ku+"，挂载进客机后可能泄露登录凭据")
+			} else if strings.HasPrefix(vu, "sk-ant-") || strings.HasPrefix(vu, "ghp_") || strings.HasPrefix(vu, "github_pat_") ||
 				ku == "ANTHROPIC_API_KEY" || ku == "ANTHROPIC_AUTH_TOKEN" || ku == "OPENAI_API_KEY" ||
 				ku == "GITHUB_TOKEN" || ku == "GH_TOKEN" || ku == "AWS_SECRET_ACCESS_KEY" {
 				add(envName+":"+ku, "env_secret", envName+" 包含敏感密钥字段 "+ku+"，挂载进客机后可被 Claude 读取")
+			}
+		}
+	}
+
+	// Scan project root .npmrc for hardcoded registry auth tokens without leaking values.
+	npmrcPath := filepath.Join(realProject, ".npmrc")
+	if st, err := os.Lstat(npmrcPath); err == nil && st.Mode().IsRegular() && st.Size() > 0 && st.Size() <= 64*1024 {
+		if raw, err := os.ReadFile(npmrcPath); err == nil {
+			for _, line := range strings.Split(string(raw), "\n") {
+				trimmed := strings.TrimSpace(line)
+				if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+					continue
+				}
+				k, v, ok := strings.Cut(trimmed, "=")
+				if !ok {
+					continue
+				}
+				keyClean := strings.TrimSpace(k)
+				lk := strings.ToLower(keyClean)
+				if lk != "_authtoken" && !strings.HasSuffix(lk, ":_authtoken") && lk != "_auth" && !strings.HasSuffix(lk, ":_auth") {
+					continue
+				}
+				vu := strings.Trim(strings.TrimSpace(v), `"'`)
+				if vu == "" || strings.HasPrefix(vu, "${") || strings.EqualFold(vu, "changeme") || strings.EqualFold(vu, "example") || strings.HasPrefix(strings.ToLower(vu), "your_") {
+					continue
+				}
+				add(".npmrc:"+keyClean, "env_secret", ".npmrc 包含注册表认证令牌字段 "+keyClean+"，挂载进客机后可能泄露宿主机凭据")
 			}
 		}
 	}

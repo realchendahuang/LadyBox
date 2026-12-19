@@ -1,7 +1,7 @@
-import { X } from "lucide-react";
-import { AnimatePresence, m, TONE_EXIT_TRANSITION, TONE_SPRING_SNAPPY } from "../motion";
-import { SafetyMessage } from "../safety-message";
-import { TONE_ICON_STROKE, useToneGlassGlint } from "./tone";
+import { useContext, useEffect, useRef } from "react";
+import { SafetyChecklistContext } from "../safety-message";
+import { isSafetyCheckMessage } from "../safety-state";
+import { ToneToaster, toneToast } from "./tone";
 
 export interface WorkbenchToastProps {
   message: string;
@@ -9,48 +9,49 @@ export interface WorkbenchToastProps {
 }
 
 /**
- * Global floating pure-CSS glass notification pill anchored in the bottom-right corner.
+ * Single Tone UI v1.3 toast host bridging `useOverlayStore` notifications and direct `toneToast`
+ * calls into one unified `ToneToaster` viewport (with Safety Checklist shortcut action when relevant).
  */
 export function WorkbenchToast({ message, onDismiss }: WorkbenchToastProps) {
-  const glint = useToneGlassGlint(Boolean(message), { mode: "both" });
+  const openChecklist = useContext(SafetyChecklistContext);
+  const activeToastIdRef = useRef<string | null>(null);
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
 
-  return (
-    <div
-      className="workbench-toast-host pointer-events-none fixed right-[calc(1rem+var(--dh-native-browser-toast-inset-right,0px))] bottom-[calc(1rem+var(--tone-safe-bottom,0px))] z-[var(--tone-z-toast,70)] flex max-w-[min(420px,calc(100vw-32px-var(--dh-native-browser-toast-inset-right,0px)))] justify-end transition-[right] duration-150"
-      aria-live="polite"
-    >
-      <AnimatePresence mode="wait" initial={false}>
-        {message && (
-          <m.div
-            key={message}
-            role="status"
-            data-tone-glass-surface="true"
-            data-tone-glass-tier="floating"
-            initial={{ opacity: 0, y: 8, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 6, scale: 0.97, transition: TONE_EXIT_TRANSITION }}
-            transition={TONE_SPRING_SNAPPY}
-            onPointerMove={glint.onPointerMove}
-            onPointerDown={glint.onPointerDown}
-            onPointerUp={glint.onPointerUp}
-            onPointerCancel={glint.onPointerCancel}
-            onPointerLeave={glint.onPointerLeave}
-            className="workbench-toast tone-glass-floating tone-floating-bar tone-glass-interactive pointer-events-auto inline-flex items-center gap-2 border px-3.5 py-2 text-[length:var(--tone-text-sm)] text-[var(--tone-ink)] has-[.safety-checklist-link]:flex-wrap"
-          >
-            <span className="min-w-0 leading-[1.4]">
-              <SafetyMessage message={message} />
-            </span>
-            <button
-              type="button"
-              onClick={onDismiss}
-              aria-label="关闭提示"
-              className="tone-touch-target tone-focus -mr-1 inline-flex h-5 w-5 shrink-0 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border-0 bg-transparent text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-glass-nested-bg)] hover:text-[var(--tone-ink)]"
-            >
-              <X size={12} strokeWidth={TONE_ICON_STROKE} absoluteStrokeWidth aria-hidden="true" />
-            </button>
-          </m.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
+  useEffect(() => {
+    const prevId = activeToastIdRef.current;
+    if (prevId) {
+      toneToast.dismiss(prevId);
+      activeToastIdRef.current = null;
+    }
+    if (!message) return undefined;
+
+    const checklistAction =
+      openChecklist && isSafetyCheckMessage(message)
+        ? {
+            label: "查看检查清单",
+            onClick: () => {
+              onDismissRef.current();
+              openChecklist();
+            },
+          }
+        : undefined;
+
+    const id = toneToast({
+      title: message,
+      tone: "neutral",
+      duration: 4500,
+      action: checklistAction,
+    });
+    activeToastIdRef.current = id;
+
+    return () => {
+      if (activeToastIdRef.current === id) {
+        toneToast.dismiss(id);
+        activeToastIdRef.current = null;
+      }
+    };
+  }, [message, openChecklist]);
+
+  return <ToneToaster className="workbench-toast" />;
 }

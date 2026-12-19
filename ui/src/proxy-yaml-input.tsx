@@ -1,7 +1,5 @@
-import { FileText, LoaderCircle, Upload } from "lucide-react";
-import { type DragEvent, useEffect, useId, useRef, useState } from "react";
-import { ToneAlert } from "./components/tone";
-import { TEXTAREA_BASE } from "./panel-helpers";
+import { useEffect, useId, useRef, useState } from "react";
+import { ToneFileDropzone, ToneTextarea, type ToneUploadFile } from "./components/tone";
 
 export interface ProxyYAMLInputProps {
   content: string;
@@ -34,12 +32,9 @@ export function ProxyYAMLInput({
   onFileRead,
   onReadingChange,
 }: ProxyYAMLInputProps) {
-  const input = useRef<HTMLInputElement | null>(null);
   const request = useRef(0);
-  const dragDepth = useRef(0);
-  const errorID = useId();
-  const helpID = useId();
-  const [dragging, setDragging] = useState(false);
+  const dropzoneID = useId();
+  const yamlID = useId();
   const [reading, setReading] = useState(false);
   const [selected, setSelected] = useState<SelectedYAMLFile | null>(null);
   const [edited, setEdited] = useState(false);
@@ -49,20 +44,13 @@ export function ProxyYAMLInput({
     const preventFileNavigation = (event: globalThis.DragEvent) => {
       if (hasFiles(event)) event.preventDefault();
     };
-    const resetDrag = (event: globalThis.DragEvent) => {
-      preventFileNavigation(event);
-      dragDepth.current = 0;
-      setDragging(false);
-    };
     window.addEventListener("dragover", preventFileNavigation);
-    window.addEventListener("drop", resetDrag);
-    window.addEventListener("dragend", resetDrag);
+    window.addEventListener("drop", preventFileNavigation);
     return () => {
       request.current++;
       onReadingChange(false);
       window.removeEventListener("dragover", preventFileNavigation);
-      window.removeEventListener("drop", resetDrag);
-      window.removeEventListener("dragend", resetDrag);
+      window.removeEventListener("drop", preventFileNavigation);
     };
   }, [onReadingChange]);
 
@@ -110,114 +98,66 @@ export function ProxyYAMLInput({
     }
   };
 
-  const fileSize = selected ? formatSelectedSize(selected.size) : "";
+  const dropzoneFiles: ToneUploadFile[] = selected
+    ? [
+        {
+          id: selected.name,
+          name: selected.name,
+          size: `${formatSelectedSize(selected.size)} · ${edited ? "已编辑" : "已读取"}`,
+          progress: reading ? 50 : 100,
+          status: reading ? "uploading" : "done",
+        },
+      ]
+    : [];
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: Drag-and-drop dropzone wraps the native file-picker button and YAML textarea.
-    <div
-      className={`proxy-yaml-input mt-1${dragging ? " is-dragging" : ""}`}
-      onDragEnter={(event: DragEvent<HTMLDivElement>) => {
-        if (!hasFiles(event)) return;
-        event.preventDefault();
-        dragDepth.current++;
-        if (!disabled) setDragging(true);
-      }}
-      onDragOver={(event: DragEvent<HTMLDivElement>) => {
-        if (!hasFiles(event)) return;
-        event.preventDefault();
-        if (event.dataTransfer) {
-          event.dataTransfer.dropEffect = disabled ? "none" : "copy";
-        }
-      }}
-      onDragLeave={(event: DragEvent<HTMLDivElement>) => {
-        if (!hasFiles(event)) return;
-        dragDepth.current = Math.max(0, dragDepth.current - 1);
-        if (!dragDepth.current) setDragging(false);
-      }}
-      onDrop={(event: DragEvent<HTMLDivElement>) => {
-        if (!hasFiles(event)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        dragDepth.current = 0;
-        setDragging(false);
-        void readFiles(Array.from(event.dataTransfer.files));
-      }}
-    >
-      <input
-        hidden
-        type="file"
-        ref={input}
-        disabled={disabled}
+    <div className="proxy-yaml-input mt-1 space-y-2.5">
+      <ToneFileDropzone
+        id={dropzoneID}
+        className="proxy-yaml-dropzone"
+        files={dropzoneFiles}
         accept=".yaml,.yml,.json,text/yaml,application/yaml,application/json"
-        onChange={(event) => {
-          const files = Array.from(event.target.files || []);
-          event.target.value = "";
+        maxSizeBytes={8 * 1024 * 1024}
+        multiple={false}
+        disabled={disabled || reading}
+        error={error || undefined}
+        locale="zh"
+        hint="支持 .yaml、.yml、.json（最大 8 MB）"
+        onFilesSelected={(files) => {
           void readFiles(files);
         }}
+        onReject={(rejected) => {
+          const first = rejected[0];
+          if (!first) return;
+          if (first.reason === "accept") {
+            setError("请选择 .yaml、.yml 或 .json 配置文件。");
+          } else if (first.reason === "maxSize") {
+            setError("文件超过 8 MB，请精简配置后重试。");
+          } else {
+            setError("一次只能导入一个配置文件，请逐个添加来源。");
+          }
+        }}
+        onRemoveFile={() => {
+          request.current++;
+          setReading(false);
+          onReadingChange(false);
+          setSelected(null);
+          setEdited(false);
+          setError("");
+          onContentChange("");
+        }}
       />
-      <button
-        type="button"
-        data-dragging={dragging ? "true" : undefined}
-        className={`proxy-yaml-dropzone tone-dropzone flex w-full cursor-[var(--control-cursor,default)] items-center gap-2.5 px-3.5 py-3 text-left whitespace-normal focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none disabled:cursor-default disabled:opacity-45 ${
-          dragging ? "border-solid" : "hover:enabled:border-[var(--tone-border-hover)]"
-        }`}
-        disabled={disabled}
-        aria-label={selected ? "重新选择 YAML 文件" : "选择 YAML 文件"}
-        aria-describedby={`${helpID}${error ? ` ${errorID}` : ""}`}
-        aria-busy={reading}
-        onClick={() => input.current?.click()}
+      <label
+        htmlFor={yamlID}
+        className="mb-3 flex flex-col gap-[5px] text-xs font-medium text-[var(--tone-ink)]"
       >
-        <span
-          className="proxy-yaml-icon grid h-7 w-7 flex-none place-items-center rounded-[var(--tone-radius-sm)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-muted)]"
-          aria-hidden="true"
-        >
-          {reading ? (
-            <LoaderCircle
-              size={16}
-              strokeWidth={1.5}
-              className="animate-spin motion-reduce:animate-none"
-            />
-          ) : selected ? (
-            <FileText size={16} strokeWidth={1.5} />
-          ) : (
-            <Upload size={16} strokeWidth={1.5} />
-          )}
-        </span>
-        <span className="proxy-yaml-file min-w-0 flex-1 leading-[1.4]">
-          <strong className="block text-sm font-medium break-words text-[var(--tone-ink)]">
-            {dragging
-              ? "松开读取配置"
-              : reading
-                ? "正在读取…"
-                : selected
-                  ? selected.name
-                  : "拖入或选择配置文件"}
-          </strong>
-        </span>
-        <span
-          className="proxy-yaml-choose flex-none rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-subtle)] px-2 py-[3px] text-xs text-[var(--tone-ink-secondary)]"
-          aria-hidden="true"
-        >
-          {selected ? "更换文件" : "选择文件"}
-        </span>
-      </button>
-      <p
-        className="proxy-yaml-status tone-tabular my-1 mb-2 font-sans text-xs leading-[1.45] text-[var(--tone-ink-muted)] tabular-nums empty:hidden"
-        role="status"
-      >
-        {reading ? "正在读取…" : selected ? `${fileSize} · ${edited ? "已编辑" : "已读取"}` : ""}
-      </p>
-      {error && (
-        <ToneAlert id={errorID} tone="destructive" className="proxy-yaml-error my-1 mb-2">
-          {error}
-        </ToneAlert>
-      )}
-      <label className="mb-3 flex flex-col gap-[5px] text-xs font-medium text-[var(--tone-ink)]">
         {selected ? "配置内容" : "或粘贴配置"}
-        <textarea
+        <ToneTextarea
+          id={yamlID}
+          size="sm"
           aria-label="节点 YAML"
           rows={5}
-          className={`${TEXTAREA_BASE} p-2.5 font-mono text-xs`}
+          className="font-mono text-xs"
           value={content}
           disabled={disabled || reading}
           onChange={(event) => {

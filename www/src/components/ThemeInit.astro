@@ -1,0 +1,18 @@
+---
+// Synchronously restores stored Light/Dark preference before first paint (zero FOUC).
+---
+<script is:inline>
+  (function () {
+    try {
+      var stored = localStorage.getItem("ladybox-theme");
+      if (stored === "light" || stored === "dark") {
+        var root = document.documentElement;
+        root.dataset.toneMode = stored;
+        root.classList.toggle("dark", stored === "dark");
+        root.classList.toggle("light", stored === "light");
+      }
+    } catch {
+      // Ignore storage access restrictions (e.g. private browsing / sandboxed iframes).
+    }
+  })();
+</script>

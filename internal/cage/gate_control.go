@@ -110,7 +110,7 @@ func StartGateControl(configPath, instanceDir string, gate *EgressGate) (func(),
 				return
 			}
 			if len(command.Reason) > 200 {
-				if command.Action != "close" {
+				if command.Action != "close" && command.Action != "drain" {
 					w.WriteHeader(400)
 					return
 				}
@@ -155,6 +155,8 @@ func StartGateControl(configPath, instanceDir string, gate *EgressGate) (func(),
 				operationError = gate.Renew(command.ReportID)
 			case "close":
 				gate.Close(command.Reason)
+			case "drain":
+				gate.DrainConnectionsOnDrift(command.Reason)
 			default:
 				w.WriteHeader(400)
 				return
@@ -335,6 +337,9 @@ func gateCloseReason(reason string) string {
 
 func (c *GateClient) Close(ctx context.Context, reason string) (GateStatus, error) {
 	return c.request(ctx, &gateCommand{Action: "close", Reason: gateCloseReason(reason)})
+}
+func (c *GateClient) Drain(ctx context.Context, reason string) (GateStatus, error) {
+	return c.request(ctx, &gateCommand{Action: "drain", Reason: gateCloseReason(reason)})
 }
 func (c *GateClient) SyncProxyRevision(ctx context.Context) (GateStatus, error) {
 	return c.request(ctx, &gateCommand{Action: "proxy-revision"})

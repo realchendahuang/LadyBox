@@ -25,7 +25,7 @@ export function ToneCopyButton({
   value,
   label,
   copiedLabel,
-  variant = "outline",
+  variant = "secondary",
   size = "sm",
   sound = true,
   onCopy,

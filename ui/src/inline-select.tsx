@@ -15,13 +15,19 @@ import {
   useRef,
   useState,
 } from "react";
-import { TONE_ICON_STROKE, TonePortal } from "./components/tone";
+import {
+  TONE_ICON_STROKE,
+  ToneGlassSurfaceContext,
+  ToneGlassTierContext,
+  TonePortal,
+  toneCn,
+} from "./components/tone";
 import { isKeyboardModality } from "./focus-modality";
 import {
   animatePopover,
   isReducedMotionActive,
   isWindowCurrentlyVisible,
-  MOTION_EASE,
+  TONE_EASE_EXIT,
 } from "./motion";
 import { isImeComposing } from "./panel-helpers";
 import { useSelectPopup } from "./select-popup";
@@ -45,6 +51,8 @@ interface ParsedOption {
   group: string | null;
 }
 
+export type InlineSelectSize = "sm" | "md" | "lg";
+
 export interface InlineSelectProps extends Omit<
   HTMLAttributes<HTMLElement>,
   "onChange" | "children"
@@ -55,11 +63,25 @@ export interface InlineSelectProps extends Omit<
   disabled?: boolean;
   editable?: boolean;
   inline?: boolean;
+  size?: InlineSelectSize;
   displayLabel?: ReactNode;
   placeholder?: string;
   className?: string;
+  triggerClassName?: string;
   popupClassName?: string;
 }
+
+const TRIGGER_SIZE_CLASSES: Record<InlineSelectSize, string> = {
+  sm: "h-control-sm min-h-control-sm px-2.5 py-1 text-[16px] sm:text-xs",
+  md: "h-control-md min-h-control-md px-3 text-[16px] sm:text-sm",
+  lg: "h-control-lg min-h-control-lg px-3.5 text-[16px] sm:text-base",
+};
+
+const INPUT_SIZE_CLASSES: Record<InlineSelectSize, string> = {
+  sm: "h-control-sm min-h-control-sm text-[16px] sm:text-xs",
+  md: "h-control-md min-h-control-md text-[16px] sm:text-sm",
+  lg: "h-control-lg min-h-control-lg text-[16px] sm:text-base",
+};
 
 function collectOptions(children: ReactNode): ParsedOption[] {
   const items: ParsedOption[] = [];
@@ -96,8 +118,10 @@ export function InlineSelect({
   disabled,
   editable = false,
   inline: _inline = false,
+  size = "md",
   displayLabel,
   className,
+  triggerClassName,
   popupClassName,
   ...props
 }: InlineSelectProps) {
@@ -150,7 +174,7 @@ export function InlineSelect({
     const anim = animateElement(
       node,
       { opacity: 0, y: -3, scale: 0.985 },
-      { duration: 0.11, ease: MOTION_EASE },
+      { duration: 0.11, ease: TONE_EASE_EXIT },
     );
     exitAnim.current = anim;
     exitTimer.current = setTimeout(() => {
@@ -261,71 +285,80 @@ export function InlineSelect({
     : position;
 
   const listbox = shouldMount && (
-    <span
-      ref={list}
-      id={visible ? id : undefined}
-      role="listbox"
-      data-tone-glass-surface="true"
-      data-tone-glass-tier="floating"
-      aria-hidden={!visible || undefined}
-      tabIndex={-1}
-      aria-label={`${props["aria-label"] || ""}选项`}
-      className={`inline-select-list tone-glass-floating tone-chrome-glass tone-focus fixed z-[var(--tone-z-popover)] grid gap-0.5 box-border m-0 p-1.5 max-h-[min(15rem,36vh)] overflow-auto border rounded-[var(--tone-radius-xl)] text-[var(--tone-ink)] font-normal leading-[1.4] text-start overscroll-contain focus:outline-none focus-visible:shadow-[var(--tone-shadow-focus)] ${
-        popupClassName || "text-sm"
-      } ${visible ? "" : "pointer-events-none"}`.trim()}
-      style={popupStyle}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={(event) => event.preventDefault()}
-      onKeyDown={keydown}
-    >
-      {filtered.map((item, index) => (
-        <Fragment key={`${item.group ?? ""}:${item.value}`}>
-          {item.group && item.group !== filtered[index - 1]?.group && (
-            <span
-              className="inline-select-group px-2 pt-[5px] pb-0.5 font-sans text-[length:var(--tone-text-xs)] font-semibold tracking-[0.01em] text-[var(--tone-ink-faint)]"
-              aria-hidden="true"
-            >
-              {item.group}
-            </span>
+    <ToneGlassSurfaceContext.Provider value={true}>
+      <ToneGlassTierContext.Provider value="floating">
+        <span
+          ref={list}
+          id={visible ? id : undefined}
+          role="listbox"
+          data-slot="select-content"
+          data-tone-glass-surface="true"
+          data-tone-glass-tier="floating"
+          aria-hidden={!visible || undefined}
+          tabIndex={-1}
+          aria-label={`${props["aria-label"] || ""}选项`}
+          className={toneCn(
+            "inline-select-list tone-glass-floating tone-focus z-tone-popover fixed m-0 box-border grid max-h-[min(15rem,36vh)] gap-0.5 overflow-auto overscroll-contain rounded-[var(--tone-radius-xl)] border p-1.5 text-start leading-[1.4] font-normal text-[var(--tone-ink)] focus:outline-none focus-visible:shadow-[var(--tone-shadow-focus)]",
+            popupClassName || "text-sm",
+            !visible && "pointer-events-none",
           )}
-          <span
-            role="option"
-            tabIndex={-1}
-            id={visible ? `${id}-${index}` : undefined}
-            data-index={index}
-            data-value={item.value}
-            data-active={index === active || undefined}
-            aria-disabled={item.disabled}
-            aria-selected={item === selected}
-            className="flex min-h-[28px] cursor-[var(--control-cursor,default)] items-center justify-between gap-2 rounded-[10px] px-2.5 py-1 break-words transition-colors duration-[var(--tone-dur-instant)] focus:outline-none aria-[disabled=true]:text-[var(--tone-ink-muted)] aria-[disabled=true]:opacity-60 aria-[selected=true]:font-medium aria-[selected=true]:text-[var(--tone-ink)] data-[active]:bg-[var(--tone-bg-hover)]"
-            onPointerMove={() => {
-              if (!item.disabled && cursor !== item.value) setCursor(item.value);
-            }}
-            onClick={() => choose(item, false)}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || isImeComposing(event)) return;
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                choose(item, true);
-              }
-            }}
-          >
-            <span>
-              {editable && item.label !== item.value ? `${item.value} · ` : ""}
-              {item.label}
-            </span>
-            {item === selected && (
-              <Check
-                size={13}
-                strokeWidth={TONE_ICON_STROKE}
-                absoluteStrokeWidth
-                aria-hidden="true"
-              />
-            )}
-          </span>
-        </Fragment>
-      ))}
-    </span>
+          style={popupStyle}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => event.preventDefault()}
+          onKeyDown={keydown}
+        >
+          {filtered.map((item, index) => (
+            <Fragment key={`${item.group ?? ""}:${item.value}`}>
+              {item.group && item.group !== filtered[index - 1]?.group && (
+                <span
+                  className="inline-select-group px-2 pt-[5px] pb-0.5 font-sans text-[length:var(--tone-text-xs)] font-semibold tracking-[0.01em] text-[var(--tone-ink-muted)]"
+                  aria-hidden="true"
+                >
+                  {item.group}
+                </span>
+              )}
+              <span
+                role="option"
+                tabIndex={-1}
+                id={visible ? `${id}-${index}` : undefined}
+                data-slot="select-item"
+                data-index={index}
+                data-value={item.value}
+                data-active={index === active || undefined}
+                aria-disabled={item.disabled}
+                aria-selected={item === selected}
+                className="tone-focus flex min-h-[28px] cursor-[var(--control-cursor,default)] items-center justify-between gap-2 rounded-[var(--tone-radius-md)] px-2.5 py-1 break-words transition-colors duration-[var(--tone-dur-instant)] focus:outline-none focus-visible:shadow-[var(--tone-shadow-focus)] aria-[disabled=true]:text-[var(--tone-ink-disabled)] aria-[selected=true]:font-medium aria-[selected=true]:text-[var(--tone-ink)] data-[active]:bg-[var(--tone-bg-hover)]"
+                onPointerMove={() => {
+                  if (!item.disabled && cursor !== item.value) setCursor(item.value);
+                }}
+                onClick={() => choose(item, false)}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || isImeComposing(event)) return;
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    choose(item, true);
+                  }
+                }}
+              >
+                <span>
+                  {editable && item.label !== item.value ? `${item.value} · ` : ""}
+                  {item.label}
+                </span>
+                {item === selected && (
+                  <Check
+                    size={13}
+                    strokeWidth={TONE_ICON_STROKE}
+                    absoluteStrokeWidth
+                    className="shrink-0 text-[var(--tone-accent)]"
+                    aria-hidden="true"
+                  />
+                )}
+              </span>
+            </Fragment>
+          ))}
+        </span>
+      </ToneGlassTierContext.Provider>
+    </ToneGlassSurfaceContext.Provider>
   );
 
   return (
@@ -342,15 +375,19 @@ export function InlineSelect({
             }}
             disabled={disabled}
             role="combobox"
+            data-slot="select-trigger"
             aria-expanded={visible}
             aria-controls={visible ? id : undefined}
             aria-activedescendant={visible && active >= 0 ? `${id}-${active}` : undefined}
             aria-autocomplete="list"
             autoComplete="off"
             value={stringValue}
-            className={`h-control-md w-full min-w-0 pl-2.5 ${
-              options.length > 0 ? "pr-8" : "pr-2.5"
-            } rounded-[var(--tone-radius-md)] border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] text-base font-normal text-[var(--tone-ink)] transition-[border-color,background-color,color,box-shadow] duration-[var(--tone-dur-micro)] focus-visible:border-[var(--tone-accent)] focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none hover:enabled:border-[var(--tone-border-hover)] disabled:opacity-45`}
+            className={toneCn(
+              "tone-focus w-full min-w-0 rounded-[var(--tone-radius-md)] border border-[var(--tone-border-control-soft)] bg-[var(--tone-bg-input)] pl-2.5 font-normal text-[var(--tone-ink)] shadow-[var(--tone-input-trough)] transition-[border-color,background-color,color,box-shadow] duration-[var(--tone-dur-micro)] hover:enabled:border-[var(--tone-border-control)] focus-visible:border-[var(--tone-control-accent)] focus-visible:shadow-[var(--tone-shadow-input-focus)] focus-visible:outline-none disabled:opacity-45",
+              INPUT_SIZE_CLASSES[size],
+              options.length > 0 ? "pr-8" : "pr-2.5",
+              triggerClassName,
+            )}
             onKeyDown={keydown}
             onClick={show}
             onChange={(event) => {
@@ -371,7 +408,7 @@ export function InlineSelect({
                 if (visible) setOpen(false);
                 else show();
               }}
-              className="absolute top-1/2 right-1.5 inline-flex h-6 w-6 -translate-y-1/2 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-[var(--tone-radius-xs)] border-0 bg-transparent text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:cursor-default disabled:opacity-35"
+              className="tone-focus absolute top-1/2 right-1.5 inline-flex h-6 w-6 -translate-y-1/2 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-[var(--tone-radius-sm)] border-0 bg-transparent text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)] disabled:cursor-default disabled:opacity-35"
             >
               <ChevronDown
                 size={13}
@@ -392,6 +429,7 @@ export function InlineSelect({
             control.current = node;
           }}
           type="button"
+          data-slot="select-trigger"
           data-no-press="true"
           disabled={disabled}
           value={stringValue}
@@ -399,7 +437,11 @@ export function InlineSelect({
           aria-expanded={visible}
           aria-controls={visible ? id : undefined}
           aria-activedescendant={visible && active >= 0 ? `${id}-${active}` : undefined}
-          className="inline-select-trigger group/select inline-flex h-control-md min-h-control-md w-full cursor-[var(--control-cursor,default)] items-center justify-between gap-2 rounded-[var(--tone-radius-md)] border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] px-3 text-sm leading-[1.35] font-normal text-[var(--tone-ink)] transition-[border-color,background-color,color,box-shadow] duration-[var(--tone-dur-micro)] focus-visible:border-[var(--tone-accent)] focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none hover:enabled:border-[var(--tone-border-hover)] disabled:cursor-default disabled:opacity-45 aria-[expanded=true]:border-[var(--tone-accent)] aria-[expanded=true]:shadow-[var(--tone-shadow-focus)] [&>span]:truncate [&>svg]:shrink-0 [&>svg]:text-[var(--tone-ink-muted)] [&>svg]:transition-transform [&>svg]:duration-[var(--tone-dur-control)] aria-[expanded=true]:[&>svg]:rotate-180 motion-reduce:[&>svg]:transition-none"
+          className={toneCn(
+            "inline-select-trigger tone-focus group/select inline-flex w-full cursor-[var(--control-cursor,default)] items-center justify-between gap-2 rounded-[var(--tone-radius-md)] border border-[var(--tone-border-control-soft)] bg-[var(--tone-bg-input)] leading-[1.35] font-normal text-[var(--tone-ink)] shadow-[var(--tone-input-trough)] transition-[border-color,background-color,color,box-shadow] duration-[var(--tone-dur-micro)] hover:enabled:border-[var(--tone-border-control)] focus-visible:border-[var(--tone-control-accent)] focus-visible:shadow-[var(--tone-shadow-input-focus)] focus-visible:outline-none disabled:cursor-default disabled:opacity-45 aria-[expanded=true]:border-[var(--tone-control-accent)] aria-[expanded=true]:shadow-[var(--tone-shadow-input-focus)] motion-reduce:[&>svg]:transition-none [&>span]:truncate [&>svg]:shrink-0 [&>svg]:text-[var(--tone-ink-muted)] [&>svg]:transition-transform [&>svg]:duration-[var(--tone-dur-control)] aria-[expanded=true]:[&>svg]:rotate-180",
+            TRIGGER_SIZE_CLASSES[size],
+            triggerClassName,
+          )}
           onKeyDown={keydown}
           onClick={() => {
             if (open) setOpen(false);

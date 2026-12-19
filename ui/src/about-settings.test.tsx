@@ -429,7 +429,7 @@ describe("AboutSettings & AppUpdates", () => {
 
     expect(await screen.findByText("v0.1.10")).toBeInTheDocument();
     // Switch from stable to prerelease channel
-    fireEvent.click(screen.getByRole("button", { name: "测试版" }));
+    fireEvent.click(screen.getByRole("radio", { name: "测试版" }));
     await waitFor(() => {
       expect(mockPut).toHaveBeenCalledWith("/api/client/about", { updateChannel: "prerelease" });
       expect(run).toHaveBeenCalledWith("check", { manual: true });
@@ -644,8 +644,8 @@ describe("AboutSettings & AppUpdates", () => {
     // 1. While POST /api/client/about is in flight, channel switcher is disabled to prevent races
     fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "测试版" })).toBeDisabled();
-      expect(screen.getByRole("button", { name: "正式版" })).toBeDisabled();
+      expect(screen.getByRole("radio", { name: "测试版" })).toBeDisabled();
+      expect(screen.getByRole("radio", { name: "正式版" })).toBeDisabled();
     });
 
     // Finish first check (stable)
@@ -659,10 +659,10 @@ describe("AboutSettings & AppUpdates", () => {
       });
     });
     expect(await screen.findByText(/已是最新版/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "测试版" })).toBeEnabled();
+    expect(screen.getByRole("radio", { name: "测试版" })).toBeEnabled();
 
     // 2. While PUT /api/client/about is pending, primary download button is disabled and in-flight GET queries are cancelled
-    fireEvent.click(screen.getByRole("button", { name: "测试版" }));
+    fireEvent.click(screen.getByRole("radio", { name: "测试版" }));
     await waitFor(() => {
       expect(cancelSpy).toHaveBeenCalledWith({ queryKey: queryKeys.client.about() });
       expect(screen.getByRole("button", { name: "前往下载 v0.1.10" })).toBeDisabled();
@@ -678,10 +678,7 @@ describe("AboutSettings & AppUpdates", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "测试版" })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
+      expect(screen.getByRole("radio", { name: "测试版" })).toHaveAttribute("aria-checked", "true");
       expect(screen.getByText(/发现新发行版 · v0\.1\.11-rc\.1 · 测试版/)).toBeInTheDocument();
     });
     expect(mockPost).toHaveBeenCalledTimes(2);

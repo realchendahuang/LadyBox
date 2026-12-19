@@ -133,7 +133,7 @@ export class SectionErrorBoundary extends Component<
         data-section-error-boundary={this.props.section}
         className={`${className} items-center justify-center overflow-auto bg-[var(--tone-bg)] p-6 text-[var(--tone-ink)]`}
       >
-        <div className="tone-card tn-prose-cjk flex w-full max-w-[440px] flex-col gap-3 border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-6">
+        <div className="tone-card tn-prose-cjk flex w-full max-w-[440px] flex-col gap-3 p-6">
           <div className="flex items-center gap-2.5 text-[var(--tone-danger)]">
             <AlertTriangle
               size={18}
@@ -141,12 +141,12 @@ export class SectionErrorBoundary extends Component<
               absoluteStrokeWidth
               aria-hidden="true"
             />
-            <h2 className="m-0 font-sans text-[length:var(--tone-text-lg)] leading-[1.3] font-semibold tracking-[-0.015em] text-[var(--tone-ink)]">
+            <h2 className="m-0 font-sans text-[length:var(--tone-text-lg)] leading-[1.3] font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)]">
               {title}
             </h2>
           </div>
           {this.state.errorMessage && (
-            <p className="m-0 rounded-[var(--tone-radius-md)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-2.5 py-2 font-mono text-[length:var(--tone-text-xs)] break-words text-[var(--tone-ink-muted)]">
+            <p className="m-0 rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-subtle)] px-2.5 py-2 font-mono text-[length:var(--tone-text-caption)] break-words text-[var(--tone-ink-muted)]">
               {this.state.errorMessage}
             </p>
           )}
@@ -161,7 +161,7 @@ export class SectionErrorBoundary extends Component<
               <span>重试此区域</span>
             </ToneButton>
             {onBackToWorkbench && (
-              <ToneButton variant="outline" size="sm" onClick={this.handleBack}>
+              <ToneButton variant="secondary" size="sm" onClick={this.handleBack}>
                 {backLabel}
               </ToneButton>
             )}

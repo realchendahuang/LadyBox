@@ -171,7 +171,7 @@ func (s *Service) proxyPurity(c *gin.Context) {
 	}()
 	go func() {
 		defer wg.Done()
-		claudeMs = probeNodeDelayFunc(ctx, profile, node.ID, "https://claude.ai/cdn-cgi/trace")
+		claudeMs = probeNodeDelayFunc(ctx, profile, node.ID, "https://www.cloudflare.com/cdn-cgi/trace")
 	}()
 	go func() {
 		defer wg.Done()

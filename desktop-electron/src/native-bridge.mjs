@@ -31,6 +31,8 @@ const MAX_UPLOAD_FILE_SIZE = 2 * 1024 * 1024 * 1024;
 const MAX_CLIPBOARD_IMAGE_BYTES = 20 * 1024 * 1024;
 const MAX_CLIPBOARD_IMAGE_PIXELS = 40_000_000;
 const MAX_THEME_BYTES = 256 * 1024;
+const DEFAULT_LIGHT_BACKGROUND = "#fdfdfc";
+const DEFAULT_DARK_BACKGROUND = "#101010";
 
 export function resolveCageBinary({
   electron = defaultElectron,
@@ -204,8 +206,8 @@ export class NativeBridgeController {
     return {
       mode: "system",
       translucent: true,
-      lightBackground: "#ffffff",
-      darkBackground: "#09090b",
+      lightBackground: DEFAULT_LIGHT_BACKGROUND,
+      darkBackground: DEFAULT_DARK_BACKGROUND,
     };
   }
 
@@ -492,10 +494,10 @@ export class NativeBridgeController {
         stored.translucent = translucent;
         if (variant === "dark") {
           stored.darkBackground = background;
-          stored.lightBackground = stored.lightBackground || "#ffffff";
+          stored.lightBackground = stored.lightBackground || DEFAULT_LIGHT_BACKGROUND;
         } else {
           stored.lightBackground = background;
-          stored.darkBackground = stored.darkBackground || "#09090b";
+          stored.darkBackground = stored.darkBackground || DEFAULT_DARK_BACKGROUND;
         }
         this.saveAppearance(stored);
         this.onAppearanceChanged?.(stored);
@@ -862,8 +864,8 @@ export function resolveInitialWindowAppearance(
     nativeTheme.themeSource = mode;
   }
   const translucent = appearance?.translucent !== false;
-  const lightHex = parseHexColor(appearance?.lightBackground)?.hex || "#ffffff";
-  const darkHex = parseHexColor(appearance?.darkBackground)?.hex || "#09090b";
+  const lightHex = parseHexColor(appearance?.lightBackground)?.hex || DEFAULT_LIGHT_BACKGROUND;
+  const darkHex = parseHexColor(appearance?.darkBackground)?.hex || DEFAULT_DARK_BACKGROUND;
   const effectiveDark =
     mode === "dark" || (mode === "system" && Boolean(nativeTheme?.shouldUseDarkColors));
   return {
@@ -879,8 +881,8 @@ export function applyWindowAppearance(win, appearance, nativeTheme = defaultElec
   const mode = appearance?.mode || "system";
   nativeTheme.themeSource = ["system", "light", "dark"].includes(mode) ? mode : "system";
   const translucent = appearance?.translucent !== false;
-  const lightHex = parseHexColor(appearance?.lightBackground)?.hex || "#ffffff";
-  const darkHex = parseHexColor(appearance?.darkBackground)?.hex || "#09090b";
+  const lightHex = parseHexColor(appearance?.lightBackground)?.hex || DEFAULT_LIGHT_BACKGROUND;
+  const darkHex = parseHexColor(appearance?.darkBackground)?.hex || DEFAULT_DARK_BACKGROUND;
 
   if (translucent) {
     win.setBackgroundColor("#00000000");

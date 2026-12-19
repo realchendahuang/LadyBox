@@ -127,7 +127,7 @@ describe("GlobalCommandPalette", () => {
     expect(dialog).toHaveAttribute("data-tone-glass-tier", "floating");
 
     const listbox = screen.getByRole("listbox", { name: "命令结果" });
-    expect(listbox.className).toContain("--tone-glass-nested-recessed-bg");
+    expect(listbox.className).toContain("--tone-glass-nested-bg");
 
     const input = screen.getByRole("textbox", { name: "搜索全局命令" });
     expect(document.activeElement).toBe(input);

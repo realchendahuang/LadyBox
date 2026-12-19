@@ -93,6 +93,8 @@ export const ToneMeter = React.forwardRef<HTMLDivElement, ToneMeterProps>(functi
   return (
     <BaseMeter.Root
       ref={ref}
+      data-slot="meter"
+      data-tone={resolvedTone}
       value={clamped}
       min={min}
       max={max}
@@ -185,7 +187,7 @@ export const ToneMeter = React.forwardRef<HTMLDivElement, ToneMeterProps>(functi
               <span
                 aria-hidden="true"
                 style={{ backgroundColor: fillVar[t.tone ?? "neutral"] }}
-                className="h-1.5 w-1.5 rounded-full"
+                className="h-2.5 w-[1.5px] shrink-0 rounded-full"
               />
               <span>{t.label}</span>
             </span>

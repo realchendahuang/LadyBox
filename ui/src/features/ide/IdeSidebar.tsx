@@ -1,12 +1,12 @@
 import {
   ArrowRightLeft,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Folder,
   FolderMinus,
   FolderOpen,
-  LoaderCircle,
   MessageSquarePlus,
   MoreHorizontal,
   PencilLine,
@@ -16,7 +16,6 @@ import {
   RefreshCw,
   Search,
   Settings,
-  Sparkles,
   SquareTerminal,
   Trash2,
   UsersRound,
@@ -24,6 +23,8 @@ import {
 } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
+  memo,
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -34,16 +35,21 @@ import type { ClaudeAccountProfile, ClaudeExitNode } from "../../claude-accounts
 import {
   ToneAlert,
   ToneBadge,
+  ToneButton,
   ToneContextMenu,
   ToneDropdownMenu,
   type ToneDropdownMenuItem,
+  ToneInput,
+  ToneKbd,
   TonePopover,
   ToneProgressiveBlur,
+  ToneSpinner,
+  useToneMotionMode,
 } from "../../components/tone";
+import { WarmRayMark } from "../../components/WarmRayMark";
 import { isKeyboardModality } from "../../focus-modality";
 import { reducedMotionMode, useReducedMotionActive } from "../../motion";
 import { isImeComposing } from "../../panel-helpers";
-import { BTN_ICON } from "../../panel-ui";
 import { useWorkbenchStore } from "../../stores";
 import { useAppearanceStore } from "../../stores/appearance";
 import { useIdeStore } from "../../stores/ide";
@@ -194,7 +200,7 @@ export interface IdeSidebarProps {
   onOpenSettings: () => void;
 }
 
-export function IdeSidebar({
+export const IdeSidebar = memo(function IdeSidebar({
   projects,
   activeProject,
   activeSessionId,
@@ -239,8 +245,14 @@ export function IdeSidebar({
   const settingsOpen = useWorkbenchStore((state) => state.settingsOpen);
   const managementPage = useWorkbenchStore((state) => state.managementPage);
   const nativeWindowVisible = useWindowVisibility();
+  const motionMode = useToneMotionMode();
   const allowPulse =
-    storeWindowVisible && nativeWindowVisible && !settingsOpen && !managementPage && !reducedMotion;
+    storeWindowVisible &&
+    nativeWindowVisible &&
+    !settingsOpen &&
+    !managementPage &&
+    !reducedMotion &&
+    motionMode === "normal";
 
   const [expandedAll, setExpandedAll] = useState<Record<string, boolean>>({});
   const [filterOpen, setFilterOpen] = useState(false);
@@ -298,14 +310,14 @@ export function IdeSidebar({
     };
   }, [accountMenuOpen]);
 
-  const commitSessionRename = () => {
+  const commitSessionRename = useCallback(() => {
     if (!renamingSession) return;
     const { project, sessionId, initialTitle } = renamingSession;
     const trimmed = renameDraft.trim();
     setRenamingSession(null);
     if (!trimmed || trimmed === initialTitle) return;
     void onManageSession?.(project, sessionId, "rename", trimmed);
-  };
+  }, [onManageSession, renameDraft, renamingSession]);
 
   const activeAccountId = ideStatus?.active_account_id || "default";
   const activeAccount = accounts.find((item) => accountGuestId(item) === activeAccountId);
@@ -336,14 +348,15 @@ export function IdeSidebar({
       aria-label="Claude 项目与对话"
     >
       <div className="flex-none pt-0.5 pb-2">
-        <button
-          type="button"
-          className="tone-pressable tone-focus flex h-8 w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-md)] border-0 bg-[var(--tone-bg-subtle)]/70 px-2.5 text-sm font-medium text-[var(--tone-ink)] shadow-none transition-colors duration-[var(--tone-dur-instant)] hover:enabled:bg-[var(--tone-bg-hover)] disabled:cursor-default disabled:opacity-45"
+        <ToneButton
+          variant="ghost"
+          size="sm"
+          className="h-8 w-full justify-start gap-2 rounded-[var(--tone-radius-md)] border-0 bg-[var(--tone-bg-subtle)]/70 px-2 text-sm font-medium text-[var(--tone-ink)] shadow-none"
           disabled={busy || !activeProject}
           onClick={() => onNewConversation()}
           title={activeProject ? "新建对话 ⌘N" : "请先添加项目"}
         >
-          <span className="flex min-w-0 items-center gap-2">
+          <span className="flex min-w-0 flex-1 items-center gap-2 text-left">
             <MessageSquarePlus
               size={15}
               strokeWidth={1.5}
@@ -353,10 +366,13 @@ export function IdeSidebar({
             />
             <span className="truncate">新建对话</span>
           </span>
-          <kbd className="tone-tabular shrink-0 border-0 bg-transparent px-0 font-mono text-xs leading-none font-normal text-[var(--tone-ink-faint)] shadow-none select-none">
+          <ToneKbd
+            size="sm"
+            className="shrink-0 !border-0 !bg-transparent !px-0 font-normal text-[var(--tone-ink-faint)] !shadow-none"
+          >
             ⌘N
-          </kbd>
-        </button>
+          </ToneKbd>
+        </ToneButton>
       </div>
 
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -371,12 +387,13 @@ export function IdeSidebar({
             <span>项目</span>
             <span className="flex items-center gap-0.5">
               {projects.length > 0 && (
-                <button
-                  type="button"
-                  className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] transition-opacity duration-[var(--tone-dur-instant)] ${
+                <ToneButton
+                  variant="ghost"
+                  size="icon-sm"
+                  className={`h-[22px] min-h-[22px] w-[22px] rounded-full transition-opacity duration-[var(--tone-dur-instant)] ${
                     filterOpen || normalizedFilter
                       ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)] opacity-100"
-                      : "text-[var(--tone-ink-muted)] opacity-0 group-focus-within/projects:opacity-100 group-hover/projects:opacity-100 focus-visible:opacity-100"
+                      : "tone-hover-reveal text-[var(--tone-ink-muted)] opacity-0 group-focus-within/projects:opacity-100 group-hover/projects:opacity-100 focus-visible:opacity-100"
                   }`}
                   aria-label="筛选对话"
                   title="筛选对话"
@@ -394,14 +411,15 @@ export function IdeSidebar({
                   }}
                 >
                   <Search size={12} strokeWidth={1.5} aria-hidden="true" />
-                </button>
+                </ToneButton>
               )}
-              <button
-                type="button"
-                className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)] transition-opacity duration-[var(--tone-dur-instant)] ${
+              <ToneButton
+                variant="ghost"
+                size="icon-sm"
+                className={`h-[22px] min-h-[22px] w-[22px] rounded-full text-[var(--tone-ink-muted)] transition-opacity duration-[var(--tone-dur-instant)] ${
                   sessionsLoading
                     ? "opacity-100"
-                    : "opacity-0 group-focus-within/projects:opacity-100 group-hover/projects:opacity-100 focus-visible:opacity-100"
+                    : "tone-hover-reveal opacity-0 group-focus-within/projects:opacity-100 group-hover/projects:opacity-100 focus-visible:opacity-100"
                 }`}
                 onClick={onRefreshSessions}
                 disabled={sessionsLoading}
@@ -414,31 +432,29 @@ export function IdeSidebar({
                   className={sessionsLoading ? "spin" : ""}
                   aria-hidden="true"
                 />
-              </button>
-              <button
-                type="button"
-                className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-faint)] group-hover/projects:text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]`}
+              </ToneButton>
+              <ToneButton
+                variant="ghost"
+                size="icon-sm"
+                className="h-[22px] min-h-[22px] w-[22px] rounded-full text-[var(--tone-ink-faint)] group-hover/projects:text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
                 onClick={onCreateProject ?? onOpenProject}
                 disabled={busy}
                 aria-label="添加项目"
                 title="添加项目"
               >
                 <Plus size={13} strokeWidth={1.5} aria-hidden="true" />
-              </button>
+              </ToneButton>
             </span>
           </div>
 
           {filterOpen && (
-            <div className="mx-1 mt-1 mb-1.5 flex h-[26px] items-center gap-1.5 rounded-[var(--tone-radius-md)] border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] px-2 transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] focus-within:!border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)]">
-              <Search
-                size={12}
-                strokeWidth={1.5}
-                className="shrink-0 text-[var(--tone-ink-muted)]"
-                aria-hidden="true"
-              />
-              <input
+            <div className="mx-1 mt-1 mb-1.5 flex h-[28px] items-center gap-1 rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-subtle)] px-1.5">
+              <ToneInput
                 ref={filterInputRef}
                 type="text"
+                size="sm"
+                surface="ghost"
+                leadingIcon={<Search size={12} strokeWidth={1.5} aria-hidden="true" />}
                 value={filterQuery}
                 onChange={(event) => setFilterQuery(event.target.value)}
                 onKeyDown={(event) => {
@@ -454,12 +470,14 @@ export function IdeSidebar({
                 aria-label="搜索项目或对话"
                 placeholder="筛选对话…"
                 spellCheck={false}
-                className="min-w-0 flex-1 border-0 bg-transparent text-xs text-[var(--tone-ink)] placeholder:text-[var(--tone-ink-faint)] focus-visible:outline-none"
+                wrapperClassName="min-w-0 flex-1"
+                className="h-6 pl-7 text-xs"
               />
               {filterQuery && (
-                <button
-                  type="button"
-                  className={`${BTN_ICON} h-4 min-h-4 w-4 text-[var(--tone-ink-muted)]`}
+                <ToneButton
+                  variant="ghost"
+                  size="icon-sm"
+                  className="h-4 min-h-4 w-4 rounded-full text-[var(--tone-ink-muted)]"
                   aria-label="清空筛选"
                   onClick={() => {
                     setFilterQuery("");
@@ -467,7 +485,7 @@ export function IdeSidebar({
                   }}
                 >
                   <X size={11} strokeWidth={1.5} aria-hidden="true" />
-                </button>
+                </ToneButton>
               )}
             </div>
           )}
@@ -556,9 +574,10 @@ export function IdeSidebar({
                         : "bg-transparent text-[var(--tone-ink-secondary)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
                     }`}
                   >
-                    <button
-                      type="button"
-                      className="tone-focus flex h-sidebar-row w-5 items-center justify-center rounded-[var(--tone-radius-sm)] border-0 bg-transparent p-0 text-[var(--tone-ink-muted)]"
+                    <ToneButton
+                      variant="ghost"
+                      size="icon-sm"
+                      className="h-sidebar-row min-h-0 w-5 rounded-[var(--tone-radius-sm)] p-0 text-[var(--tone-ink-muted)] hover:bg-transparent"
                       aria-label={collapsed ? `展开 ${displayName}` : `收起 ${displayName}`}
                       aria-expanded={!collapsed}
                       onClick={() => setProjectCollapsed(proj.workspace, !collapsed)}
@@ -568,16 +587,17 @@ export function IdeSidebar({
                       ) : (
                         <ChevronDown size={13} strokeWidth={1.5} aria-hidden="true" />
                       )}
-                    </button>
+                    </ToneButton>
                     <ToneContextMenu
                       items={projectMenuItems}
                       mobileSheet={false}
                       locale="zh"
                       className="min-w-0 flex-1"
                     >
-                      <button
-                        type="button"
-                        className="tone-focus flex h-sidebar-row min-h-sidebar-row w-full min-w-0 items-center gap-1.5 rounded-[var(--tone-radius-sm)] border-0 bg-transparent pr-1 text-left text-sm text-inherit"
+                      <ToneButton
+                        variant="ghost"
+                        size="sm"
+                        className="font-inherit h-sidebar-row min-h-sidebar-row w-full min-w-0 justify-start gap-1.5 rounded-[var(--tone-radius-sm)] pr-1 pl-0 text-left text-sm text-inherit hover:bg-transparent"
                         title={proj.workspace}
                         onClick={() => onSelectProject(proj.workspace)}
                       >
@@ -597,28 +617,30 @@ export function IdeSidebar({
                           />
                         )}
                         <span className="truncate">{displayName}</span>
-                      </button>
+                      </ToneButton>
                     </ToneContextMenu>
                     {onOpenProjectTerminal && (
-                      <button
-                        type="button"
-                        className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)] opacity-0 transition-opacity duration-[60ms] group-hover:opacity-100 focus-visible:opacity-100`}
+                      <ToneButton
+                        variant="ghost"
+                        size="icon-sm"
+                        className="tone-hover-reveal h-[22px] min-h-[22px] w-[22px] rounded-full text-[var(--tone-ink-muted)] opacity-0 transition-opacity duration-[var(--tone-dur-instant)] group-hover:opacity-100 focus-visible:opacity-100"
                         aria-label={`在 ${displayName} 打开终端`}
                         title="打开内置终端"
                         onClick={() => onOpenProjectTerminal(proj.workspace)}
                       >
                         <SquareTerminal size={12.5} strokeWidth={1.5} aria-hidden="true" />
-                      </button>
+                      </ToneButton>
                     )}
-                    <button
-                      type="button"
-                      className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)] opacity-0 transition-opacity duration-[60ms] group-hover:opacity-100 focus-visible:opacity-100`}
+                    <ToneButton
+                      variant="ghost"
+                      size="icon-sm"
+                      className="h-[22px] min-h-[22px] w-[22px] rounded-full text-[var(--tone-ink-muted)] opacity-0 transition-opacity duration-[60ms] group-hover:opacity-100 focus-visible:opacity-100"
                       aria-label={`在 ${displayName} 新建对话`}
                       title="新建对话"
                       onClick={() => onNewConversation(proj.workspace)}
                     >
                       <Plus size={13} strokeWidth={1.5} aria-hidden="true" />
-                    </button>
+                    </ToneButton>
                     <ToneDropdownMenu
                       items={projectMenuItems}
                       align="end"
@@ -630,19 +652,20 @@ export function IdeSidebar({
                         setOpenProjectMenuWorkspace(next ? proj.workspace : null)
                       }
                       trigger={
-                        <button
-                          type="button"
-                          className={`${BTN_ICON} mr-0.5 h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)] opacity-0 transition-opacity duration-[60ms] group-hover:opacity-100 focus-visible:opacity-100 ${
+                        <ToneButton
+                          variant="ghost"
+                          size="icon-sm"
+                          className={`mr-0.5 h-[22px] min-h-[22px] w-[22px] rounded-full text-[var(--tone-ink-muted)] transition-opacity duration-[var(--tone-dur-instant)] ${
                             projectMenuActive
                               ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)] opacity-100"
-                              : ""
+                              : "tone-hover-reveal opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                           }`}
                           aria-label={`管理项目 ${displayName}`}
                           title="更多操作"
                           onClick={(event) => event.stopPropagation()}
                         >
                           <MoreHorizontal size={13} strokeWidth={1.5} aria-hidden="true" />
-                        </button>
+                        </ToneButton>
                       }
                     />
                   </div>
@@ -676,9 +699,10 @@ export function IdeSidebar({
                                 commitSessionRename();
                               }}
                             >
-                              <input
+                              <ToneInput
                                 ref={renameInputRef}
                                 type="text"
+                                size="sm"
                                 aria-label="重命名对话标题"
                                 value={renameDraft}
                                 onChange={(event) => setRenameDraft(event.target.value)}
@@ -697,7 +721,8 @@ export function IdeSidebar({
                                     commitSessionRename();
                                   }
                                 }}
-                                className="tone-input-focus h-[24px] w-full rounded-[var(--tone-radius-sm)] border !border-[var(--tone-accent)] bg-[var(--tone-bg-input)] px-1.5 text-xs text-[var(--tone-ink)]"
+                                wrapperClassName="w-full"
+                                className="h-[24px] rounded-[var(--tone-radius-sm)] px-1.5 text-xs"
                               />
                             </form>
                           );
@@ -747,12 +772,13 @@ export function IdeSidebar({
                           : [];
 
                         const sessionButton = (
-                          <button
-                            type="button"
+                          <ToneButton
+                            variant="ghost"
+                            size="xs"
                             aria-current={isCurrent ? "page" : undefined}
-                            className={`tone-focus flex min-h-[28px] w-full min-w-0 items-center gap-1.5 pl-2 ${
+                            className={`h-auto min-h-[28px] w-full min-w-0 justify-start gap-1.5 pl-2 ${
                               onManageSession ? "pr-6 group-hover/session:pr-6" : "pr-2"
-                            } cursor-[var(--control-cursor,pointer)] rounded-[var(--tone-radius-md)] border-0 bg-transparent py-1 text-left text-xs text-inherit`}
+                            } font-inherit rounded-[var(--tone-radius-md)] py-1 text-left text-xs text-inherit hover:bg-transparent`}
                             onClick={() => onSelectSession(proj.workspace, sess.id)}
                             title={
                               sess.activity_summary ? `${title} · ${sess.activity_summary}` : title
@@ -772,8 +798,6 @@ export function IdeSidebar({
                                 role="status"
                                 aria-label="待确认"
                                 tone="warning"
-                                variant="soft"
-                                dot
                                 className="flex-none px-1.5 py-0"
                               >
                                 待确认
@@ -781,16 +805,18 @@ export function IdeSidebar({
                             )}
                             {activity === "running" && (
                               <span
-                                className={`h-1.5 w-1.5 rounded-full ${
+                                className={`inline-flex flex-none items-center justify-center ${
                                   sess.active
-                                    ? "bg-[var(--tone-success)]"
-                                    : "bg-[var(--tone-accent)]"
-                                } ${allowPulse ? "animate-pulse" : ""} flex-none`}
+                                    ? "text-[var(--tone-success)]"
+                                    : "text-[var(--tone-accent)]"
+                                }`}
                                 data-pulse={allowPulse ? "true" : "false"}
                                 role="status"
                                 aria-label={sess.active ? "运行中" : "后台运行中"}
                                 title={sess.active ? "运行中" : "后台运行中"}
-                              />
+                              >
+                                <ToneSpinner size={12} animated={allowPulse} />
+                              </span>
                             )}
                             {activity === "completed" && (
                               <Check
@@ -812,7 +838,7 @@ export function IdeSidebar({
                                 {relTime}
                               </span>
                             )}
-                          </button>
+                          </ToneButton>
                         );
 
                         return (
@@ -850,12 +876,13 @@ export function IdeSidebar({
                                 }
                                 className="absolute right-0.5"
                                 trigger={
-                                  <button
-                                    type="button"
-                                    className={`${BTN_ICON} h-[22px] min-h-[22px] w-[22px] text-[var(--tone-ink-muted)] opacity-0 transition-opacity duration-[60ms] group-hover/session:opacity-100 focus-visible:opacity-100 ${
+                                  <ToneButton
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    className={`h-[22px] min-h-[22px] w-[22px] rounded-full text-[var(--tone-ink-muted)] transition-opacity duration-[var(--tone-dur-instant)] ${
                                       menuActive
                                         ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)] opacity-100"
-                                        : ""
+                                        : "tone-hover-reveal opacity-0 group-hover/session:opacity-100 focus-visible:opacity-100"
                                     }`}
                                     aria-label="对话更多操作"
                                     title="对话操作"
@@ -866,7 +893,7 @@ export function IdeSidebar({
                                       strokeWidth={1.5}
                                       aria-hidden="true"
                                     />
-                                  </button>
+                                  </ToneButton>
                                 }
                               />
                             )}
@@ -874,9 +901,10 @@ export function IdeSidebar({
                         );
                       })}
                       {!normalizedFilter && filteredSessions.length > SESSION_PREVIEW_LIMIT && (
-                        <button
-                          type="button"
-                          className="tone-tabular tone-focus w-full rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2 py-1 text-left font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums transition-colors duration-[60ms] hover:text-[var(--tone-ink)]"
+                        <ToneButton
+                          variant="ghost"
+                          size="xs"
+                          className="tone-tabular h-auto w-full justify-start rounded-[var(--tone-radius-sm)] px-2 py-1 text-left font-sans text-xs font-normal text-[var(--tone-ink-muted)] tabular-nums hover:text-[var(--tone-ink)]"
                           onClick={() =>
                             setExpandedAll((prev) => ({
                               ...prev,
@@ -885,7 +913,7 @@ export function IdeSidebar({
                           }
                         >
                           {showAll ? "收起对话" : `查看全部（${filteredSessions.length}）`}
-                        </button>
+                        </ToneButton>
                       )}
                     </div>
                   )}
@@ -894,22 +922,21 @@ export function IdeSidebar({
             })}
 
             {projects.length === 0 && (
-              <button
-                type="button"
-                className="tone-pressable tone-focus mt-1.5 grid w-full cursor-[var(--control-cursor,pointer)] gap-1 rounded-[var(--tone-radius-md)] border border-dashed border-[var(--tone-border-subtle)] bg-transparent px-3 py-2 text-left transition-colors duration-[60ms] hover:enabled:bg-[var(--tone-bg-hover)] disabled:opacity-50"
+              <ToneButton
+                variant="ghost"
+                size="sm"
+                className="mt-1.5 h-auto w-full justify-start gap-1.5 rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-subtle)] px-3 py-2 text-left text-xs font-medium text-[var(--tone-ink)]"
                 disabled={busy}
                 onClick={onCreateProject ?? onOpenProject}
               >
-                <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--tone-ink)]">
-                  <FolderOpen
-                    size={13}
-                    strokeWidth={1.5}
-                    className="flex-none text-[var(--tone-ink-secondary)]"
-                    aria-hidden="true"
-                  />
-                  <span>添加第一个项目</span>
-                </span>
-              </button>
+                <FolderOpen
+                  size={13}
+                  strokeWidth={1.5}
+                  className="flex-none text-[var(--tone-ink-secondary)]"
+                  aria-hidden="true"
+                />
+                <span>添加第一个项目</span>
+              </ToneButton>
             )}
           </div>
         </div>
@@ -935,10 +962,11 @@ export function IdeSidebar({
           locale="zh"
           className="w-[232px] min-w-[232px] p-1"
           trigger={
-            <button
+            <ToneButton
               ref={accountTriggerRef}
-              type="button"
-              className="tone-focus flex h-control-sm min-h-control-sm w-full cursor-[var(--control-cursor,pointer)] items-center gap-2 rounded-[var(--tone-radius-md)] border-0 bg-transparent px-2 text-xs text-[var(--tone-ink-secondary)] transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)] aria-expanded:bg-[var(--tone-bg-active)] aria-expanded:text-[var(--tone-ink)]"
+              variant="ghost"
+              size="sm"
+              className="h-control-sm min-h-control-sm w-full justify-start gap-2 rounded-[var(--tone-radius-md)] px-2 text-xs font-normal text-[var(--tone-ink-secondary)] hover:text-[var(--tone-ink)] aria-expanded:bg-[var(--tone-bg-active)] aria-expanded:text-[var(--tone-ink)]"
               aria-haspopup="menu"
               aria-expanded={accountMenuOpen}
               aria-controls={accountMenuOpen ? accountMenuId : undefined}
@@ -949,12 +977,7 @@ export function IdeSidebar({
               }
             >
               {providerSwitching ? (
-                <LoaderCircle
-                  size={14}
-                  strokeWidth={1.5}
-                  className="spin flex-none text-[var(--tone-ink-muted)]"
-                  aria-hidden="true"
-                />
+                <ToneSpinner size={14} className="text-[var(--tone-ink-muted)]" />
               ) : isProviderMode && resolvedProviderName ? (
                 <ProviderIconBadge
                   iconKey={activeProvider?.icon_key}
@@ -976,12 +999,15 @@ export function IdeSidebar({
                 {isProviderMode && resolvedProviderName ? resolvedProviderName : activeAccountLabel}
               </span>
               {isProviderMode && resolvedProviderName && (
-                <span
-                  className="h-1.5 w-1.5 flex-none rounded-full bg-[var(--tone-success)]"
+                <CheckCircle2
+                  size={12}
+                  strokeWidth={1.5}
+                  absoluteStrokeWidth
+                  className="flex-none text-[var(--tone-success)]"
                   aria-hidden="true"
                 />
               )}
-            </button>
+            </ToneButton>
           }
         >
           <div
@@ -1007,23 +1033,24 @@ export function IdeSidebar({
                 <>
                   <div className="flex items-center justify-between gap-2 px-2.5 pt-1 pb-0.5 text-xs font-medium text-[var(--tone-ink-faint)]">
                     <span>当前模型</span>
-                    <ToneBadge tone="neutral" variant="soft" className="px-1.5 py-0">
+                    <ToneBadge tone="neutral" className="px-1.5 py-0">
                       无需重启
                     </ToneBadge>
                   </div>
                   {candidateModels.slice(0, 8).map((modelId) => {
                     const selected = resolvedProviderModel === modelId;
                     return (
-                      <button
+                      <ToneButton
                         key={modelId}
-                        type="button"
+                        variant="ghost"
+                        size="xs"
                         role="menuitem"
                         tabIndex={-1}
                         disabled={modelSwitching}
-                        className={`tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-sm)] border-0 px-2.5 py-1.5 text-left text-xs disabled:opacity-50 ${
+                        className={`tone-menu-item h-auto w-full justify-start gap-2 rounded-[var(--tone-radius-sm)] px-2.5 py-1.5 text-left text-xs ${
                           selected
                             ? "bg-[var(--tone-bg-selected)] font-medium text-[var(--tone-ink)]"
-                            : "bg-transparent text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
+                            : "font-normal text-[var(--tone-ink)] focus-visible:bg-[var(--tone-bg-hover)]"
                         }`}
                         onClick={() => {
                           setAccountMenuOpen(false);
@@ -1034,11 +1061,9 @@ export function IdeSidebar({
                         title={modelId}
                       >
                         <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                          <Sparkles
+                          <WarmRayMark
                             size={12}
-                            strokeWidth={1.5}
                             className="shrink-0 text-[var(--tone-ink-muted)]"
-                            aria-hidden="true"
                           />
                           <span className="truncate font-mono text-xs">{modelId}</span>
                         </span>
@@ -1051,7 +1076,7 @@ export function IdeSidebar({
                             aria-label="当前模型"
                           />
                         )}
-                      </button>
+                      </ToneButton>
                     );
                   })}
                   <div className="my-1 border-t border-[var(--tone-border-subtle)]" />
@@ -1062,25 +1087,26 @@ export function IdeSidebar({
               Claude 官方订阅
             </div>
             {!hasDefaultAccountEntry && (
-              <button
-                type="button"
+              <ToneButton
+                variant="ghost"
+                size="xs"
                 role="menuitem"
                 tabIndex={-1}
-                className={`tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-sm)] border-0 px-2.5 py-1.5 text-left text-xs ${
+                className={`tone-menu-item h-auto w-full justify-start gap-2 rounded-[var(--tone-radius-sm)] px-2.5 py-1.5 text-left text-xs ${
                   !isProviderMode && activeAccountId === "default"
                     ? "bg-[var(--tone-bg-selected)] font-medium text-[var(--tone-ink)]"
-                    : "bg-transparent text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
+                    : "font-normal text-[var(--tone-ink)] focus-visible:bg-[var(--tone-bg-hover)]"
                 }`}
                 onClick={() => {
                   setAccountMenuOpen(false);
                   onSwitchAccount("default");
                 }}
               >
-                <span className="truncate">{defaultAccountLabel}</span>
+                <span className="min-w-0 flex-1 truncate">{defaultAccountLabel}</span>
                 {!isProviderMode && activeAccountId === "default" && (
                   <span className="shrink-0 font-medium text-[var(--tone-ink)]">当前</span>
                 )}
-              </button>
+              </ToneButton>
             )}
             {accounts.map((acc) => {
               const targetGuestId = accountGuestId(acc);
@@ -1096,15 +1122,16 @@ export function IdeSidebar({
                     ? "text-[var(--tone-warning-ink)]"
                     : "text-[var(--tone-ink-muted)]";
               return (
-                <button
+                <ToneButton
                   key={acc.id}
-                  type="button"
+                  variant="ghost"
+                  size="xs"
                   role="menuitem"
                   tabIndex={-1}
-                  className={`tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-sm)] border-0 px-2.5 py-1.5 text-left text-xs ${
+                  className={`tone-menu-item h-auto w-full justify-start gap-2 rounded-[var(--tone-radius-sm)] px-2.5 py-1.5 text-left text-xs ${
                     selected
                       ? "bg-[var(--tone-bg-selected)] font-medium text-[var(--tone-ink)]"
-                      : "bg-transparent text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
+                      : "font-normal text-[var(--tone-ink)] focus-visible:bg-[var(--tone-bg-hover)]"
                   }`}
                   onClick={() => {
                     setAccountMenuOpen(false);
@@ -1132,7 +1159,7 @@ export function IdeSidebar({
                     )}
                     {selected && <span className="font-medium text-[var(--tone-ink)]">当前</span>}
                   </span>
-                </button>
+                </ToneButton>
               );
             })}
 
@@ -1142,12 +1169,13 @@ export function IdeSidebar({
               自定义供应商
             </div>
             {providers.length === 0 ? (
-              <button
-                type="button"
+              <ToneButton
+                variant="ghost"
+                size="xs"
                 role="menuitem"
                 tabIndex={-1}
                 title="配置自定义供应商"
-                className="tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-[var(--tone-accent-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
+                className="tone-menu-item h-auto w-full justify-start gap-1.5 rounded-[var(--tone-radius-sm)] px-2.5 py-1.5 text-left text-xs font-normal whitespace-nowrap text-[var(--tone-accent-ink)] focus-visible:bg-[var(--tone-bg-hover)]"
                 onClick={() => {
                   setAccountMenuOpen(false);
                   if (onManageProviders) onManageProviders();
@@ -1156,21 +1184,22 @@ export function IdeSidebar({
               >
                 <Plus size={12} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
                 <span>添加自定义供应商</span>
-              </button>
+              </ToneButton>
             ) : (
               providers.map((provider) => {
                 const selected = isProviderMode && activeProviderId === provider.id;
                 return (
-                  <button
+                  <ToneButton
                     key={provider.id}
-                    type="button"
+                    variant="ghost"
+                    size="xs"
                     role="menuitem"
                     tabIndex={-1}
                     disabled={providerSwitching}
-                    className={`tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-sm)] border-0 px-2.5 py-1.5 text-left text-xs disabled:opacity-50 ${
+                    className={`tone-menu-item h-auto w-full justify-start gap-2 rounded-[var(--tone-radius-sm)] px-2.5 py-1.5 text-left text-xs ${
                       selected
                         ? "bg-[var(--tone-bg-selected)] font-medium text-[var(--tone-ink)]"
-                        : "bg-transparent text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
+                        : "font-normal text-[var(--tone-ink)] focus-visible:bg-[var(--tone-bg-hover)]"
                     }`}
                     onClick={() => {
                       setAccountMenuOpen(false);
@@ -1198,7 +1227,7 @@ export function IdeSidebar({
                         当前
                       </span>
                     )}
-                  </button>
+                  </ToneButton>
                 );
               })
             )}
@@ -1206,11 +1235,12 @@ export function IdeSidebar({
             <div className="my-1 border-t border-[var(--tone-border-subtle)]" />
 
             {onOpenHandoff && activeProject && (
-              <button
-                type="button"
+              <ToneButton
+                variant="ghost"
+                size="xs"
                 role="menuitem"
                 tabIndex={-1}
-                className="tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]"
+                className="tone-menu-item h-auto w-full justify-start gap-1.5 rounded-[var(--tone-radius-sm)] px-2.5 py-1.5 text-left text-xs font-normal whitespace-nowrap text-[var(--tone-ink)] focus-visible:bg-[var(--tone-bg-hover)]"
                 onClick={() => {
                   setAccountMenuOpen(false);
                   onOpenHandoff();
@@ -1218,45 +1248,48 @@ export function IdeSidebar({
               >
                 <ArrowRightLeft size={12.5} strokeWidth={1.5} aria-hidden="true" />
                 <span>上下文接力…</span>
-              </button>
+              </ToneButton>
             )}
             {onManageProviders && (
-              <button
-                type="button"
+              <ToneButton
+                variant="ghost"
+                size="xs"
                 role="menuitem"
                 tabIndex={-1}
-                className="tone-focus w-full cursor-[var(--control-cursor,pointer)] rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)] focus-visible:bg-[var(--tone-bg-hover)]"
+                className="tone-menu-item h-auto w-full justify-start rounded-[var(--tone-radius-sm)] px-2.5 py-1.5 text-left text-xs font-normal whitespace-nowrap text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] focus-visible:bg-[var(--tone-bg-hover)]"
                 onClick={() => {
                   setAccountMenuOpen(false);
                   onManageProviders();
                 }}
               >
                 管理供应商…
-              </button>
+              </ToneButton>
             )}
-            <button
-              type="button"
+            <ToneButton
+              variant="ghost"
+              size="xs"
               role="menuitem"
               tabIndex={-1}
-              className="tone-focus w-full cursor-[var(--control-cursor,pointer)] rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)] focus-visible:bg-[var(--tone-bg-hover)]"
+              className="tone-menu-item h-auto w-full justify-start rounded-[var(--tone-radius-sm)] px-2.5 py-1.5 text-left text-xs font-normal whitespace-nowrap text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)] focus-visible:bg-[var(--tone-bg-hover)]"
               onClick={() => {
                 setAccountMenuOpen(false);
                 onManageAccounts();
               }}
             >
               管理 Claude 账号…
-            </button>
+            </ToneButton>
           </div>
         </TonePopover>
 
-        <button
-          type="button"
-          className="tone-focus flex h-control-sm min-h-control-sm w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-md)] border-0 bg-transparent px-2 text-xs text-[var(--tone-ink-secondary)] transition-colors duration-[60ms] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+        <ToneButton
+          variant="ghost"
+          size="sm"
+          className="h-control-sm min-h-control-sm w-full justify-start gap-2 rounded-[var(--tone-radius-md)] px-2 text-xs font-normal text-[var(--tone-ink-secondary)] hover:text-[var(--tone-ink)]"
           onClick={onOpenSettings}
           aria-label="设置"
           title="设置 ⌘,"
         >
-          <span className="flex min-w-0 items-center gap-2">
+          <span className="flex min-w-0 flex-1 items-center gap-2 text-left">
             <Settings
               size={14}
               strokeWidth={1.5}
@@ -1265,11 +1298,14 @@ export function IdeSidebar({
             />
             <span className="truncate">设置</span>
           </span>
-          <kbd className="tone-tabular shrink-0 border-0 bg-transparent px-0 font-mono text-xs leading-none font-normal text-[var(--tone-ink-faint)] shadow-none select-none">
+          <ToneKbd
+            size="sm"
+            className="shrink-0 !border-0 !bg-transparent !px-0 font-normal text-[var(--tone-ink-faint)] !shadow-none"
+          >
             ⌘,
-          </kbd>
-        </button>
+          </ToneKbd>
+        </ToneButton>
       </div>
     </aside>
   );
-}
+});

@@ -16,6 +16,7 @@ import {
   TONE_ICON_STROKE,
   ToneAlert,
   ToneButton,
+  ToneCollapsible,
   ToneDropdownMenu,
   type ToneDropdownMenuItem,
   ToneEmptyState,
@@ -74,23 +75,25 @@ function Permissions({
   const permissions = [...(item.permissions || []), ...(item.hostPermissions || [])];
   if (!expanded && permissions.length === 0) return null;
   return (
-    <details
+    <ToneCollapsible
+      variant="subtle"
+      defaultOpen={expanded}
       className="extension-permissions mt-2 text-xs text-[var(--tone-ink-muted)]"
-      open={expanded || undefined}
+      triggerClassName="tone-tabular font-sans tabular-nums"
+      trigger={`权限与网站访问${permissions.length ? `（${permissions.length}）` : ""}`}
     >
-      <summary className="tone-tabular tone-focus cursor-[var(--control-cursor,pointer)] rounded py-0.5 font-sans text-[var(--tone-ink-muted)] tabular-nums select-none hover:text-[var(--tone-ink)]">
-        权限与网站访问{permissions.length ? `（${permissions.length}）` : ""}
-      </summary>
       {permissions.length ? (
-        <ul className="tone-scrollbar my-1.5 max-h-[140px] list-disc overflow-auto pl-4 text-xs leading-[1.55] break-words">
+        <ul className="tone-scrollbar my-0.5 max-h-[140px] list-disc overflow-auto pl-4 text-xs leading-[1.55] break-words">
           {permissions.map((value) => (
             <li key={value}>{value}</li>
           ))}
         </ul>
       ) : (
-        <p className="my-1 text-xs">无额外权限</p>
+        <p className="my-0.5 text-[length:var(--tone-text-caption)] text-[var(--tone-ink-muted)]">
+          无额外权限
+        </p>
       )}
-    </details>
+    </ToneCollapsible>
   );
 }
 
@@ -307,7 +310,7 @@ export function BrowserExtensions({
                 <ToneButton
                   variant="ghost"
                   size="icon-sm"
-                  className="h-8 w-8 rounded-md text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
+                  className="h-8 w-8 rounded-[var(--tone-radius-sm)] text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
                   aria-label="更多扩展操作"
                   title="更多扩展操作"
                   disabled={Boolean(busy)}
@@ -321,7 +324,9 @@ export function BrowserExtensions({
       </div>
 
       {!supportsExtensions && (
-        <p className="m-0 text-xs text-[var(--tone-ink-muted)]">当前浏览器模式暂不支持 ZIP 扩展</p>
+        <p className="m-0 text-[length:var(--tone-text-caption)] text-[var(--tone-ink-muted)]">
+          当前浏览器模式暂不支持 ZIP 扩展
+        </p>
       )}
 
       <input
@@ -329,12 +334,13 @@ export function BrowserExtensions({
         type="file"
         accept=".zip,application/zip"
         hidden
+        tabIndex={-1}
+        aria-hidden="true"
         onChange={select}
-        aria-label="选择扩展 ZIP"
       />
 
       {error && (
-        <ToneAlert tone="danger" className="text-xs">
+        <ToneAlert tone="destructive" className="text-xs">
           {error}
         </ToneAlert>
       )}
@@ -348,7 +354,7 @@ export function BrowserExtensions({
       {/* Pending install confirmation card */}
       {preview && (
         <section
-          className="extension-install-preview space-y-2.5 rounded-xl bg-[var(--tone-accent-soft)]/55 p-4"
+          className="extension-install-preview space-y-2.5 rounded-[var(--tone-radius-lg)] bg-[var(--tone-accent-soft)]/55 p-4"
           aria-label="确认扩展安装"
         >
           <div className="flex items-center justify-between gap-2">
@@ -362,7 +368,7 @@ export function BrowserExtensions({
             )}
           </div>
           {preview.description && (
-            <p className="m-0 text-xs leading-relaxed text-[var(--tone-ink-muted)]">
+            <p className="m-0 text-[length:var(--tone-text-caption)] leading-relaxed text-[var(--tone-ink-muted)]">
               {preview.description}
             </p>
           )}
@@ -405,7 +411,7 @@ export function BrowserExtensions({
           className={
             embedded
               ? "-mx-5 divide-y divide-[var(--tone-border-subtle)] border-t border-[var(--tone-border-subtle)]"
-              : "divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-xl border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]"
+              : "divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[var(--tone-radius-lg)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]"
           }
         >
           {items?.map((item) => {
@@ -466,12 +472,12 @@ export function BrowserExtensions({
                       )}
                     </div>
                     {item.description && (
-                      <p className="m-0 text-xs leading-relaxed text-[var(--tone-ink-muted)]">
+                      <p className="m-0 text-[length:var(--tone-text-caption)] leading-relaxed text-[var(--tone-ink-muted)]">
                         {item.description}
                       </p>
                     )}
                     {item.error && (
-                      <ToneAlert tone="danger" className="px-2.5 py-1.5 text-xs">
+                      <ToneAlert tone="destructive" className="px-2.5 py-1.5 text-xs">
                         {item.error}
                       </ToneAlert>
                     )}
@@ -488,10 +494,10 @@ export function BrowserExtensions({
                         <ToneButton
                           variant="ghost"
                           size="icon-sm"
-                          className={`h-7 w-7 rounded-md text-[var(--tone-ink-muted)] transition-opacity duration-[var(--tone-dur-instant)] hover:text-[var(--tone-ink)] ${
+                          className={`h-7 w-7 rounded-[var(--tone-radius-sm)] text-[var(--tone-ink-muted)] transition-opacity duration-[var(--tone-dur-instant)] hover:text-[var(--tone-ink)] ${
                             isRowMenuOpen
                               ? "opacity-100"
-                              : "opacity-0 group-focus-within/ext:opacity-100 group-hover/ext:opacity-100"
+                              : "tone-hover-reveal opacity-0 group-focus-within/ext:opacity-100 group-hover/ext:opacity-100"
                           }`}
                           aria-label={`更多操作 ${item.name}`}
                           title="更多操作"

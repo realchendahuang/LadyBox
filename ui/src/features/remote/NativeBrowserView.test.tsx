@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createRef, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../api";
+import { dispatchControlEnvelope } from "../../api/control-ws";
 import { defaultAppearance } from "../../appearance-state";
 import { BrowserSettingsPage } from "../../browser-settings";
 import { useWorkbenchKeyboard } from "../../hooks/useWorkbenchKeyboard";
@@ -408,7 +410,7 @@ describe("NativeBrowserView", () => {
   it("ignores non-overlay DOM/style mutations while still catching nested and attribute-toggled overlays", async () => {
     const appShell = document.createElement("div");
     const statusBadge = document.createElement("span");
-    statusBadge.className = "status-badge";
+    statusBadge.className = "tone-badge status-badge";
     appShell.append(statusBadge);
     document.body.append(appShell);
 
@@ -422,7 +424,7 @@ describe("NativeBrowserView", () => {
 
       // High-frequency non-overlay mutations inside app shell must NOT trigger overlay scan/reflow
       statusBadge.style.transform = "translate3d(4px, 0, 0)";
-      statusBadge.className = "status-badge active";
+      statusBadge.className = "tone-badge status-badge active";
       const textChild = document.createElement("span");
       textChild.textContent = "12ms";
       statusBadge.append(textChild);
@@ -485,6 +487,46 @@ describe("NativeBrowserView", () => {
     expect(onZoomChange).toHaveBeenCalledWith(1.25);
     expect(onLoadingChange).toHaveBeenCalledWith(true);
     expect(onBlockedChange).toHaveBeenCalledWith(true);
+  });
+
+  it("forwards fail-closed-blocked reason detail and does not clear blocked state across tab switches", () => {
+    const onBlockedChange = vi.fn();
+
+    const { rerender } = render(
+      <NativeBrowserView
+        visible
+        tabId="tab-1"
+        onBlockedChange={onBlockedChange}
+        onStatus={vi.fn()}
+        onFallback={vi.fn()}
+      />,
+    );
+
+    act(() => {
+      mockCtrl.emit({
+        type: "fail-closed-blocked",
+        blocked: true,
+        reason: "wake_recheck",
+        url: "https://claude.ai/",
+      });
+    });
+
+    expect(onBlockedChange).toHaveBeenCalledWith(true, {
+      reason: "wake_recheck",
+      url: "https://claude.ai/",
+    });
+
+    onBlockedChange.mockClear();
+    rerender(
+      <NativeBrowserView
+        visible
+        tabId="tab-2"
+        onBlockedChange={onBlockedChange}
+        onStatus={vi.fn()}
+        onFallback={vi.fn()}
+      />,
+    );
+    expect(onBlockedChange).not.toHaveBeenCalled();
   });
 
   it("mounts NativeBrowserView inside IdeWorkspaceView drawer with incognito, DevTools, vertical tabs, and hides VNC settings in host-native mode", async () => {
@@ -687,5 +729,101 @@ describe("NativeBrowserView", () => {
     );
     expect(screen.queryByRole("button", { name: "网站权限" })).toBeNull();
     expect(screen.queryByRole("button", { name: "清除普通会话浏览数据" })).toBeNull();
+  });
+
+  it("auto-opens browser drawer on Control WS secure_login_state, hides NativeBrowserView, and closes back to daily browser", async () => {
+    const apiSpy = vi.mocked(api);
+    apiSpy.mockImplementation(async (path: string) => {
+      if (path === "/browser/secure-login/close") {
+        return { active: false, phase: "idle", engine: "", account_id: "" };
+      }
+      return {};
+    });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    expect(useIdeStore.getState().browserDrawerOpen).toBe(false);
+
+    render(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <IdeWorkspaceView
+            ideStatus={{
+              available: true,
+              running: true,
+              mode: "pure",
+              origin: "http://localhost:18444",
+              port: 18444,
+              active_project: "/host/alpha",
+              active_account_id: "default",
+            }}
+            selectedProject="/host/alpha"
+            sidebarCollapsed={false}
+            settingsOpen={false}
+            ready
+            busy={false}
+            accounts={[]}
+            browserTabs={[
+              {
+                id: "tab-1",
+                kind: "web",
+                title: "Claude",
+                url: "https://claude.ai/",
+              },
+            ]}
+            activeBrowserTabId="tab-1"
+            onOpenProject={vi.fn()}
+            onManageAccounts={vi.fn()}
+            onOpenSettings={vi.fn()}
+            onNotify={vi.fn()}
+            onFallbackClipboard={vi.fn()}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByTestId("secure-login-status-bar")).toBeNull();
+
+    // Backend pushes Control WS secure_login_state for Claude CLI OAuth
+    act(() => {
+      dispatchControlEnvelope(
+        {
+          seq: 42,
+          type: "secure_login_state",
+          timestamp: "2026-12-18T11:05:00Z",
+          payload: {
+            active: true,
+            phase: "starting",
+            engine: "firefox",
+            account_id: "default",
+            source: "oauth",
+          },
+        },
+        client,
+      );
+    });
+
+    await waitFor(() => {
+      expect(useIdeStore.getState().browserDrawerOpen).toBe(true);
+      expect(screen.getByTestId("secure-login-status-bar")).toHaveTextContent(
+        "正在准备安全登录舱…",
+      );
+    });
+    expect(screen.queryByTestId("native-browser-view")).toBeNull();
+
+    // User clicks "返回日常浏览器" -> calls POST /browser/secure-login/close and restores NativeBrowserView
+    fireEvent.click(screen.getByRole("button", { name: "返回日常浏览器" }));
+    await waitFor(() => {
+      expect(apiSpy).toHaveBeenCalledWith(
+        "/browser/secure-login/close",
+        { stop_display: true },
+        "POST",
+        {},
+        undefined,
+      );
+      expect(screen.getByTestId("native-browser-view")).toBeInTheDocument();
+    });
   });
 });

@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ExitPolicyFields } from "./exit-policy";
 import { clearProxyProbeCache, ProxySettings, type ProxyView } from "./proxy-settings";
 import { useClientContextStore, useWorkbenchStore } from "./stores";
 
@@ -131,9 +133,10 @@ describe("ProxySettings", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "测速" }));
     expect(await screen.findByText("67 ms")).toBeInTheDocument();
 
+    const user = userEvent.setup();
     fireEvent.change(screen.getByLabelText("搜索节点"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("combobox", { name: "节点来源" }));
-    fireEvent.click(screen.getByRole("option", { name: "手动来源" }));
+    await user.click(screen.getByRole("option", { name: "手动来源" }));
     expect(screen.getByRole("button", { name: "选择节点 Home SSH" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "选择节点 US West 02" })).toBeNull();
   });
@@ -179,8 +182,9 @@ describe("ProxySettings", () => {
     fireEvent.click(screen.getByRole("radio", { name: "链式代理" }));
     expect(screen.getByLabelText("待应用链路")).toBeInTheDocument();
 
+    const user = userEvent.setup();
     fireEvent.click(screen.getByRole("combobox", { name: "中转节点" }));
-    fireEvent.click(screen.getByRole("option", { name: "Home SSH" }));
+    await user.click(screen.getByRole("option", { name: "Home SSH" }));
 
     fireEvent.click(screen.getByRole("button", { name: "选择节点 US West 02" }));
 
@@ -227,17 +231,18 @@ describe("ProxySettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "添加来源" }));
     fireEvent.click(screen.getByRole("radio", { name: "手动节点" }));
 
+    const user = userEvent.setup();
     fireEvent.change(screen.getByLabelText("来源名称"), { target: { value: "自建" } });
     fireEvent.change(screen.getByLabelText("节点名称"), { target: { value: "Edge" } });
     fireEvent.click(screen.getByRole("combobox", { name: "协议" }));
-    fireEvent.click(screen.getByRole("option", { name: "SSH" }));
+    await user.click(screen.getByRole("option", { name: "SSH" }));
 
     expect(screen.getByLabelText("端口")).toHaveValue(22);
 
     fireEvent.change(screen.getByLabelText("服务器"), { target: { value: "203.0.113.10" } });
     fireEvent.change(screen.getByLabelText("用户名（必填）"), { target: { value: "proxy" } });
     fireEvent.click(screen.getByRole("combobox", { name: "认证方式" }));
-    fireEvent.click(screen.getByRole("option", { name: "私钥" }));
+    await user.click(screen.getByRole("option", { name: "私钥" }));
 
     const submit = screen.getByRole("button", { name: "导入并验证" });
     expect(submit).toBeDisabled();
@@ -849,8 +854,9 @@ describe("ProxySettings", () => {
     expect(await screen.findByText("完整 20/100")).toBeInTheDocument();
 
     // 3. Purity sort groups full-checked non-blocked (66/100) ahead of connectivity-only (60/60) ahead of blocked (20/100)
+    const user = userEvent.setup();
     fireEvent.click(screen.getByRole("combobox", { name: "节点排序" }));
-    fireEvent.click(screen.getByRole("option", { name: "纯净度从高到低" }));
+    await user.click(screen.getByRole("option", { name: "纯净度从高到低" }));
     const sortedNames = [...container.querySelectorAll(".proxy-node-name")].map(
       (el) => el.textContent,
     );
@@ -1019,5 +1025,93 @@ describe("ProxySettings", () => {
         }),
       );
     });
+  });
+
+  it("requires confirmation before applying a purity-blocked proxy node and shows restrained scope=any hint in ExitPolicyFields", async () => {
+    clearProxyProbeCache();
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/proxy") return makeProxyView();
+      if (path === "/proxy/purity") {
+        return {
+          node_id: "n-ssh",
+          node_name: "Home SSH",
+          active_node: true,
+          exit_class: "unknown",
+          general_latency_ms: 0,
+          claude_latency_ms: 0,
+          anthropic_latency_ms: 0,
+          purity_score: 18,
+          verdict: "blocked",
+          summary: "出口地区不受支持",
+          checked_at: "2026-12-19T00:00:00Z",
+        };
+      }
+      if (path === "/proxy/route") return { id: "job-apply" };
+      if (path === "/status") return { job: { id: "job-apply", running: false, message: "ok" } };
+      throw new Error(`unexpected api ${path}`);
+    });
+
+    const { unmount } = render(
+      <QueryClientProvider client={makeTestClient()}>
+        <ProxySettings
+          status={{ vm_running: true }}
+          onApplied={vi.fn()}
+          onConfirm={vi.fn(async () => true)}
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("出口 · Singapore 01");
+
+    // Run purity probe on n-ssh -> verdict: blocked
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 Home SSH" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "体检纯净度" }));
+    expect(await screen.findByText("完整 18/100")).toBeInTheDocument();
+
+    // Select n-ssh and click 应用代理 -> high-risk confirm dialog opens before /proxy/apply
+    fireEvent.click(screen.getByText("Home SSH"));
+    fireEvent.click(screen.getByRole("button", { name: "应用代理" }));
+
+    expect(
+      await screen.findByRole("alertdialog", { name: "确认应用高风险出口「Home SSH」？" }),
+    ).toBeInTheDocument();
+    expect(mockApi).not.toHaveBeenCalledWith("/proxy/route", expect.anything());
+
+    // Cancel aborts apply
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("alertdialog", { name: "确认应用高风险出口「Home SSH」？" }),
+      ).toBeNull();
+    });
+    expect(mockApi).not.toHaveBeenCalledWith("/proxy/route", expect.anything());
+
+    // Re-trigger and confirm -> calls /proxy/route
+    fireEvent.click(screen.getByRole("button", { name: "应用代理" }));
+    await screen.findByRole("alertdialog", { name: "确认应用高风险出口「Home SSH」？" });
+    fireEvent.click(screen.getByRole("button", { name: "仍要应用" }));
+    await waitFor(() => {
+      expect(mockApi).toHaveBeenCalledWith("/proxy/route", { node_ids: ["n-ssh"], port: 17896 });
+    });
+    unmount();
+
+    // ExitPolicyFields shows restrained single-line risk hint only when scope === "any"
+    const { rerender } = render(
+      <ExitPolicyFields
+        value={{ mode: "dynamic", scope: "any" }}
+        onChange={vi.fn()}
+        onProbe={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/已关闭跨国飘移拦截，存在异地切换风险/)).toBeInTheDocument();
+
+    rerender(
+      <ExitPolicyFields
+        value={{ mode: "dynamic", scope: "country", country_code: "US" }}
+        onChange={vi.fn()}
+        onProbe={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(/已关闭跨国飘移拦截，存在异地切换风险/)).toBeNull();
   });
 });

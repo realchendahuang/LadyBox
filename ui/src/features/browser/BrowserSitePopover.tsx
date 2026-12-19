@@ -209,9 +209,10 @@ export function BrowserSitePopover({
   const canOpenPopover = Boolean(ready && tab?.id);
 
   const triggerButton = (
-    <button
+    <ToneButton
       ref={triggerRef}
-      type="button"
+      variant="ghost"
+      size="icon-sm"
       disabled={!canOpenPopover}
       aria-label="查看网站信息与隔离状态"
       title={
@@ -228,10 +229,10 @@ export function BrowserSitePopover({
       onClick={(event) => {
         event.stopPropagation();
       }}
-      className="tone-focus inline-flex h-[22px] w-[22px] shrink-0 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-full border-0 bg-transparent transition-colors duration-[var(--tone-dur-instant)] hover:enabled:bg-[var(--tone-bg-hover)] disabled:opacity-50"
+      className="h-[22px] w-[22px] shrink-0 rounded-full"
     >
       {iconNode}
-    </button>
+    </ToneButton>
   );
 
   return (
@@ -251,7 +252,7 @@ export function BrowserSitePopover({
       <div ref={popoverBodyRef} className="space-y-2.5">
         {/* Header */}
         <div className="flex items-start gap-2.5">
-          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--tone-bg-subtle)]">
+          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--tone-radius-md)] bg-[var(--tone-bg-subtle)]">
             {iconNode}
           </span>
           <div className="min-w-0 flex-1">
@@ -284,7 +285,7 @@ export function BrowserSitePopover({
                 <Cookie size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>当前站点 Cookie</span>
               </span>
-              <ToneBadge tone="neutral" variant="soft">
+              <ToneBadge tone="neutral">
                 {summaryQuery.isPending
                   ? "读取中…"
                   : summaryQuery.error
@@ -296,7 +297,7 @@ export function BrowserSitePopover({
             {confirmClear ? (
               <div className="flex items-center gap-1.5 pt-0.5">
                 <ToneButton
-                  variant="soft-danger"
+                  variant="destructive"
                   size="xs"
                   className="h-7 flex-1 text-xs"
                   disabled={clearSiteMutation.isPending}

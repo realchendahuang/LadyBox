@@ -18,7 +18,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { apiClient, unwrapApi } from "./api";
 import { queryKeys } from "./api/query-client";
-import { ToneAlert, ToneBadge, ToneButton } from "./components/tone";
+import { ToneAlert, ToneBadge, ToneButton, ToneStatusIcon } from "./components/tone";
 import {
   formatShortRequired,
   formatShortVersion,
@@ -154,7 +154,7 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
       data-settings-search-id="maintenance.versions"
       data-settings-search-highlighted={highlighted ? "true" : undefined}
       aria-label="环境版本"
-      className="environment-versions settings-group space-y-3"
+      className="environment-versions tone-settings-section space-y-3"
     >
       <div className="flex min-h-[22px] items-center justify-between gap-3 px-1">
         <h3 className="m-0 text-[length:var(--tone-text-caption)] leading-[1.35] font-medium text-[var(--tone-ink-muted)]">
@@ -180,7 +180,6 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[14px] font-medium text-[var(--tone-ink)]">隔离环境组件</span>
                 <ToneBadge
                   tone={
                     componentStatus === "current"
@@ -189,16 +188,15 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
                         ? "warning"
                         : "neutral"
                   }
-                  dot
                 >
                   {statusLabel}
                 </ToneBadge>
+                {visibleTools.length > 0 && (
+                  <span className="tone-tabular text-xs text-[var(--tone-ink-muted)] tabular-nums">
+                    {`${visibleTools.length} 项组件`}
+                  </span>
+                )}
               </div>
-              {visibleTools.length > 0 && (
-                <div className="tone-tabular mt-0.5 text-xs text-[var(--tone-ink-muted)] tabular-nums">
-                  {`${visibleTools.length} 项`}
-                </div>
-              )}
             </div>
           </div>
 
@@ -272,20 +270,19 @@ export function EnvironmentVersions({ status, setupProxy, onConfirm }: Environme
                       <span className="truncate text-[13px] font-medium text-[var(--tone-ink)]">
                         {name}
                       </span>
-                      <span
-                        className="tone-tabular flex-none rounded-full bg-[var(--tone-bg-muted)] px-1.5 py-0.5 font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums"
-                        title={entry?.required ? `受管目标：${entry.required}` : undefined}
-                      >
-                        {requiredText}
-                      </span>
+                      {requiredText && (
+                        <span
+                          className="tone-tabular flex-none rounded-full bg-[var(--tone-bg-muted)] px-1.5 py-0.5 font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums"
+                          title={entry?.required ? `受管目标：${entry.required}` : undefined}
+                        >
+                          {requiredText}
+                        </span>
+                      )}
                     </div>
                     <div className="mt-1 flex min-w-0 items-center gap-1.5">
                       {currentText ? (
                         <>
-                          <span
-                            className="h-1.5 w-1.5 flex-none rounded-full bg-[var(--tone-success)]"
-                            aria-hidden="true"
-                          />
+                          <ToneStatusIcon tone="success" size={12} />
                           <span
                             className="tone-tabular truncate font-sans text-xs text-[var(--tone-ink)] tabular-nums"
                             title={rawCurrent}

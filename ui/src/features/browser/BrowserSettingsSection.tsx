@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ExternalLink, ShieldCheck } from "lucide-react";
+import { ExternalLink, ShieldCheck } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { api } from "../../api";
 import { queryKeys } from "../../api/query-client";
@@ -156,7 +156,7 @@ export function BrowserSettingsSection({
         title="浏览器"
         actions={
           info?.product ? (
-            <ToneBadge tone="neutral" variant="soft" className="rounded-full px-2.5 font-mono">
+            <ToneBadge tone="neutral" className="rounded-full px-2.5 font-mono">
               {info.product}
             </ToneBadge>
           ) : undefined
@@ -256,19 +256,13 @@ export function BrowserSettingsSection({
                 ))}
               </div>
               {saved && (
-                <ToneBadge
-                  tone="success"
-                  variant="plain"
-                  role="status"
-                  className="gap-1 text-xs text-[var(--tone-success-ink)]"
-                >
-                  <Check size={12} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-                  <span>已保存</span>
+                <ToneBadge tone="success" role="status">
+                  已保存
                 </ToneBadge>
               )}
             </div>
             {homeError && (
-              <ToneAlert tone="danger" className="w-full text-xs">
+              <ToneAlert tone="destructive" className="w-full text-xs">
                 {homeError}
               </ToneAlert>
             )}

@@ -4,6 +4,7 @@ import {
   dialog,
   ipcMain,
   nativeTheme,
+  net,
   Notification,
   powerMonitor,
   screen,
@@ -30,6 +31,7 @@ import {
 import {
   buildCleanChromeUserAgent,
   CHROMIUM_ANTI_LEAK_SWITCHES,
+  DEAD_PROXY_RULES,
   DEFAULT_PAGE_ZOOM,
   evaluateWorkbenchRequest,
   isControlledMainFrameURL,
@@ -41,6 +43,7 @@ import {
   isTrustedMainWindowSender,
   nextPageZoom,
   normalizedWindowTitle,
+  readBootLocaleAndTimezone,
   resolveDesktopEnvironment,
   sanitizeDownloadName,
   WORKBENCH_ALLOWED_PERMISSIONS,
@@ -60,6 +63,17 @@ if (desktopEnv.normalizeHome && desktopEnv.homeDir) {
 const configPath = desktopEnv.configPath;
 process.env.LADYBOX_CONFIG = configPath;
 process.env.AGENT_VM_NOTIFY = "0";
+
+// Lock process-level TZ / locale and Chromium --lang / --accept-lang switches
+// BEFORE app.whenReady() so Renderer/Worker processes inherit non-host defaults
+// even when CDP emulation is detached (zero-CDP leak baseline).
+const bootLocale = readBootLocaleAndTimezone(configPath);
+process.env.TZ = bootLocale.timezone;
+process.env.LANG = bootLocale.locale;
+process.env.LC_ALL = bootLocale.locale;
+process.env.LANGUAGE = bootLocale.language;
+app.commandLine.appendSwitch("lang", bootLocale.language);
+app.commandLine.appendSwitch("accept-lang", bootLocale.acceptLanguages);
 
 for (const [flag, value] of CHROMIUM_ANTI_LEAK_SWITCHES) {
   if (value !== undefined) {
@@ -101,6 +115,10 @@ let webContentCrashCount = 0;
 let lastWebContentCrashAt = 0;
 let pendingOpenProjectPath = null;
 let wakeTimer = null;
+let suspendedAt = 0;
+let screenLockedAt = 0;
+const UNLOCK_RECHECK_THRESHOLD_MS = 5 * 60 * 1000;
+const WAKE_ONLINE_BACKOFF_MS = [600, 1000, 1500, 2000, 2500];
 
 // Quit protection state
 let allowQuit = false;
@@ -111,7 +129,13 @@ let quitDispatchActive = false;
 const activeWorkbenchDownloads = new Set();
 
 const SYSTEM_WAKE_SCRIPT = `(async () => {
-  window.dispatchEvent(new Event('cage-system-wake'));
+  const suspendedMs = typeof window.__cageLastSuspendedMs === 'number' && window.__cageLastSuspendedMs >= 0
+    ? window.__cageLastSuspendedMs
+    : 0;
+  const wakeEvt = typeof CustomEvent === 'function'
+    ? new CustomEvent('cage-system-wake', { detail: { suspendedMs } })
+    : new Event('cage-system-wake');
+  window.dispatchEvent(wakeEvt);
   try {
     const ctxRes = await fetch('/api/client/context', { credentials: 'same-origin' });
     if (!ctxRes.ok) return;
@@ -154,16 +178,14 @@ const SYSTEM_WAKE_SCRIPT = `(async () => {
     }
     if (!proxyConfigured) return;
     if (gateMode === 'checking') return;
-    const gateUntil = Date.parse(gate?.until || '');
-    const gateOpen = gateMode === 'open' && (!Number.isFinite(gateUntil) || gateUntil > Date.now());
-    if (!gateOpen || hasSafetyError) {
-      await fetch('/api/safety/check', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { ...headers, 'Content-Type': 'application/json' },
-        body: '{}'
-      });
-    }
+    // Always re-verify exit IP, clock skew, and proxy continuity on macOS wake
+    // even if the pre-sleep gate.until lease has not yet expired.
+    await fetch('/api/safety/check', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: '{}'
+    });
   } catch {}
 })();`;
 
@@ -699,6 +721,18 @@ function setupWorkbenchSessionSecurity() {
   try {
     defaultSes.setSpellCheckerEnabled(false);
   } catch {}
+  try {
+    defaultSes.setDevicePermissionHandler?.(() => false);
+  } catch {}
+  // Bind workbench defaultSession to dead loopback sinkhole (bypassing only local
+  // workbench/IDE servers) so even C++ network-service internal probes can never escape.
+  void defaultSes
+    .setProxy({
+      mode: "fixed_servers",
+      proxyRules: DEAD_PROXY_RULES,
+      proxyBypassRules: "localhost,127.0.0.1",
+    })
+    .catch(() => {});
 
   defaultSes.setPermissionRequestHandler((wc, permission, callback, details) => {
     const origin = details?.requestingUrl || wc?.getURL?.() || "";
@@ -879,6 +913,10 @@ function createMainWindow() {
   const wc = win.webContents;
 
   // Enforce strict workbench navigation boundaries; route IDE external links to isolated browser.
+  wc.on("will-attach-webview", (event) => {
+    event.preventDefault();
+  });
+
   wc.on("will-navigate", (event, url) => {
     if (isSplashPageURL(url, SPLASH_FILE_PATH)) return;
     if (isControlledMainFrameURL(url, expectedPort)) return;
@@ -1060,14 +1098,6 @@ function registerIpcHandlers() {
     assertMainWindowSender(event);
     return browserManager.stopFindInPage();
   });
-  ipcMain.handle("ladybox:browser:openInIsolatedChrome", (event, url) => {
-    assertMainWindowSender(event);
-    return browserManager.openInIsolatedChrome(url);
-  });
-  ipcMain.handle("ladybox:browser:isolatedChromeStatus", (event) => {
-    assertMainWindowSender(event);
-    return browserManager.getIsolatedChromeStatus();
-  });
 
   ipcMain.handle("cage:native", (event, payload) => {
     assertMainWindowSender(event);
@@ -1210,6 +1240,11 @@ async function presentNativeQuitConfirmation(timedOut) {
 }
 
 // ---- 8. App Lifecycle Hooks ----
+app.on("open-url", (event) => {
+  // Refuse unsolicited OS custom-scheme launches on macOS to prevent external link injection.
+  event.preventDefault();
+});
+
 app.on("open-file", (event, filePath) => {
   event.preventDefault();
   try {
@@ -1312,9 +1347,11 @@ app.on("before-quit", (event) => {
 app.whenReady().then(async () => {
   browserManager = new HostBrowserManager({
     stateDir,
+    bootLocale,
     getMainWindow: () => mainWindow,
     getHostControlPort: () => controlServer?.port || 0,
     onNativeAction: (cmd) => triggerWorkbenchAction(cmd),
+    onDiagnostic: (msg) => recordNativeDiagnostic(msg),
     onStateChange: (evt) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send("ladybox:browser:stateChange", evt);
@@ -1323,15 +1360,16 @@ app.whenReady().then(async () => {
   });
 
   // Defensive web-contents-created hook: ensure any child WebContents created inside an
-  // isolated partition immediately inherits CDP emulation overrides (#9), while respecting
-  // sensitive IdP origins that require CDP to remain suspended during sign-in.
+  // active business isolated partition immediately inherits its owning account's CDP emulation
+  // overrides (#9), while excluding audit windows (bare no-CDP check) and internal utility partitions.
   app.on("web-contents-created", (_event, wc) => {
-    if (wc.session && wc.session !== session.defaultSession) {
+    if (wc.session && browserManager.shouldAutoAttachEmulation(wc.session)) {
       const initialUrl = wc.getURL?.() || "";
       const suspended =
         isSensitiveAuthURL(initialUrl) || browserManager.hasPendingSensitivePopup(wc.session);
+      const sessionPolicy = browserManager.resolvePolicyForSession(wc.session);
       void browserManager.emulation
-        .attach(wc, browserManager.getPolicy(), { suspended })
+        .attach(wc, sessionPolicy, { suspended, accountId: sessionPolicy.account_id })
         .catch(() => {});
     }
   });
@@ -1460,14 +1498,55 @@ app.whenReady().then(async () => {
     applyWindowAppearance(mainWindow, nativeBridge.loadSavedAppearance());
   });
 
-  powerMonitor.on("resume", () => {
+  const scheduleWakeRecheck = (elapsedSuspendedMs = 0) => {
     clearTimeout(wakeTimer);
-    wakeTimer = setTimeout(() => {
+    const safeSuspendedMs = Math.max(0, Math.round(Number(elapsedSuspendedMs) || 0));
+    void browserManager?.onHostPowerResume({ suspendedMs: safeSuspendedMs });
+
+    let attempt = 0;
+    const runCheck = () => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
-      recordNativeDiagnostic("System woke from sleep; refreshing status and checking network if configured");
+      const isOnline = typeof net?.isOnline === "function" ? net.isOnline() : true;
+      if (!isOnline && attempt < WAKE_ONLINE_BACKOFF_MS.length) {
+        const delay = WAKE_ONLINE_BACKOFF_MS[attempt++];
+        wakeTimer = setTimeout(runCheck, delay);
+        wakeTimer.unref?.();
+        return;
+      }
+      recordNativeDiagnostic(
+        `System woke from sleep (${safeSuspendedMs}ms, online=${isOnline}); refreshing status and re-verifying exit safety`,
+      );
       publishWindowVisibility();
-      void evalInWorkbench(SYSTEM_WAKE_SCRIPT);
-    }, 1000);
+      void evalInWorkbench(`window.__cageLastSuspendedMs = ${safeSuspendedMs}; ${SYSTEM_WAKE_SCRIPT}`);
+    };
+
+    wakeTimer = setTimeout(runCheck, WAKE_ONLINE_BACKOFF_MS[attempt++]);
+    wakeTimer.unref?.();
+  };
+
+  powerMonitor.on("suspend", () => {
+    suspendedAt = Date.now();
+    clearTimeout(wakeTimer);
+    recordNativeDiagnostic("System suspending; severing isolated browser connections");
+    void browserManager?.onHostPowerSuspend();
+  });
+
+  powerMonitor.on("resume", () => {
+    const elapsed = suspendedAt > 0 ? Math.max(0, Date.now() - suspendedAt) : 0;
+    suspendedAt = 0;
+    scheduleWakeRecheck(elapsed);
+  });
+
+  powerMonitor.on("lock-screen", () => {
+    screenLockedAt = Date.now();
+  });
+
+  powerMonitor.on("unlock-screen", () => {
+    const elapsed = screenLockedAt > 0 ? Math.max(0, Date.now() - screenLockedAt) : 0;
+    screenLockedAt = 0;
+    if (elapsed >= UNLOCK_RECHECK_THRESHOLD_MS) {
+      scheduleWakeRecheck(elapsed);
+    }
   });
 
   screen.on("display-metrics-changed", () => {

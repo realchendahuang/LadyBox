@@ -86,12 +86,6 @@ const ladyboxBrowser = Object.freeze({
   stopFindInPage() {
     return ipcRenderer.invoke("ladybox:browser:stopFindInPage");
   },
-  openInIsolatedChrome(url) {
-    return ipcRenderer.invoke("ladybox:browser:openInIsolatedChrome", typeof url === "string" ? url : "");
-  },
-  getIsolatedChromeStatus() {
-    return ipcRenderer.invoke("ladybox:browser:isolatedChromeStatus");
-  },
   onStateChange(cb) {
     if (typeof cb !== "function") return () => {};
     stateListeners.add(cb);

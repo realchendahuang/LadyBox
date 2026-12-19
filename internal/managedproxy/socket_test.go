@@ -79,6 +79,9 @@ func TestAPIVerifiesSocketOwnershipPermissionsAndSymlinksBeforeSendingAuth(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := host.ProtectFile(sockPath); err != nil {
+		t.Fatal(err)
+	}
 	var hits atomic.Int32
 	var sawAuth atomic.Value
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -270,5 +273,47 @@ func TestStoreLoadChecksPrivacySameFileAndCollisionRetry(t *testing.T) {
 	}
 	if !strings.HasPrefix(filepath.Base(b2), "sources.json.corrupt.") {
 		t.Fatalf("unexpected backup name: %q", b2)
+	}
+}
+
+func TestCloseAllConnectionsIssuesDeleteToVerifiedControlSocket(t *testing.T) {
+	profile := t.TempDir()
+	s, err := Load(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(profile); err != nil {
+		t.Fatal(err)
+	}
+	sockPath, err := PrepareSocket(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cleanupControlSocket(profile) })
+
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.ProtectFile(sockPath); err != nil {
+		t.Fatal(err)
+	}
+	var gotMethod atomic.Value
+	var gotPath atomic.Value
+	var gotAuth atomic.Value
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod.Store(r.Method)
+		gotPath.Store(r.URL.Path)
+		gotAuth.Store(r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusNoContent)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close(); _ = ln.Close() })
+
+	if err := CloseAllConnections(context.Background(), profile); err != nil {
+		t.Fatalf("CloseAllConnections failed: %v", err)
+	}
+	if gotMethod.Load() != http.MethodDelete || gotPath.Load() != "/connections" || gotAuth.Load() != "Bearer "+s.Auth {
+		t.Fatalf("unexpected Mihomo API call: method=%v path=%v auth=%v", gotMethod.Load(), gotPath.Load(), gotAuth.Load())
 	}
 }

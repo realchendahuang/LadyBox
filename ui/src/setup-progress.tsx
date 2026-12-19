@@ -84,7 +84,7 @@ export function SetupProgress({
 
   return (
     <section
-      className={`setup-progress tone-card tn-prose-cjk mx-auto min-w-0 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-4 text-left${failed ? " setup-progress-failed" : ""}`}
+      className={`setup-progress tone-card tn-prose-cjk mx-auto min-w-0 rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-surface)] px-5 py-4 text-left${failed ? " setup-progress-failed" : ""}`}
       aria-label="环境安装进度"
     >
       <ol className="setup-stages m-0 grid list-none grid-cols-4 gap-2 p-0" aria-label="安装阶段">
@@ -102,7 +102,7 @@ export function SetupProgress({
                 isCurrent
                   ? failed
                     ? "border-[var(--tone-danger)] font-medium text-[var(--tone-danger-ink)]"
-                    : "border-[var(--tone-primary)] font-medium text-[var(--tone-ink)]"
+                    : "border-[var(--tone-accent)] font-medium text-[var(--tone-ink)]"
                   : isDone
                     ? "border-[var(--tone-success)] text-[var(--tone-ink-secondary)]"
                     : "border-[var(--tone-border)] text-[var(--tone-ink-muted)]"
@@ -147,7 +147,7 @@ export function SetupProgress({
               )}
           </div>
           {knownSize && (
-            <strong className="setup-transfer-number tone-tabular font-sans text-[length:var(--tone-text-xl)] font-semibold tracking-[-0.02em] text-[var(--tone-ink)] tabular-nums">
+            <strong className="setup-transfer-number tone-tabular font-sans text-[length:var(--tone-text-xl)] font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)] tabular-nums">
               {percent}
               <small className="pl-px font-sans text-[length:var(--tone-text-xs)]">%</small>
             </strong>

@@ -129,6 +129,16 @@ func TestGuestOpenScriptPropagatesAccountID(t *testing.T) {
 		t.Fatalf("expected default login to resolve account_id=default, got %+v", c4)
 	}
 
+	// 4b. /new and --finish-login also propagate resolved account_id.
+	c5 := run([]string{"CLAUDE_CONFIG_DIR=" + aliasedCfg}, "https://example.com/docs")
+	if c5.Path != "/new" || c5.Body["account_id"] != acctB || c5.Body["url"] != "https://example.com/docs" {
+		t.Fatalf("expected /new to propagate account_id=%s, got %+v", acctB, c5)
+	}
+	c6 := run(nil, "--login-id", acctA, "--finish-login")
+	if c6.Path != "/login-finish" || c6.Body["login"] != acctA || c6.Body["account_id"] != acctA {
+		t.Fatalf("expected /login-finish to propagate account_id=%s, got %+v", acctA, c6)
+	}
+
 	// 5. Run colocated Node unit tests for browser-login.mjs and browser-agent.mjs feedback tracker.
 	nodeTest := exec.Command(nodeBin, "--test", "browser-login.test.mjs", "browser-agent.test.mjs")
 	if out, err := nodeTest.CombinedOutput(); err != nil {

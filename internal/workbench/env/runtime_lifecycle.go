@@ -726,7 +726,12 @@ func (s *Service) monitorNetworkTick(timing *monitorTiming) {
 	if s.deps.Proxy != nil {
 		s.deps.Proxy.MonitorProxyInterface()
 		timing.stage("physical_interface")
-		_ = s.deps.Proxy.CheckProxyHealth(s.LifetimeContext())
+		if err := s.deps.Proxy.CheckProxyHealth(s.LifetimeContext()); err != nil && s.deps.Safety != nil {
+			if hr, ok := s.deps.Safety.(core.HardRevokeController); ok {
+				hr.ClearHardRevoke()
+			}
+			s.deps.Safety.SetMonitorError(err.Error())
+		}
 		timing.stage("proxy_health")
 	}
 	if s.deps.Safety != nil {

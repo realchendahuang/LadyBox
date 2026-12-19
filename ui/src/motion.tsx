@@ -29,22 +29,28 @@ export type ReducedMotionMode = "always" | "never" | "user";
 /** Three-state motion mode separating calm OS reduced-motion (120ms opacity) from true 0ms instant mode. */
 export type ToneMotionMode = "normal" | "reduced" | "instant";
 
-/** Unified Tone UI v12.0 motion durations (seconds) — 1:1 parity with CSS `--tone-dur-*` ladder. */
+/** Unified Tone UI v1.3 motion durations (seconds) — 1:1 parity with CSS `--tone-dur-*` ladder. */
 export const TONE_DURATIONS = {
   instant: 0.075,
+  pressIn: 0.09,
   micro: 0.11,
   control: 0.16,
+  pressOut: 0.2,
   surface: 0.22,
   panel: 0.22,
-  sheet: 0.3,
-  spring: 0.36,
-  roll: 0.44,
+  sheet: 0.24,
+  spring: 0.24,
+  roll: 0.24,
   pageExit: 0.12,
   pageEnter: 0.18,
 } as const;
 
 export const MOTION_EASE: MotionEase = [0.23, 1, 0.32, 1];
 export const TONE_EASE_OUT: MotionEase = MOTION_EASE;
+/** Accelerating exit curve (`cubic-bezier(0.32, 0, 0.67, 0)`) — exits leave briskly without lingering. */
+export const TONE_EASE_EXIT: MotionEase = [0.32, 0, 0.67, 0];
+/** Accelerating spatial exit curve (`cubic-bezier(0.4, 0, 1, 1)`) for sheets and sliding drawers. */
+export const TONE_EASE_EXIT_SPATIAL: MotionEase = [0.4, 0, 1, 1];
 export const TONE_EASE_DRAWER: MotionEase = [0.32, 0.72, 0, 1];
 export const DH_EASE_OUT: MotionEase = MOTION_EASE;
 export const DH_EASE_DRAWER: MotionEase = TONE_EASE_DRAWER;
@@ -126,20 +132,20 @@ export const TONE_ENTER_TRANSITION: Transition = {
   duration: TONE_DURATIONS.control,
   ease: TONE_EASE_OUT,
 };
-/** Standard exit transition (110ms = `--tone-dur-micro`; exit faster than enter). */
+/** Standard exit transition (110ms = `--tone-dur-micro`; accelerating exit faster than enter). */
 export const TONE_EXIT_TRANSITION: Transition = {
   duration: TONE_DURATIONS.micro,
-  ease: TONE_EASE_OUT,
+  ease: TONE_EASE_EXIT,
 };
 /** Standard page enter transition (180ms = `--tone-dur-page-enter`). */
 export const TONE_PAGE_ENTER_TRANSITION: Transition = {
   duration: TONE_DURATIONS.pageEnter,
   ease: TONE_EASE_OUT,
 };
-/** Standard page exit transition (120ms = `--tone-dur-page-exit`). */
+/** Standard page exit transition (120ms = `--tone-dur-page-exit`; accelerating exit). */
 export const TONE_PAGE_EXIT_TRANSITION: Transition = {
   duration: TONE_DURATIONS.pageExit,
-  ease: TONE_EASE_OUT,
+  ease: TONE_EASE_EXIT,
 };
 /** Architectural spatial travel distance (px) for hierarchical drill-in/back transitions. */
 export const TONE_PAGE_TRAVEL = 14;
@@ -316,7 +322,7 @@ export function useReducedMotionActive(mode?: ReducedMotionMode): boolean {
 }
 
 /**
- * Zero-rerender pointer specular glint handler for Tone v12 pure CSS overlay glass controls.
+ * Zero-rerender pointer specular glint handler for Tone v1.3 pure CSS overlay glass controls.
  * Writes `--tone-glint-x`, `--tone-glint-y`, `--tone-glint-o` directly on fine mouse pointers.
  */
 export function useGlassGlint(enabled = true) {
@@ -406,7 +412,7 @@ export function MotionRoot({ reducedMotion = "user", children }: MotionRootProps
       const pressAnim = animateElement(
         candidate,
         { scale: TONE_PRESS.control },
-        { duration: TONE_DURATIONS.instant, ease: MOTION_EASE },
+        { duration: TONE_DURATIONS.pressIn, ease: MOTION_EASE },
       );
       activeControls.set(candidate, pressAnim);
 
@@ -545,6 +551,15 @@ export function AnimatedDisclosure({
   children,
   transition = TRANSITION_DISCLOSURE,
 }: AnimatedDisclosureProps) {
+  const reduced = useReducedMotionActive();
+  if (reduced) {
+    if (!open) return null;
+    return (
+      <div className={className} style={style}>
+        {children}
+      </div>
+    );
+  }
   return (
     <AnimatePresence initial={false}>
       {open && (
@@ -560,7 +575,7 @@ export function AnimatedDisclosure({
             height: 0,
             opacity: 0,
             overflow: "hidden",
-            transition: { duration: 0.15, ease: MOTION_EASE },
+            transition: { duration: TONE_DURATIONS.micro, ease: TONE_EASE_EXIT },
           }}
           className={className}
           style={style}

@@ -30,7 +30,7 @@ func (s *Service) clearNetworkRecoveryLocked() {
 
 func (s *Service) scheduleNetworkRecovery(gate cage.GateStatus) {
 	s.mu.Lock()
-	if s.closing() || s.networkPaused || !s.vmRunning() {
+	if s.closing() || s.networkPaused || s.hardRevoked || !s.vmRunning() {
 		s.mu.Unlock()
 		return
 	}
@@ -71,6 +71,10 @@ func (s *Service) networkRecoveryMessageLocked(now time.Time) string {
 
 func (s *Service) ensureNetworkRecoveryScheduled(gate cage.GateStatus) {
 	s.mu.Lock()
+	if s.hardRevoked {
+		s.mu.Unlock()
+		return
+	}
 	alreadyScheduled := s.recovery.Scheduled && s.recovery.RunID == gate.RunID && s.recovery.Configuration == gate.Configuration
 	s.mu.Unlock()
 	if alreadyScheduled {
@@ -82,7 +86,7 @@ func (s *Service) ensureNetworkRecoveryScheduled(gate cage.GateStatus) {
 
 func (s *Service) scheduleNetworkRecoveryWithAttempt(gate cage.GateStatus, prevAttempt int) {
 	s.mu.Lock()
-	if s.closing() || s.networkPaused || !s.vmRunning() {
+	if s.closing() || s.networkPaused || s.hardRevoked || !s.vmRunning() {
 		s.mu.Unlock()
 		return
 	}
@@ -106,7 +110,7 @@ func (s *Service) scheduleNetworkRecoveryWithAttempt(gate cage.GateStatus, prevA
 func (s *Service) dueRecoveryAttempt(now time.Time) (bool, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.recovery.Scheduled || s.networkPaused || s.closing() || !s.vmRunning() {
+	if !s.recovery.Scheduled || s.networkPaused || s.hardRevoked || s.closing() || !s.vmRunning() {
 		return false, 0
 	}
 	if s.recovery.NextAttempt.After(now) {
@@ -133,8 +137,9 @@ func (s *Service) RecoverNetwork() {
 		)
 		s.mu.Lock()
 		gate := s.gate
+		hardRevoked := s.hardRevoked
 		s.mu.Unlock()
-		if gate != nil {
+		if gate != nil && !hardRevoked {
 			s.scheduleNetworkRecoveryWithAttempt(*gate, attempt)
 		}
 		s.publishSafety()

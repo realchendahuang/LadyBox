@@ -121,9 +121,16 @@ describe("WorkbenchTopBar", () => {
     fireEvent.click(pill);
     const controlCenter = screen.getByRole("dialog", { name: "LadyBox 控制中心" });
     expect(controlCenter).toBeInTheDocument();
-    expect(controlCenter).toHaveClass("tone-glass-floating", "tone-chrome-glass-elevated");
-    expect(document.querySelector("header.workbench-topbar")).toHaveClass("tone-chrome-glass-bar");
+    expect(controlCenter).toHaveClass("tone-glass-floating", "fixed");
+    expect(document.querySelector("header.workbench-topbar")).toHaveClass("tone-glass-bar");
     expect(document.querySelector("header.workbench-topbar")?.contains(controlCenter)).toBe(false);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "LadyBox 控制中心" })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(pill);
+
+    fireEvent.click(pill);
+    expect(screen.getByRole("dialog", { name: "LadyBox 控制中心" })).toBeInTheDocument();
     expect(screen.getAllByText("未启动").length).toBeGreaterThanOrEqual(2);
     const tzLabel = screen.getByText("Tokyo");
     expect(tzLabel).toBeInTheDocument();
@@ -705,5 +712,62 @@ describe("WorkbenchTopBar", () => {
     fireEvent.click(cmdBtn);
     expect(onOpenCommandPalette).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog", { name: "LadyBox 控制中心" })).not.toBeInTheDocument();
+  });
+
+  it("shows restrained 6px safety dot on running pill only during danger/warning and routes Row 3 to overview", () => {
+    const dangerClient = createAppQueryClient();
+    dangerClient.setQueryData(queryKeys.safety.armor(), {
+      total_score: 48,
+      base_score: 40,
+      base_max_score: 60,
+      upgrade_score: 8,
+      upgrade_max_score: 36,
+      tier: "blocked",
+      base_modules: [],
+      upgrade_modules: [],
+      active_alerts: [
+        {
+          code: "exit_ip_drifted",
+          severity: "high",
+          title: "运行中出口 IP 发生漂移",
+          detail: "请检查节点",
+          action_route: "proxy",
+        },
+      ],
+    });
+
+    // Stopped pill MUST NOT render topbar-safety-dot even with high alert
+    const { rerender } = render(
+      <QueryClientProvider client={dangerClient}>
+        <WorkbenchTopBar {...buildProps({ running: false })} />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId("topbar-safety-dot")).toBeNull();
+
+    // Running pill renders single 6px dot and Control Center Row 3 opens overview
+    rerender(
+      <QueryClientProvider client={dangerClient}>
+        <WorkbenchTopBar
+          {...buildProps({
+            running: true,
+            runtimeLabel: "运行中",
+            network: { mode: "open", label: "安全放行" },
+            status: {
+              ready: true,
+              vm_running: true,
+              workspace: "/workspace/demo",
+              projects: ["/workspace/demo"],
+              job: { running: false },
+            },
+          })}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("topbar-safety-dot")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "环境状态：运行中" }));
+    fireEvent.click(screen.getByRole("button", { name: /网络安全/ }));
+    expect(useOverlayStore.getState().safetyOpen).toBe(true);
+    expect(useOverlayStore.getState().safetyTab).toBe("overview");
   });
 });

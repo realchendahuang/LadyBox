@@ -180,7 +180,7 @@ export function ClientRoot({ children }: ClientRootProps) {
           tone="destructive"
           className="client-error m-2.5 text-sm [:root[data-macos-titlebar='inline']_&]:mt-11"
           action={
-            <ToneButton variant="soft" size="sm" onClick={() => location.reload()}>
+            <ToneButton variant="secondary" size="sm" onClick={() => location.reload()}>
               重新连接
             </ToneButton>
           }
@@ -239,6 +239,7 @@ function LocalEnvironment({ context, refresh, children }: LocalEnvironmentProps)
       }
     },
     refetchInterval: () => (windowVisible ? 4500 : false),
+    refetchIntervalInBackground: false,
     retry: false,
   });
   const localStatus = localStatusQuery.data ?? null;
@@ -367,9 +368,9 @@ function LocalEnvironment({ context, refresh, children }: LocalEnvironmentProps)
 
   return (
     <main className="environment-picker tn-prose-cjk grid min-w-0 flex-1 place-items-center overflow-auto bg-[var(--tone-bg)] px-5 py-6">
-      <div className="tone-card w-[min(100%,460px)] rounded-[var(--tone-radius-2xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-7 py-[26px]">
+      <div className="tone-card w-[min(100%,460px)] rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-7 py-[26px]">
         <img className="environment-logo mb-3 h-8 w-8 object-contain" src={logo} alt="" />
-        <h1 className="mt-0 mb-1.5 text-[20px] font-semibold tracking-[-0.02em] text-[var(--tone-ink)]">
+        <h1 className="mt-0 mb-1.5 text-[20px] font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)]">
           {localLost ? "重新连接本机工作台" : "本机工作台连接未完成"}
         </h1>
         {localStatus?.known && localStatus.available === false && !localStatus.service_running && (

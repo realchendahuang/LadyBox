@@ -5,7 +5,9 @@ import { createAppQueryClient } from "../../api/query-client";
 import { BrowserCookies } from "../../browser-cookies";
 import { BrowserExtensions } from "../../browser-extensions";
 import { WorkbenchTabStrip } from "../../components/WorkbenchTabStrip";
+import type { LadyboxBrowserBridge, NativeBrowserStateEvent } from "../../native-browser";
 import { useIdeStore, useWorkbenchStore, useWorkspaceStore } from "../../stores";
+import { BrowserPane } from "./BrowserPane";
 import { BrowserSettingsSection } from "./BrowserSettingsSection";
 import { BrowserSitePopover } from "./BrowserSitePopover";
 import { BrowserStartPage } from "./BrowserStartPage";
@@ -16,6 +18,7 @@ const VALID_PNG_FAVICON =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 const mockApi = vi.fn();
+const mockRemoteViewProps = vi.fn();
 
 vi.mock("../../api", () => ({
   api: (...args: unknown[]) => mockApi(...args),
@@ -23,9 +26,25 @@ vi.mock("../../api", () => ({
   uploadFile: vi.fn(async () => ({})),
 }));
 
+vi.mock("../remote/RemoteView", () => ({
+  RemoteView: (props: Record<string, unknown>) => {
+    mockRemoteViewProps(props);
+    return (
+      <div
+        data-testid="mock-remote-view"
+        data-secure-login={String(Boolean(props.secureLoginMode))}
+        data-resize-endpoint={String(props.resizeEndpoint ?? "")}
+        data-visible={String(Boolean(props.visible))}
+      />
+    );
+  },
+}));
+
 describe("Unified browser experience (topbar tabs, start page, unified browser settings)", () => {
   afterEach(() => {
     mockApi.mockReset();
+    mockRemoteViewProps.mockReset();
+    delete window.ladyboxBrowser;
     useIdeStore.getState().reset();
     useWorkbenchStore.getState().reset();
     useWorkspaceStore.getState().reset();
@@ -235,7 +254,7 @@ describe("Unified browser experience (topbar tabs, start page, unified browser s
     expect(cookieCalls[0]).not.toHaveProperty("url");
 
     // Switching preferred display mode persists cleanly to ideStore
-    fireEvent.click(screen.getByRole("button", { name: "分屏并排" }));
+    fireEvent.click(screen.getByRole("radio", { name: "分屏并排" }));
     expect(useIdeStore.getState().browserPreferredMode).toBe("docked");
 
     // Quick preset + save updates home URL
@@ -338,8 +357,8 @@ describe("Unified browser experience (topbar tabs, start page, unified browser s
 
     const toolbar = container.querySelector(".navigation-row") as HTMLElement;
     const toneButtons = [...toolbar.querySelectorAll("button[data-tone-variant]")];
-    // At rest (zoom 100%, no active downloads, docked): ←, →, ↻, ⋯, × (5 borderless ghost buttons)
-    expect(toneButtons).toHaveLength(5);
+    // At rest (zoom 100%, no active downloads, docked): ←, →, ↻, site-info, ⋯, × (6 borderless ghost ToneButtons)
+    expect(toneButtons).toHaveLength(6);
     for (const btn of toneButtons) {
       expect(btn).toHaveAttribute("data-tone-variant", "ghost");
     }
@@ -485,5 +504,306 @@ describe("Unified browser experience (topbar tabs, start page, unified browser s
         expect.objectContaining({ mode: "remove", id: "ext-alpha" }),
       );
     });
+  });
+
+  it("exposes Secure Login Pod entry in BrowserToolbar without external browser options and handles secure-login-recommended & viewport switch in BrowserPane", async () => {
+    const listeners = new Set<(evt: NativeBrowserStateEvent) => void>();
+    const setVisible = vi.fn(async () => {});
+    const bridge: LadyboxBrowserBridge = {
+      available: true,
+      setBounds: vi.fn(async () => {}),
+      setVisible,
+      setMasked: vi.fn(async () => ({ ok: true, snapshot: null })),
+      captureSnapshot: vi.fn(async () => null),
+      focus: vi.fn(async () => {}),
+      blur: vi.fn(async () => {}),
+      setZoom: vi.fn(async () => {}),
+      getZoom: vi.fn(async () => 1),
+      openDevTools: vi.fn(async () => {}),
+      findInPage: vi.fn(async () => {}),
+      stopFindInPage: vi.fn(async () => {}),
+      onStateChange: (cb) => {
+        listeners.add(cb);
+        return () => listeners.delete(cb);
+      },
+    };
+    window.ladyboxBrowser = bridge;
+
+    const onOpenSecureLogin = vi.fn();
+    const onCloseSecureLogin = vi.fn();
+    const client = createAppQueryClient();
+    const findInputRef = { current: null };
+    const paneBaseProps = {
+      visible: true,
+      settingsOpen: false,
+      ready: true,
+      busy: false,
+      keyboard: "mac" as const,
+      systemClipboard: true,
+      nativeBrowser: true,
+      displayMode: "docked" as const,
+      drawerWidth: 520,
+      isResizing: false,
+      useVerticalTabs: false,
+      tabs: [
+        { id: "tab-1", kind: "web" as const, title: "Claude", url: "https://claude.ai/login" },
+      ],
+      activeTab: {
+        id: "tab-1",
+        kind: "web" as const,
+        title: "Claude",
+        url: "https://claude.ai/login",
+      },
+      address: "https://claude.ai/login",
+      onAddressChange: vi.fn(),
+      onSubmitAddress: vi.fn(),
+      canGoBack: false,
+      canGoForward: false,
+      loading: false,
+      zoom: 1,
+      onZoomChange: vi.fn(),
+      onLoadingChange: vi.fn(),
+      failClosedBlocked: false,
+      onBlockedChange: vi.fn(),
+      isOffline: false,
+      setupProxy: false,
+      showOfflineOverlay: false,
+      onBypassOffline: vi.fn(),
+      findOpen: false,
+      findQuery: "",
+      findInputRef,
+      onFindQueryChange: vi.fn(),
+      onFindStep: vi.fn(),
+      onCloseFind: vi.fn(),
+      onOpenFind: vi.fn(),
+      canCaptureFeedback: false,
+      capturingFeedback: false,
+      onCaptureFeedback: vi.fn(),
+      onBack: vi.fn(),
+      onForward: vi.fn(),
+      onReload: vi.fn(),
+      onStopLoading: vi.fn(),
+      onAdjustZoom: vi.fn(),
+      onResetZoom: vi.fn(),
+      onOpenDevTools: vi.fn(),
+      onToggleDisplayMode: vi.fn(),
+      onSelectTab: vi.fn(),
+      onNewTab: vi.fn(),
+      onNewIncognitoTab: vi.fn(),
+      onCloseTab: vi.fn(),
+      onOpenBrowserSettings: vi.fn(),
+      onCloseDrawer: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onNotify: vi.fn(),
+      onFallbackClipboard: vi.fn(),
+      onOpenSecureLogin,
+      onCloseSecureLogin,
+      onResizePointerDown: vi.fn(),
+      onResizePointerMove: vi.fn(),
+      onResizePointerEnd: vi.fn(),
+      onResizeReset: vi.fn(),
+      onSyncSize: vi.fn(),
+      setRemoteRef: vi.fn(),
+    };
+
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <BrowserPane {...paneBaseProps} />
+      </QueryClientProvider>,
+    );
+
+    // 1. Toolbar menu has "安全登录舱" and zero external browser entries
+    fireEvent.click(screen.getByRole("button", { name: "更多浏览器操作" }));
+    expect(screen.queryByRole("menuitem", { name: /外部浏览器/ })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "安全登录舱" }));
+    expect(onOpenSecureLogin).toHaveBeenCalledWith("https://claude.ai/login", "manual");
+
+    // 2. Receiving Electron secure-login-recommended shows minimalist top action bar
+    onOpenSecureLogin.mockClear();
+    act(() => {
+      for (const cb of listeners) {
+        cb({
+          type: "secure-login-recommended",
+          url: "https://accounts.google.com/o/oauth2/v2/auth",
+          accountId: "acct-1",
+          reason: "google_oauth_popup",
+        });
+      }
+    });
+    expect(screen.getByTestId("secure-login-recommend-bar")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "在虚拟机安全登录舱打开" }));
+    expect(onOpenSecureLogin).toHaveBeenCalledWith(
+      "https://accounts.google.com/o/oauth2/v2/auth",
+      "google_fallback",
+      "acct-1",
+    );
+
+    // 3. Starting phase hides NativeBrowserView and shows minimal status bar
+    rerender(
+      <QueryClientProvider client={client}>
+        <BrowserPane
+          {...paneBaseProps}
+          secureLoginState={{
+            active: true,
+            phase: "starting",
+            engine: "",
+            account_id: "acct-1",
+            source: "oauth",
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId("native-browser-view")).toBeNull();
+    expect(screen.getByTestId("secure-login-status-bar")).toHaveTextContent("正在准备安全登录舱…");
+
+    // 4. Ready phase mounts RemoteView with secureLoginMode + resizeEndpoint
+    rerender(
+      <QueryClientProvider client={client}>
+        <BrowserPane
+          {...paneBaseProps}
+          secureLoginState={{
+            active: true,
+            phase: "ready",
+            engine: "firefox",
+            account_id: "acct-1",
+            source: "oauth",
+            oauth_completed: true,
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("secure-login-status-bar")).toHaveTextContent("授权已完成");
+    const remote = await screen.findByTestId("mock-remote-view");
+    expect(remote).toHaveAttribute("data-secure-login", "true");
+    expect(remote).toHaveAttribute("data-resize-endpoint", "/api/browser/secure-login/resize");
+    expect(remote).toHaveAttribute("data-visible", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "返回日常浏览器" }));
+    expect(onCloseSecureLogin).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders concise fail-closed reason banners with direct remediation and dismiss action", () => {
+    const client = createAppQueryClient();
+    const onConfigureProxy = vi.fn();
+    const onOpenSafety = vi.fn();
+    const onBlockedChange = vi.fn();
+    const findInputRef = { current: null };
+    const baseProps = {
+      visible: true,
+      settingsOpen: false,
+      ready: true,
+      busy: false,
+      keyboard: "mac" as const,
+      systemClipboard: true,
+      nativeBrowser: true,
+      displayMode: "docked" as const,
+      drawerWidth: 520,
+      isResizing: false,
+      useVerticalTabs: false,
+      tabs: [
+        {
+          id: "tab-1",
+          kind: "web" as const,
+          title: "Claude",
+          url: "https://claude.ai/",
+        },
+      ],
+      activeTab: {
+        id: "tab-1",
+        kind: "web" as const,
+        title: "Claude",
+        url: "https://claude.ai/",
+      },
+      address: "https://claude.ai/",
+      onAddressChange: vi.fn(),
+      onSubmitAddress: vi.fn(),
+      canGoBack: false,
+      canGoForward: false,
+      loading: false,
+      zoom: 1,
+      onZoomChange: vi.fn(),
+      onLoadingChange: vi.fn(),
+      failClosedBlocked: true,
+      failClosedReason: "wake_recheck" as const,
+      onBlockedChange,
+      isOffline: false,
+      setupProxy: false,
+      showOfflineOverlay: false,
+      onBypassOffline: vi.fn(),
+      findOpen: false,
+      findQuery: "",
+      findInputRef,
+      onFindQueryChange: vi.fn(),
+      onFindStep: vi.fn(),
+      onCloseFind: vi.fn(),
+      onOpenFind: vi.fn(),
+      canCaptureFeedback: false,
+      capturingFeedback: false,
+      onCaptureFeedback: vi.fn(),
+      onBack: vi.fn(),
+      onForward: vi.fn(),
+      onReload: vi.fn(),
+      onStopLoading: vi.fn(),
+      onAdjustZoom: vi.fn(),
+      onResetZoom: vi.fn(),
+      onOpenDevTools: vi.fn(),
+      onToggleDisplayMode: vi.fn(),
+      onSelectTab: vi.fn(),
+      onNewTab: vi.fn(),
+      onNewIncognitoTab: vi.fn(),
+      onCloseTab: vi.fn(),
+      onOpenBrowserSettings: vi.fn(),
+      onCloseDrawer: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onConfigureProxy,
+      onOpenSafety,
+      onNotify: vi.fn(),
+      onFallbackClipboard: vi.fn(),
+      onResizePointerDown: vi.fn(),
+      onResizePointerMove: vi.fn(),
+      onResizePointerEnd: vi.fn(),
+      onResizeReset: vi.fn(),
+      onSyncSize: vi.fn(),
+      setRemoteRef: vi.fn(),
+    };
+
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <BrowserPane {...baseProps} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("系统唤醒复检中，外网暂保持隔离保护")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "查看网络检查" }));
+    expect(onOpenSafety).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <BrowserPane {...baseProps} failClosedReason="proxy_apply_failed" />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("隔离代理规则应用异常，已自动断网保护")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "查看网络检查" }));
+    expect(onOpenSafety).toHaveBeenCalledTimes(2);
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <BrowserPane {...baseProps} failClosedReason="gate_closed" setupProxy />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("外网直连已阻断，当前页面需要通过代理隧道访问")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "去配置代理" }));
+    expect(onConfigureProxy).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <BrowserPane {...baseProps} failClosedReason="scheme_blocked" />
+      </QueryClientProvider>,
+    );
+    expect(
+      screen.getByText("已拦截非 HTTP(S) 外部协议跳转，防止唤起宿主机应用"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "知道了" }));
+    expect(onBlockedChange).toHaveBeenCalledWith(false);
   });
 });

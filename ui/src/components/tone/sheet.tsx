@@ -8,6 +8,8 @@ import {
   resolveToneTransition,
   TONE_DURATIONS,
   TONE_EASE_DRAWER,
+  TONE_EASE_EXIT,
+  TONE_EASE_EXIT_SPATIAL,
   TONE_EASE_OUT,
   TONE_SPRING_FLUID,
 } from "../../motion";
@@ -81,7 +83,7 @@ function acquireToneScaleBackground(protectedNode?: HTMLElement | null): boolean
     const scrollY = typeof window !== "undefined" ? Math.max(0, Math.round(window.scrollY)) : 0;
     candidate.style.transformOrigin = scrollY > 0 ? `center ${scrollY}px` : "center top";
     candidate.style.transition =
-      "transform var(--tone-dur-sheet, 300ms) var(--tone-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)), border-radius var(--tone-dur-sheet, 300ms) var(--tone-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1))";
+      "transform var(--tone-dur-panel, 220ms) var(--tone-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)), border-radius var(--tone-dur-panel, 220ms) var(--tone-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1))";
     candidate.style.borderRadius = "var(--tone-radius-xl, 12px)";
     candidate.style.overflow = "clip";
     candidate.style.transform = "scale(0.97) translate3d(0, 8px, 0)";
@@ -112,7 +114,7 @@ function releaseToneScaleBackground() {
     el.style.transform = saved.transform;
     el.style.borderRadius = saved.borderRadius;
     if (typeof window !== "undefined") {
-      toneScaleBgCleanupTimer = window.setTimeout(finalize, 260);
+      toneScaleBgCleanupTimer = window.setTimeout(finalize, 240);
     } else {
       finalize();
     }
@@ -406,14 +408,14 @@ export function ToneSheet({
                 (forBaseDrawer ? (
                   <BaseDrawer.Title
                     id={titleId}
-                    className="truncate text-[length:var(--tone-text-base)] font-semibold tracking-[-0.015em]"
+                    className="truncate text-[length:var(--tone-text-base)] font-semibold tracking-[var(--tone-tracking-heading)]"
                   >
                     {title}
                   </BaseDrawer.Title>
                 ) : (
                   <h2
                     id={titleId}
-                    className="truncate text-[length:var(--tone-text-base)] font-semibold tracking-[-0.015em]"
+                    className="truncate text-[length:var(--tone-text-base)] font-semibold tracking-[var(--tone-tracking-heading)]"
                   >
                     {title}
                   </h2>
@@ -517,12 +519,14 @@ export function ToneSheet({
                   fontFamily: "var(--tone-font-sans)",
                   zIndex,
                 }}
-                className={`pointer-events-none fixed inset-0 flex antialiased ${layoutClass}`}
+                className={`pointer-events-none fixed inset-0 flex ${layoutClass}`}
               >
                 <BaseDrawer.Popup
                   ref={panelRef}
                   role={role}
                   aria-modal="true"
+                  data-slot="sheet"
+                  data-state={open ? "open" : "closed"}
                   data-tone-modal-stack="true"
                   aria-labelledby={titleId}
                   aria-label={titleId ? undefined : isZh ? "抽屉" : "Sheet"}
@@ -538,7 +542,7 @@ export function ToneSheet({
                       : {}),
                   }}
                   className={toneCn(
-                    "tone-glass-floating tone-drawer-motion pointer-events-auto relative flex flex-col overflow-visible text-[var(--tone-ink)] outline-none",
+                    "tone-glass-floating tone-drawer-motion tone-focus pointer-events-auto relative flex flex-col overflow-visible text-[var(--tone-ink)] outline-none",
                     panelShapeClass,
                     className,
                   )}
@@ -576,15 +580,15 @@ export function ToneSheet({
       : { x: 0 };
 
   const exitTx = resolveToneTransition(
-    { duration: TONE_DURATIONS.surface, ease: TONE_EASE_DRAWER },
+    { duration: TONE_DURATIONS.control, ease: TONE_EASE_EXIT_SPATIAL },
     motionMode,
   );
   const backdropEnterTx = resolveToneTransition(
-    { duration: TONE_DURATIONS.surface, ease: TONE_EASE_OUT },
+    { duration: TONE_DURATIONS.control, ease: TONE_EASE_OUT },
     motionMode,
   );
   const backdropExitTx = resolveToneTransition(
-    { duration: TONE_DURATIONS.control, ease: TONE_EASE_OUT },
+    { duration: TONE_DURATIONS.micro, ease: TONE_EASE_EXIT },
     motionMode,
   );
   const panelEnterTx = resolveToneTransition(
@@ -623,11 +627,13 @@ export function ToneSheet({
             fontFamily: "var(--tone-font-sans)",
             zIndex: contained ? 40 : zIndex,
           }}
-          className={`tone-modal-scrim ${contained ? "absolute" : "fixed"} inset-0 flex antialiased ${layoutClass}`}
+          className={`tone-modal-scrim ${contained ? "absolute" : "fixed"} inset-0 flex ${layoutClass}`}
         >
           <motion.div
             ref={panelRef}
             tabIndex={-1}
+            data-slot="sheet"
+            data-state={open ? "open" : "closed"}
             data-tone-glass-surface="true"
             data-snap-point={
               activeSnapFraction !== undefined ? String(activeSnapFraction) : undefined
@@ -681,7 +687,7 @@ export function ToneSheet({
             }}
             onClick={(e) => e.stopPropagation()}
             className={toneCn(
-              "tone-glass-floating relative flex flex-col overflow-visible text-[var(--tone-ink)] outline-none",
+              "tone-glass-floating tone-focus relative flex flex-col overflow-visible text-[var(--tone-ink)] outline-none",
               panelShapeClass,
               className,
             )}

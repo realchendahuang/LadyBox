@@ -6,9 +6,11 @@ import {
   runtimeSocketURL,
   useClientContextStore,
 } from "../stores/client-context";
+import { useIdeStore } from "../stores/ide";
 import { useWorkbenchStore } from "../stores/workbench";
 import { type BrowserSnapshot, useWorkspaceStore, type WorkspaceTab } from "../stores/workspace";
 import { isAppWindowVisible, queryKeys } from "./query-client";
+import type { SecureLoginStatusResponse } from "./secure-login";
 
 export type ControlTopic =
   | "status"
@@ -18,7 +20,8 @@ export type ControlTopic =
   | "claude.accounts"
   | "diagnostics"
   | "ide.status"
-  | "ide.sessions";
+  | "ide.sessions"
+  | "secure_login_state";
 
 export type ControlEventType = "hello" | "heartbeat" | ControlTopic;
 
@@ -152,6 +155,8 @@ export interface ControlIdeSessionsPayload {
   error?: string;
 }
 
+export type ControlSecureLoginStatePayload = SecureLoginStatusResponse;
+
 export interface ControlPayloadMap {
   hello: ControlHelloPayload;
   heartbeat: ControlHeartbeatPayload;
@@ -163,6 +168,7 @@ export interface ControlPayloadMap {
   diagnostics: ControlDiagnosticsPayload;
   "ide.status": ControlIdeStatusPayload;
   "ide.sessions": ControlIdeSessionsPayload;
+  secure_login_state: ControlSecureLoginStatePayload;
 }
 
 export type ControlConnectionStatus =
@@ -594,6 +600,7 @@ export interface ControlDispatchCallbacks {
   onDiagnostics?: (payload: ControlDiagnosticsPayload) => void;
   onIdeStatus?: (payload: ControlIdeStatusPayload) => void;
   onIdeSessions?: (payload: ControlIdeSessionsPayload) => void;
+  onSecureLoginState?: (payload: ControlSecureLoginStatePayload) => void;
 }
 
 function applyBrowserSnapshot(snapshot: BrowserSnapshot): void {
@@ -688,6 +695,7 @@ export function dispatchControlEnvelope(
         lastSafetySignatureByClient.delete(targetQueryClient);
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.status() });
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.browser.tabs() });
+        void targetQueryClient.invalidateQueries({ queryKey: queryKeys.browser.secureLogin() });
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.terminals.list() });
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.safety.all() });
         void targetQueryClient.invalidateQueries({ queryKey: queryKeys.claudeAccounts.all() });
@@ -866,6 +874,14 @@ export function dispatchControlEnvelope(
       callbacks.onIdeSessions?.(payload);
       break;
     }
+
+    case "secure_login_state": {
+      const payload = envelope.payload as ControlSecureLoginStatePayload;
+      useIdeStore.getState().applySecureLoginState(payload);
+      targetQueryClient.setQueryData(queryKeys.browser.secureLogin(), payload);
+      callbacks.onSecureLoginState?.(payload);
+      break;
+    }
   }
 }
 
@@ -977,6 +993,7 @@ export function useControlWebSocket({
       onDiagnostics: (payload) => callbacksRef.current?.onDiagnostics?.(payload),
       onIdeStatus: (payload) => callbacksRef.current?.onIdeStatus?.(payload),
       onIdeSessions: (payload) => callbacksRef.current?.onIdeSessions?.(payload),
+      onSecureLoginState: (payload) => callbacksRef.current?.onSecureLoginState?.(payload),
     });
     client.connect();
 

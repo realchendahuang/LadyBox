@@ -386,6 +386,7 @@ describe("ProviderStudioSection", () => {
           opus_model: "deepseek-reasoner",
         }),
       );
+      expect(screen.queryByRole("dialog")).toBeNull();
     });
 
     // Delete active provider via overflow menu goes through onConfirm modal (never window.confirm)
@@ -884,6 +885,7 @@ describe("ProviderStudioSection", () => {
           extra_env: { CUSTOM_FLAG: "keep-me" },
         }),
       );
+      expect(screen.queryByRole("dialog")).toBeNull();
     });
 
     // 2. Create with 9 discovered models -> expandable chips + grouped dropdown + surfaces activation error

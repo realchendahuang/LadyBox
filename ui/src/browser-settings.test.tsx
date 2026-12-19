@@ -1,5 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAppQueryClient } from "./api/query-client";
 import { BrowserSettingsPage, type BrowserSettingsPageProps } from "./browser-settings";
@@ -82,11 +83,12 @@ describe("BrowserSettingsPage", () => {
       </QueryClientProvider>,
     );
 
+    const user = userEvent.setup();
     fireEvent.click(screen.getByRole("button", { name: "外观" }));
     expect(props.onSectionChange).toHaveBeenCalledWith("appearance");
     const select = screen.getByRole("combobox", { name: "标签栏布局" });
     fireEvent.click(select);
-    fireEvent.click(screen.getByRole("option", { name: "竖排（左侧）" }));
+    await user.click(screen.getByRole("option", { name: "竖排（左侧）" }));
     expect(props.onLayoutChange).toHaveBeenCalledWith("vertical");
 
     const search = screen.getByLabelText("搜索浏览器设置");

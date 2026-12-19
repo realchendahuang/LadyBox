@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   ArrowUpRight,
+  CheckCircle2,
   ChevronDown,
   Clock3,
   Compass,
@@ -8,6 +9,7 @@ import {
   FolderLock,
   Globe2,
   Layers,
+  LoaderCircle,
   type LucideIcon,
   Monitor,
   Play,
@@ -21,8 +23,13 @@ import {
 } from "lucide-react";
 import { useAnimate, useMotionValue, useSpring, useTransform } from "motion/react";
 import { Fragment, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react";
-import { TONE_ICON_STROKE, ToneBadge, ToneButton, ToneDescriptions } from "../../components/tone";
-import { Modal } from "../../modal";
+import {
+  TONE_ICON_STROKE,
+  ToneBadge,
+  ToneButton,
+  ToneDescriptions,
+  ToneDialog,
+} from "../../components/tone";
 import {
   AnimatePresence,
   MOTION_EASE,
@@ -79,7 +86,8 @@ export interface ArmorCenterModalProps {
 }
 
 interface ToneVisual {
-  dotClass: string;
+  icon: LucideIcon;
+  iconClass: string;
   sprite: LadyBoxSpriteId;
 }
 
@@ -139,18 +147,29 @@ function getAlertIcon(alert: ArmorAlert): LucideIcon {
   switch (alert.code) {
     case "hosting_exit_ip":
     case "exit_policy_mismatch":
+    case "exit_ip_drifted":
+    case "exit_country_flipped":
     case "unsupported_exit_region":
     case "high_risk_exit_ip":
       return Globe2;
     case "missing_timezone":
     case "mainland_timezone":
     case "timezone_exit_mismatch":
+    case "vm_clock_skew":
+    case "localtime_is_symlink":
       return Clock3;
     case "browser_settings_mismatch":
+    case "browser_bare_baseline_leak":
       return Compass;
     case "shared_exit_accounts":
     case "high_concurrent_sessions":
+    case "impossible_travel_risk":
+    case "account_exit_conflict":
+    case "banned_exit_tainted":
+    case "dedicated_exit_revoked":
       return UsersRound;
+    case "guest_env_leaked":
+      return EyeOff;
     case "git_identity_leak":
     case "git_secret_leak":
       return FolderLock;
@@ -163,22 +182,26 @@ function toneVisual(tone: SafetyOverviewTone): ToneVisual {
   switch (tone) {
     case "ok":
       return {
-        dotClass: "bg-[var(--tone-success)]",
+        icon: CheckCircle2,
+        iconClass: "text-[var(--tone-success)]",
         sprite: "celebrating",
       };
     case "danger":
       return {
-        dotClass: "bg-[var(--tone-danger)]",
+        icon: ShieldAlert,
+        iconClass: "text-[var(--tone-danger)]",
         sprite: "recovery",
       };
     case "warning":
       return {
-        dotClass: "bg-[var(--tone-warning)]",
+        icon: AlertTriangle,
+        iconClass: "text-[var(--tone-warning)]",
         sprite: "checking",
       };
     default:
       return {
-        dotClass: "bg-[var(--tone-success)]",
+        icon: ShieldCheck,
+        iconClass: "text-[var(--tone-success)]",
         sprite: "ready_idle",
       };
   }
@@ -191,6 +214,12 @@ function buildModuleAdvice(
 ): string {
   if (mod.status === "fault" || mod.status === "warning") {
     return stripScoreJargon(mod.evidence) || "请按右侧操作检查并处理";
+  }
+  if (mod.apply_action === "sync_guest_clock") {
+    return "立即校准隔离环境时钟";
+  }
+  if (mod.apply_action === "flush_dns_and_conns") {
+    return "清空过期连接与 DNS 缓存";
   }
   if (isBasePendingVerification(mod)) {
     return running === false ? "启动隔离环境后自动核验" : "运行一次实测即可完成核验";
@@ -268,7 +297,7 @@ function ActionListRow({ icon: Icon, tone, title, detail, actions }: ActionListR
             {title}
           </p>
           {detail && (
-            <p className="m-0 mt-0.5 text-xs leading-normal text-[var(--tone-ink-muted)]">
+            <p className="m-0 mt-0.5 text-[length:var(--tone-text-caption)] leading-normal text-[var(--tone-ink-muted)]">
               {detail}
             </p>
           )}
@@ -282,8 +311,8 @@ function ActionListRow({ icon: Icon, tone, title, detail, actions }: ActionListR
 }
 
 /**
- * Unified Safety Center "Overview" tab built on Tone UI v12.0 architectural surfaces:
- * crisp neutral cards, unified vertical button rails, restrained status semantics,
+ * Unified Safety Center "Overview" tab built on Tone UI v1.3 architectural surfaces:
+ * crisp neutral surfaces, unified vertical button rails, restrained status semantics,
  * deduplicated alerts & suggestions, and expandable guarded defenses.
  */
 export function SafetyOverviewSection({
@@ -446,7 +475,7 @@ export function SafetyOverviewSection({
       : (tapPose ?? visual.sprite);
 
   const heroMetaParts = useMemo(() => {
-    const parts: Array<{ key: string; text: string; dot?: string }> = [];
+    const parts: Array<{ key: string; text: string; statusKind?: "open" | "checking" }> = [];
     if (report.mode_label) {
       parts.push({ key: "mode", text: report.mode_label });
     }
@@ -454,12 +483,8 @@ export function SafetyOverviewSection({
       parts.push({
         key: "network",
         text: networkLabel,
-        dot:
-          networkMode === "open"
-            ? "bg-[var(--tone-success)]"
-            : networkMode === "checking"
-              ? "bg-[var(--tone-accent)]"
-              : undefined,
+        statusKind:
+          networkMode === "open" ? "open" : networkMode === "checking" ? "checking" : undefined,
       });
     }
     if (report.summary_tag) {
@@ -505,7 +530,7 @@ export function SafetyOverviewSection({
     void animateGuardian(
       guardianScope.current,
       { scale: [1, 0.94, 1.04, 1] },
-      { duration: 0.34, ease: MOTION_EASE },
+      { duration: 0.24, ease: MOTION_EASE },
     );
   };
 
@@ -656,7 +681,7 @@ export function SafetyOverviewSection({
         <>
           {alert.apply_action && (
             <ToneButton
-              variant={high ? "primary" : "soft"}
+              variant={high ? "primary" : "secondary"}
               size="sm"
               loading={isBusy}
               disabled={applyMutation.isPending || batchOptimizing}
@@ -722,7 +747,7 @@ export function SafetyOverviewSection({
       <>
         {mod.apply_action && (
           <ToneButton
-            variant={isFault ? "primary" : "soft"}
+            variant={isFault ? "primary" : "secondary"}
             size="sm"
             loading={isBusy}
             disabled={applyMutation.isPending || batchOptimizing}
@@ -751,7 +776,7 @@ export function SafetyOverviewSection({
         )}
         {pendingVerify && running === false && onStartEnvironment && (
           <ToneButton
-            variant="soft"
+            variant="secondary"
             size="sm"
             loading={startingEnv}
             disabled={startingEnv}
@@ -770,7 +795,7 @@ export function SafetyOverviewSection({
         )}
         {pendingVerify && running === true && (
           <ToneButton
-            variant="soft"
+            variant="secondary"
             size="sm"
             loading={isScanning}
             disabled={isScanning}
@@ -834,11 +859,12 @@ export function SafetyOverviewSection({
 
     return (
       <div key={mod.id} className="min-w-0">
-        <button
-          type="button"
+        <ToneButton
+          variant="ghost"
+          size="sm"
           aria-expanded={expanded}
           onClick={() => toggleExpanded(mod.id)}
-          className="flex h-[46px] w-full cursor-[var(--control-cursor,pointer)] items-center gap-3 border-0 bg-transparent px-5 text-left transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] focus-visible:shadow-[inset_0_0_0_2px_var(--tone-ring)] focus-visible:outline-none"
+          className="h-[46px] w-full justify-start gap-3 rounded-none px-5 text-left font-normal"
         >
           <ModIcon
             size={15}
@@ -850,9 +876,12 @@ export function SafetyOverviewSection({
           <span className="flex-1 truncate text-[13px] leading-snug font-medium text-[var(--tone-ink)]">
             {mod.title}
           </span>
-          <span
+          <CheckCircle2
+            size={13.5}
+            strokeWidth={TONE_ICON_STROKE}
+            absoluteStrokeWidth
             aria-hidden="true"
-            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--tone-success)]"
+            className="shrink-0 text-[var(--tone-success)]"
           />
           <ChevronDown
             size={14}
@@ -863,10 +892,10 @@ export function SafetyOverviewSection({
               expanded ? "rotate-180 text-[var(--tone-ink-muted)]" : ""
             }`}
           />
-        </button>
+        </ToneButton>
 
         {expanded && (
-          <div className="flex flex-col gap-2.5 border-t border-[var(--tone-border-subtle)] bg-[var(--tone-bg-subtle)]/55 px-5 pt-2.5 pb-3.5">
+          <div className="flex flex-col gap-2.5 border-t border-[var(--tone-border-subtle)] bg-[var(--tone-bg-surface)]/75 px-5 pt-2.5 pb-3.5">
             <ToneDescriptions
               bordered={false}
               columns={1}
@@ -875,7 +904,7 @@ export function SafetyOverviewSection({
             <div className="flex flex-wrap items-center justify-end gap-1.5">
               {canDisableResolutionLock && (
                 <ToneButton
-                  variant="soft"
+                  variant="secondary"
                   size="xs"
                   loading={
                     applyingAction === "lock_standard_resolution:off" && applyMutation.isPending
@@ -888,8 +917,11 @@ export function SafetyOverviewSection({
               )}
               {canDisableHostingBlock && (
                 <ToneButton
-                  variant="soft"
+                  variant="secondary"
                   size="xs"
+                  loading={
+                    applyingAction === "disable_hosting_shield:off" && applyMutation.isPending
+                  }
                   disabled={applyMutation.isPending || batchOptimizing}
                   onClick={() => void runApply("disable_hosting_shield", false)}
                 >
@@ -956,7 +988,7 @@ export function SafetyOverviewSection({
       {/* Architectural Status Summary Bar */}
       <section
         aria-label="安全防护状态总览"
-        className="relative shrink-0 rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-4"
+        className="relative shrink-0 rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-subtle)]/70 px-5 py-4"
       >
         <div className="flex flex-col justify-between gap-4 @[560px]:flex-row @[560px]:items-center">
           <div className="flex min-w-0 flex-1 items-center gap-4">
@@ -965,14 +997,13 @@ export function SafetyOverviewSection({
               <m.button
                 ref={guardianScope}
                 type="button"
-                data-no-press
                 onClick={handleTapGuardian}
                 onMouseMove={handleGuardianMove}
                 onMouseLeave={handleGuardianLeave}
                 style={canAnimate ? { rotateX, rotateY, transformStyle: "preserve-3d" } : undefined}
                 aria-label={`安全护盾：${overview.statusBadge}，轻点与小守卫互动`}
                 title="轻点互动"
-                className="group relative flex h-[56px] w-[56px] cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-[14px] border border-[var(--tone-border)] bg-[var(--tone-bg-stage)] p-0 transition-colors duration-[var(--tone-dur-micro)] hover:border-[var(--tone-border-hover)] focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none"
+                className="tone-focus tone-pressable group relative flex h-[56px] w-[56px] cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-[14px] border-0 bg-[var(--tone-bg-surface)] p-0 transition-colors duration-[var(--tone-dur-micro)] hover:bg-[var(--tone-bg-hover)]"
               >
                 <span
                   aria-hidden="true"
@@ -1052,11 +1083,19 @@ export function SafetyOverviewSection({
 
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className={`h-2 w-2 shrink-0 rounded-full ${visual.dotClass}`}
-                />
-                <h3 className="m-0 text-[16px] leading-snug font-semibold tracking-[-0.02em] text-[var(--tone-ink)]">
+                {(() => {
+                  const StatusIcon = visual.icon;
+                  return (
+                    <StatusIcon
+                      size={16}
+                      strokeWidth={TONE_ICON_STROKE}
+                      absoluteStrokeWidth
+                      aria-hidden="true"
+                      className={`shrink-0 ${visual.iconClass}`}
+                    />
+                  );
+                })()}
+                <h3 className="m-0 text-[16px] leading-snug font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)]">
                   {overview.headline}
                 </h3>
                 {overview.applicableCount > 0 && (
@@ -1066,7 +1105,7 @@ export function SafetyOverviewSection({
                 )}
               </div>
 
-              <p className="tone-tabular m-0 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-sans text-xs leading-snug text-[var(--tone-ink-muted)] tabular-nums">
+              <p className="tone-tabular m-0 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-sans text-[length:var(--tone-text-caption)] leading-snug text-[var(--tone-ink-muted)] tabular-nums">
                 {isScanning ? (
                   <span>正在执行隔离与出口实测…</span>
                 ) : celebrateBurst ? (
@@ -1082,12 +1121,23 @@ export function SafetyOverviewSection({
                         </span>
                       )}
                       <span className="inline-flex items-center gap-1">
-                        {part.dot && (
-                          <span
+                        {part.statusKind === "open" ? (
+                          <CheckCircle2
+                            size={12}
+                            strokeWidth={TONE_ICON_STROKE}
+                            absoluteStrokeWidth
                             aria-hidden="true"
-                            className={`h-1.5 w-1.5 rounded-full ${part.dot}`}
+                            className="shrink-0 text-[var(--tone-success)]"
                           />
-                        )}
+                        ) : part.statusKind === "checking" ? (
+                          <LoaderCircle
+                            size={12}
+                            strokeWidth={TONE_ICON_STROKE}
+                            absoluteStrokeWidth
+                            aria-hidden="true"
+                            className={`shrink-0 text-[var(--tone-accent)] ${canAnimate ? "spin" : ""}`}
+                          />
+                        ) : null}
                         {part.text}
                       </span>
                     </Fragment>
@@ -1103,7 +1153,7 @@ export function SafetyOverviewSection({
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
             {quickFixItems.length > 0 && (
               <ToneButton
-                variant="soft"
+                variant="secondary"
                 size="sm"
                 loading={batchOptimizing}
                 disabled={batchOptimizing || applyMutation.isPending}
@@ -1162,7 +1212,7 @@ export function SafetyOverviewSection({
               <span className="tone-tabular font-sans tabular-nums opacity-75">{urgentCount}</span>
             </h4>
           </div>
-          <div className="divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[20px] border border-[var(--tone-danger-border)] bg-[var(--tone-bg-surface)]">
+          <div className="divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[var(--tone-radius-xl)] bg-[var(--tone-danger-soft)]/55">
             {urgentAlerts.map(renderAlertRow)}
             {faultModules.map(renderModuleActionRow)}
           </div>
@@ -1180,7 +1230,7 @@ export function SafetyOverviewSection({
               </span>
             </h4>
           </div>
-          <div className="divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
+          <div className="divide-y divide-[var(--tone-border-subtle)] overflow-hidden rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-subtle)]/70">
             {advisoryAlerts.map(renderAlertRow)}
             {suggestionModules.map(renderModuleActionRow)}
           </div>
@@ -1191,7 +1241,7 @@ export function SafetyOverviewSection({
       {showHostingBlockBanner && (
         <section
           aria-label="出口拦截策略状态"
-          className="shrink-0 overflow-hidden rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]"
+          className="shrink-0 overflow-hidden rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-subtle)]/70"
         >
           <ActionListRow
             icon={ShieldOff}
@@ -1201,7 +1251,7 @@ export function SafetyOverviewSection({
             actions={
               <>
                 <ToneButton
-                  variant="soft"
+                  variant="secondary"
                   size="sm"
                   loading={
                     applyingAction === "disable_hosting_shield:off" && applyMutation.isPending
@@ -1249,7 +1299,7 @@ export function SafetyOverviewSection({
               </span>
             </h4>
           </div>
-          <div className="overflow-hidden rounded-[20px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]">
+          <div className="overflow-hidden rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-subtle)]/70">
             {guardedPairCount > 0 && (
               <div className="grid grid-cols-1 divide-[var(--tone-border-subtle)] @[560px]:grid-cols-2 @[560px]:divide-x">
                 <div className="flex min-w-0 flex-col divide-y divide-[var(--tone-border-subtle)]">
@@ -1324,7 +1374,13 @@ export function ArmorCenterModal({
   onClose,
 }: ArmorCenterModalProps) {
   return (
-    <Modal title="安全中心" size="lg" onClose={onClose}>
+    <ToneDialog
+      open
+      title="安全中心"
+      maxWidth="3xl"
+      className="lg w-[min(780px,100%)]"
+      onClose={onClose}
+    >
       <SafetyOverviewSection
         report={report}
         refreshing={refreshing}
@@ -1344,6 +1400,6 @@ export function ArmorCenterModal({
           onNavigate(target.legacyRoute, target.searchId);
         }}
       />
-    </Modal>
+    </ToneDialog>
   );
 }

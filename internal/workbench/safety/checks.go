@@ -13,7 +13,9 @@ import (
 
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/exitpolicy"
+	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/usererror"
+	"github.com/sylvinus/agent-vm/internal/vzengine"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -24,7 +26,9 @@ const (
 	edgeTraceJitterWindow         = 10 * time.Minute
 	maxConsecutiveExitProbeErrors = 3
 	guestClockMonitorInterval     = 10 * time.Minute
-	guestClockMonitorDriftLimit   = 5 * time.Second
+	guestClockMonitorDriftLimit   = 2 * time.Second
+	guestClockMaxSlewDeltaMs      = 2000
+	dedicatedExitProbeInterval    = 30 * time.Second
 )
 
 func newSafetyReport(state cage.GateStatus, cfg cage.Config) cage.SafetyReport {
@@ -122,11 +126,13 @@ func (s *Service) appendSafetySupplementalChecks(report *cage.SafetyReport, cfg 
 			IsDatacenter: hostLoc.IsDatacenter,
 			IsProxy:      hostLoc.IsProxy,
 			IsVPN:        hostLoc.IsVPN,
+			IsTor:        strings.EqualFold(strings.TrimSpace(hostLoc.CountryCode), "T1"),
 			IsMobile:     hostLoc.IsMobile,
 			RiskScore:    hostLoc.RiskScore,
 			Source:       hostLoc.IntelSource,
 		}
 		exitClass, provider := exitpolicy.ClassifyExitClass(intel, hostLoc.ASN)
+		repState, repReason := exitpolicy.EvaluateReputation(intel, hostLoc.ASN, blockHostingASN)
 		nativeDesc := ""
 		if hostLoc.NativeIP != nil {
 			if *hostLoc.NativeIP {
@@ -139,19 +145,24 @@ func (s *Service) appendSafetySupplementalChecks(report *cage.SafetyReport, cfg 
 		if hostLoc.RiskScore != nil {
 			riskDesc = fmt.Sprintf("，风险分 %d/100", *hostLoc.RiskScore)
 		}
-		switch exitClass {
-		case "high_risk":
+		switch {
+		case intel.IsTor:
 			reputationCheck.State = cage.CheckFailed
-			reputationCheck.Critical = blockHostingASN
+			reputationCheck.Critical = true
+			reputationCheck.Evidence = repReason
+			reputationCheck.Remedy = "当前出口为 Tor 节点，请立即更换原生住宅出口节点"
+		case exitClass == "high_risk":
+			reputationCheck.State = cage.CheckFailed
+			reputationCheck.Critical = repState == exitpolicy.Failed
 			reputationCheck.Evidence = fmt.Sprintf("检测到高风险 / 共享代理出口（%s%s），运行消费级 Claude 订阅极易触发跳盾或封禁。", hostLoc.ASN, riskDesc)
 			if blockHostingASN {
 				reputationCheck.Remedy = "已开启「拦截机房 / VPN 出口」，当前高风险出口外网已拦截；请更换原生住宅节点，或在「设置 → 网络与代理」关闭该开关"
 			} else {
 				reputationCheck.Remedy = "请立即更换为独享原生住宅（ISP/Residential）出口节点"
 			}
-		case "hosting":
+		case exitClass == "hosting":
 			reputationCheck.State = cage.CheckFailed
-			reputationCheck.Critical = blockHostingASN
+			reputationCheck.Critical = repState == exitpolicy.Failed
 			if provider == "" {
 				provider = "Datacenter"
 			}
@@ -161,7 +172,16 @@ func (s *Service) appendSafetySupplementalChecks(report *cage.SafetyReport, cfg 
 			} else {
 				reputationCheck.Remedy = "机房节点仍可正常联网；如追求更高抗风控稳定性，可在「设置 → 网络与代理」切换为原生或住宅节点"
 			}
-		case "residential":
+		case intel.IsVPN:
+			reputationCheck.State = cage.CheckFailed
+			reputationCheck.Critical = repState == exitpolicy.Failed
+			reputationCheck.Evidence = repReason
+			if blockHostingASN {
+				reputationCheck.Remedy = "已开启「拦截机房 / VPN 出口」，当前 VPN 出口已拦截；请更换原生住宅节点，或在「设置 → 网络与代理」关闭该开关"
+			} else {
+				reputationCheck.Remedy = "当前出口具有公共 VPN 特征，建议更换独享原生住宅出口节点"
+			}
+		case exitClass == "residential":
 			if hostLoc.IntelSource != "" && hostLoc.IntelSource != "local_fallback" {
 				reputationCheck.State = cage.CheckPassed
 				reputationCheck.Evidence = fmt.Sprintf("已通过多源画像核验：%s，住宅/ISP 出口（%s%s）。", nativeDesc, hostLoc.ASN, riskDesc)
@@ -247,6 +267,8 @@ func (s *Service) RunSafetyCheck() error {
 	}
 	s.mu.Lock()
 	s.networkPaused = false
+	s.hardRevoked = false
+	s.hardRevokeReason = ""
 	s.mu.Unlock()
 
 	if nextCfg, err := s.deps.Proxy.EnsureProxyActive(ctx, cfg); err != nil {
@@ -314,32 +336,58 @@ func (s *Service) RunSafetyCheck() error {
 	}
 
 	boundary, boundaryErr = s.guestObservation(ctx, boundaryInput)
-	if boundaryErr == nil && guestClockSkewIssue(boundary, time.Now()) != "" && s.deps.Guest != nil {
-		clockSynced := false
-		if rpc, ok := s.deps.Guest.(core.GuestRPCClient); ok {
-			var slewRes struct {
-				DeltaMs int64  `json:"delta_ms"`
-				Method  string `json:"method"`
+	if boundaryErr == nil {
+		var boundarySkewMs *int64
+		needsClockSync := false
+		if boundary.UnixTimeMs != nil {
+			deltaMs := *boundary.UnixTimeMs - time.Now().UnixMilli()
+			absMs := deltaMs
+			if absMs < 0 {
+				absMs = -absMs
 			}
-			slewCtx, slewCancel := context.WithTimeout(ctx, 4*time.Second)
-			if rpc.CallGuestRPC(slewCtx, "clock.slew", map[string]any{"host_unix_ms": time.Now().UnixMilli()}, &slewRes) == nil {
-				clockSynced = true
-			}
-			slewCancel()
+			boundarySkewMs = &deltaMs
+			needsClockSync = absMs > guestClockMaxSlewDeltaMs
 		}
-		if !clockSynced {
-			if _, syncErr := s.deps.Guest.GuestControl(ctx, fmt.Sprintf("sudo -n date -u -s '@%d' >/dev/null", time.Now().Unix()), "clock-sync"); syncErr == nil {
-				clockSynced = true
+		if (needsClockSync || guestClockSkewIssue(boundary, time.Now()) != "") && s.deps.Guest != nil {
+			clockSynced := false
+			if rpc, ok := s.deps.Guest.(core.GuestRPCClient); ok {
+				var slewRes struct {
+					DeltaMs int64  `json:"delta_ms"`
+					Method  string `json:"method"`
+				}
+				slewCtx, slewCancel := context.WithTimeout(ctx, 4*time.Second)
+				if rpc.CallGuestRPC(slewCtx, "clock.slew", map[string]any{"host_unix_ms": time.Now().UnixMilli()}, &slewRes) == nil {
+					clockSynced = true
+				}
+				slewCancel()
+			}
+			if !clockSynced {
+				if _, syncErr := s.deps.Guest.GuestControl(ctx, fmt.Sprintf("sudo -n date -u -s '@%d' >/dev/null", time.Now().Unix()), "clock-sync"); syncErr == nil {
+					clockSynced = true
+				}
+			}
+			if clockSynced {
+				if refreshed, refreshErr := s.guestObservation(ctx, map[string]any{"stage": "environment", "timezone": cfg.Timezone}); refreshErr == nil && refreshed.UnixTimeMs != nil {
+					boundary.UnixTimeMs = refreshed.UnixTimeMs
+					boundary.UTCOffsetActual = refreshed.UTCOffsetActual
+					boundary.UTCOffsetSystem = refreshed.UTCOffsetSystem
+					boundary.UTCOffsetExpected = refreshed.UTCOffsetExpected
+					deltaMs := *refreshed.UnixTimeMs - time.Now().UnixMilli()
+					boundarySkewMs = &deltaMs
+				}
 			}
 		}
-		if clockSynced {
-			if refreshed, refreshErr := s.guestObservation(ctx, map[string]any{"stage": "environment", "timezone": cfg.Timezone}); refreshErr == nil && refreshed.UnixTimeMs != nil {
-				boundary.UnixTimeMs = refreshed.UnixTimeMs
-				boundary.UTCOffsetActual = refreshed.UTCOffsetActual
-				boundary.UTCOffsetSystem = refreshed.UTCOffsetSystem
-				boundary.UTCOffsetExpected = refreshed.UTCOffsetExpected
-			}
+		s.mu.Lock()
+		s.lastGuestProbeAt = time.Now()
+		s.lastGuestClockSkewMs = boundarySkewMs
+		s.lastLeakedEnvVars = append([]string(nil), boundary.LeakedEnvVars...)
+		if boundary.LocaltimeIsSymlink != nil {
+			v := *boundary.LocaltimeIsSymlink
+			s.lastLocaltimeIsSymlink = &v
+		} else {
+			s.lastLocaltimeIsSymlink = nil
 		}
+		s.mu.Unlock()
 	}
 
 	sharesOK, netLayoutOK := s.inspectVMLayout()
@@ -453,7 +501,18 @@ func (s *Service) RunSafetyCheck() error {
 
 	browser, browserErr := s.browserExitObservation(ctx, cfg)
 	if browserErr == nil {
-		if issue := browserSettingsMismatch(browser, cfg); issue == "" {
+		bareLeak := (browser.BareBaseline != nil && !browser.BareBaseline.Passed) ||
+			(browser.WebRTCICELeak != nil && browser.WebRTCICELeak.Checked && browser.WebRTCICELeak.Leaked)
+		issue := browserSettingsMismatch(browser, cfg)
+		s.mu.Lock()
+		s.lastBrowserBareBaselineFailed = bareLeak
+		if bareLeak {
+			s.lastBrowserLeakDetail = issue
+		} else {
+			s.lastBrowserLeakDetail = ""
+		}
+		s.mu.Unlock()
+		if issue == "" {
 			evidence := "浏览器诊断页面已读取隔离环境平台；实际时区与首选语言符合已应用配置"
 			if strings.EqualFold(strings.TrimSpace(browser.Mode), "host-native") {
 				evidence = "宿主原生浏览器已完成隔离代理、零本地 DNS/WebRTC/QUIC 泄露与时区/语言一致性校验"
@@ -507,10 +566,23 @@ func (s *Service) RunSafetyCheck() error {
 		if closeErr == nil {
 			s.PublishGate(closed)
 		}
+		hasUnknown := reportHasUnknown(report)
 		s.mu.Lock()
 		s.safetyError = reason
+		if strings.Contains(state.Reason, "休眠") {
+			s.wakeRecheckFailed = true
+			s.wakeRecheckDetail = reason
+		}
+		if !hasUnknown {
+			s.hardRevoked = true
+			s.hardRevokeReason = reason
+			s.clearNetworkRecoveryLocked()
+		} else {
+			s.hardRevoked = false
+			s.hardRevokeReason = ""
+		}
 		s.mu.Unlock()
-		if reportHasUnknown(report) {
+		if hasUnknown {
 			s.scheduleNetworkRecovery(closed)
 		}
 		s.publishSafety()
@@ -538,6 +610,14 @@ func (s *Service) RunSafetyCheck() error {
 	s.lastTraceConfig = cfg.Fingerprint()
 	s.consecutiveExitProbeFailures = 0
 	s.lastClockSyncAt = now
+	s.hardRevoked = false
+	s.hardRevokeReason = ""
+	s.lastGlobalIPDrifted = false
+	s.lastGlobalDriftDetail = ""
+	s.lastCountryFlipped = false
+	s.lastCountryFlipDetail = ""
+	s.wakeRecheckFailed = false
+	s.wakeRecheckDetail = ""
 	s.clearNetworkRecoveryLocked()
 	s.mu.Unlock()
 	s.PublishGate(grantState)
@@ -545,8 +625,11 @@ func (s *Service) RunSafetyCheck() error {
 }
 
 var (
-	probeHostExitIP     = cage.ProbeExitIP
-	probeHostExitIPFast = cage.ProbeExitIPWithoutTrace
+	probeHostExitIP          = cage.ProbeExitIP
+	probeHostExitIPFast      = cage.ProbeExitIPWithoutTrace
+	probeDedicatedExitIP     = cage.ProbeExitIPWithoutTrace
+	revokeAccountEgress      = vzengine.RevokeAccountEgress
+	clearAccountEgressRevoke = vzengine.ClearAccountEgressRevoke
 )
 
 func nextJitteredInterval(base, jitter time.Duration) time.Duration {
@@ -599,6 +682,13 @@ func (s *Service) monitorGuestClockDrift(ctx context.Context, cfg cage.Config) {
 		rpcErr := rpc.CallGuestRPC(rpcCtx, "clock.slew", map[string]any{"host_unix_ms": time.Now().UnixMilli()}, &slewRes)
 		cancel()
 		if rpcErr == nil {
+			skew := slewRes.DeltaMs
+			if slewRes.Method == "step" {
+				skew = 0
+			}
+			s.mu.Lock()
+			s.lastGuestClockSkewMs = &skew
+			s.mu.Unlock()
 			return
 		}
 	}
@@ -612,10 +702,14 @@ func (s *Service) monitorGuestClockDrift(ctx context.Context, cfg cage.Config) {
 	if absMs < 0 {
 		absMs = -absMs
 	}
+	s.mu.Lock()
+	skewCopy := deltaMs
+	s.lastGuestClockSkewMs = &skewCopy
+	s.mu.Unlock()
 	if absMs <= int64(guestClockMonitorDriftLimit/time.Millisecond) {
 		return
 	}
-	if absMs <= 30000 {
+	if absMs <= guestClockMaxSlewDeltaMs {
 		sec := deltaMs / 1000
 		usec := (deltaMs % 1000) * 1000
 		if usec < 0 {
@@ -629,7 +723,154 @@ sys.exit(0 if c.adjtime(ctypes.byref(tv),None)==0 else 1)' 2>/dev/null || sudo -
 		_, _ = s.deps.Guest.GuestControl(ctx, slewCmd, "clock-sync")
 		return
 	}
-	_, _ = s.deps.Guest.GuestControl(ctx, fmt.Sprintf("sudo -n date -u -s '@%d' >/dev/null", time.Now().Unix()), "clock-sync")
+	if _, stepErr := s.deps.Guest.GuestControl(ctx, fmt.Sprintf("sudo -n date -u -s '@%d' >/dev/null", time.Now().Unix()), "clock-sync"); stepErr == nil {
+		zero := int64(0)
+		s.mu.Lock()
+		s.lastGuestClockSkewMs = &zero
+		s.mu.Unlock()
+	}
+}
+
+func (s *Service) monitorDedicatedAccountExits(ctx context.Context, cfg cage.Config) {
+	profile := s.profile()
+	if profile == "" {
+		return
+	}
+	store, err := managedproxy.Load(profile)
+	if err != nil || len(store.Listeners) == 0 {
+		return
+	}
+	now := time.Now()
+	s.mu.Lock()
+	if !s.lastDedicatedProbeAt.IsZero() && now.Sub(s.lastDedicatedProbeAt) < dedicatedExitProbeInterval {
+		s.mu.Unlock()
+		return
+	}
+	idx := s.dedicatedProbeCursor % len(store.Listeners)
+	s.dedicatedProbeCursor = (idx + 1) % len(store.Listeners)
+	s.lastDedicatedProbeAt = now
+	s.mu.Unlock()
+
+	listener := store.Listeners[idx]
+	accountID := strings.TrimPrefix(strings.TrimSpace(listener.ID), "acct-")
+	if accountID == "" || listener.Port <= 0 || strings.TrimSpace(store.Auth) == "" {
+		return
+	}
+	endpoint := fmt.Sprintf("socks5://cage:%s@127.0.0.1:%d", store.Auth, listener.Port)
+
+	acctCfg := cfg
+	acctCfg.ProxyURL = endpoint
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	exitIP, ipErr := probeDedicatedExitIP(probeCtx, acctCfg)
+	if ipErr != nil || strings.TrimSpace(exitIP) == "" {
+		return
+	}
+	exitIP = strings.TrimSpace(exitIP)
+
+	var loc core.Location
+	var hasLoc bool
+	if s.deps.Proxy != nil {
+		if probed, locErr := s.deps.Proxy.ProbeLocationForIP(probeCtx, acctCfg, exitIP); locErr == nil {
+			loc = probed
+			hasLoc = true
+		}
+	}
+	country := strings.ToUpper(strings.TrimSpace(loc.CountryCode))
+	asn := strings.TrimSpace(loc.ASN)
+	blockHosting := s.deps.Prefs != nil && s.deps.Prefs.GetPreferences().BlockHostingASN
+
+	intel := exitpolicy.IPIntel{
+		IP:           exitIP,
+		CountryCode:  country,
+		RIRCountry:   loc.RIRCountry,
+		NativeIP:     loc.NativeIP,
+		ASN:          asn,
+		IsDatacenter: loc.IsDatacenter,
+		IsProxy:      loc.IsProxy,
+		IsVPN:        loc.IsVPN,
+		IsTor:        strings.EqualFold(country, "T1"),
+		IsMobile:     loc.IsMobile,
+		RiskScore:    loc.RiskScore,
+		Source:       loc.IntelSource,
+	}
+	exitClass, _ := exitpolicy.ClassifyExitClass(intel, asn)
+	isHosting := exitClass == "hosting" || intel.IsDatacenter
+
+	var violationCode, violationReason string
+	var locPtr *cage.ExitLocation
+	if hasLoc {
+		exLoc := exitLocation(loc)
+		locPtr = &exLoc
+	}
+	if countryState, countryMsg := exitpolicy.CheckExitCountry(exitIP, locPtr); countryState == exitpolicy.Failed {
+		violationCode = "dedicated_exit_revoked"
+		violationReason = countryMsg
+	} else if repState, repMsg := exitpolicy.EvaluateReputation(intel, asn, blockHosting); repState == exitpolicy.Failed {
+		violationCode = "dedicated_exit_revoked"
+		violationReason = repMsg
+	}
+
+	if ledger, ok := s.deps.Accounts.(core.DedicatedExitLedger); ok {
+		bannedHit, crossCountryHit, ledgerDetail := ledger.RecordAccountLiveExit(accountID, exitIP, country, asn, isHosting)
+		if bannedHit {
+			violationCode = "banned_exit_tainted"
+			violationReason = ledgerDetail
+		} else if crossCountryHit && violationReason == "" {
+			violationCode = "impossible_travel_risk"
+			violationReason = ledgerDetail
+		}
+	}
+
+	haSock := ""
+	if instDir := s.instanceDir(); instDir != "" {
+		haSock = filepath.Join(instDir, vzengine.HostAgentSock)
+	}
+	health := DedicatedExitHealth{
+		AccountID:   accountID,
+		ListenerID:  listener.ID,
+		Port:        listener.Port,
+		ExitIP:      exitIP,
+		CountryCode: country,
+		ExitClass:   exitClass,
+		CheckedAt:   time.Now(),
+	}
+	if violationReason != "" {
+		health.Revoked = true
+		health.AlertCode = violationCode
+		health.Reason = violationReason
+		if haSock != "" {
+			_, _ = revokeAccountEgress(probeCtx, haSock, accountID, violationReason)
+		}
+		if quarantine, ok := s.deps.Browser.(core.AccountProxyQuarantineController); ok {
+			quarantine.RevokeAccountProxyEgress(accountID, violationReason)
+		}
+		s.mu.Lock()
+		if s.dedicatedExits == nil {
+			s.dedicatedExits = make(map[string]DedicatedExitHealth)
+		}
+		s.dedicatedExits[accountID] = health
+		s.mu.Unlock()
+		s.publishSafety()
+		return
+	}
+
+	s.mu.Lock()
+	prev := s.dedicatedExits[accountID]
+	if s.dedicatedExits == nil {
+		s.dedicatedExits = make(map[string]DedicatedExitHealth)
+	}
+	s.dedicatedExits[accountID] = health
+	s.mu.Unlock()
+	if prev.Revoked {
+		if haSock != "" {
+			_ = clearAccountEgressRevoke(probeCtx, haSock, accountID)
+		}
+		if quarantine, ok := s.deps.Browser.(core.AccountProxyQuarantineController); ok {
+			quarantine.ClearAccountProxyEgressRevoke(accountID)
+		}
+		s.publishSafety()
+	}
 }
 
 // MonitorSafety runs a single synchronous safety monitoring tick (renewing the
@@ -756,6 +997,11 @@ func (s *Service) runMonitorTick(full bool) {
 		s.mu.Lock()
 		probeDue, needEdgeTrace := s.shouldProbeExitIPLocked(now, cfgFP)
 		lastTraceIP := s.lastTraceVerifiedIP
+		prevIP := s.exitIP
+		prevCountry := ""
+		if s.location != nil {
+			prevCountry = strings.ToUpper(strings.TrimSpace(s.location.CountryCode))
+		}
 		s.mu.Unlock()
 
 		if probeDue {
@@ -776,6 +1022,7 @@ func (s *Service) runMonitorTick(full bool) {
 
 			if hostErr == nil {
 				probeDoneAt := time.Now()
+				drifted := prevIP != "" && hostIP != "" && hostIP != prevIP
 				s.mu.Lock()
 				s.exitIP = hostIP
 				s.lastExitProbeAt = probeDoneAt
@@ -791,6 +1038,13 @@ func (s *Service) runMonitorTick(full bool) {
 
 				state, reason := s.checkExitPolicy(tickCtx, cfg, hostIP)
 				if state != cage.CheckPassed {
+					s.mu.Lock()
+					if state == cage.CheckFailed {
+						s.hardRevoked = true
+						s.hardRevokeReason = reason
+						s.clearNetworkRecoveryLocked()
+					}
+					s.mu.Unlock()
 					_ = s.RevokeNetworkNow(reason, false)
 					s.SetMonitorError(reason)
 					if state == cage.CheckUnknown {
@@ -799,9 +1053,72 @@ func (s *Service) runMonitorTick(full bool) {
 					timing.record("exit_revoked", skips, errors.New(reason))
 					return
 				}
+
+				if drifted {
+					// Drain active sockets & DoH pools immediately so long-lived H2/WS
+					// sessions reconnect over the new IP rather than staying pinned.
+					_, _ = client.Drain(tickCtx, "检测到出口 IP 漂移，已清理旧连接与 DNS 缓存")
+					if s.deps.Guest != nil {
+						flushCtx, flushCancel := context.WithTimeout(tickCtx, 3*time.Second)
+						_, _ = s.deps.Guest.GuestQuick(flushCtx, "sudo -n resolvectl flush-caches 2>/dev/null || true")
+						flushCancel()
+					}
+					locSnap := s.LocationSnapshot()
+					newCountry := ""
+					newASN := ""
+					newTZ := ""
+					newHosting := false
+					if locSnap != nil {
+						newCountry = strings.ToUpper(strings.TrimSpace(locSnap.CountryCode))
+						newASN = strings.TrimSpace(locSnap.ASN)
+						newTZ = strings.TrimSpace(locSnap.Timezone)
+						_, asnHost := exitpolicy.ClassifyHostingASN(newASN)
+						_, orgHost := exitpolicy.ClassifyHostingOrg(newASN)
+						newHosting = locSnap.IsDatacenter || asnHost || orgHost
+					}
+					if ledger, ok := s.deps.Accounts.(core.DedicatedExitLedger); ok {
+						bannedHit, crossHit, ledgerDetail := ledger.RecordAccountLiveExit("default", hostIP, newCountry, newASN, newHosting)
+						if bannedHit {
+							s.mu.Lock()
+							s.hardRevoked = true
+							s.hardRevokeReason = ledgerDetail
+							s.clearNetworkRecoveryLocked()
+							s.mu.Unlock()
+							_ = s.RevokeNetworkNow(ledgerDetail, false)
+							s.SetMonitorError(ledgerDetail)
+							timing.record("exit_banned_revoked", skips, errors.New(ledgerDetail))
+							return
+						}
+						if crossHit {
+							s.mu.Lock()
+							s.lastCountryFlipped = true
+							s.lastCountryFlipDetail = ledgerDetail
+							s.mu.Unlock()
+						}
+					}
+					autoTZ := s.deps.Prefs != nil && s.deps.Prefs.GetPreferences().AutoTimezone
+					driftDetail := fmt.Sprintf("出口 IP 由 %s 漂移至 %s，已自动刷新连接与 DNS 缓存", prevIP, hostIP)
+					if autoTZ && newTZ != "" && cfg.Timezone != "" && newTZ != cfg.Timezone {
+						driftDetail += fmt.Sprintf("；新出口时区（%s）与当前环境时区（%s）不一致", newTZ, cfg.Timezone)
+					}
+					s.mu.Lock()
+					s.lastGlobalIPDrifted = true
+					s.lastGlobalDriftDetail = driftDetail
+					if prevCountry != "" && newCountry != "" && prevCountry != newCountry {
+						s.lastCountryFlipped = true
+						s.lastCountryFlipDetail = fmt.Sprintf("出口国家由 %s 变更为 %s（%s → %s）", prevCountry, newCountry, prevIP, hostIP)
+					}
+					s.mu.Unlock()
+					s.publishSafety()
+				}
 			} else {
 				if cage.IsHardExitProbeFailure(hostErr) {
 					reason := hostErr.Error()
+					s.mu.Lock()
+					s.hardRevoked = true
+					s.hardRevokeReason = reason
+					s.clearNetworkRecoveryLocked()
+					s.mu.Unlock()
 					_ = s.RevokeNetworkNow(reason, false)
 					s.SetMonitorError(reason)
 					timing.record("exit_hard_revoked", skips, hostErr)
@@ -822,9 +1139,13 @@ func (s *Service) runMonitorTick(full bool) {
 				}
 			}
 		}
+		s.monitorDedicatedAccountExits(tickCtx, cfg)
 		s.monitorGuestClockDrift(tickCtx, cfg)
 	} else if full {
-		if gate.Mode == cage.GateClosed && s.profile() != "" && cfg.RequireManagedProxy(s.profile()) == nil && s.CurrentNetworkError() != "" {
+		if gate.Mode == cage.GateClosed && strings.Contains(gate.Reason, "休眠") {
+			s.ClearHardRevoke()
+		}
+		if gate.Mode == cage.GateClosed && !s.HardRevoked() && s.profile() != "" && cfg.RequireManagedProxy(s.profile()) == nil && s.CurrentNetworkError() != "" {
 			s.ensureNetworkRecoveryScheduled(gate)
 		}
 		s.RecoverNetwork()

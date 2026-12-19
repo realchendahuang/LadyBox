@@ -21,6 +21,9 @@ import {
   type ReducedMotionMode,
   reducedMotionMode,
   resolveToneTransition,
+  TONE_DURATIONS,
+  TONE_EASE_EXIT,
+  TONE_EXIT_TRANSITION,
   TONE_INSTANT_TRANSITION,
   TONE_PRESS,
   TONE_REDUCED_TRANSITION,
@@ -116,6 +119,19 @@ describe("motion reduced-motion propagation & Tone v12 physics", () => {
     expect(toneStaggerDelay(2)).toBe(0.08);
     expect(toneStaggerDelay(20)).toBe(0.16);
     expect(TONE_PRESS).toEqual({ control: 0.98, card: 0.99, icon: 0.95 });
+    expect(TONE_DURATIONS.pressIn).toBe(0.09);
+    expect(TONE_DURATIONS.pressOut).toBe(0.2);
+    expect(TONE_DURATIONS.sheet).toBeLessThanOrEqual(0.25);
+    expect(TONE_EXIT_TRANSITION).toMatchObject({
+      duration: TONE_DURATIONS.micro,
+      ease: TONE_EASE_EXIT,
+    });
+    expect(TONE_SPRING_SNAPPY).toMatchObject({
+      type: "spring",
+      stiffness: 520,
+      damping: 38,
+      mass: 0.9,
+    });
 
     installReducedMotionMedia(false);
     document.documentElement.setAttribute("data-tone-motion", "instant");

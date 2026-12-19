@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
@@ -6,7 +7,6 @@ import {
   Columns2,
   Cookie,
   Copy,
-  ExternalLink,
   EyeOff,
   Maximize2,
   Minus,
@@ -15,6 +15,7 @@ import {
   Puzzle,
   RefreshCw,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   SquareCode,
   X,
@@ -28,7 +29,14 @@ import {
 } from "react";
 import { writeClipboard } from "../../api";
 import { BrowserDownloads, type DownloadItem } from "../../browser-downloads";
-import { TONE_ICON_STROKE, ToneButton, ToneGlassBar, TonePopover } from "../../components/tone";
+import {
+  TONE_ICON_STROKE,
+  ToneButton,
+  ToneGlassBar,
+  ToneInput,
+  ToneKbd,
+  TonePopover,
+} from "../../components/tone";
 import { isImeComposing } from "../../panel-helpers";
 import type { BrowserDisplayMode } from "../../stores/ide";
 import type { WorkspaceTab } from "../../stores/workspace";
@@ -60,8 +68,10 @@ export interface BrowserToolbarProps {
   onResetZoom: () => void;
   onOpenFind: () => void;
   onOpenDevTools: () => void;
-  isolatedBrowserName?: string;
-  onOpenInIsolatedChrome?: () => void;
+  secureLoginActive?: boolean;
+  secureLoginBusy?: boolean;
+  onOpenSecureLogin?: () => void;
+  onCloseSecureLogin?: () => void;
   onToggleDisplayMode: () => void;
   onNewTab: () => void;
   onNewIncognitoTab: () => void;
@@ -114,8 +124,10 @@ export function BrowserToolbar({
   onResetZoom,
   onOpenFind,
   onOpenDevTools,
-  isolatedBrowserName,
-  onOpenInIsolatedChrome,
+  secureLoginActive = false,
+  secureLoginBusy = false,
+  onOpenSecureLogin,
+  onCloseSecureLogin,
   onToggleDisplayMode,
   onNewTab,
   onNewIncognitoTab,
@@ -205,9 +217,7 @@ export function BrowserToolbar({
   };
 
   const menuItemClass =
-    "tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2 rounded-[var(--tone-radius-sm)] border-0 bg-transparent px-2.5 py-1.5 text-left text-xs text-[var(--tone-ink)] transition-colors duration-[var(--tone-dur-instant)] hover:enabled:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)] disabled:cursor-default disabled:opacity-45";
-  const menuKbdClass =
-    "tone-tabular shrink-0 border-0 bg-transparent px-0 font-mono text-xs leading-none font-normal text-[var(--tone-ink-faint)] shadow-none select-none";
+    "tone-menu-item h-auto w-full justify-between gap-2 rounded-[var(--tone-radius-sm)] px-2.5 py-1.5 text-left text-xs font-normal text-[var(--tone-ink)] hover:enabled:bg-[var(--tone-bg-hover)] focus-visible:bg-[var(--tone-bg-hover)]";
 
   return (
     <ToneGlassBar
@@ -220,7 +230,7 @@ export function BrowserToolbar({
         <ToneButton
           variant="ghost"
           size="icon-sm"
-          className="h-[26px] w-[26px] rounded-[7px] enabled:text-[var(--tone-ink-muted)] enabled:hover:text-[var(--tone-ink)]"
+          className="h-[26px] w-[26px] rounded-[var(--tone-radius-sm)] enabled:text-[var(--tone-ink-muted)] enabled:hover:text-[var(--tone-ink)]"
           disabled={!ready || !canGoBack || !tab?.id}
           onClick={onBack}
           aria-label="后退"
@@ -236,7 +246,7 @@ export function BrowserToolbar({
         <ToneButton
           variant="ghost"
           size="icon-sm"
-          className="h-[26px] w-[26px] rounded-[7px] enabled:text-[var(--tone-ink-muted)] enabled:hover:text-[var(--tone-ink)]"
+          className="h-[26px] w-[26px] rounded-[var(--tone-radius-sm)] enabled:text-[var(--tone-ink-muted)] enabled:hover:text-[var(--tone-ink)]"
           disabled={!ready || !canGoForward || !tab?.id}
           onClick={onForward}
           aria-label="前进"
@@ -253,7 +263,7 @@ export function BrowserToolbar({
           <ToneButton
             variant="ghost"
             size="icon-sm"
-            className="h-[26px] w-[26px] rounded-[7px] enabled:text-[var(--tone-ink-muted)] enabled:hover:text-[var(--tone-ink)]"
+            className="h-[26px] w-[26px] rounded-[var(--tone-radius-sm)] enabled:text-[var(--tone-ink-muted)] enabled:hover:text-[var(--tone-ink)]"
             disabled={!ready || !tab?.id}
             onClick={onStopLoading}
             aria-label="停止加载"
@@ -265,7 +275,7 @@ export function BrowserToolbar({
           <ToneButton
             variant="ghost"
             size="icon-sm"
-            className="h-[26px] w-[26px] rounded-[7px] enabled:text-[var(--tone-ink-muted)] enabled:hover:text-[var(--tone-ink)]"
+            className="h-[26px] w-[26px] rounded-[var(--tone-radius-sm)] enabled:text-[var(--tone-ink-muted)] enabled:hover:text-[var(--tone-ink)]"
             disabled={!ready || !tab?.id}
             onClick={onReload}
             aria-label="重新加载网页"
@@ -284,12 +294,12 @@ export function BrowserToolbar({
       {/* Center: Capsule Omnibox */}
       <form
         onSubmit={handleSubmit}
-        className={`group/omnibox relative flex h-[28px] items-center gap-1.5 rounded-full border border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] pr-1.5 pl-1 transition-[border-color,background-color,box-shadow] duration-[var(--tone-dur-micro)] ${
+        className={`group/omnibox relative flex h-[28px] items-center gap-1.5 rounded-full border border-[var(--tone-border-control-soft)] bg-[var(--tone-bg-input)] pr-1.5 pl-1 shadow-[var(--tone-input-trough)] transition-[border-color,background-color,box-shadow] duration-[var(--tone-dur-micro)] ${
           isFullMode ? "mx-auto max-w-[680px] flex-1" : "min-w-[96px] flex-1"
         } ${
           addressFocused
-            ? "!border-[var(--tone-accent)] shadow-[var(--tone-shadow-focus)]"
-            : "hover:!border-[var(--tone-border-hover)]"
+            ? "!border-[var(--tone-control-accent)] shadow-[var(--tone-shadow-input-focus)]"
+            : "hover:!border-[var(--tone-border-control)]"
         }`}
       >
         <BrowserSitePopover
@@ -314,9 +324,11 @@ export function BrowserToolbar({
               )}
             </div>
           )}
-          <input
+          <ToneInput
             ref={inputRef}
             type="text"
+            size="sm"
+            surface="ghost"
             data-browser-address-input="true"
             aria-label="抽屉浏览器地址栏"
             value={isBlank && !addressFocused ? "" : address}
@@ -349,7 +361,8 @@ export function BrowserToolbar({
             disabled={!ready}
             spellCheck={false}
             autoComplete="off"
-            className={`w-full min-w-0 border-0 bg-transparent text-xs placeholder:text-[var(--tone-ink-faint)] focus-visible:outline-none ${
+            wrapperClassName="h-full min-w-0 flex-1"
+            className={`h-full w-full min-w-0 border-0 bg-transparent px-0 text-xs shadow-none placeholder:text-[var(--tone-ink-faint)] focus-visible:shadow-none focus-visible:ring-0 ${
               formattedUrl ? "text-transparent caret-transparent" : "text-[var(--tone-ink)]"
             }`}
           />
@@ -403,7 +416,7 @@ export function BrowserToolbar({
               ref={menuTriggerRef}
               variant="ghost"
               size="icon-sm"
-              className="h-[26px] w-[26px] rounded-[7px] enabled:text-[var(--tone-ink-muted)] enabled:hover:text-[var(--tone-ink)] aria-expanded:bg-[var(--tone-bg-active)] aria-expanded:text-[var(--tone-ink)]"
+              className="h-[26px] w-[26px] rounded-[var(--tone-radius-sm)] enabled:text-[var(--tone-ink-muted)] enabled:hover:text-[var(--tone-ink)] aria-expanded:bg-[var(--tone-bg-active)] aria-expanded:text-[var(--tone-ink)]"
               disabled={!ready}
               aria-label="更多浏览器操作"
               title="更多操作与设置"
@@ -426,8 +439,9 @@ export function BrowserToolbar({
             className="space-y-0.5"
           >
             {/* Group 1: Tabs & Layout */}
-            <button
-              type="button"
+            <ToneButton
+              variant="ghost"
+              size="xs"
               role="menuitem"
               className={menuItemClass}
               onClick={() => {
@@ -439,11 +453,14 @@ export function BrowserToolbar({
                 <Plus size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>新建标签页</span>
               </span>
-              <kbd className={menuKbdClass}>⌘T</kbd>
-            </button>
+              <ToneKbd size="sm" className="shrink-0">
+                ⌘T
+              </ToneKbd>
+            </ToneButton>
 
-            <button
-              type="button"
+            <ToneButton
+              variant="ghost"
+              size="xs"
               role="menuitem"
               className={menuItemClass}
               onClick={() => {
@@ -455,11 +472,14 @@ export function BrowserToolbar({
                 <EyeOff size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>新建无痕标签页</span>
               </span>
-              <kbd className={menuKbdClass}>⌘⇧N</kbd>
-            </button>
+              <ToneKbd size="sm" className="shrink-0">
+                ⌘⇧N
+              </ToneKbd>
+            </ToneButton>
 
-            <button
-              type="button"
+            <ToneButton
+              variant="ghost"
+              size="xs"
               role="menuitem"
               className={menuItemClass}
               aria-label={isFullMode ? "与工作区分屏对照" : "全幅展开浏览器"}
@@ -476,13 +496,14 @@ export function BrowserToolbar({
                 )}
                 <span>{isFullMode ? "与工作区分屏对照" : "全幅展开浏览器"}</span>
               </span>
-            </button>
+            </ToneButton>
 
             <div className="my-1 border-t border-[var(--tone-border-subtle)]" />
 
             {/* Group 2: Page, Capture & Tools */}
-            <button
-              type="button"
+            <ToneButton
+              variant="ghost"
+              size="xs"
               role="menuitem"
               className={menuItemClass}
               disabled={!canCaptureFeedback || capturingFeedback}
@@ -497,11 +518,12 @@ export function BrowserToolbar({
                 <Camera size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>{capturingFeedback ? "正在捕获页面…" : "发给 Claude"}</span>
               </span>
-            </button>
+            </ToneButton>
 
             {copyableUrl && (
-              <button
-                type="button"
+              <ToneButton
+                variant="ghost"
+                size="xs"
                 role="menuitem"
                 className={menuItemClass}
                 onClick={() => {
@@ -513,12 +535,13 @@ export function BrowserToolbar({
                   <Copy size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                   <span>复制当前网址</span>
                 </span>
-              </button>
+              </ToneButton>
             )}
 
             {nativeBrowser && (
-              <button
-                type="button"
+              <ToneButton
+                variant="ghost"
+                size="xs"
                 role="menuitem"
                 className={menuItemClass}
                 onClick={() => {
@@ -530,21 +553,23 @@ export function BrowserToolbar({
                   <Search size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                   <span>在网页中查找</span>
                 </span>
-                <kbd className={menuKbdClass}>⌘F</kbd>
-              </button>
+                <ToneKbd size="sm" className="shrink-0">
+                  ⌘F
+                </ToneKbd>
+              </ToneButton>
             )}
 
             {/* Compact Zoom Control Row */}
             <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-[var(--tone-ink)]">
               <span>缩放</span>
-              <div className="inline-flex items-center gap-0.5 rounded-md bg-[var(--tone-bg-subtle)] p-0.5">
+              <div className="inline-flex items-center gap-0.5 rounded-[var(--tone-radius-sm)] bg-[var(--tone-bg-subtle)] p-0.5">
                 <ToneButton
                   variant="ghost"
                   size="icon-sm"
                   onClick={() => onAdjustZoom(-0.1)}
                   disabled={zoom <= 0.5}
                   aria-label="缩小页面"
-                  className="h-5 w-6 rounded-xs text-[var(--tone-ink-muted)]"
+                  className="h-5 w-6 rounded-[var(--tone-radius-sm)] text-[var(--tone-ink-muted)]"
                 >
                   <Minus size={12} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 </ToneButton>
@@ -553,7 +578,7 @@ export function BrowserToolbar({
                   size="xs"
                   onClick={onResetZoom}
                   aria-label="重置缩放至 100%"
-                  className="tone-tabular h-5 min-w-[44px] rounded-xs px-1 font-sans text-xs text-[var(--tone-ink)] tabular-nums"
+                  className="tone-tabular h-5 min-w-[44px] rounded-[var(--tone-radius-sm)] px-1 font-sans text-xs text-[var(--tone-ink)] tabular-nums"
                 >
                   {zoomPercent}%
                 </ToneButton>
@@ -563,15 +588,16 @@ export function BrowserToolbar({
                   onClick={() => onAdjustZoom(0.1)}
                   disabled={zoom >= 2}
                   aria-label="放大页面"
-                  className="h-5 w-6 rounded-xs text-[var(--tone-ink-muted)]"
+                  className="h-5 w-6 rounded-[var(--tone-radius-sm)] text-[var(--tone-ink-muted)]"
                 >
                   <Plus size={12} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 </ToneButton>
               </div>
             </div>
 
-            <button
-              type="button"
+            <ToneButton
+              variant="ghost"
+              size="xs"
               role="menuitem"
               className={menuItemClass}
               onClick={() => {
@@ -584,38 +610,43 @@ export function BrowserToolbar({
                 <span>查看下载</span>
               </span>
               {hasFailedDownload && (
-                <span
-                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--tone-danger)]"
+                <AlertCircle
+                  size={13}
+                  strokeWidth={TONE_ICON_STROKE}
+                  absoluteStrokeWidth
+                  className="shrink-0 text-[var(--tone-danger)]"
                   aria-hidden="true"
                 />
               )}
-            </button>
+            </ToneButton>
 
-            {nativeBrowser && onOpenInIsolatedChrome && (
-              <button
-                type="button"
+            {(secureLoginActive ? onCloseSecureLogin : onOpenSecureLogin) && (
+              <ToneButton
+                variant="ghost"
+                size="xs"
                 role="menuitem"
                 className={menuItemClass}
-                disabled={isOffline}
+                disabled={secureLoginBusy || (!secureLoginActive && isOffline)}
                 onClick={() => {
                   setMenuOpen(false);
-                  onOpenInIsolatedChrome();
+                  if (secureLoginActive) {
+                    onCloseSecureLogin?.();
+                  } else {
+                    onOpenSecureLogin?.();
+                  }
                 }}
               >
                 <span className="inline-flex items-center gap-2">
-                  <ExternalLink size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-                  <span>
-                    {isolatedBrowserName
-                      ? `在隔离 ${isolatedBrowserName} 中打开`
-                      : "在隔离外部浏览器中打开"}
-                  </span>
+                  <ShieldCheck size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
+                  <span>{secureLoginActive ? "返回日常浏览器" : "安全登录舱"}</span>
                 </span>
-              </button>
+              </ToneButton>
             )}
 
             {nativeBrowser && (
-              <button
-                type="button"
+              <ToneButton
+                variant="ghost"
+                size="xs"
                 role="menuitem"
                 className={menuItemClass}
                 onClick={() => {
@@ -627,15 +658,18 @@ export function BrowserToolbar({
                   <SquareCode size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                   <span>开发者工具</span>
                 </span>
-                <kbd className={menuKbdClass}>⌥⌘I</kbd>
-              </button>
+                <ToneKbd size="sm" className="shrink-0">
+                  ⌥⌘I
+                </ToneKbd>
+              </ToneButton>
             )}
 
             <div className="my-1 border-t border-[var(--tone-border-subtle)]" />
 
             {/* Group 3: Privacy & Settings */}
-            <button
-              type="button"
+            <ToneButton
+              variant="ghost"
+              size="xs"
               role="menuitem"
               className={menuItemClass}
               onClick={() => {
@@ -647,10 +681,11 @@ export function BrowserToolbar({
                 <Cookie size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>Cookie 与网站数据</span>
               </span>
-            </button>
+            </ToneButton>
 
-            <button
-              type="button"
+            <ToneButton
+              variant="ghost"
+              size="xs"
               role="menuitem"
               className={menuItemClass}
               onClick={() => {
@@ -662,10 +697,11 @@ export function BrowserToolbar({
                 <Puzzle size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>扩展程序管理</span>
               </span>
-            </button>
+            </ToneButton>
 
-            <button
-              type="button"
+            <ToneButton
+              variant="ghost"
+              size="xs"
               role="menuitem"
               className={menuItemClass}
               onClick={() => {
@@ -677,7 +713,7 @@ export function BrowserToolbar({
                 <SlidersHorizontal size={13} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
                 <span>浏览器设置</span>
               </span>
-            </button>
+            </ToneButton>
           </div>
         </TonePopover>
 
@@ -686,7 +722,7 @@ export function BrowserToolbar({
           <ToneButton
             variant="ghost"
             size="icon-sm"
-            className="h-[26px] w-[26px] rounded-[7px] enabled:text-[var(--tone-ink-muted)] enabled:hover:text-[var(--tone-ink)]"
+            className="h-[26px] w-[26px] rounded-[var(--tone-radius-sm)] enabled:text-[var(--tone-ink-muted)] enabled:hover:text-[var(--tone-ink)]"
             onClick={onCloseDrawer}
             aria-label="关闭浏览器抽屉"
             title="收起右侧分屏（标签保留在顶栏）"

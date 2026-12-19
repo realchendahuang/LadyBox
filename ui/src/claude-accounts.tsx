@@ -1,7 +1,8 @@
 import { Globe2, LoaderCircle, Plug, Plus, Power } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useControlWSConnected } from "./api/control-ws";
 import crabIcon from "./claude-account-crab.svg";
-import { ToneAlert, ToneBadge, ToneButton } from "./components/tone";
+import { ToneAlert, ToneBadge, ToneButton, ToneCollapsible, ToneSelect } from "./components/tone";
 import { DetectedProfile, ProfileCard } from "./features/accounts/ProfileCards";
 import { QuotaClock } from "./features/accounts/QuotaDisplay";
 import {
@@ -10,7 +11,6 @@ import {
   getErrorMessage,
 } from "./features/accounts/types";
 import { useSettingsSearchTarget } from "./features/settings/SettingsPrimitives";
-import { InlineSelect } from "./inline-select";
 import { useWorkbenchStore } from "./stores";
 import { useWindowVisibility } from "./window-visibility";
 
@@ -44,6 +44,7 @@ export function ClaudeAccountsPanel({
 }: ClaudeAccountsPanelProps & { visible?: boolean }) {
   const storeWindowVisible = useWorkbenchStore((state) => state.windowVisible);
   const nativeWindowVisible = useWindowVisibility();
+  const wsConnected = useControlWSConnected();
   const effectiveVisible = visible && storeWindowVisible && nativeWindowVisible;
   const {
     accounts,
@@ -65,7 +66,14 @@ export function ClaudeAccountsPanel({
   const [requestingUsage, setRequestingUsage] = useState(false);
   const [actionError, setActionError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
-  const schedulingSearch = useSettingsSearchTarget<HTMLDetailsElement>("accounts.scheduling");
+  const [schedulingOpen, setSchedulingOpen] = useState(false);
+  const schedulingSearch = useSettingsSearchTarget<HTMLDivElement>("accounts.scheduling");
+
+  useEffect(() => {
+    if (schedulingSearch.highlighted) {
+      setSchedulingOpen(true);
+    }
+  }, [schedulingSearch.highlighted]);
 
   const visibleProfiles = useMemo(
     () => (detected ? [detected, ...(accounts || [])] : accounts),
@@ -123,20 +131,18 @@ export function ClaudeAccountsPanel({
 
   useEffect(() => {
     if (!effectiveVisible || !running) return;
-    const timer = setInterval(
-      () => {
-        if (
-          useWorkbenchStore.getState().windowVisible &&
-          document.visibilityState !== "hidden" &&
-          window.cageWindowVisible !== false
-        ) {
-          void load(undefined, true);
-        }
-      },
-      checking ? 2000 : 12000,
-    );
+    const pollMs = checking ? 2000 : wsConnected ? 30_000 : 12_000;
+    const timer = setInterval(() => {
+      if (
+        useWorkbenchStore.getState().windowVisible &&
+        document.visibilityState !== "hidden" &&
+        window.cageWindowVisible !== false
+      ) {
+        void load(undefined, true);
+      }
+    }, pollMs);
     return () => clearInterval(timer);
-  }, [load, checking, effectiveVisible, running]);
+  }, [load, checking, effectiveVisible, running, wsConnected]);
 
   const perform = async (operation: () => Promise<unknown>) => {
     if (busy) return;
@@ -182,7 +188,7 @@ export function ClaudeAccountsPanel({
       {activeProviderName ? (
         <div
           role="note"
-          className="tone-card mb-3 flex flex-none flex-wrap items-center justify-between gap-2.5 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-3 text-xs text-[var(--tone-ink)]"
+          className="mb-3 flex flex-none flex-wrap items-center justify-between gap-2.5 rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-subtle)] px-4 py-3 text-[length:var(--tone-text-sm)] text-[var(--tone-ink)]"
         >
           <span className="inline-flex min-w-0 flex-1 items-center gap-2 leading-[1.5]">
             <Plug
@@ -195,7 +201,7 @@ export function ClaudeAccountsPanel({
           </span>
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             {setupProxy && onConfigureProxy && (
-              <ToneButton variant="soft" size="xs" onClick={onConfigureProxy}>
+              <ToneButton variant="secondary" size="xs" onClick={onConfigureProxy}>
                 去配置代理
               </ToneButton>
             )}
@@ -209,7 +215,7 @@ export function ClaudeAccountsPanel({
       ) : setupProxy ? (
         <div
           role="status"
-          className="claude-proxy-hint tone-card mb-3 flex flex-none flex-wrap items-center justify-between gap-3 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-3 text-xs text-[var(--tone-ink)]"
+          className="claude-proxy-hint mb-3 flex flex-none flex-wrap items-center justify-between gap-3 rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-subtle)] px-4 py-3 text-[length:var(--tone-text-sm)] text-[var(--tone-ink)]"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <Globe2
@@ -223,7 +229,7 @@ export function ClaudeAccountsPanel({
           {(onConfigureProxy || onOpenProviders) && (
             <div className="flex shrink-0 flex-wrap items-center gap-1.5">
               {onConfigureProxy && (
-                <ToneButton variant="soft" size="xs" onClick={onConfigureProxy}>
+                <ToneButton variant="secondary" size="xs" onClick={onConfigureProxy}>
                   去配置代理
                 </ToneButton>
               )}
@@ -237,33 +243,39 @@ export function ClaudeAccountsPanel({
         </div>
       ) : null}
       <div className="claude-toolbar grid flex-none gap-2">
-        <details
+        <ToneCollapsible
           ref={schedulingSearch.ref}
+          variant="flush"
+          open={schedulingOpen}
+          onOpenChange={setSchedulingOpen}
           data-settings-search-id="accounts.scheduling"
           data-settings-search-highlighted={schedulingSearch.highlighted ? "true" : undefined}
-          className={`claude-scheduling tone-card rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-1 open:max-h-[42vh] open:overflow-y-auto open:pb-3.5 ${
+          className={`claude-scheduling tone-card rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-4 py-1 ${
             schedulingSearch.highlighted ? "ring-2 ring-[var(--tone-accent)]/45 ring-inset" : ""
           }`}
+          triggerClassName="py-2 text-sm font-medium text-[var(--tone-ink)]"
+          panelClassName="max-h-[42vh] overflow-y-auto pt-0 pb-3.5"
+          trigger={`调度设置 · ${store.scheduling.mode === "sequential" ? "顺序优先" : "均衡分配"}`}
         >
-          <summary className="cursor-[var(--control-cursor,default)] py-2 text-sm font-medium text-[var(--tone-ink)] select-none">
-            调度设置 · {store.scheduling.mode === "sequential" ? "顺序优先" : "均衡分配"}
-          </summary>
           <div className="claude-scheduling-fields mt-2 grid grid-cols-1 gap-x-2.5 gap-y-2 @[461px]:grid-cols-2">
-            <div className="grid gap-1 text-xs text-[var(--tone-ink-muted)]">
+            <div className="grid gap-1 text-[length:var(--tone-text-sm)] text-[var(--tone-ink-secondary)]">
               <span>新会话分配</span>
-              <InlineSelect
-                aria-label="新会话分配"
+              <ToneSelect
+                size="sm"
+                mobileSheet={false}
+                ariaLabel="新会话分配"
                 value={store.scheduling.mode}
                 disabled={busy}
+                options={[
+                  { value: "balanced", label: "均衡分配" },
+                  { value: "sequential", label: "按列表顺序优先" },
+                ]}
                 onValueChange={(mode) =>
                   void perform(() =>
                     load({ action: "scheduling", scheduling: { ...store.scheduling, mode } }),
                   )
                 }
-              >
-                <option value="balanced">均衡分配</option>
-                <option value="sequential">按列表顺序优先</option>
-              </InlineSelect>
+              />
             </div>
           </div>
           {store.scheduling.mode === "sequential" && accounts && accounts.length > 1 && (
@@ -322,7 +334,7 @@ export function ClaudeAccountsPanel({
               ))}
             </section>
           )}
-        </details>
+        </ToneCollapsible>
       </div>
       {(actionError || error) && (
         <ToneAlert tone="destructive" className="account-error mt-[5px] flex-none">
@@ -338,6 +350,18 @@ export function ClaudeAccountsPanel({
               role="alert"
               title={alert.message}
               className="py-2 text-xs"
+              action={
+                onConfigureProxy ? (
+                  <ToneButton
+                    variant="ghost"
+                    size="xs"
+                    className="h-6 shrink-0 px-2 text-xs"
+                    onClick={onConfigureProxy}
+                  >
+                    调整出口
+                  </ToneButton>
+                ) : undefined
+              }
             >
               {alert.detail}
             </ToneAlert>
@@ -355,7 +379,7 @@ export function ClaudeAccountsPanel({
       )}
       {actionNotice && (
         <p
-          className="claude-profile-note mt-[5px] mb-0 flex-none text-xs text-[var(--tone-success-ink)]"
+          className="claude-profile-note mt-[5px] mb-0 flex-none text-[length:var(--tone-text-caption)] text-[var(--tone-success-ink)]"
           role="status"
         >
           {actionNotice}
@@ -363,7 +387,7 @@ export function ClaudeAccountsPanel({
       )}
       {loginNotice && (
         <p
-          className="claude-profile-note mt-[5px] mb-0 flex-none text-xs text-[var(--tone-ink-muted)]"
+          className="claude-profile-note mt-[5px] mb-0 flex-none text-[length:var(--tone-text-caption)] text-[var(--tone-ink-muted)]"
           role="status"
         >
           {loginNotice}
@@ -376,7 +400,7 @@ export function ClaudeAccountsPanel({
       )}
       {usageUnavailable && !environment && !setupProxy && (
         <p
-          className="claude-profile-note mt-[5px] mb-0 flex-none text-xs text-[var(--tone-ink-muted)]"
+          className="claude-profile-note mt-[5px] mb-0 flex-none text-[length:var(--tone-text-caption)] text-[var(--tone-ink-muted)]"
           role="status"
         >
           {usageUnavailable}
@@ -385,7 +409,10 @@ export function ClaudeAccountsPanel({
       <div className="claude-list-heading my-3 mb-2 flex flex-none flex-wrap items-center justify-between gap-2">
         <div className="claude-list-title flex min-w-0 flex-wrap items-center gap-2">
           <h4 className="m-0 flex items-center gap-1.5 text-sm font-medium text-[var(--tone-ink)]">
-            账号列表 <ToneBadge tone="neutral">{visibleProfiles?.length ?? "—"}</ToneBadge>
+            账号列表
+            {visibleProfiles !== null && (
+              <ToneBadge tone="neutral">{visibleProfiles.length}</ToneBadge>
+            )}
           </h4>
           {requestingUsage || checking ? (
             <small className="text-xs text-[var(--tone-ink-muted)]" role="status">
@@ -417,7 +444,25 @@ export function ClaudeAccountsPanel({
                       ? "环境任务执行中，请稍候"
                       : undefined
             }
-            onClick={() => perform(() => login())}
+            onClick={() =>
+              void perform(async () => {
+                const highAlerts = exitAlerts.filter((a) => a.severity === "high");
+                if (highAlerts.length > 0 || sharedExitWarning) {
+                  const detail =
+                    highAlerts[0]?.message ||
+                    sharedExitWarning ||
+                    "当前代理出口存在账号关联风险，建议先绑定独立纯净节点。";
+                  const confirmed = await onConfirm({
+                    title: "当前出口存在关联风险，仍要登录新账号？",
+                    body: detail,
+                    confirm: "继续登录",
+                    danger: highAlerts.length > 0,
+                  });
+                  if (confirmed !== true) return;
+                }
+                await login();
+              })
+            }
           >
             {environment === "loading" ? (
               <LoaderCircle
@@ -442,7 +487,7 @@ export function ClaudeAccountsPanel({
         {accounts === null && !error && (
           <p
             role="status"
-            className="m-0 flex items-center justify-center gap-2 py-6 text-xs text-[var(--tone-ink-muted)]"
+            className="m-0 flex items-center justify-center gap-2 py-6 text-[length:var(--tone-text-caption)] text-[var(--tone-ink-muted)]"
           >
             <LoaderCircle
               size={14}
@@ -475,7 +520,7 @@ export function ClaudeAccountsPanel({
                 )}
                 {!setupProxy && !activeProviderName && onOpenProviders && (
                   <ToneButton
-                    variant={!running && onStartEnvironment ? "ghost" : "soft"}
+                    variant={!running && onStartEnvironment ? "ghost" : "secondary"}
                     size="sm"
                     onClick={onOpenProviders}
                   >
@@ -514,6 +559,11 @@ export function ClaudeAccountsPanel({
               exitNodes={exitNodes}
               activeExitNode={activeExitNode}
               activeBrowserAccount={activeBrowserAccount}
+              highRiskAlerts={exitAlerts.filter(
+                (alert) =>
+                  alert.severity === "high" &&
+                  (!alert.account_id || alert.account_id === profile.id),
+              )}
               active={activeCounts.get(profile.id)?.all || 0}
               defaultActive={activeCounts.get(profile.id)?.fromDefault || 0}
             />

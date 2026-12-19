@@ -2326,3 +2326,78 @@ func TestAppearanceTypographySyncsToGuestSettingsRPCAndChromeJS(t *testing.T) {
 		t.Fatalf("/__ladybox/mode missing typography: code=%d body=%s", wMode.Code, wMode.Body.String())
 	}
 }
+
+func TestResolveSavedIDEAccentToneUIv12AndLegacy(t *testing.T) {
+	cases := []struct {
+		accent    string
+		wantLight string
+		wantDark  string
+	}{
+		// Tone UI v1.2.1 accents (Claude Orange default)
+		{"terracotta", "#ba5b3c", "#d27f65"},
+		{"cobalt", "#006fca", "#0068c0"},
+		{"forest", "#1a7e64", "#17785e"},
+		{"indigo", "#5b5bd6", "#5858d2"},
+		{"crimson", "#ce2d32", "#c6292e"},
+		{"obsidian", "#171615", "#f5f4f2"},
+		// Legacy persisted accents
+		{"blue", "#0b7fff", "#4099ff"},
+		{"emerald", "#10b981", "#34d399"},
+		{"violet", "#7c3aed", "#a78bfa"},
+		{"amber", "#d97706", "#fbbf24"},
+		{"rose", "#e11d48", "#fb7185"},
+		{"mono", "#09090b", "#fafafa"},
+	}
+
+	for _, tc := range cases {
+		for _, lightFallback := range []string{"#ba5b3c", "#1a1a17", "#cc3a1d", "#0b7fff", ""} {
+			if got := resolveSavedIDEAccent("codex", tc.accent, "light", lightFallback); got != tc.wantLight {
+				t.Fatalf("resolveSavedIDEAccent(codex, %q, light, %q) = %q, want %q", tc.accent, lightFallback, got, tc.wantLight)
+			}
+		}
+		for _, darkFallback := range []string{"#d27f65", "#eeeeec", "#c43519", "#4099ff", ""} {
+			if got := resolveSavedIDEAccent("codex", tc.accent, "dark", darkFallback); got != tc.wantDark {
+				t.Fatalf("resolveSavedIDEAccent(codex, %q, dark, %q) = %q, want %q", tc.accent, darkFallback, got, tc.wantDark)
+			}
+		}
+	}
+
+	// Custom accent overrides and non-codex presets stay intact.
+	if got := resolveSavedIDEAccent("codex", "indigo", "light", "#123456"); got != "#123456" {
+		t.Fatalf("expected custom accent preserved, got %q", got)
+	}
+	if got := resolveSavedIDEAccent("zinc-studio", "crimson", "dark", "#4099ff"); got != "#4099ff" {
+		t.Fatalf("expected non-codex preset accent preserved, got %q", got)
+	}
+
+	// End-to-end check with a Tone UI v1.2.1 Claude Orange appearance.json persisted on disk.
+	profile := t.TempDir()
+	appearanceJSON := `{
+		"mode": "light",
+		"dhAccent": "cobalt",
+		"dhDensity": "default",
+		"dhSurface": "glass",
+		"lightTheme": {
+			"preset": "codex",
+			"surface": "#fdfdfc",
+			"accent": "#ba5b3c",
+			"colors": {
+				"chrome": "#f9f9f8",
+				"line": "#eceae6"
+			}
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(profile, "appearance.json"), []byte(appearanceJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(Deps{
+		Runtime: &mockRuntime{profile: profile, origin: "http://localhost:17777", ready: true, running: true},
+	})
+	defer svc.Close()
+
+	variant, colorTheme, colors, ok := svc.resolveSavedAppearanceTheme("")
+	if !ok || variant != "light" || colorTheme != "Default Light Modern" ||
+		colors["surface"] != "#fdfdfc" || colors["chrome"] != "#f9f9f8" || colors["border"] != "#eceae6" || colors["accent"] != "#006fca" {
+		t.Fatalf("unexpected Tone UI v1.2.1 resolved saved theme: ok=%v variant=%q theme=%q colors=%+v", ok, variant, colorTheme, colors)
+	}
+}

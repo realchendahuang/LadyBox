@@ -284,7 +284,7 @@ func (s *Service) cancelClaudeDraft(ctx context.Context, id string) (claudeAccou
 		if wasActiveBrowser {
 			m.activeBrowserAccount = "default"
 		}
-		s.removeAccountFromLedgerLocked(id, removedGuestID, list.Accounts, time.Now())
+		s.removeAccountFromLedgerLocked(id, removedGuestID, a.Banned, list.Accounts, time.Now())
 	}
 	m.mu.Unlock()
 	if err != nil {

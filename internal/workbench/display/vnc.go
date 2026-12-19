@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,14 +17,57 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
+type guestCredentialsSetter interface {
+	SetCredentials(core.GuestCredentials)
+}
+
+func (s *Service) resolveVNCPassword(ctx context.Context, creds core.GuestCredentials) string {
+	pw := strings.TrimSpace(creds.VNCPassword)
+	if pw != "" || s.deps.Guest == nil {
+		return pw
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := s.deps.Guest.GuestQuick(probeCtx, `cat "$HOME/.config/workbench/browser-password" 2>/dev/null || true`)
+	if err != nil {
+		return ""
+	}
+	pw = strings.TrimSpace(string(out))
+	if pw == "" {
+		return ""
+	}
+	if setter, ok := s.deps.Runtime.(guestCredentialsSetter); ok {
+		updated := creds
+		updated.VNCPassword = pw
+		setter.SetCredentials(updated)
+	}
+	return pw
+}
+
 func (s *Service) vncCredentials(c *gin.Context) {
 	if s.deps.Runtime == nil || !s.deps.Runtime.IsReady() {
 		core.AbortError(c, http.StatusConflict, "环境尚未就绪")
 		return
 	}
+	secureLoginMode := strings.EqualFold(strings.TrimSpace(c.Query("mode")), "secure-login")
 	creds := s.deps.Runtime.GuestCredentials()
+	password := s.resolveVNCPassword(c.Request.Context(), creds)
+	if secureLoginMode {
+		if password == "" {
+			core.AbortError(c, http.StatusServiceUnavailable, "安全登录舱画面凭据尚未就绪")
+			return
+		}
+		c.JSON(http.StatusOK, VNCCredentialsResponse{
+			Password:               password,
+			DisplayScale:           creds.DisplayScale,
+			DynamicScale:           false,
+			PixelWheel:             false,
+			LockStandardResolution: creds.LockStandardResolution,
+		})
+		return
+	}
 	c.JSON(http.StatusOK, VNCCredentialsResponse{
-		Password:               creds.VNCPassword,
+		Password:               password,
 		DisplayScale:           creds.DisplayScale,
 		DynamicScale:           creds.DynamicScale,
 		PixelWheel:             true,

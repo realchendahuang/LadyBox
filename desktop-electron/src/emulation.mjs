@@ -2,6 +2,7 @@ import {
   buildCleanChromeUserAgent,
   buildUserAgentMetadata,
   expandAcceptLanguages,
+  resolveAccountPolicyFromRuntime,
 } from "./policy.mjs";
 
 /**
@@ -33,10 +34,13 @@ export class EmulationController {
     };
   }
 
-  async _applyToTarget(wc, policy, sessionId) {
-    if (!wc || wc.isDestroyed() || !wc.debugger.isAttached()) return;
+  async _applyToTarget(wc, policy, sessionId, entry = null) {
+    if (!wc || wc.isDestroyed() || !wc.debugger.isAttached() || entry?.detached) return;
     const { timezone, locale, uaParams } = this._buildEmulationPayloads(policy);
     const send = (method, params) => {
+      if (entry?.detached || wc.isDestroyed() || !wc.debugger.isAttached()) {
+        return Promise.resolve();
+      }
       const p = sessionId
         ? wc.debugger.sendCommand(method, params, sessionId)
         : wc.debugger.sendCommand(method, params);
@@ -59,22 +63,56 @@ export class EmulationController {
     await Promise.all(ops);
   }
 
-  async attach(wc, policy, { suspended = false } = {}) {
+  _unbindEntryListeners(entry) {
+    if (!entry || !entry.listeners) return;
+    const { wc, listeners } = entry;
+    try {
+      wc.debugger?.off?.("message", listeners.onMessage);
+      wc.debugger?.off?.("detach", listeners.onDetach);
+      wc.off?.("devtools-closed", listeners.onDevToolsClosed);
+      wc.off?.("destroyed", listeners.onDestroyed);
+    } catch {}
+    entry.listeners = null;
+    entry.listenersBound = false;
+  }
+
+  _policySignature(policy) {
+    const tz = typeof policy?.timezone === "string" ? policy.timezone.trim() : "";
+    const lang = (typeof policy?.language === "string" && policy.language.trim()) || "en-US";
+    const acceptLang = expandAcceptLanguages(policy?.accept_languages || lang);
+    return `${tz}|${lang}|${acceptLang}`;
+  }
+
+  async attach(wc, policy, { suspended = false, accountId = "" } = {}) {
     if (!wc || wc.isDestroyed()) return;
     const id = wc.id;
+    const resolvedAccountId =
+      (typeof accountId === "string" && accountId.trim()) ||
+      (typeof policy?.account_id === "string" && policy.account_id.trim()) ||
+      "";
+    const effectivePolicy = resolvedAccountId
+      ? resolveAccountPolicyFromRuntime(policy, resolvedAccountId)
+      : policy;
     let entry = this.tracked.get(id);
     if (!entry) {
       entry = {
         wc,
-        policy,
+        accountId: resolvedAccountId,
+        policy: effectivePolicy,
         attachedSessions: new Set(),
         reattachTimer: null,
         listenersBound: false,
+        listeners: null,
         authSuspended: Boolean(suspended),
+        detached: false,
       };
       this.tracked.set(id, entry);
     } else {
-      entry.policy = policy;
+      entry.detached = false;
+      if (resolvedAccountId) {
+        entry.accountId = resolvedAccountId;
+      }
+      entry.policy = effectivePolicy;
       if (suspended) {
         entry.authSuspended = true;
       }
@@ -82,16 +120,17 @@ export class EmulationController {
 
     if (!entry.listenersBound) {
       entry.listenersBound = true;
-      wc.debugger.on("message", (_event, method, params) => {
+      const onMessage = (_event, method, params) => {
+        if (entry.detached) return;
         if (method === "Target.attachedToTarget" && params?.sessionId) {
           const sid = params.sessionId;
-          if (entry.authSuspended) return;
+          if (entry.authSuspended || entry.detached) return;
           entry.attachedSessions.add(sid);
           void (async () => {
             try {
-              if (entry.authSuspended) return;
-              await this._applyToTarget(wc, entry.policy, sid);
-              if (params.waitingForDebugger && !entry.authSuspended) {
+              if (entry.authSuspended || entry.detached) return;
+              await this._applyToTarget(wc, entry.policy, sid, entry);
+              if (params.waitingForDebugger && !entry.authSuspended && !entry.detached) {
                 // Resume worker/OOPIF immediately without calling Runtime.enable.
                 await wc.debugger
                   .sendCommand("Runtime.runIfWaitingForDebugger", {}, sid)
@@ -104,36 +143,44 @@ export class EmulationController {
         } else if (method === "Target.detachedFromTarget" && params?.sessionId) {
           entry.attachedSessions.delete(params.sessionId);
         }
-      });
+      };
 
-      wc.debugger.on("detach", (_event, reason) => {
+      const onDetach = (_event, reason) => {
         entry.attachedSessions.clear();
-        if (wc.isDestroyed() || reason === "target closed" || entry.authSuspended) return;
+        if (entry.detached || wc.isDestroyed() || reason === "target closed" || entry.authSuspended) return;
         // If DevTools detached the debugger, wait for devtools-closed to reattach cleanly.
         if (wc.isDevToolsOpened()) return;
         clearTimeout(entry.reattachTimer);
         entry.reattachTimer = setTimeout(() => {
-          if (!wc.isDestroyed() && !wc.isDevToolsOpened() && !entry.authSuspended) {
+          if (!entry.detached && !wc.isDestroyed() && !wc.isDevToolsOpened() && !entry.authSuspended) {
             void this._ensureAttachedAndApplied(entry);
           }
         }, 120);
-      });
+      };
 
-      wc.on("devtools-closed", () => {
-        if (wc.isDestroyed() || entry.authSuspended) return;
+      const onDevToolsClosed = () => {
+        if (entry.detached || wc.isDestroyed() || entry.authSuspended) return;
         clearTimeout(entry.reattachTimer);
         entry.reattachTimer = setTimeout(() => {
-          if (!wc.isDestroyed() && !wc.isDevToolsOpened() && !entry.authSuspended) {
+          if (!entry.detached && !wc.isDestroyed() && !wc.isDevToolsOpened() && !entry.authSuspended) {
             void this._ensureAttachedAndApplied(entry);
           }
         }, 80);
-      });
+      };
 
-      wc.once("destroyed", () => {
+      const onDestroyed = () => {
+        entry.detached = true;
         clearTimeout(entry.reattachTimer);
         entry.attachedSessions.clear();
+        this._unbindEntryListeners(entry);
         this.tracked.delete(id);
-      });
+      };
+
+      entry.listeners = { onMessage, onDetach, onDevToolsClosed, onDestroyed };
+      wc.debugger.on("message", onMessage);
+      wc.debugger.on("detach", onDetach);
+      wc.on("devtools-closed", onDevToolsClosed);
+      wc.once("destroyed", onDestroyed);
     }
 
     if (entry.authSuspended) {
@@ -158,7 +205,7 @@ export class EmulationController {
   suspendForAuth(wc) {
     if (!wc) return;
     const entry = this.tracked.get(wc.id);
-    if (!entry) return;
+    if (!entry || entry.detached) return;
     if (entry.authSuspended && !wc.debugger.isAttached()) return;
     entry.authSuspended = true;
     this._detachOnly(entry);
@@ -167,20 +214,22 @@ export class EmulationController {
   async resumeFromAuth(wc) {
     if (!wc || wc.isDestroyed()) return;
     const entry = this.tracked.get(wc.id);
-    if (!entry || !entry.authSuspended) return;
+    if (!entry || entry.detached || !entry.authSuspended) return;
     entry.authSuspended = false;
     await this._ensureAttachedAndApplied(entry);
   }
 
   async _ensureAttachedAndApplied(entry) {
+    if (!entry || entry.detached) return;
     const { wc } = entry;
     if (!wc || wc.isDestroyed() || wc.isDevToolsOpened() || entry.authSuspended) return;
     try {
       if (!wc.debugger.isAttached()) {
         wc.debugger.attach("1.3");
       }
-      await this._applyToTarget(wc, entry.policy, undefined);
-      if (entry.authSuspended || wc.isDestroyed() || !wc.debugger.isAttached()) return;
+      if (entry.detached) return;
+      await this._applyToTarget(wc, entry.policy, undefined, entry);
+      if (entry.detached || entry.authSuspended || wc.isDestroyed() || !wc.debugger.isAttached()) return;
       await Promise.race([
         wc.debugger
           .sendCommand("Target.setAutoAttach", {
@@ -199,20 +248,32 @@ export class EmulationController {
     }
   }
 
-  async updatePolicy(policy) {
+  async updatePolicy(policyOrResolver) {
     const tasks = [];
     for (const entry of this.tracked.values()) {
-      entry.policy = policy;
+      if (entry.detached) continue;
+      const nextPolicy =
+        typeof policyOrResolver === "function"
+          ? policyOrResolver(entry.accountId, entry.policy)
+          : entry.accountId
+            ? resolveAccountPolicyFromRuntime(policyOrResolver, entry.accountId)
+            : policyOrResolver;
+      const prevSig = this._policySignature(entry.policy);
+      const nextSig = this._policySignature(nextPolicy);
+      entry.policy = nextPolicy;
       if (entry.wc.isDestroyed() || entry.authSuspended) continue;
+      if (prevSig === nextSig && entry.wc.debugger.isAttached()) continue;
       tasks.push(
         (async () => {
+          if (entry.detached) return;
           if (!entry.wc.debugger.isAttached() && !entry.wc.isDevToolsOpened()) {
             await this._ensureAttachedAndApplied(entry);
             return;
           }
-          await this._applyToTarget(entry.wc, policy, undefined);
+          await this._applyToTarget(entry.wc, nextPolicy, undefined, entry);
           for (const sid of entry.attachedSessions) {
-            await this._applyToTarget(entry.wc, policy, sid);
+            if (entry.detached) break;
+            await this._applyToTarget(entry.wc, nextPolicy, sid, entry);
           }
         })(),
       );
@@ -224,8 +285,10 @@ export class EmulationController {
     if (!wc) return;
     const entry = this.tracked.get(wc.id);
     if (entry) {
+      entry.detached = true;
       clearTimeout(entry.reattachTimer);
       entry.attachedSessions.clear();
+      this._unbindEntryListeners(entry);
       this.tracked.delete(wc.id);
     }
     try {

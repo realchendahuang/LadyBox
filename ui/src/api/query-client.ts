@@ -51,6 +51,7 @@ export const queryKeys = {
     all: () => [...queryKeys.all, "browser"] as const,
     tabs: () => [...queryKeys.browser.all(), "tabs"] as const,
     downloads: () => [...queryKeys.browser.all(), "downloads"] as const,
+    secureLogin: () => [...queryKeys.browser.all(), "secure-login"] as const,
   },
   terminals: {
     all: () => [...queryKeys.all, "terminals"] as const,

@@ -172,6 +172,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/browser/secure-login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get in-VM clean Firefox secure login pod status */
+        get: operations["getSecureLoginStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/browser/secure-login/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close the in-VM secure login pod and reclaim VM display memory */
+        post: operations["closeSecureLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/browser/secure-login/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open the in-VM clean Firefox secure login pod for an account */
+        post: operations["openSecureLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/browser/secure-login/resize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resize the in-VM secure login pod display via xrandr */
+        post: operations["resizeSecureLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/browser/tabs": {
         parameters: {
             query?: never;
@@ -556,7 +624,7 @@ export interface paths {
         };
         /**
          * Sequence-numbered control-plane WebSocket event stream
-         * @description Multiplexes status, browser.event, downloads, safety, claude.accounts, diagnostics, ide.status, and ide.sessions updates with ?since=<seq> ring-buffer replay.
+         * @description Multiplexes status, browser.event, downloads, safety, claude.accounts, diagnostics, ide.status, ide.sessions, and secure_login_state updates with ?since=<seq> ring-buffer replay.
          */
         get: operations["connectControlWS"];
         put?: never;
@@ -2547,6 +2615,18 @@ export interface components {
             /** Format: date-time */
             verified_at?: string | null;
         };
+        ControlWsSecureLoginStatePayload: {
+            account_id: string;
+            active: boolean;
+            engine: string;
+            message?: string;
+            oauth_completed?: boolean;
+            /** @enum {string} */
+            phase: "idle" | "installing" | "starting" | "ready" | "error";
+            /** @enum {string} */
+            source?: "manual" | "oauth" | "google_fallback";
+            url?: string;
+        };
         ControlWsStatusPayload: {
             browser_mode?: string;
             data?: unknown;
@@ -3677,6 +3757,36 @@ export interface components {
             required?: string[];
             type?: unknown;
         };
+        SecureLoginCloseRequest: {
+            stop_display?: boolean | null;
+        };
+        SecureLoginOpenRequest: {
+            account_id?: string;
+            height?: number;
+            source?: string;
+            url?: string;
+            width?: number;
+        };
+        SecureLoginResizeRequest: {
+            height?: number;
+            scale?: number;
+            width?: number;
+        };
+        SecureLoginResizeResponse: {
+            height: number;
+            ok: boolean;
+            width: number;
+        };
+        SecureLoginStatusResponse: {
+            account_id: string;
+            active: boolean;
+            engine: string;
+            message?: string;
+            oauth_completed?: boolean;
+            phase: string;
+            source?: string;
+            url?: string;
+        };
         SessionTokenRequest: {
             token: string;
         };
@@ -4329,6 +4439,197 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getSecureLoginStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecureLoginStatusResponse"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    closeSecureLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecureLoginCloseRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecureLoginStatusResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    openSecureLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecureLoginOpenRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecureLoginStatusResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    resizeSecureLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecureLoginResizeRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecureLoginResizeResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5649,7 +5950,7 @@ export interface operations {
                 since?: number;
                 /** @description Server startup epoch received from the previous hello frame; a mismatch forces a full snapshot reset */
                 epoch?: string;
-                /** @description Optional comma-separated topic filter (status,browser.event,downloads,safety,claude.accounts,diagnostics,ide.status,ide.sessions) */
+                /** @description Optional comma-separated topic filter (status,browser.event,downloads,safety,claude.accounts,diagnostics,ide.status,ide.sessions,secure_login_state) */
                 topics?: string;
             };
             header?: never;
@@ -10059,7 +10360,10 @@ export interface operations {
     };
     getVNCCredentials: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Optional viewer mode; set to secure-login for the in-VM clean Firefox login pod (disables pixel_wheel and dynamic_scale) */
+                mode?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -10077,6 +10381,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

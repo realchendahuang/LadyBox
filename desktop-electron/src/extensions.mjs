@@ -17,8 +17,45 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import * as zlib from "node:zlib";
+import { FORBIDDEN_EXTENSION_PERMISSIONS } from "./policy.mjs";
 
 const EXTENSION_ID_RE = /^[a-p]{32}$/;
+const FORBIDDEN_EXTENSION_PERMISSIONS_LOWER = new Set(
+  [...FORBIDDEN_EXTENSION_PERMISSIONS].map((p) => p.toLowerCase()),
+);
+
+/**
+ * Inspects manifest `permissions` and `optional_permissions` for leak-enabling
+ * Chrome extension privileges that could override proxy/WebRTC/native boundaries.
+ */
+export function findForbiddenExtensionPermissions(manifest) {
+  if (!manifest || typeof manifest !== "object") return [];
+  const candidates = [
+    ...(Array.isArray(manifest.permissions) ? manifest.permissions : []),
+    ...(Array.isArray(manifest.optional_permissions) ? manifest.optional_permissions : []),
+  ];
+  const matched = [];
+  const seen = new Set();
+  for (const perm of candidates) {
+    if (typeof perm !== "string") continue;
+    const trimmed = perm.trim();
+    const lower = trimmed.toLowerCase();
+    if (FORBIDDEN_EXTENSION_PERMISSIONS_LOWER.has(lower) && !seen.has(lower)) {
+      seen.add(lower);
+      matched.push(trimmed);
+    }
+  }
+  return matched;
+}
+
+function assertSafeExtensionManifest(manifest) {
+  const forbidden = findForbiddenExtensionPermissions(manifest);
+  if (forbidden.length > 0) {
+    throw new Error(
+      `扩展请求了禁止的高危权限（${forbidden.join("、")}），可能绕过代理或破坏防泄露隔离，已拒绝加载`,
+    );
+  }
+}
 export const EXTENSION_UPLOAD_LIMIT = 32 << 20;
 export const EXTENSION_EXTRACTED_LIMIT = 128 << 20;
 const MAX_EXTENSION_ENTRIES = 4000;
@@ -392,6 +429,7 @@ export async function extractExtensionZip(
   if (!manifest || typeof manifest !== "object" || Array.isArray(manifest) || !manifest.name || !manifest.version) {
     throw new Error("manifest.json 缺少有效的 name 或 version 字段");
   }
+  assertSafeExtensionManifest(manifest);
   return {
     relative: found.rel === "." ? "." : found.rel.replace(/\\/g, "/"),
     name: String(manifest.name || "").slice(0, 120),
@@ -471,6 +509,18 @@ export class HostExtensionsManager {
     return resolved;
   }
 
+  _assertPackageManifestSafe(extDir) {
+    const manifestPath = join(extDir, "manifest.json");
+    if (!existsSync(manifestPath)) return;
+    let manifest;
+    try {
+      manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    } catch {
+      throw new Error("manifest.json 不是有效的 UTF-8 JSON 文件");
+    }
+    assertSafeExtensionManifest(manifest);
+  }
+
   async restoreForSession(ses) {
     if (!ses) return;
     const api = getExtensionsApi(ses);
@@ -479,7 +529,9 @@ export class HostExtensionsManager {
       if (!entry.enabled) continue;
       if (loaded.has(entry.id)) continue;
       try {
-        await api.load(this._packagePath(entry));
+        const pkgPath = this._packagePath(entry);
+        this._assertPackageManifestSafe(pkgPath);
+        await api.load(pkgPath);
         entry.error = "";
       } catch (error) {
         entry.error = String(error?.message || "扩展未能加载，请检查扩展文件或重新安装").slice(0, 200);
@@ -593,10 +645,12 @@ export class HostExtensionsManager {
 
     const record = this.records.get(input.id);
     if (mode === "enable" && record) {
+      const pkgPath = this._packagePath(record);
+      this._assertPackageManifestSafe(pkgPath);
       for (const ses of activeSessions) {
         const api = getExtensionsApi(ses);
         if (!api.list().some((e) => e.id === record.id)) {
-          await api.load(this._packagePath(record));
+          await api.load(pkgPath);
         }
       }
       record.enabled = true;

@@ -18,6 +18,7 @@ export interface ToneDescriptionsProps extends Omit<React.HTMLAttributes<HTMLDiv
   columns?: 1 | 2 | 3 | 4;
   layout?: "horizontal" | "vertical";
   bordered?: boolean;
+  compact?: boolean;
 }
 
 export const ToneDescriptions = React.forwardRef<HTMLDivElement, ToneDescriptionsProps>(
@@ -29,6 +30,7 @@ export const ToneDescriptions = React.forwardRef<HTMLDivElement, ToneDescription
       columns = 2,
       layout = "vertical",
       bordered = true,
+      compact = false,
       className = "",
       style,
       ...rest
@@ -51,6 +53,7 @@ export const ToneDescriptions = React.forwardRef<HTMLDivElement, ToneDescription
     return (
       <div
         ref={ref}
+        data-slot="descriptions"
         style={{ fontFamily: "var(--tone-font-sans)", ...style }}
         className={toneCn(
           "min-w-0",
@@ -70,7 +73,7 @@ export const ToneDescriptions = React.forwardRef<HTMLDivElement, ToneDescription
             )}
           >
             {title && (
-              <div className="text-[length:var(--tone-text-base)] font-semibold tracking-[-0.015em] text-[var(--tone-ink)]">
+              <div className="text-[length:var(--tone-text-base)] font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)]">
                 {title}
               </div>
             )}
@@ -82,7 +85,7 @@ export const ToneDescriptions = React.forwardRef<HTMLDivElement, ToneDescription
             className={toneCn(
               "m-0 grid",
               gridColsClass[columns],
-              bordered ? "-mt-px -ml-px" : "gap-x-6 gap-y-4",
+              bordered ? "-mt-px -ml-px" : compact ? "gap-x-3 gap-y-1.5" : "gap-x-6 gap-y-4",
             )}
           >
             {items.map((item, idx) => (
@@ -94,16 +97,29 @@ export const ToneDescriptions = React.forwardRef<HTMLDivElement, ToneDescription
                   layout === "horizontal"
                     ? "flex items-baseline justify-between gap-4"
                     : "flex flex-col gap-1",
-                  bordered && "border-t border-l border-[var(--tone-border-subtle)] px-4 py-3",
+                  bordered &&
+                    (compact
+                      ? "border-t border-l border-[var(--tone-border-subtle)] px-3 py-2"
+                      : "border-t border-l border-[var(--tone-border-subtle)] px-4 py-3"),
                 )}
               >
-                <dt className="shrink-0 text-[length:var(--tone-text-sm)] font-medium text-[var(--tone-ink-muted)]">
+                <dt
+                  className={toneCn(
+                    "shrink-0 font-medium text-[var(--tone-ink-muted)]",
+                    compact
+                      ? "text-[length:var(--tone-text-xs)]"
+                      : "text-[length:var(--tone-text-sm)]",
+                  )}
+                >
                   {item.label}
                 </dt>
                 <dd
                   style={item.mono ? { fontFamily: "var(--tone-font-mono)" } : undefined}
                   className={toneCn(
-                    "tone-tabular m-0 min-w-0 text-[length:var(--tone-text-caption)] font-medium text-[var(--tone-ink)]",
+                    "tone-tabular m-0 min-w-0 break-words text-[var(--tone-ink)]",
+                    compact
+                      ? "text-[length:var(--tone-text-xs)] font-normal"
+                      : "text-[length:var(--tone-text-caption)] font-medium",
                     layout === "horizontal" && "text-right",
                   )}
                 >

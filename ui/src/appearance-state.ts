@@ -81,11 +81,11 @@ export interface ThemeVariableKnobsInput {
 
 export const TONE_ACCENT_OPTIONS: ReadonlyArray<{ value: ToneAccentPreset; label: string }> = [
   { value: "terracotta", label: "赤陶" },
+  { value: "obsidian", label: "曜石" },
   { value: "cobalt", label: "钴蓝" },
   { value: "forest", label: "松绿" },
   { value: "indigo", label: "靛蓝" },
   { value: "crimson", label: "绯红" },
-  { value: "obsidian", label: "曜石" },
 ];
 
 export const DH_ACCENT_OPTIONS = TONE_ACCENT_OPTIONS;
@@ -167,7 +167,7 @@ function parseToneAccent(value: unknown): ToneAccentPreset | undefined {
   return LEGACY_ACCENT_MAP[value];
 }
 
-/** Normalizes canonical Tone v12 Flexoki accents and legacy persisted accent identifiers. */
+/** Normalizes canonical Tone v1.2.1 accents (default Claude Orange `terracotta`) and legacy identifiers. */
 export function normalizeToneAccent(value: unknown): ToneAccentPreset {
   return parseToneAccent(value) ?? "terracotta";
 }
@@ -208,41 +208,52 @@ interface ToneAccentPalette {
   selectionBg: string;
   ring: string;
   chart4: string;
+  switchThumbChecked: string;
+  switchThumbCheckedShadow: string;
 }
+
+const CHROMATIC_SWITCH_THUMB_SHADOW =
+  "0 1px 3px rgba(26, 26, 23, 0.24), 0 0.5px 1px rgba(26, 26, 23, 0.14), 0 0 0 0.5px rgba(26, 26, 23, 0.08), inset 0 0.5px 0 rgba(255, 255, 255, 0.92)";
+const DARK_OBSIDIAN_SWITCH_THUMB_SHADOW =
+  "0 1px 2.5px rgba(0, 0, 0, 0.28), 0 0.5px 1px rgba(0, 0, 0, 0.16), inset 0 0.5px 0 rgba(255, 255, 255, 0.14)";
 
 const TONE_ACCENT_PALETTES: Readonly<
   Record<ToneAccentPreset, Record<ThemeVariant, ToneAccentPalette>>
 > = {
   terracotta: {
     light: {
-      accent: "#cc3a1d",
-      solid: "#cc3a1d",
-      solidHover: "#b73116",
-      active: "#a32911",
+      accent: "#ba5b3c",
+      solid: "#ac4f30",
+      solidHover: "#983d1d",
+      active: "#882e0b",
       inkOnAccent: "#ffffff",
-      hover: "#9c220c",
-      ink: "#b92c11",
-      soft: "#feebe7",
-      border: "#f9c6bc",
-      selected: "rgba(204, 58, 29, 0.09)",
-      selectionBg: "rgba(204, 58, 29, 0.16)",
-      ring: "rgba(204, 58, 29, 0.3)",
-      chart4: "#e54d2e",
+      hover: "#983d1d",
+      ink: "#ac4f30",
+      soft: "#ffefea",
+      border: "#f7cabc",
+      selected: "rgba(186, 91, 60, 0.09)",
+      selectionBg: "rgba(186, 91, 60, 0.16)",
+      ring: "rgba(186, 91, 60, 0.28)",
+      chart4: "#ba5b3c",
+      switchThumbChecked: "#ffffff",
+      switchThumbCheckedShadow: CHROMATIC_SWITCH_THUMB_SHADOW,
     },
     dark: {
-      accent: "#c43519",
-      solid: "#c43519",
-      solidHover: "#d33e20",
-      active: "#a32911",
-      inkOnAccent: "#ffffff",
-      hover: "#ffad99",
-      ink: "#ff977d",
-      soft: "rgba(204, 58, 29, 0.18)",
-      border: "rgba(229, 77, 46, 0.36)",
-      selected: "rgba(229, 77, 46, 0.16)",
-      selectionBg: "rgba(229, 77, 46, 0.24)",
-      ring: "rgba(255, 151, 125, 0.38)",
-      chart4: "#e54d2e",
+      accent: "#d27f65",
+      solid: "#d27f65",
+      solidHover: "#e2947b",
+      active: "#c17056",
+      inkOnAccent: "#101010",
+      hover: "#e2947b",
+      ink: "#e19982",
+      soft: "rgba(210, 127, 101, 0.15)",
+      border: "rgba(210, 127, 101, 0.34)",
+      selected: "rgba(210, 127, 101, 0.16)",
+      selectionBg: "rgba(210, 127, 101, 0.24)",
+      ring: "rgba(210, 127, 101, 0.36)",
+      chart4: "#d27f65",
+      switchThumbChecked: "#ffffff",
+      switchThumbCheckedShadow: CHROMATIC_SWITCH_THUMB_SHADOW,
     },
   },
   cobalt: {
@@ -253,13 +264,15 @@ const TONE_ACCENT_PALETTES: Readonly<
       active: "#0863b5",
       inkOnAccent: "#ffffff",
       hover: "#005eb0",
-      ink: "#0863b5",
+      ink: "#1d5796",
       soft: "#e6f4fe",
       border: "#acd8fc",
       selected: "rgba(0, 144, 255, 0.09)",
       selectionBg: "rgba(0, 144, 255, 0.16)",
       ring: "rgba(0, 111, 202, 0.3)",
       chart4: "#0090ff",
+      switchThumbChecked: "#ffffff",
+      switchThumbCheckedShadow: CHROMATIC_SWITCH_THUMB_SHADOW,
     },
     dark: {
       accent: "#0068c0",
@@ -275,6 +288,8 @@ const TONE_ACCENT_PALETTES: Readonly<
       selectionBg: "rgba(0, 144, 255, 0.24)",
       ring: "rgba(112, 184, 255, 0.38)",
       chart4: "#0090ff",
+      switchThumbChecked: "#ffffff",
+      switchThumbCheckedShadow: CHROMATIC_SWITCH_THUMB_SHADOW,
     },
   },
   forest: {
@@ -292,6 +307,8 @@ const TONE_ACCENT_PALETTES: Readonly<
       selectionBg: "rgba(41, 163, 131, 0.16)",
       ring: "rgba(26, 126, 100, 0.3)",
       chart4: "#29a383",
+      switchThumbChecked: "#ffffff",
+      switchThumbCheckedShadow: CHROMATIC_SWITCH_THUMB_SHADOW,
     },
     dark: {
       accent: "#17785e",
@@ -307,6 +324,8 @@ const TONE_ACCENT_PALETTES: Readonly<
       selectionBg: "rgba(41, 163, 131, 0.24)",
       ring: "rgba(31, 216, 164, 0.36)",
       chart4: "#29a383",
+      switchThumbChecked: "#ffffff",
+      switchThumbCheckedShadow: CHROMATIC_SWITCH_THUMB_SHADOW,
     },
   },
   indigo: {
@@ -317,13 +336,15 @@ const TONE_ACCENT_PALETTES: Readonly<
       active: "#4747b8",
       inkOnAccent: "#ffffff",
       hover: "#5151cd",
-      ink: "#5753c6",
+      ink: "#524ec2",
       soft: "#f0f1fe",
       border: "#cbd1fb",
       selected: "rgba(91, 91, 214, 0.09)",
       selectionBg: "rgba(91, 91, 214, 0.16)",
       ring: "rgba(91, 91, 214, 0.3)",
       chart4: "#5b5bd6",
+      switchThumbChecked: "#ffffff",
+      switchThumbCheckedShadow: CHROMATIC_SWITCH_THUMB_SHADOW,
     },
     dark: {
       accent: "#5858d2",
@@ -339,6 +360,8 @@ const TONE_ACCENT_PALETTES: Readonly<
       selectionBg: "rgba(91, 91, 214, 0.24)",
       ring: "rgba(177, 169, 255, 0.38)",
       chart4: "#5b5bd6",
+      switchThumbChecked: "#ffffff",
+      switchThumbCheckedShadow: CHROMATIC_SWITCH_THUMB_SHADOW,
     },
   },
   crimson: {
@@ -356,6 +379,8 @@ const TONE_ACCENT_PALETTES: Readonly<
       selectionBg: "rgba(229, 72, 77, 0.16)",
       ring: "rgba(206, 45, 50, 0.3)",
       chart4: "#e5484d",
+      switchThumbChecked: "#ffffff",
+      switchThumbCheckedShadow: CHROMATIC_SWITCH_THUMB_SHADOW,
     },
     dark: {
       accent: "#c6292e",
@@ -371,38 +396,44 @@ const TONE_ACCENT_PALETTES: Readonly<
       selectionBg: "rgba(229, 72, 77, 0.24)",
       ring: "rgba(255, 149, 146, 0.38)",
       chart4: "#e5484d",
+      switchThumbChecked: "#ffffff",
+      switchThumbCheckedShadow: CHROMATIC_SWITCH_THUMB_SHADOW,
     },
   },
   obsidian: {
     light: {
-      accent: "#1a1a17",
-      solid: "#1a1a17",
-      solidHover: "#2e2e2a",
-      active: "#111110",
+      accent: "#171615",
+      solid: "#171615",
+      solidHover: "#2d2b29",
+      active: "#101010",
       inkOnAccent: "#fdfdfc",
-      hover: "#2e2e2a",
-      ink: "#1a1a17",
-      soft: "#f3f3f2",
-      border: "#d8d8d3",
-      selected: "rgba(26, 26, 23, 0.07)",
-      selectionBg: "rgba(26, 26, 23, 0.14)",
-      ring: "rgba(26, 26, 23, 0.22)",
-      chart4: "#2e2d2a",
+      hover: "#2d2b29",
+      ink: "#171615",
+      soft: "#f5f4f2",
+      border: "#d8d5d0",
+      selected: "rgba(23, 22, 21, 0.06)",
+      selectionBg: "rgba(23, 22, 21, 0.14)",
+      ring: "rgba(23, 22, 21, 0.22)",
+      chart4: "#171615",
+      switchThumbChecked: "#ffffff",
+      switchThumbCheckedShadow: CHROMATIC_SWITCH_THUMB_SHADOW,
     },
     dark: {
-      accent: "#f0f0ec",
-      solid: "#f0f0ec",
-      solidHover: "#deded8",
-      active: "#ffffff",
-      inkOnAccent: "#111110",
-      hover: "#deded8",
-      ink: "#f0f0ec",
-      soft: "rgba(240, 240, 236, 0.1)",
-      border: "rgba(240, 240, 236, 0.22)",
-      selected: "rgba(240, 240, 236, 0.13)",
-      selectionBg: "rgba(240, 240, 236, 0.2)",
-      ring: "rgba(240, 240, 236, 0.28)",
-      chart4: "#cfcdc6",
+      accent: "#f5f4f2",
+      solid: "#f5f4f2",
+      solidHover: "#e2dfd9",
+      active: "#d7d4cf",
+      inkOnAccent: "#101010",
+      hover: "#ffffff",
+      ink: "#f5f4f2",
+      soft: "rgba(245, 244, 242, 0.1)",
+      border: "rgba(245, 244, 242, 0.22)",
+      selected: "rgba(245, 244, 242, 0.1)",
+      selectionBg: "rgba(245, 244, 242, 0.2)",
+      ring: "rgba(245, 244, 242, 0.28)",
+      chart4: "#f5f4f2",
+      switchThumbChecked: "#101010",
+      switchThumbCheckedShadow: DARK_OBSIDIAN_SWITCH_THUMB_SHADOW,
     },
   },
 };
@@ -442,23 +473,25 @@ export interface ThemeGroupEntry {
 }
 
 export const systemUIFont =
-  '"Tone CJK Sans", "Geist Variable", "Geist", "Noto Sans SC", "Tone CJK Fallback", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif';
+  '"Tone CJK Sans", "Tone Sans", "InterVariable", "Inter Variable", "Inter", "MiSans VF", "MiSans", "HarmonyOS Sans", "HarmonyOS Sans SC", "OPPO Sans 4.0", "Tone CJK Local", "Tone CJK Fallback", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif';
+export const systemDisplayFont =
+  '"Tone CJK Sans", "Tone Display", "Instrument Sans Variable", "Instrument Sans", "Tone Sans", "InterVariable", "Inter Variable", "Inter", "MiSans VF", "MiSans", "HarmonyOS Sans", "HarmonyOS Sans SC", "OPPO Sans 4.0", "Tone CJK Local", "Tone CJK Fallback", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif';
 export const systemCodeFont =
-  '"Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", monospace';
+  '"Tone Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Tone CJK Sans", "MiSans VF", "MiSans", "HarmonyOS Sans", "PingFang SC", "Microsoft YaHei UI", monospace';
 
 const fallbackLightCodex: ThemePresetDefinition = presets.light.codex ?? {
-  accent: "#cc3a1d",
+  accent: "#ba5b3c",
   surface: "#fdfdfc",
-  ink: "#1a1a17",
+  ink: "#171615",
   contrast: 45,
   colors: {},
   terminal: {},
 };
 
 const fallbackDarkCodex: ThemePresetDefinition = presets.dark.codex ?? {
-  accent: "#c43519",
-  surface: "#111110",
-  ink: "#f0f0ec",
+  accent: "#d27f65",
+  surface: "#101010",
+  ink: "#f5f4f2",
   contrast: 60,
   colors: {},
   terminal: {},
@@ -612,6 +645,156 @@ const legacyDahuangDarkColors: Readonly<Record<string, string>> = {
   inactive: "#8e8e96",
 };
 
+const legacyToneSandV1LightColors: Readonly<Record<string, string>> = {
+  chrome: "#f9f9f8",
+  chromeDark: "#f3f3f2",
+  sidebar: "#f9f9f8",
+  sidebarInk: "#1a1a17",
+  toolbar: "#ffffff",
+  toolbarInk: "#1a1a17",
+  strong: "#111110",
+  muted: "#5b5a55",
+  line: "#e3e3e0",
+  input: "#ffffff",
+  hover: "#f3f3f2",
+  selected: "#feebe7",
+  selection: "#f9c6bc",
+  button: "#1a1a17",
+  buttonInk: "#fdfdfc",
+  accentInk: "#ffffff",
+  link: "#b92c11",
+  focus: "#cc3a1d",
+  success: "#156f57",
+  warning: "#945400",
+  danger: "#ce2d32",
+  inactive: "#6e6d68",
+};
+
+const legacyToneSandV1DarkColors: Readonly<Record<string, string>> = {
+  chrome: "#151514",
+  chromeDark: "#1c1c1a",
+  sidebar: "#181817",
+  sidebarInk: "#f0f0ec",
+  toolbar: "#151514",
+  toolbarInk: "#f0f0ec",
+  strong: "#ffffff",
+  muted: "#adaba3",
+  line: "#2e2d2a",
+  input: "#161615",
+  hover: "#222220",
+  selected: "#2e2d2a",
+  selection: "#4a231c",
+  button: "#f0f0ec",
+  buttonInk: "#111110",
+  accentInk: "#ffffff",
+  link: "#ff977d",
+  focus: "#ff977d",
+  success: "#1fd8a4",
+  warning: "#ffca16",
+  danger: "#ff9592",
+  inactive: "#8d8b83",
+};
+
+const legacyToneSandV2LightColors: Readonly<Record<string, string>> = {
+  chrome: "#f9f9f8",
+  chromeDark: "#f3f3f2",
+  sidebar: "#f9f9f8",
+  sidebarInk: "#1a1a17",
+  toolbar: "#ffffff",
+  toolbarInk: "#1a1a17",
+  strong: "#111110",
+  muted: "#52514c",
+  line: "#ecece9",
+  input: "#ffffff",
+  hover: "#f3f3f2",
+  selected: "#feebe7",
+  selection: "#f9c6bc",
+  button: "#1a1a17",
+  buttonInk: "#fdfdfc",
+  accentInk: "#ffffff",
+  link: "#b92c11",
+  focus: "#cc3a1d",
+  success: "#156f57",
+  warning: "#8a4f00",
+  danger: "#ce2d32",
+  inactive: "#666560",
+};
+
+const legacyToneSandV2DarkColors: Readonly<Record<string, string>> = {
+  chrome: "#141413",
+  chromeDark: "#131312",
+  sidebar: "#141413",
+  sidebarInk: "#f0f0ec",
+  toolbar: "#191918",
+  toolbarInk: "#f0f0ec",
+  strong: "#ffffff",
+  muted: "#b3b1a9",
+  line: "#252522",
+  input: "#141413",
+  hover: "#222220",
+  selected: "#2e2d2a",
+  selection: "#4a231c",
+  button: "#f0f0ec",
+  buttonInk: "#111110",
+  accentInk: "#ffffff",
+  link: "#ff977d",
+  focus: "#ff977d",
+  success: "#1fd8a4",
+  warning: "#ffca16",
+  danger: "#ff9592",
+  inactive: "#929088",
+};
+
+const legacyToneSandV3LightColors: Readonly<Record<string, string>> = {
+  chrome: "#f2f2ef",
+  chromeDark: "#eeeeea",
+  sidebar: "#f2f2ef",
+  sidebarInk: "#1a1a17",
+  toolbar: "#ffffff",
+  toolbarInk: "#1a1a17",
+  strong: "#111110",
+  muted: "#504f4a",
+  line: "#e6e6e1",
+  input: "#ffffff",
+  hover: "#eeeeea",
+  selected: "#eeeeea",
+  selection: "#d4d3cd",
+  button: "#1a1a17",
+  buttonInk: "#fdfdfc",
+  accentInk: "#fdfdfc",
+  link: "#1a1a17",
+  focus: "#1a1a17",
+  success: "#156f57",
+  warning: "#8a4f00",
+  danger: "#ce2d32",
+  inactive: "#63625d",
+};
+
+const legacyToneSandV3DarkColors: Readonly<Record<string, string>> = {
+  chrome: "#141413",
+  chromeDark: "#131312",
+  sidebar: "#141413",
+  sidebarInk: "#f0f0ec",
+  toolbar: "#191918",
+  toolbarInk: "#f0f0ec",
+  strong: "#ffffff",
+  muted: "#b3b1a9",
+  line: "#252522",
+  input: "#141413",
+  hover: "#222220",
+  selected: "#2e2d2a",
+  selection: "#3a3936",
+  button: "#f0f0ec",
+  buttonInk: "#111110",
+  accentInk: "#111110",
+  link: "#eeeeec",
+  focus: "#eeeeec",
+  success: "#1fd8a4",
+  warning: "#ffca16",
+  danger: "#ff9592",
+  inactive: "#929088",
+};
+
 function matchesLegacyMap(
   colors: Partial<Record<ThemeColorKey, string>> | undefined,
   legacyMap: Readonly<Record<string, string>>,
@@ -658,6 +841,36 @@ function isLegacyDefaultTheme(
     surface === (isLight ? "#ffffff" : "#09090b") &&
     ink === (isLight ? "#09090b" : "#fafafa") &&
     matchesLegacyMap(theme.colors, isLight ? legacyDahuangLightColors : legacyDahuangDarkColors)
+  ) {
+    return true;
+  }
+
+  // 4. Early Tone UI v12.0 Radix Sand snapshots (pre-alabaster canvas & pre-obsidian default accent)
+  if (
+    accent === (isLight ? "#cc3a1d" : "#c43519") &&
+    surface === (isLight ? "#fdfdfc" : "#111110") &&
+    ink === (isLight ? "#1a1a17" : "#f0f0ec") &&
+    (matchesLegacyMap(
+      theme.colors,
+      isLight ? legacyToneSandV1LightColors : legacyToneSandV1DarkColors,
+    ) ||
+      matchesLegacyMap(
+        theme.colors,
+        isLight ? legacyToneSandV2LightColors : legacyToneSandV2DarkColors,
+      ))
+  ) {
+    return true;
+  }
+
+  // 5. Previous Tone UI v12.0 obsidian-default Radix Sand snapshots (pre Claude Orange default)
+  if (
+    accent === (isLight ? "#1a1a17" : "#eeeeec") &&
+    surface === (isLight ? "#f7f7f5" : "#111110") &&
+    ink === (isLight ? "#1a1a17" : "#f0f0ec") &&
+    matchesLegacyMap(
+      theme.colors,
+      isLight ? legacyToneSandV3LightColors : legacyToneSandV3DarkColors,
+    )
   ) {
     return true;
   }
@@ -781,6 +994,11 @@ export function resolveFontFamily(font: string | undefined, fallback: string): s
 /** Resolves a custom UI font name while preserving the full CJK/system sans-serif fallback stack. */
 export function resolveUIFontFamily(font?: string): string {
   return resolveFontFamily(font, systemUIFont);
+}
+
+/** Resolves a custom display font name while preserving the Instrument Sans + CJK fallback stack. */
+export function resolveDisplayFontFamily(font?: string): string {
+  return resolveFontFamily(font, systemDisplayFont);
 }
 
 /** Resolves a custom code/terminal font name while preserving the full monospace fallback stack. */
@@ -935,7 +1153,7 @@ export function normalizeAppearance(
     typeof input.claudeFontSize === "number" &&
     Number.isFinite(input.claudeFontSize) &&
     input.claudeFontSize > 0
-      ? Math.min(22, Math.max(11, Math.round(input.claudeFontSize)))
+      ? Math.min(22, Math.max(12, Math.round(input.claudeFontSize)))
       : defaultAppearance.claudeFontSize;
   const usedThemeIds = new Set<string>();
   const customThemes: CustomThemeEntry[] = Array.isArray(input.customThemes)
@@ -1220,7 +1438,7 @@ export function themeVariables(
     "--link": accent,
     "--success": variant === "dark" ? "#1fd8a4" : "#156f57",
     "--danger": variant === "dark" ? "#ff9592" : "#ce2d32",
-    "--warning": variant === "dark" ? "#ffca16" : "#945400",
+    "--warning": variant === "dark" ? "#ffca16" : "#8a4f00",
     "--inactive": defaultSubtle,
     "--ui-font-family": resolveUIFontFamily(theme.fonts?.ui),
     "--code-font-family": resolveCodeFontFamily(theme.fonts?.code),
@@ -1246,7 +1464,7 @@ export function themeVariables(
   const resolvedSelected =
     variables["--selected"] || mix(surface, ink, variant === "dark" ? 0.14 : 0.095);
   const resolvedSuccess = variables["--success"] || (variant === "dark" ? "#1fd8a4" : "#156f57");
-  const resolvedWarning = variables["--warning"] || (variant === "dark" ? "#ffca16" : "#945400");
+  const resolvedWarning = variables["--warning"] || (variant === "dark" ? "#ffca16" : "#8a4f00");
   const resolvedDanger = variables["--danger"] || (variant === "dark" ? "#ff9592" : "#ce2d32");
   const resolvedButton = variables["--button"] || ink;
   const resolvedButtonInk = variables["--button-ink"] || surface;
@@ -1255,12 +1473,12 @@ export function themeVariables(
   const isToneSandLight =
     !isDarkSurface &&
     resolvedPaper.toLowerCase() === "#fdfdfc" &&
-    resolvedInk.toLowerCase() === "#1a1a17" &&
-    resolvedLine.toLowerCase() === "#e3e3e0";
+    resolvedInk.toLowerCase() === "#171615" &&
+    resolvedLine.toLowerCase() === "#eceae6";
   const isToneSandDark =
     isDarkSurface &&
-    resolvedPaper.toLowerCase() === "#111110" &&
-    resolvedChrome.toLowerCase() === "#151514";
+    resolvedPaper.toLowerCase() === "#101010" &&
+    resolvedChrome.toLowerCase() === "#161515";
   const isZincLight =
     !isDarkSurface &&
     resolvedPaper.toLowerCase() === "#ffffff" &&
@@ -1272,9 +1490,15 @@ export function themeVariables(
     resolvedChrome.toLowerCase() === "#111113";
   const elevatedBase =
     luminance(resolvedChrome) >= luminance(resolvedPaper) ? resolvedChrome : resolvedPaper;
-  const resolvedCard = isToneSandLight ? "#ffffff" : isDarkSurface ? resolvedChrome : resolvedPaper;
+  const resolvedCard = isToneSandDark
+    ? "#1b1a19"
+    : isToneSandLight
+      ? "#ffffff"
+      : isDarkSurface
+        ? resolvedChrome
+        : resolvedPaper;
   const resolvedElevated = isToneSandDark
-    ? "#222220"
+    ? "#232221"
     : isToneSandLight
       ? "#ffffff"
       : isZincObsidian
@@ -1282,20 +1506,20 @@ export function themeVariables(
         : variant === "light" && !isDarkSurface
           ? mix(resolvedPaper, "#ffffff", 0.78)
           : mix(elevatedBase, "#ffffff", 0.043);
-  const resolvedPopover = isToneSandDark ? "#191918" : resolvedElevated;
+  const resolvedPopover = isToneSandDark ? "#201f1e" : resolvedElevated;
   const resolvedSecondary = isToneSandDark
-    ? "#222220"
+    ? "#232221"
     : isToneSandLight
-      ? "#f3f3f2"
+      ? "#f5f4f2"
       : isZincObsidian
         ? "#27272a"
         : isDarkSurface
           ? mix(resolvedChrome, resolvedInk, 0.1)
           : resolvedChromeDark;
   const resolvedMutedBg = isToneSandDark
-    ? "rgba(240, 240, 236, 0.08)"
+    ? "rgba(245, 244, 242, 0.08)"
     : isToneSandLight
-      ? "rgba(26, 26, 23, 0.05)"
+      ? "rgba(23, 22, 21, 0.05)"
       : resolvedSecondary;
 
   const isHighContrast = isHighContrastTheme({ preset: theme.preset, contrast });
@@ -1364,18 +1588,43 @@ export function themeVariables(
       : "#ce2d32";
   const resolvedDangerOnSolid = isAccessiblePreset ? bestContrastInk(resolvedDanger) : "#ffffff";
   const resolvedBorderStrong = isToneSandDark
-    ? "#3e3d39"
+    ? "#43403d"
     : isToneSandLight
-      ? "#d8d8d3"
+      ? "#d8d5d0"
       : isZincObsidian
         ? "rgba(255, 255, 255, 0.18)"
         : isZincLight
           ? "#d4d4d8"
           : mix(resolvedLine, resolvedInk, 0.14);
-  const resolvedSpecularTop = isDarkSurface
-    ? "inset 0 1px 0 0 rgba(255, 255, 255, 0.075)"
-    : "inset 0 1px 0 0 rgba(255, 255, 255, 0.9)";
+  const resolvedBorderControl = isToneSandDark
+    ? "#706d68"
+    : isToneSandLight
+      ? "#8c8984"
+      : isZincObsidian
+        ? "#71717a"
+        : isZincLight
+          ? "#8e8e96"
+          : ensureContrast(
+              mix(resolvedLine, resolvedInk, 0.38),
+              resolvedInk,
+              [resolvedPaper, resolvedCard],
+              3.0,
+            );
+  const resolvedBorderHover = isToneSandDark
+    ? "#88847e"
+    : isToneSandLight
+      ? "#716e69"
+      : isZincObsidian
+        ? "#8e8e96"
+        : isZincLight
+          ? "#71717a"
+          : mix(resolvedBorderControl, resolvedInk, 0.22);
+  const resolvedSpecularTop = isDarkSurface ? "inset 0 1px 0 rgba(255, 255, 255, 0.055)" : "none";
+  const resolvedBevelSolid = isDarkSurface
+    ? "0 1px 2px rgba(0, 0, 0, 0.34)"
+    : "0 1px 2px rgba(26, 26, 23, 0.08)";
   const resolvedFontSans = variables["--ui-font-family"] ?? systemUIFont;
+  const resolvedFontDisplay = resolveDisplayFontFamily(theme.fonts?.ui);
   const resolvedFontMono = variables["--code-font-family"] ?? systemCodeFont;
 
   const tonePalette: Record<string, string> = {
@@ -1384,14 +1633,14 @@ export function themeVariables(
     "--tone-bg-card": resolvedCard,
     "--tone-bg-sidebar": variables["--sidebar"],
     "--tone-bg-recessed": isToneSandDark
-      ? "#1c1c1a"
+      ? "#141413"
       : isToneSandLight
-        ? "#f3f3f2"
+        ? "#f5f4f2"
         : isZincObsidian
           ? "#0c0c0e"
           : resolvedChrome,
     "--tone-bg-subtle": isToneSandDark
-      ? "#181817"
+      ? "#161515"
       : isToneSandLight
         ? "#f9f9f8"
         : isZincObsidian
@@ -1402,43 +1651,43 @@ export function themeVariables(
     "--tone-bg-popover": resolvedPopover,
     "--tone-bg-input": resolvedInput,
     "--tone-bg-hover": isToneSandDark
-      ? "rgba(240, 240, 236, 0.065)"
+      ? "rgba(245, 244, 242, 0.065)"
       : isToneSandLight
-        ? "rgba(26, 26, 23, 0.045)"
+        ? "rgba(23, 22, 21, 0.04)"
         : isZincObsidian
           ? "rgba(255, 255, 255, 0.055)"
           : isZincLight
             ? "rgba(9, 9, 11, 0.04)"
             : resolvedHover,
     "--tone-bg-selected": isToneSandDark
-      ? "rgba(229, 77, 46, 0.16)"
+      ? "rgba(210, 127, 101, 0.16)"
       : isToneSandLight
-        ? "rgba(204, 58, 29, 0.09)"
+        ? "rgba(186, 91, 60, 0.09)"
         : isZincObsidian
           ? "rgba(255, 255, 255, 0.09)"
           : resolvedSelected,
     "--tone-bg-active": isToneSandDark
-      ? "rgba(240, 240, 236, 0.11)"
+      ? "rgba(245, 244, 242, 0.11)"
       : isToneSandLight
-        ? "rgba(26, 26, 23, 0.08)"
+        ? "rgba(23, 22, 21, 0.08)"
         : isZincObsidian
           ? "rgba(255, 255, 255, 0.12)"
           : isZincLight
             ? "rgba(9, 9, 11, 0.07)"
             : resolvedSelected,
     "--tone-bg-bubble": isToneSandDark
-      ? "#1b1b19"
+      ? "#201f1e"
       : isToneSandLight
-        ? "#f3f3f2"
+        ? "#f5f4f2"
         : isZincObsidian
           ? "#18181b"
           : resolvedSecondary,
 
     "--tone-ink": resolvedInk,
     "--tone-ink-secondary": isToneSandDark
-      ? "#cfcdc6"
+      ? "#d7d4cf"
       : isToneSandLight
-        ? "#4e4d49"
+        ? "#363432"
         : isZincObsidian
           ? "#d4d4d8"
           : isZincLight
@@ -1449,9 +1698,9 @@ export function themeVariables(
 
     "--tone-primary": resolvedButton,
     "--tone-primary-hover": isToneSandDark
-      ? "#deded8"
+      ? "#e2dfd9"
       : isToneSandLight
-        ? "#2e2e2a"
+        ? "#2d2b29"
         : isZincObsidian
           ? "#e4e4e7"
           : isZincLight
@@ -1460,7 +1709,7 @@ export function themeVariables(
     "--tone-primary-active": isToneSandDark
       ? "#ffffff"
       : isToneSandLight
-        ? "#111110"
+        ? "#101010"
         : isZincObsidian
           ? "#ffffff"
           : isZincLight
@@ -1470,9 +1719,9 @@ export function themeVariables(
 
     "--tone-secondary": resolvedSecondary,
     "--tone-secondary-hover": isToneSandDark
-      ? "#2d2c29"
+      ? "#43403d"
       : isToneSandLight
-        ? "#e9e9e6"
+        ? "#eceae6"
         : isZincObsidian
           ? "#3f3f46"
           : isZincLight
@@ -1482,69 +1731,63 @@ export function themeVariables(
 
     "--tone-accent": resolvedAccent,
     "--tone-accent-hover": isToneSandDark
-      ? "#ffad99"
+      ? "#e2947b"
       : isToneSandLight
-        ? "#9c220c"
+        ? "#983d1d"
         : isDarkSurface
           ? mix(resolvedAccent, "#ffffff", 0.16)
           : mix(resolvedAccent, "#000000", 0.16),
     "--tone-accent-ink": resolvedLink,
     "--tone-accent-soft": isToneSandDark
-      ? "rgba(204, 58, 29, 0.18)"
+      ? "rgba(210, 127, 101, 0.15)"
       : isToneSandLight
-        ? "#feebe7"
+        ? "#ffefea"
         : isDarkSurface
           ? hexToRgba(resolvedAccent, 0.14)
           : mix(resolvedAccent, resolvedPaper, 0.91),
     "--tone-accent-border": isToneSandDark
-      ? "rgba(229, 77, 46, 0.36)"
+      ? "rgba(210, 127, 101, 0.34)"
       : isToneSandLight
-        ? "#f9c6bc"
+        ? "#f7cabc"
         : isDarkSurface
           ? hexToRgba(resolvedAccent, 0.3)
           : mix(resolvedAccent, resolvedPaper, 0.72),
     "--tone-ring": isToneSandDark
-      ? "rgba(255, 151, 125, 0.38)"
+      ? "rgba(210, 127, 101, 0.36)"
       : isToneSandLight
-        ? "rgba(204, 58, 29, 0.3)"
+        ? "rgba(186, 91, 60, 0.28)"
         : hexToRgba(resolvedAccent, isDarkSurface ? 0.35 : 0.28),
     "--tone-shadow-focus": `0 0 0 2px ${resolvedPaper}, 0 0 0 4px ${resolvedAccent}, 0 0 0 6px ${hexToRgba(resolvedAccent, isDarkSurface ? 0.22 : 0.18)}`,
 
-    "--tone-chart-1": isDarkSurface ? "#f0f0ec" : "#1a1a17",
-    "--tone-chart-2": isDarkSurface ? "#a8a69e" : "#65645f",
-    "--tone-chart-3": isDarkSurface ? "#706f6c" : "#a1a09a",
-    "--tone-chart-4": isToneSandLight || isToneSandDark ? "#e54d2e" : resolvedAccent,
+    "--tone-chart-1": isDarkSurface ? "#f5f4f2" : "#171615",
+    "--tone-chart-2": isDarkSurface ? "#b7b4ae" : "#504e4b",
+    "--tone-chart-3": isDarkSurface ? "#706d68" : "#8c8984",
+    "--tone-chart-4": isToneSandDark ? "#d27f65" : isToneSandLight ? "#ba5b3c" : resolvedAccent,
     "--tone-chart-5": "#29a383",
 
     "--tone-border": isZincObsidian ? "rgba(255, 255, 255, 0.1)" : resolvedLine,
     "--tone-border-subtle": isToneSandDark
-      ? "rgba(240, 240, 236, 0.075)"
+      ? "rgba(245, 244, 242, 0.06)"
       : isToneSandLight
-        ? "rgba(26, 26, 23, 0.06)"
+        ? "rgba(23, 22, 21, 0.055)"
         : isZincObsidian
           ? "rgba(255, 255, 255, 0.065)"
           : isZincLight
             ? "#f4f4f5"
             : mix(resolvedLine, resolvedPaper, 0.45),
-    "--tone-border-control": resolvedBorderStrong,
+    "--tone-border-control": resolvedBorderControl,
     "--tone-border-strong": resolvedBorderStrong,
-    "--tone-border-hover": isToneSandDark
-      ? "#52504b"
-      : isToneSandLight
-        ? "#c5c4be"
-        : isZincObsidian
-          ? "rgba(255, 255, 255, 0.24)"
-          : isZincLight
-            ? "#a1a1aa"
-            : mix(resolvedLine, resolvedInk, 0.32),
+    "--tone-border-hover": resolvedBorderHover,
 
     "--tone-scrim": isDarkSurface ? "rgba(0, 0, 0, 0.58)" : "rgba(17, 17, 16, 0.24)",
     "--tone-shadow-xs": isDarkSurface
-      ? "inset 0 1px 0 0 rgba(255, 255, 255, 0.055), 0 1px 2px rgba(0, 0, 0, 0.36)"
-      : "0 0 0 1px rgba(26, 26, 23, 0.055), 0 1px 2px rgba(26, 26, 23, 0.045)",
+      ? "0 1px 2px rgba(0, 0, 0, 0.28)"
+      : "0 1px 2px rgba(26, 26, 23, 0.032)",
     "--tone-shadow-sm": isDarkSurface
-      ? "inset 0 1px 0 0 rgba(255, 255, 255, 0.065), 0 2px 8px rgba(0, 0, 0, 0.44)"
-      : "0 0 0 1px rgba(26, 26, 23, 0.065), 0 2px 8px -2px rgba(26, 26, 23, 0.07), 0 1px 2px -1px rgba(26, 26, 23, 0.04)",
+      ? "0 2px 8px rgba(0, 0, 0, 0.36)"
+      : "0 2px 8px -2px rgba(26, 26, 23, 0.06), 0 1px 2px -1px rgba(26, 26, 23, 0.035)",
+    "--tone-bevel-primary": resolvedBevelSolid,
+    "--tone-bevel-solid": resolvedBevelSolid,
 
     "--tone-success": isToneSandLight
       ? "#1a7e64"
@@ -1554,50 +1797,55 @@ export function themeVariables(
           ? "#16a34a"
           : resolvedSuccess,
     "--tone-success-ink": isToneSandDark
-      ? "#1fd8a4"
+      ? "#75c3a8"
       : isToneSandLight
-        ? "#156f57"
+        ? "#006e56"
         : isZincObsidian
           ? "#6ee7b7"
           : resolvedSuccess,
-    "--tone-warning":
-      isToneSandLight || isToneSandDark ? "#ffc53d" : isZincLight ? "#d97706" : resolvedWarning,
-    "--tone-warning-ink": isToneSandDark
-      ? "#ffca16"
+    "--tone-warning": isToneSandDark
+      ? "#ffc53d"
       : isToneSandLight
-        ? "#945400"
+        ? "#b87700"
+        : isZincLight
+          ? "#d97706"
+          : resolvedWarning,
+    "--tone-warning-ink": isToneSandDark
+      ? "#fac757"
+      : isToneSandLight
+        ? "#815200"
         : isZincObsidian
           ? "#fcd34d"
           : resolvedWarning,
     "--tone-danger": isToneSandLight || isToneSandDark ? resolvedDangerSolid : resolvedDanger,
     "--tone-danger-solid": resolvedDangerSolid,
     "--tone-danger-ink": isToneSandDark
-      ? "#ff9592"
+      ? "#fe8b83"
       : isToneSandLight
-        ? "#bf2328"
+        ? "#a5292b"
         : isZincObsidian
           ? "#fca5a5"
           : isZincLight
             ? "#b91c1c"
             : resolvedDanger,
     "--tone-danger-soft": isToneSandDark
-      ? "rgba(207, 46, 51, 0.16)"
+      ? "rgba(198, 41, 46, 0.16)"
       : isToneSandLight
-        ? "#feebec"
+        ? "#fff0ee"
         : isDarkSurface
           ? hexToRgba(resolvedDanger, 0.12)
           : mix(resolvedDanger, resolvedPaper, 0.93),
     "--tone-danger-border": isToneSandDark
-      ? "rgba(229, 72, 77, 0.34)"
+      ? "rgba(198, 41, 46, 0.34)"
       : isToneSandLight
-        ? "#f9c6c6"
+        ? "#fec6c1"
         : isDarkSurface
           ? hexToRgba(resolvedDanger, 0.24)
           : mix(resolvedDanger, resolvedPaper, 0.78),
     "--tone-ink-on-danger": resolvedDangerOnSolid,
 
     "--tone-font-sans": resolvedFontSans,
-    "--tone-font-display": resolvedFontSans,
+    "--tone-font-display": resolvedFontDisplay,
     "--tone-font-mono": resolvedFontMono,
     "--tone-specular-top": resolvedSpecularTop,
   };
@@ -1630,7 +1878,7 @@ export function themeVariables(
     tonePalette["--tone-scrim"] = isDarkSurface ? "rgba(0, 0, 0, 0.64)" : "rgba(17, 17, 16, 0.28)";
   }
 
-  variables["--ds-card-inset-highlight"] = isDarkSurface ? resolvedSpecularTop : "none";
+  variables["--ds-card-inset-highlight"] = "none";
 
   // Tone UI v12.0 (--tone-*) live semantic bindings.
   // For the untouched canonical default preset (`codex` + Radix Sand), let canonical
@@ -1660,9 +1908,6 @@ export function themeVariables(
     "--tone-primary-hover",
     "--tone-primary-active",
     "--tone-ink-on-primary",
-    "--tone-font-sans",
-    "--tone-font-display",
-    "--tone-font-mono",
   ];
   const toneAccentKeys: readonly string[] = [
     "--tone-accent",
@@ -1719,11 +1964,20 @@ export function themeVariables(
     "--tone-chart-5",
     "--tone-shadow-xs",
     "--tone-shadow-sm",
+    "--tone-bevel-primary",
+    "--tone-bevel-solid",
   ];
 
   for (const toneKey of toneAlwaysSyncedKeys) {
     const val = tonePalette[toneKey];
     if (val !== undefined) variables[toneKey] = val;
+  }
+  if (theme.fonts?.ui?.trim()) {
+    variables["--tone-font-sans"] = resolvedFontSans;
+    variables["--tone-font-display"] = resolvedFontDisplay;
+  }
+  if (theme.fonts?.code?.trim()) {
+    variables["--tone-font-mono"] = resolvedFontMono;
   }
   if (!isCanonicalDefaultAccent) {
     for (const toneKey of toneAccentKeys) {
@@ -1736,10 +1990,17 @@ export function themeVariables(
       variables["--tone-accent-active"] = activeAccentPalette.active;
       variables["--tone-ink-on-accent"] = activeAccentPalette.inkOnAccent;
       variables["--tone-selection-bg"] = activeAccentPalette.selectionBg;
+      variables["--tone-control-accent"] = activeAccentPalette.accent;
+      variables["--tone-switch-thumb-checked"] = activeAccentPalette.switchThumbChecked;
+      variables["--tone-switch-thumb-checked-shadow"] =
+        activeAccentPalette.switchThumbCheckedShadow;
     } else {
       const effectiveAccent = variables["--tone-accent"] ?? resolvedAccent;
+      const onAccent = bestContrastInk(effectiveAccent);
       variables["--tone-accent-solid"] = effectiveAccent;
-      variables["--tone-ink-on-accent"] = bestContrastInk(effectiveAccent);
+      variables["--tone-ink-on-accent"] = onAccent;
+      variables["--tone-control-accent"] = effectiveAccent;
+      variables["--tone-switch-thumb-checked"] = onAccent;
     }
   }
   if (!isCanonicalToneDefault) {

@@ -1,7 +1,8 @@
 ---
-import '@fontsource-variable/geist';
-import '@fontsource-variable/geist-mono';
+import '../../styles/tone-fonts.css';
 import GoogleAnalytics from '../../components/GoogleAnalytics.astro';
+import ThemeInit from '../../components/ThemeInit.astro';
+import ThemeToggle from '../../components/ThemeToggle.astro';
 import '../../styles/tone-base.css';
 import '../../styles/cage.css';
 import '../../styles/guide.css';
@@ -26,11 +27,12 @@ const ogImage = new URL(`${base}ladybox-og.jpg`, Astro.site);
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <ThemeInit />
   <GoogleAnalytics />
   <meta name="description" content={page.description} />
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#fdfdfc" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#111110" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#101010" media="(prefers-color-scheme: dark)" />
   <title>{pageTitle}</title>
   <link rel="canonical" href={canonical} />
   <link rel="icon" href={`${base}cage-icon.png`} />
@@ -43,12 +45,22 @@ const ogImage = new URL(`${base}ladybox-og.jpg`, Astro.site);
   <meta name="twitter:description" content={page.description} /><meta name="twitter:image" content={ogImage} />
   <meta name="twitter:image:alt" content={pageTitle} />
 </head>
-<body class="guide-page">
+<body class="tone-app guide-page">
   <a class="skip-link" href="#article">跳到正文</a>
-  <header class="nav guide-header">
+  <header class="nav guide-header tone-glass-bar">
     <div class="nav-inner wrap">
       <a class="brand" href={base}><img src={`${base}cage-icon.png`} width="26" height="26" alt="" /><span>LadyBox</span></a>
-      <nav aria-label="网站导航"><a href={base}>官网首页</a><a class="nav-guide" href={guideURL('index')} aria-current="page">使用文档</a><a class="nav-download" href={`${base}#download`}>下载应用 ↓</a></nav>
+      <nav aria-label="网站导航">
+        <a href={base}>官网首页</a>
+        <a class="nav-guide tone-glass-pill-active" href={guideURL('index')} aria-current="page">使用文档</a>
+        <ThemeToggle />
+        <a class="nav-download tone-btn" href={`${base}#download`}>
+          <span>下载应用</span>
+          <svg class="btn-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 3v8.5M4.5 8.5L8 12l3.5-3.5M3 13.5h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </a>
+      </nav>
     </div>
   </header>
   <div class="guide-shell wrap">
@@ -56,20 +68,48 @@ const ogImage = new URL(`${base}ladybox-og.jpg`, Astro.site);
       <a class="guide-home" href={guideURL('index')}>使用文档</a>
       <div class="guide-search" hidden>
         <label for="guide-search">搜索文档</label>
-        <div class="search-field"><span aria-hidden="true">⌕</span><input id="guide-search" type="search" placeholder="试试：多账号、快照、断网" autocomplete="off" aria-controls="search-results" data-search-index={searchIndexURL} /><button type="button" id="clear-search" aria-label="清空搜索" hidden>×</button></div>
+        <div class="search-field">
+          <span class="search-icon" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <circle cx="7.25" cy="7.25" r="4.5" stroke="currentColor" stroke-width="1.5" />
+              <path d="M10.75 10.75L13.75 13.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </span>
+          <input id="guide-search" type="search" placeholder="试试：多账号、快照、断网" autocomplete="off" aria-controls="search-results" data-search-index={searchIndexURL} />
+          <button type="button" id="clear-search" aria-label="清空搜索" hidden>
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
       </div>
       <details class="guide-mobile-menu">
-        <summary>浏览文档目录 <span aria-hidden="true">⌄</span></summary>
+        <summary>
+          <span>浏览文档目录</span>
+          <svg class="disclosure-chevron" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M4.5 6.25L8 9.75L11.5 6.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </summary>
         <nav aria-label="移动端文档目录">{guideGroups.map(group => <section><h2>{group}</h2>{guidePages.filter(item => item.group === group).map(item => <a href={guideURL(item.slug)} aria-current={item.slug === page.slug ? 'page' : undefined}>{item.title}</a>)}</section>)}</nav>
       </details>
       <nav class="guide-desktop-menu" aria-label="全部章节">{guideGroups.map(group => <section><h2>{group}</h2>{guidePages.filter(item => item.group === group).map(item => <a href={guideURL(item.slug)} aria-current={item.slug === page.slug ? 'page' : undefined}>{item.title}</a>)}</section>)}</nav>
     </aside>
     <main id="article" class="guide-main" tabindex="-1">
-      <section id="search-results" class="guide-results" aria-labelledby="search-title" hidden><div class="search-heading"><h2 id="search-title">搜索结果</h2><button id="close-search" type="button">返回正文</button></div><p id="search-status" role="status" aria-live="polite"></p><ul id="search-list"></ul></section>
+      <section id="search-results" class="guide-results" aria-labelledby="search-title" hidden><div class="search-heading"><h2 id="search-title">搜索结果</h2><button id="close-search" class="tone-btn" type="button">返回正文</button></div><p id="search-status" role="status" aria-live="polite"></p><ul id="search-list"></ul></section>
       <article id="guide-article">
         <div class="guide-breadcrumb"><a href={guideURL('index')}>使用文档</a><span aria-hidden="true">/</span><span>{page.group}</span></div>
-        <header class="guide-title"><span class="version-pill">使用手册</span><h1>{page.title}</h1><p>{page.description}</p></header>
-        {headings.length > 0 && <details class="article-outline" open><summary>本页内容 <span aria-hidden="true">⌄</span></summary><nav aria-label="本页目录">{headings.map(heading => <a href={`#${heading.slug}`}>{heading.text}</a>)}</nav></details>}
+        <header class="guide-title"><h1>{page.title}</h1><p>{page.description}</p></header>
+        {headings.length > 0 && (
+          <details class="article-outline" open>
+            <summary>
+              <span>本页内容</span>
+              <svg class="disclosure-chevron" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M4.5 6.25L8 9.75L11.5 6.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </summary>
+            <nav aria-label="本页目录">{headings.map(heading => <a href={`#${heading.slug}`}>{heading.text}</a>)}</nav>
+          </details>
+        )}
         <div class="guide-prose" set:html={html} />
         <nav class="guide-pagination" aria-label="前后章节">{previous ? <a href={guideURL(previous.slug)}><span>← 上一篇</span><strong>{previous.title}</strong></a> : <span />}{next && <a href={guideURL(next.slug)}><span>下一篇 →</span><strong>{next.title}</strong></a>}</nav>
         <div class="guide-feedback"><a href="https://github.com/realchendahuang/LadyBox/issues">反馈问题 ↗</a><a href={`https://github.com/realchendahuang/LadyBox/blob/main/docs/guide/${page.slug}.md`}>查看文档源码 ↗</a></div>
@@ -162,10 +202,19 @@ const ogImage = new URL(`${base}ladybox-og.jpg`, Astro.site);
     function reset() { input.value = ''; void search(); input.focus(); }
     document.querySelector<HTMLElement>('.guide-search')!.hidden = false;
     input.addEventListener('focus', () => { void loadIndex().catch(() => {}); });
-    input.addEventListener('input', () => { void search(); });
-    input.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); reset(); } });
+    input.addEventListener('input', event => { if ((event as InputEvent).isComposing) return; void search(); });
+    input.addEventListener('compositionend', () => { void search(); });
+    input.addEventListener('keydown', event => { if (event.isComposing) return; if (event.key === 'Escape') { event.preventDefault(); reset(); } });
     clear.addEventListener('click', reset);
     document.querySelector('#close-search')!.addEventListener('click', reset);
+    document.addEventListener('keydown', event => {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      event.preventDefault();
+      input.focus();
+      input.select();
+    });
     document.querySelectorAll<HTMLDetailsElement>('.guide-mobile-menu, .article-outline').forEach(menu => menu.addEventListener('keydown', event => {
       if (event.key === 'Escape' && menu.open) { event.preventDefault(); menu.open = false; menu.querySelector('summary')!.focus(); }
     }));

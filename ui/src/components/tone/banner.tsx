@@ -1,7 +1,8 @@
 "use client";
 
-import { AlertCircle, AlertTriangle, CheckCircle2, Info, Sparkles, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
 import * as React from "react";
+import { WarmRayMark } from "../WarmRayMark";
 import { TONE_ICON_STROKE } from "./icon";
 import { useToneLocale } from "./portal";
 import { ToneCollapse } from "./presence";
@@ -29,7 +30,8 @@ export interface ToneBannerProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 /**
- * Full-width page-level announcement banner with restrained semantic fills, action slot, and dismissible state.
+ * Full-width page-level announcement banner with restrained warm-sand neutral paper,
+ * exception-only semantic icon hue, action slot, and dismissible state.
  */
 export const ToneBanner = React.forwardRef<HTMLDivElement, ToneBannerProps>(function ToneBanner(
   {
@@ -68,8 +70,8 @@ export const ToneBanner = React.forwardRef<HTMLDivElement, ToneBannerProps>(func
     },
     info: {
       surface:
-        "border-[var(--tone-info-border)] bg-[var(--tone-info-soft)] text-[var(--tone-ink-secondary)]",
-      titleColor: "var(--tone-info-ink)",
+        "border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-secondary)]",
+      titleColor: "var(--tone-ink)",
       defaultIcon: (
         <Info
           size={15}
@@ -81,8 +83,8 @@ export const ToneBanner = React.forwardRef<HTMLDivElement, ToneBannerProps>(func
     },
     success: {
       surface:
-        "border-[var(--tone-success-border)] bg-[var(--tone-success-soft)] text-[var(--tone-ink-secondary)]",
-      titleColor: "var(--tone-success-ink)",
+        "border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-secondary)]",
+      titleColor: "var(--tone-ink)",
       defaultIcon: (
         <CheckCircle2
           size={15}
@@ -94,8 +96,8 @@ export const ToneBanner = React.forwardRef<HTMLDivElement, ToneBannerProps>(func
     },
     warning: {
       surface:
-        "border-[var(--tone-warning-border)] bg-[var(--tone-warning-soft)] text-[var(--tone-ink-secondary)]",
-      titleColor: "var(--tone-warning-ink)",
+        "border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-secondary)]",
+      titleColor: "var(--tone-ink)",
       defaultIcon: (
         <AlertTriangle
           size={15}
@@ -107,7 +109,7 @@ export const ToneBanner = React.forwardRef<HTMLDivElement, ToneBannerProps>(func
     },
     destructive: {
       surface:
-        "border-[var(--tone-danger-border)] bg-[var(--tone-danger-soft)] text-[var(--tone-ink-secondary)]",
+        "border-[var(--tone-danger-border)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-secondary)]",
       titleColor: "var(--tone-danger-ink)",
       defaultIcon: (
         <AlertCircle
@@ -120,16 +122,9 @@ export const ToneBanner = React.forwardRef<HTMLDivElement, ToneBannerProps>(func
     },
     ai: {
       surface:
-        "border-[var(--tone-ai-border)] bg-[var(--tone-ai-soft)] text-[var(--tone-ink-secondary)]",
-      titleColor: "var(--tone-ai-ink)",
-      defaultIcon: (
-        <Sparkles
-          size={15}
-          strokeWidth={TONE_ICON_STROKE}
-          absoluteStrokeWidth
-          className="shrink-0 text-[var(--tone-ai)]"
-        />
-      ),
+        "border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] text-[var(--tone-ink-secondary)]",
+      titleColor: "var(--tone-ink)",
+      defaultIcon: <WarmRayMark size={15} className="shrink-0 text-[var(--tone-ai)]" />,
     },
   }[resolvedTone];
 

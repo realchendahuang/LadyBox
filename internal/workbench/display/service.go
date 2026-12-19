@@ -49,14 +49,20 @@ func New(deps Deps) *Service {
 	}
 }
 
+// VNCCredentialsQuery defines optional query parameters for GET /api/vnc-credentials.
+type VNCCredentialsQuery struct {
+	Mode string `query:"mode" enum:"secure-login" description:"Optional viewer mode; set to secure-login for the in-VM clean Firefox login pod (disables pixel_wheel and dynamic_scale)"`
+}
+
 // RegisterRoutes registers all display HTTP and WebSocket endpoints on registry.
 func (s *Service) RegisterRoutes(registry *openapi.Registry) {
 	registry.GET("/api/vnc-credentials", openapi.Operation{
 		OperationID: "getVNCCredentials",
 		Summary:     "Get VNC display credentials and scaling configuration",
 		Tags:        []string{"display"},
+		Query:       VNCCredentialsQuery{},
 		Response:    VNCCredentialsResponse{},
-		Errors:      []int{http.StatusConflict},
+		Errors:      []int{http.StatusConflict, http.StatusServiceUnavailable},
 	}, s.vncCredentials)
 	registry.HandleRaw(http.MethodGet, "/api/vnc", s.vnc)
 }

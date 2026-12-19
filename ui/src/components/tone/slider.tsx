@@ -212,7 +212,7 @@ export function ToneSlider<T extends ToneSliderValue = number>({
           }}
           className={toneCn(
             "relative overflow-hidden rounded-full shadow-[var(--tone-input-trough)]",
-            isVertical ? "h-full w-[8px]" : "h-[8px] w-full",
+            isVertical ? "h-full w-[6px]" : "h-[6px] w-full",
           )}
         >
           {!gradientBg && (
@@ -256,7 +256,7 @@ export function ToneSlider<T extends ToneSliderValue = number>({
                 className={toneCn(
                   "tone-slider-thumb tone-focus relative flex items-center justify-center rounded-full border border-[var(--tone-control-thumb-border)] bg-[var(--tone-control-thumb,var(--tone-bg-surface))]",
                   "shadow-[var(--tone-control-thumb-shadow)]",
-                  isVertical ? "h-[28px] w-[20px]" : "h-[20px] w-[28px]",
+                  "h-[18px] w-[18px]",
                   isDragging && "shadow-[var(--tone-shadow-md)]",
                 )}
               >
@@ -282,7 +282,7 @@ export function ToneSlider<T extends ToneSliderValue = number>({
                       }
                       transition={tooltipEnterTx}
                       className={toneCn(
-                        "tone-tabular tone-glass-floating pointer-events-none absolute z-20 rounded-[var(--tone-radius-sm)] border px-2 py-0.5 font-mono text-[length:var(--tone-text-sm)] font-medium whitespace-nowrap text-[var(--tone-ink)]",
+                        "tone-tabular tone-glass-floating pointer-events-none absolute z-20 rounded-[var(--tone-radius-sm)] border px-2 py-0.5 text-[length:var(--tone-text-sm)] font-medium whitespace-nowrap text-[var(--tone-ink)]",
                         isVertical ? "right-[calc(100%+8px)]" : "bottom-[calc(100%+8px)]",
                       )}
                     >
@@ -311,10 +311,7 @@ export function ToneSlider<T extends ToneSliderValue = number>({
             <span
               key={val}
               style={{ left: `${pct}%` }}
-              className={toneCn(
-                "tone-tabular absolute top-0 font-mono whitespace-nowrap",
-                alignClass,
-              )}
+              className={toneCn("tone-tabular absolute top-0 whitespace-nowrap", alignClass)}
             >
               {lbl}
             </span>
@@ -338,7 +335,7 @@ export function ToneSlider<T extends ToneSliderValue = number>({
           {sliderBody}
         </div>
         {showValue && (
-          <span className="tone-tabular font-mono text-[length:var(--tone-text-sm)] font-medium text-[var(--tone-ink-muted)]">
+          <span className="tone-tabular text-[length:var(--tone-text-sm)] font-medium text-[var(--tone-ink-muted)]">
             {formattedDisplay}
           </span>
         )}
@@ -358,14 +355,14 @@ export function ToneSlider<T extends ToneSliderValue = number>({
       {(label || (showValue && !isVertical)) && (
         <div className="flex items-center justify-between gap-2 text-[length:var(--tone-text-caption)]">
           {label ? (
-            <label htmlFor={sliderId} className="font-medium text-[var(--tone-ink)]">
+            <label htmlFor={sliderId} className="font-medium text-[var(--tone-ink-secondary)]">
               {label}
             </label>
           ) : (
             <span />
           )}
           {showValue && (
-            <span className="tone-tabular font-mono text-[length:var(--tone-text-sm)] text-[var(--tone-ink-muted)]">
+            <span className="tone-tabular text-[length:var(--tone-text-sm)] text-[var(--tone-ink-muted)]">
               {formattedDisplay}
             </span>
           )}

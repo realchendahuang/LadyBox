@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -300,17 +301,68 @@ func ClassifyExitClass(intel IPIntel, fallbackASN string) (class string, hosting
 			return "residential", ""
 		}
 	}
-	// Verified external profile: non-datacenter, non-proxy, non-vpn, low risk, and native (or unknown RIR)
+	// Verified external profile: non-datacenter, non-proxy, non-vpn, low risk, native
+	// (or unknown RIR), AND backed by a known non-empty ASN/Org (never promote empty/unknown ASN).
 	if strings.Contains(intel.Source, "ipquery") && !intel.IsVPN {
-		if intel.RiskScore != nil && *intel.RiskScore < 25 && (intel.NativeIP == nil || *intel.NativeIP) {
+		if asnText != "" && intel.RiskScore != nil && *intel.RiskScore < 25 && (intel.NativeIP == nil || *intel.NativeIP) {
 			return "residential", ""
 		}
-		return "clean", ""
+		if asnText != "" {
+			return "clean", ""
+		}
+		return "unknown", ""
 	}
 	if asnText != "" {
 		return "clean", ""
 	}
 	return "unknown", ""
+}
+
+// EvaluateReputation applies LadyBox's unified exit reputation policy shared by
+// preflight checks and continuous background monitoring:
+//   - Tor exits (intel.IsTor) are unconditionally rejected regardless of blockHosting.
+//   - When blockHosting is true, high_risk (IsProxy or RiskScore >= 65), hosting
+//     (IsDatacenter or hosting ASN/Org), and public VPN exits (IsVPN) are uniformly rejected.
+func EvaluateReputation(intel IPIntel, fallbackASN string, blockHosting bool) (State, string) {
+	if intel.IsTor {
+		return Failed, "当前出口为 Tor 匿名节点，高风控风险，已拒绝放行"
+	}
+	class, hostingProvider := ClassifyExitClass(intel, fallbackASN)
+	if blockHosting {
+		if intel.IsProxy {
+			return Failed, "当前出口被识别为代理池高风险 IP，已按防封策略阻断"
+		}
+		if intel.RiskScore != nil && *intel.RiskScore >= 65 {
+			return Failed, fmt.Sprintf("当前出口风险评分过高（%d/100），已按防封策略阻断", *intel.RiskScore)
+		}
+		if class == "high_risk" {
+			return Failed, "当前出口属于高风险 IP，已按防封策略阻断"
+		}
+		if class == "hosting" || intel.IsDatacenter {
+			if hostingProvider != "" {
+				return Failed, fmt.Sprintf("当前出口属于机房/数据中心网络（%s），已按住宅出口策略阻断", hostingProvider)
+			}
+			return Failed, "当前出口属于机房/数据中心网络，已按住宅出口策略阻断"
+		}
+		if intel.IsVPN {
+			return Failed, "当前出口被识别为公共 VPN 出口，已按住宅出口策略阻断"
+		}
+	}
+	switch class {
+	case "residential":
+		return Passed, "当前出口为住宅/宽带网络，信誉检查通过"
+	case "clean":
+		return Passed, "当前出口未检出机房或高风险标记"
+	case "hosting":
+		if hostingProvider != "" {
+			return Passed, fmt.Sprintf("当前出口为机房网络（%s），已按当前策略允许", hostingProvider)
+		}
+		return Passed, "当前出口为机房网络，已按当前策略允许"
+	case "high_risk":
+		return Passed, "当前出口存在风险标记，已按当前策略允许"
+	default:
+		return Passed, "当前出口信誉状态未知，未发现阻断项"
+	}
 }
 
 type ipQueryParsed struct {
@@ -331,7 +383,6 @@ func fetchIPQuery(ctx context.Context, client *http.Client, targetIP string) (ip
 		return ipQueryParsed{}, err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "LadyBox/1.0")
 	resp, err := client.Do(req)
 	if err != nil {
 		return ipQueryParsed{}, err
@@ -446,7 +497,6 @@ func fetchRDAPCountry(ctx context.Context, baseClient *http.Client, targetIP str
 		return "", err
 	}
 	req.Header.Set("Accept", "application/rdap+json, application/json")
-	req.Header.Set("User-Agent", "LadyBox/1.0")
 	resp, err := rdapClient.Do(req)
 	if err != nil {
 		return "", err

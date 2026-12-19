@@ -31,6 +31,25 @@ function buildCookieRemovalURL(cookie) {
   return `${scheme}://${domain}${path}`;
 }
 
+function normalizePartitionKey(raw) {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed || undefined;
+  }
+  if (typeof raw === "object" && !Array.isArray(raw)) {
+    const out = {};
+    if (typeof raw.topLevelSite === "string" && raw.topLevelSite.trim()) {
+      out.topLevelSite = raw.topLevelSite.trim();
+    }
+    if (typeof raw.hasCrossSiteAncestor === "boolean") {
+      out.hasCrossSiteAncestor = raw.hasCrossSiteAncestor;
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  }
+  return undefined;
+}
+
 function normalizeElectronCookie(c) {
   const name = String(c.name || "");
   const value = String(c.value || "");
@@ -42,6 +61,7 @@ function normalizeElectronCookie(c) {
     lax: "Lax",
     strict: "Strict",
   };
+  const partitionKey = normalizePartitionKey(c.partitionKey);
   return {
     name,
     value,
@@ -52,8 +72,8 @@ function normalizeElectronCookie(c) {
     secure: Boolean(c.secure),
     httpOnly: Boolean(c.httpOnly),
     sameSite: sameSiteMap[c.sameSite] ?? String(c.sameSite || ""),
-    partitionKey: undefined,
-    partitionKeyOpaque: false,
+    partitionKey,
+    partitionKeyOpaque: Boolean(c.partitionKeyOpaque),
     size: Buffer.byteLength(name, "utf8") + Buffer.byteLength(value, "utf8"),
   };
 }
@@ -149,6 +169,9 @@ export async function handleSessionCookies(ses, tab, input = {}) {
           "cachestorage",
         ],
       });
+      await ses.clearCache?.().catch(() => {});
+      await ses.clearAuthCache?.().catch(() => {});
+      await ses.clearCodeCaches?.({}).catch(() => {});
     }
     cookies = await readAll();
   }

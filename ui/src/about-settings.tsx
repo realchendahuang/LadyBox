@@ -114,7 +114,7 @@ function RepositoryLink({ kind, tag, onError, children }: RepositoryLinkProps) {
       href={url}
       target="_blank"
       rel="noopener noreferrer"
-      className="tone-focus inline-flex items-center gap-1 rounded-[var(--tone-radius-xs)] text-xs whitespace-nowrap text-[var(--tone-accent-ink)] hover:underline"
+      className="tone-focus inline-flex items-center gap-1 rounded-[var(--tone-radius-sm)] text-xs whitespace-nowrap text-[var(--tone-accent-ink)] hover:underline"
       onClick={async (event) => {
         if (!nativeAvailable()) return;
         event.preventDefault();
@@ -357,20 +357,26 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
         <div className="flex items-center justify-between gap-5 px-5 py-5">
           <div className="flex min-w-0 items-center gap-4">
             <div className="flex h-12 w-12 flex-none items-center justify-center rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)] p-1">
-              <img src={logo} alt="" className="h-10 w-10 rounded-md object-contain" />
+              <img
+                src={logo}
+                alt=""
+                className="h-10 w-10 rounded-[var(--tone-radius-sm)] object-contain"
+              />
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <strong className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--tone-ink)]">
+                <strong className="text-[18px] font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)]">
                   LadyBox
                 </strong>
-                <ToneBadge tone="neutral">
-                  {loading ? "读取中" : build?.version ? formatUpdateVersion(build.version) : "—"}
-                </ToneBadge>
+                {(loading || build?.version) && (
+                  <ToneBadge tone="neutral">
+                    {loading ? "读取中" : formatUpdateVersion(build?.version)}
+                  </ToneBadge>
+                )}
                 {build?.commit && (
                   <span className="inline-flex items-center gap-1">
                     <code
-                      className="tone-tabular rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-subtle)] px-1.5 py-0.5 font-mono text-xs text-[var(--tone-ink-muted)] tabular-nums select-text"
+                      className="tone-tabular rounded-[var(--tone-radius-sm)] bg-[var(--tone-bg-subtle)] px-1.5 py-0.5 font-mono text-xs text-[var(--tone-ink-muted)] tabular-nums select-text"
                       title={build.commit}
                     >
                       {build.commit.slice(0, 12)}
@@ -417,7 +423,7 @@ export function AboutSettings({ appUpdates }: AboutSettingsProps = {}) {
             <ToneButton
               type="button"
               size="sm"
-              variant="soft"
+              variant="secondary"
               onClick={check}
               disabled={busy || nativeUpdateActive || switchingChannel}
             >

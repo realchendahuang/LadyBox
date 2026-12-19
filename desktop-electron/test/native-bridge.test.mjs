@@ -15,6 +15,7 @@ import {
 import { extractExtensionZip } from "../src/extensions.mjs";
 import { setupApplicationMenus } from "../src/menu.mjs";
 import {
+  applyWindowAppearance,
   NativeBridgeController,
   resolveCageBinary,
   resolveInitialWindowAppearance,
@@ -226,29 +227,62 @@ test("setupApplicationMenus wires Command+K in View menu and embedded WebContent
   assert.deepEqual(nativeActions, ["commandPalette"]);
 });
 
-test("resolveInitialWindowAppearance defaults to system theme and respects dark/light background colors", () => {
+test("resolveInitialWindowAppearance defaults to system theme and respects dark/light Radix Sand background colors", (t) => {
   const darkNativeTheme = { themeSource: "light", shouldUseDarkColors: true };
   const initialDark = resolveInitialWindowAppearance(
-    { mode: "system", translucent: false, lightBackground: "#ffffff", darkBackground: "#09090b" },
+    { mode: "system", translucent: false, lightBackground: "#fdfdfc", darkBackground: "#101010" },
     darkNativeTheme,
   );
   assert.equal(darkNativeTheme.themeSource, "system");
   assert.equal(initialDark.mode, "system");
-  assert.equal(initialDark.backgroundColor, "#09090b");
+  assert.equal(initialDark.backgroundColor, "#101010");
   assert.equal(initialDark.vibrancy, undefined);
 
   const lightNativeTheme = { themeSource: "dark", shouldUseDarkColors: false };
   const initialLight = resolveInitialWindowAppearance(
-    { mode: "system", translucent: false, lightBackground: "#ffffff", darkBackground: "#09090b" },
+    { mode: "system", translucent: false, lightBackground: "#fdfdfc", darkBackground: "#101010" },
     lightNativeTheme,
   );
   assert.equal(lightNativeTheme.themeSource, "system");
-  assert.equal(initialLight.backgroundColor, "#ffffff");
+  assert.equal(initialLight.backgroundColor, "#fdfdfc");
+
+  // Omitted backgrounds fall back to Radix Sand Light (#fdfdfc) / Dark (#101010)
+  const fallbackDark = resolveInitialWindowAppearance({ mode: "system", translucent: false }, darkNativeTheme);
+  assert.equal(fallbackDark.backgroundColor, "#101010");
+  const fallbackLight = resolveInitialWindowAppearance({ mode: "system", translucent: false }, lightNativeTheme);
+  assert.equal(fallbackLight.backgroundColor, "#fdfdfc");
 
   const defaultTranslucent = resolveInitialWindowAppearance(undefined, darkNativeTheme);
   assert.equal(defaultTranslucent.mode, "system");
   assert.equal(defaultTranslucent.vibrancy, "sidebar");
   assert.equal(defaultTranslucent.backgroundColor, "#00000000");
+
+  // loadSavedAppearance and applyWindowAppearance also default to Radix Sand fallbacks
+  const stateDir = mkdtempSync(join(tmpdir(), "ladybox-appearance-test-"));
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+  const bridge = new NativeBridgeController({
+    stateDir,
+    getMainWindow: () => null,
+    getExpectedPort: () => 17777,
+  });
+  assert.deepEqual(bridge.loadSavedAppearance(), {
+    mode: "system",
+    translucent: true,
+    lightBackground: "#fdfdfc",
+    darkBackground: "#101010",
+  });
+
+  const applied = [];
+  const fakeWin = {
+    isDestroyed: () => false,
+    setBackgroundColor(color) {
+      applied.push(color);
+    },
+    setVibrancy() {},
+  };
+  applyWindowAppearance(fakeWin, { mode: "light", translucent: false }, lightNativeTheme);
+  applyWindowAppearance(fakeWin, { mode: "dark", translucent: false }, darkNativeTheme);
+  assert.deepEqual(applied, ["#fdfdfc", "#101010"]);
 });
 
 test("resolveCageBinary ignores CAGE_BINARY env override when packaged and NativeBridgeController fails closed without senderFrame", async (t) => {
@@ -643,4 +677,49 @@ test("extractExtensionZip natively extracts Store/Deflate ZIPs via node:zlib and
   mkdirSync(corruptOut, { recursive: true });
   writeFileSync(corruptZip, Buffer.from("not a zip archive at all"));
   await assert.rejects(() => extractExtensionZip(corruptZip, corruptOut), /格式无效|已损坏/);
+
+  // 7. Forbidden high-risk permissions (proxy, privacy, nativeMessaging, debugger, vpnProvider) rejected
+  for (const perm of ["proxy", "privacy", "nativeMessaging", "debugger", "vpnProvider"]) {
+    const riskZip = join(root, `risk-${perm}.zip`);
+    const riskOut = join(root, `risk-out-${perm}`);
+    mkdirSync(riskOut, { recursive: true });
+    writeFileSync(
+      riskZip,
+      buildSyntheticZip([
+        {
+          name: "manifest.json",
+          data: JSON.stringify({
+            manifest_version: 3,
+            name: `Risk-${perm}`,
+            version: "1.0.0",
+            permissions: ["storage", perm],
+          }),
+          method: 8,
+        },
+      ]),
+    );
+    await assert.rejects(() => extractExtensionZip(riskZip, riskOut), /禁止的高危权限/);
+  }
+
+  // Optional forbidden permissions are also rejected
+  const optRiskZip = join(root, "risk-optional.zip");
+  const optRiskOut = join(root, "risk-optional-out");
+  mkdirSync(optRiskOut, { recursive: true });
+  writeFileSync(
+    optRiskZip,
+    buildSyntheticZip([
+      {
+        name: "manifest.json",
+        data: JSON.stringify({
+          manifest_version: 3,
+          name: "OptRisk",
+          version: "1.0.0",
+          permissions: ["storage"],
+          optional_permissions: ["privacy"],
+        }),
+        method: 8,
+      },
+    ]),
+  );
+  await assert.rejects(() => extractExtensionZip(optRiskZip, optRiskOut), /禁止的高危权限/);
 });

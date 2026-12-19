@@ -1,10 +1,10 @@
 "use client";
 
 import { Toast as BaseToast } from "@base-ui/react/toast";
-import { Loader2, X } from "lucide-react";
+import { X } from "lucide-react";
 import * as React from "react";
 import { useNativeOverlayMask } from "../../stores/native-overlay";
-import { TONE_ICON_STROKE } from "./icon";
+import { TONE_ICON_STROKE, ToneSpinner, ToneStatusIcon } from "./icon";
 import { TonePortal, useIsomorphicLayoutEffect, useToneLocale } from "./portal";
 import { type ToneLocale, toneCn, triggerToneSound } from "./utils";
 
@@ -256,14 +256,6 @@ function ToneToastRow({
     if (el) onMeasure(item.id, el.offsetHeight);
   }, [item.id, item.title, item.description, onMeasure]);
 
-  const toneDot = {
-    neutral: "var(--tone-ink)",
-    info: "var(--tone-info)",
-    success: "var(--tone-success)",
-    warning: "var(--tone-warning)",
-    destructive: "var(--tone-danger)",
-  }[item.tone ?? "neutral"];
-
   const visible = index < 3;
   const hasDescription = Boolean(item.description);
   const isAlert = item.tone === "destructive";
@@ -312,6 +304,8 @@ function ToneToastRow({
       role={isAlert ? "alert" : "status"}
       aria-live={isAlert ? "assertive" : "polite"}
       aria-atomic="true"
+      data-slot="toast"
+      data-tone={item.tone ?? "neutral"}
       data-position={position}
       data-mounted={toast.transitionStatus !== "starting" ? "true" : "false"}
       data-expanded={expanded ? "true" : "false"}
@@ -331,12 +325,9 @@ function ToneToastRow({
         >
           <div className={`flex min-w-0 gap-2 ${hasDescription ? "items-start" : "items-center"}`}>
             {item.loading ? (
-              <Loader2
-                size={13}
-                strokeWidth={TONE_ICON_STROKE}
-                absoluteStrokeWidth
-                aria-hidden="true"
-                className={`tone-spinner shrink-0 text-[var(--tone-ink-muted)] ${hasDescription ? "mt-0.5" : ""}`}
+              <ToneSpinner
+                size={14}
+                className={`text-[var(--tone-accent)] ${hasDescription ? "mt-0.5" : ""}`}
               />
             ) : item.icon ? (
               <span
@@ -346,10 +337,10 @@ function ToneToastRow({
                 {item.icon}
               </span>
             ) : (
-              <span
-                aria-hidden="true"
-                style={{ backgroundColor: toneDot }}
-                className={`h-2 w-2 shrink-0 rounded-full ${hasDescription ? "mt-1.5" : ""}`}
+              <ToneStatusIcon
+                tone={item.tone ?? "neutral"}
+                size={14}
+                className={hasDescription ? "mt-0.5" : ""}
               />
             )}
             <div className="min-w-0 flex-1">
@@ -377,7 +368,7 @@ function ToneToastRow({
             )}
             <BaseToast.Close
               aria-label={isZh ? "关闭通知" : "Dismiss toast"}
-              className="tone-focus tone-touch-target cursor-pointer rounded-[var(--tone-radius-sm)] p-0.5 text-[var(--tone-ink-faint)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+              className="tone-focus tone-touch-target cursor-pointer rounded-[var(--tone-radius-sm)] p-0.5 text-[var(--tone-ink-secondary)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
             >
               <X size={13} strokeWidth={TONE_ICON_STROKE} absoluteStrokeWidth />
             </BaseToast.Close>
@@ -390,12 +381,13 @@ function ToneToastRow({
 
 const TONE_TOAST_POSITION_CLASS: Record<Exclude<ToneToastPosition, "inline">, string> = {
   "bottom-right":
-    "right-[calc(1rem+var(--dh-native-browser-toast-inset-right,0px))] bottom-[calc(1rem+var(--tone-safe-bottom,0px))]",
-  "bottom-left": "left-4 bottom-[calc(1rem+var(--tone-safe-bottom,0px))]",
-  "bottom-center": "left-1/2 -translate-x-1/2 bottom-[calc(1rem+var(--tone-safe-bottom,0px))]",
-  "top-right": "right-4 top-[calc(1rem+var(--tone-safe-top,0px))]",
-  "top-left": "left-4 top-[calc(1rem+var(--tone-safe-top,0px))]",
-  "top-center": "left-1/2 -translate-x-1/2 top-[calc(1rem+var(--tone-safe-top,0px))]",
+    "right-[calc(1rem+var(--dh-native-browser-toast-inset-right,0px))] bottom-[calc(3.5rem+var(--tone-safe-bottom,0px))]",
+  "bottom-left": "left-4 bottom-[calc(3.5rem+var(--tone-safe-bottom,0px))]",
+  "bottom-center": "left-1/2 -translate-x-1/2 bottom-[calc(3.5rem+var(--tone-safe-bottom,0px))]",
+  "top-right":
+    "right-[calc(1rem+var(--dh-native-browser-toast-inset-right,0px))] top-[calc(3rem+var(--tone-safe-top,0px))]",
+  "top-left": "left-4 top-[calc(3rem+var(--tone-safe-top,0px))]",
+  "top-center": "left-1/2 -translate-x-1/2 top-[calc(3rem+var(--tone-safe-top,0px))]",
 };
 
 function ToneToasterInner({

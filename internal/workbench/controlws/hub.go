@@ -262,7 +262,7 @@ func (h *Hub) Latest(eventType EventType) (Envelope, bool) {
 type controlWSQuery struct {
 	Since  uint64 `query:"since" description:"Last sequence number processed by the client; missed events after since are replayed"`
 	Epoch  string `query:"epoch" description:"Server startup epoch received from the previous hello frame; a mismatch forces a full snapshot reset"`
-	Topics string `query:"topics" description:"Optional comma-separated topic filter (status,browser.event,downloads,safety,claude.accounts,diagnostics,ide.status,ide.sessions)"`
+	Topics string `query:"topics" description:"Optional comma-separated topic filter (status,browser.event,downloads,safety,claude.accounts,diagnostics,ide.status,ide.sessions,secure_login_state)"`
 }
 
 // RegisterRoutes mounts GET /api/control/ws and registers all ControlWS payload
@@ -280,11 +280,12 @@ func (h *Hub) RegisterRoutes(reg *openapi.Registry) {
 	reg.RegisterSchema("ControlWsDiagnosticsPayload", DiagnosticsPayload{})
 	reg.RegisterSchema("ControlWsIdeStatusPayload", IDEStatusPayload{})
 	reg.RegisterSchema("ControlWsIdeSessionsPayload", IDESessionsPayload{})
+	reg.RegisterSchema("ControlWsSecureLoginStatePayload", SecureLoginStatePayload{})
 
 	reg.GET("/api/control/ws", openapi.Operation{
 		OperationID: "connectControlWS",
 		Summary:     "Sequence-numbered control-plane WebSocket event stream",
-		Description: "Multiplexes status, browser.event, downloads, safety, claude.accounts, diagnostics, ide.status, and ide.sessions updates with ?since=<seq> ring-buffer replay.",
+		Description: "Multiplexes status, browser.event, downloads, safety, claude.accounts, diagnostics, ide.status, ide.sessions, and secure_login_state updates with ?since=<seq> ring-buffer replay.",
 		Tags:        []string{"control"},
 		Query:       controlWSQuery{},
 		WebSocket:   true,

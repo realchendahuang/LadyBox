@@ -1,3 +1,4 @@
+@layer theme, base, tone.tokens, tone.base, components, tone.components, utilities, tone.utilities;
 @import "tailwindcss";
 @import "./fonts.css";
 @import "./tone-tokens.css";
@@ -26,13 +27,13 @@
 }
 
 /*
- * Map LadyBox + Tone UI v12.0 tokens.css CSS variables into Tailwind v4 design utilities.
+ * Map LadyBox + Tone UI v1.3 tokens.css CSS variables into Tailwind v4 design utilities.
  * Using `@theme inline` prevents self-referential variable cycles and keeps live preset
  * overrides dynamic across Light / Dark and custom themes.
  */
 @theme inline {
   /* Typography (Zero-Serif Bilingual Sans + CJK-Protected Monospace) */
-  --font-display: var(--ui-font-family);
+  --font-display: var(--tone-font-display);
   --font-sans: var(--ui-font-family);
   --font-mono: var(--code-font-family);
   --font-tone-sans: var(--tone-font-sans);
@@ -97,7 +98,7 @@
   --color-ds-brand-soft: var(--ds-brand-soft);
   --color-scrim: var(--scrim);
 
-  /* Tone UI v12.0 --tone-* Direct Semantic Bridge (Synced with tailwind-v4.css) */
+  /* Tone UI v1.3 --tone-* Direct Semantic Bridge (Synced with tailwind-v4.css) */
   --color-tone-bg: var(--tone-bg);
   --color-tone-canvas: var(--tone-canvas-base);
   --color-tone-canvas-base: var(--tone-canvas-base);
@@ -136,6 +137,8 @@
   --color-tone-secondary-fg: var(--tone-ink-on-secondary);
   --color-tone-accent: var(--tone-accent);
   --color-tone-accent-solid: var(--tone-accent-solid);
+  --color-tone-accent-solid-hover: var(--tone-accent-solid-hover);
+  --color-tone-accent-active: var(--tone-accent-active);
   --color-tone-accent-hover: var(--tone-accent-hover);
   --color-tone-accent-ink: var(--tone-accent-ink);
   --color-tone-accent-soft: var(--tone-accent-soft);
@@ -144,17 +147,25 @@
   --color-tone-border: var(--tone-border);
   --color-tone-border-subtle: var(--tone-border-subtle);
   --color-tone-border-control: var(--tone-border-control);
+  --color-tone-border-control-soft: var(--tone-border-control-soft);
   --color-tone-border-strong: var(--tone-border-strong);
   --color-tone-border-hover: var(--tone-border-hover);
   --color-tone-ring: var(--tone-ring);
+  --tracking-tone-display: var(--tone-tracking-display);
+  --tracking-tone-heading: var(--tone-tracking-heading);
+  --tracking-tone-body: var(--tone-tracking-body);
   --color-tone-success: var(--tone-success);
+  --color-tone-success-solid: var(--tone-success-solid);
   --color-tone-success-ink: var(--tone-success-ink);
   --color-tone-success-soft: var(--tone-success-soft);
   --color-tone-success-border: var(--tone-success-border);
+  --color-tone-success-fg: var(--tone-ink-on-success);
   --color-tone-warning: var(--tone-warning);
+  --color-tone-warning-solid: var(--tone-warning-solid);
   --color-tone-warning-ink: var(--tone-warning-ink);
   --color-tone-warning-soft: var(--tone-warning-soft);
   --color-tone-warning-border: var(--tone-warning-border);
+  --color-tone-warning-fg: var(--tone-ink-on-warning);
   --color-tone-danger: var(--tone-danger);
   --color-tone-danger-solid: var(--tone-danger-solid);
   --color-tone-danger-ink: var(--tone-danger-ink);
@@ -162,13 +173,17 @@
   --color-tone-danger-border: var(--tone-danger-border);
   --color-tone-danger-fg: var(--tone-ink-on-danger);
   --color-tone-info: var(--tone-info);
+  --color-tone-info-solid: var(--tone-info-solid);
   --color-tone-info-ink: var(--tone-info-ink);
   --color-tone-info-soft: var(--tone-info-soft);
   --color-tone-info-border: var(--tone-info-border);
+  --color-tone-info-fg: var(--tone-ink-on-info);
   --color-tone-ai: var(--tone-ai);
+  --color-tone-ai-solid: var(--tone-ai-solid);
   --color-tone-ai-ink: var(--tone-ai-ink);
   --color-tone-ai-soft: var(--tone-ai-soft);
   --color-tone-ai-border: var(--tone-ai-border);
+  --color-tone-ai-fg: var(--tone-ink-on-ai);
   --color-tone-chart-1: var(--tone-chart-1);
   --color-tone-chart-2: var(--tone-chart-2);
   --color-tone-chart-3: var(--tone-chart-3);
@@ -182,22 +197,18 @@
   --color-tone-glass-bg-elevated: var(--tone-glass-bg-elevated);
   --color-tone-glass-border: var(--tone-glass-border);
   --color-tone-glass-specular: var(--tone-glass-specular);
-  --color-tone-glass-caustic: var(--tone-glass-caustic);
-  --color-tone-glass-substrate: var(--tone-glass-substrate-bg);
-  --color-tone-glass-substrate-bg: var(--tone-glass-substrate-bg);
-  --color-tone-glass-substrate-border: var(--tone-glass-substrate-border);
-  --color-tone-glass-vessel: var(--tone-glass-vessel-bg);
-  --color-tone-glass-vessel-bg: var(--tone-glass-vessel-bg);
-  --color-tone-glass-vessel-border: var(--tone-glass-vessel-border);
-  --color-tone-glass-lens: var(--tone-glass-lens-bg);
-  --color-tone-glass-lens-bg: var(--tone-glass-lens-bg);
-  --color-tone-glass-lens-border: var(--tone-glass-lens-border);
+  --color-tone-glass-bar: var(--tone-glass-bar-bg);
+  --color-tone-glass-bar-bg: var(--tone-glass-bar-bg);
+  --color-tone-glass-bar-border: var(--tone-glass-bar-border);
+  --color-tone-glass-pill: var(--tone-glass-pill-bg);
+  --color-tone-glass-pill-bg: var(--tone-glass-pill-bg);
+  --color-tone-glass-pill-active: var(--tone-glass-pill-active-bg);
+  --color-tone-glass-pill-border: var(--tone-glass-pill-border);
   --color-tone-glass-floating: var(--tone-glass-floating-bg);
   --color-tone-glass-floating-bg: var(--tone-glass-floating-bg);
   --color-tone-glass-floating-border: var(--tone-glass-floating-border);
   --color-tone-glass-nested: var(--tone-glass-nested-bg);
   --color-tone-glass-nested-bg: var(--tone-glass-nested-bg);
-  --color-tone-glass-nested-recessed-bg: var(--tone-glass-nested-recessed-bg);
   --color-tone-glass-nested-border: var(--tone-glass-nested-border);
 
   /* Spacing, Containers, Z-Index & Workbench Geometry */
@@ -255,21 +266,26 @@
   --radius-xl: var(--radius-xl);
   --radius-2xl: var(--radius-2xl);
   --radius-pill: var(--radius-pill);
-  --radius-tone-xs: var(--tone-radius-xs);
+  --radius-card: var(--tone-radius-lg);
+  --radius-control: var(--tone-radius-md);
   --radius-tone-sm: var(--tone-radius-sm);
   --radius-tone-md: var(--tone-radius-md);
   --radius-tone-lg: var(--tone-radius-lg);
   --radius-tone-xl: var(--tone-radius-xl);
-  --radius-tone-2xl: var(--tone-radius-2xl);
-  --radius-tone-3xl: var(--tone-radius-3xl);
   --radius-tone-pill: var(--tone-radius-pill);
   --radius-tone-concentric: var(--tone-radius-concentric);
 
   /* Shadows, Optical Blurs & Motion Curves */
   --shadow-xs: var(--shadow-xs);
-  --shadow-sm: var(--shadow-sm);
-  --shadow-popover: var(--shadow-popover);
-  --shadow-modal: var(--shadow-modal);
+  /* Pure Neutral Contour Shadows (Tone UI v1.3 Shape & Elevation) */
+  --shadow-xs: var(--tone-shadow-xs);
+  --shadow-sm: var(--tone-shadow-sm);
+  --shadow-soft: var(--tone-shadow-soft);
+  --shadow-md: var(--tone-shadow-md);
+  --shadow-lg: var(--tone-shadow-lg);
+  --shadow-popover: var(--tone-shadow-popover);
+  --shadow-modal: var(--tone-shadow-lg);
+  --shadow-border: var(--tone-shadow-border);
   --shadow-tone-border: var(--tone-shadow-border);
   --shadow-tone-xs: var(--tone-shadow-xs);
   --shadow-tone-sm: var(--tone-shadow-sm);
@@ -281,23 +297,25 @@
   --shadow-tone-focus: var(--tone-shadow-focus);
   --shadow-tone-input-focus: var(--tone-shadow-input-focus);
   --shadow-tone-bevel-primary: var(--tone-bevel-primary);
+  --shadow-tone-bevel-solid: var(--tone-bevel-solid);
   --shadow-tone-bevel-pressed: var(--tone-bevel-pressed);
-  --shadow-tone-glass: var(--tone-glass-shadow);
-  --shadow-tone-glass-sm: var(--tone-glass-shadow-sm);
-  --shadow-tone-glass-card: var(--tone-glass-card-shadow);
+  --shadow-tone-glass-bar: var(--tone-glass-bar-shadow);
+  --shadow-tone-glass-pill: var(--tone-glass-pill-shadow);
+  --shadow-tone-glass-pill-active: var(--tone-glass-pill-active-shadow);
   --shadow-tone-glass-dialog: var(--tone-glass-dialog-shadow);
-  --shadow-tone-glass-substrate: var(--tone-glass-substrate-shadow);
-  --shadow-tone-glass-vessel: var(--tone-glass-vessel-shadow);
-  --shadow-tone-glass-lens: var(--tone-glass-lens-shadow);
   --shadow-tone-glass-floating: var(--tone-glass-floating-shadow);
   --shadow-tone-glass-nested: var(--tone-glass-nested-shadow);
+  --shadow-card: var(--tone-shadow-card);
+  --shadow-elevated: var(--tone-shadow-popover);
   --blur-tone-glass: var(--tone-glass-blur);
   --blur-tone-glass-clear: var(--tone-glass-blur-clear);
-  --blur-tone-glass-substrate: var(--tone-glass-substrate-blur);
-  --blur-tone-glass-vessel: var(--tone-glass-vessel-blur);
-  --blur-tone-glass-lens: var(--tone-glass-lens-blur);
+  --blur-tone-glass-bar: var(--tone-glass-bar-blur);
+  --blur-tone-glass-pill: var(--tone-glass-pill-blur);
   --blur-tone-glass-floating: var(--tone-glass-floating-blur);
+  --ease-brand: var(--tone-ease-out);
   --ease-tone-out: var(--tone-ease-out);
+  --ease-tone-exit: var(--tone-ease-exit);
+  --ease-tone-exit-spatial: var(--tone-ease-exit-spatial);
   --ease-tone-spring-snappy: var(--tone-ease-spring-snappy);
   --ease-tone-dialog-spring: var(--tone-ease-dialog-spring);
 }
@@ -308,10 +326,13 @@
     color: var(--tone-ink);
     background-color: var(--tone-bg);
     min-height: 100dvh;
-    font-synthesis: none;
+    font-synthesis-weight: none;
     font-optical-sizing: auto;
     font-kerning: normal;
-    font-feature-settings: "ss03" 1;
+    font-feature-settings:
+      "cv02" 1,
+      "cv03" 1,
+      "cv04" 1;
     text-autospace: normal;
     text-spacing-trim: trim-start;
     font-size: var(--ui-font-size, 13px);
@@ -325,7 +346,11 @@
     font-variant-numeric: tabular-nums;
     font-feature-settings:
       "liga" 0,
-      "ss09" 1;
+      "zero" 1,
+      "ss03" 1;
+    letter-spacing: 0;
+    text-autospace: no-autospace;
+    text-spacing-trim: space-all;
   }
 
   kbd {
@@ -358,16 +383,6 @@
   :focus-visible {
     outline: 2px solid var(--tone-accent);
     outline-offset: 2px;
-  }
-
-  :root[data-font-smoothing="true"] {
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-  }
-
-  :root[data-font-smoothing="false"] {
-    -webkit-font-smoothing: auto;
-    -moz-osx-font-smoothing: auto;
   }
 
   * {
@@ -417,13 +432,43 @@
     transition: none !important;
   }
 
+  :root[data-reduced-motion="true"],
+  :root[data-tone-motion="instant"] {
+    --tone-dur-instant: 0ms;
+    --tone-dur-press-in: 0ms;
+    --tone-dur-micro: 0ms;
+    --tone-dur-control: 0ms;
+    --tone-dur-press-out: 0ms;
+    --tone-dur-surface: 0ms;
+    --tone-dur-panel: 0ms;
+    --tone-dur-sheet: 0ms;
+    --tone-dur-spring: 0ms;
+    --tone-dur-spring-snappy: 0ms;
+    --tone-dur-spring-tactile: 0ms;
+    --tone-dur-spring-fluid: 0ms;
+    --tone-dur-spring-gentle: 0ms;
+    --tone-dur-roll: 0ms;
+    --tone-dur-page-exit: 0ms;
+    --tone-dur-page-enter: 0ms;
+    --tone-page-travel: 0px;
+  }
+
+  :root[data-reduced-motion="true"],
   :root[data-reduced-motion="true"] *,
   :root[data-reduced-motion="true"] *::before,
-  :root[data-reduced-motion="true"] *::after {
-    /* biome-ignore lint/complexity/noImportantStyles: Global reduced-motion override must disable all transitions and keyframe animations */
+  :root[data-reduced-motion="true"] *::after,
+  :root[data-tone-motion="instant"],
+  :root[data-tone-motion="instant"] *,
+  :root[data-tone-motion="instant"] *::before,
+  :root[data-tone-motion="instant"] *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: Global reduced-motion and instant-mode overrides must disable all transitions and keyframe animations */
     animation: none !important;
-    /* biome-ignore lint/complexity/noImportantStyles: Global reduced-motion override must disable all transitions and keyframe animations */
+    /* biome-ignore lint/complexity/noImportantStyles: True 0ms animation duration safety under reduced motion and data-tone-motion="instant" */
+    animation-duration: 0ms !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Global reduced-motion and instant-mode overrides must disable all transitions and keyframe animations */
     transition: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: True 0ms transform and transition safety under explicit reduced motion and instant mode */
+    transition-duration: 0ms !important;
   }
 
   :root[data-window-visible="false"] *,
@@ -431,6 +476,138 @@
   :root[data-window-visible="false"] *::after {
     /* biome-ignore lint/complexity/noImportantStyles: Background zero-power policy must pause all CSS keyframe animations when the window is hidden */
     animation-play-state: paused !important;
+  }
+}
+
+/*
+ * Global antialiasing font smoothing (Tone UI v1.3):
+ * - Both Light and Dark modes keep `antialiased` / `grayscale` when `data-font-smoothing="true"`
+ *   paired with solid 4-tier WCAG/APCA Ink and 100% natural MiSans VF scale so macOS CoreGraphics
+ *   never bloats 500/600 CJK strokes, while honoring explicit `data-font-smoothing="false"`.
+ * Placed in `@layer tone.base` so it cleanly overrides `@layer tone.tokens` without beating utilities.
+ */
+@layer tone.base {
+  :root.tone-app {
+    font-size: var(--ui-font-size, 13px);
+    line-height: 1.5;
+  }
+
+  /* Unframed structural fieldsets (border-0) must not inherit .tone-app card chrome */
+  :where(.tone-app fieldset.border-0) {
+    background-color: transparent;
+    border-radius: 0;
+    corner-shape: round;
+  }
+
+  :root[data-font-smoothing="true"] {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  :root[data-font-smoothing="false"] {
+    -webkit-font-smoothing: auto;
+    -moz-osx-font-smoothing: auto;
+  }
+}
+
+@layer tone.components {
+  /* Retained floating toolbar & button surfaces for Tone UI v1.3 host chrome */
+  .tone-floating-bar {
+    position: relative;
+    isolation: isolate;
+    border-width: 1px;
+    border-style: solid;
+    border-radius: var(--tone-radius-lg);
+    background-color: var(--tone-bg-popover);
+    color: var(--tone-ink);
+    border-color: var(--tone-border-strong);
+    box-shadow: var(--tone-shadow-popover);
+  }
+
+  .tone-glass-btn {
+    position: relative;
+    isolation: isolate;
+    border-width: 1px;
+    border-style: solid;
+    background-color: var(--tone-bg-surface);
+    color: var(--tone-ink);
+    border-color: var(--tone-border-control);
+    box-shadow: var(--tone-shadow-xs);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .tone-glass-btn:hover:where(:not(:disabled)) {
+      background-color: var(--tone-bg-subtle);
+      border-color: var(--tone-border-hover);
+    }
+  }
+
+  /* Pure-CSS progressive edge blur (replaces inline JS backdropFilter per TONE-023) */
+  .tone-progressive-blur:not([data-tone-surface="solid"]) {
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+    backdrop-filter: blur(14px) saturate(140%);
+  }
+
+  .tone-progressive-blur[data-intensity="subtle"]:not([data-tone-surface="solid"]) {
+    -webkit-backdrop-filter: blur(8px) saturate(140%);
+    backdrop-filter: blur(8px) saturate(140%);
+  }
+
+  .tone-progressive-blur[data-intensity="strong"]:not([data-tone-surface="solid"]) {
+    -webkit-backdrop-filter: blur(20px) saturate(140%);
+    backdrop-filter: blur(20px) saturate(140%);
+  }
+
+  [data-tone-surface="solid"] .tone-progressive-blur {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .tone-progressive-blur {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+
+  /* Sliding spring droplet thumb for ToneSegmentedControl & ToneFluidTabs */
+  .tone-segmented-pill {
+    background-color: var(--tone-bg-surface);
+    border: 1px solid var(--tone-border-strong);
+    box-shadow: var(--tone-shadow-xs);
+  }
+
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .tone-segmented-pill {
+      background-color: var(--tone-glass-pill-bg);
+      background-image: var(--tone-glass-pill-fill);
+      border-color: var(--tone-glass-pill-border);
+      box-shadow: var(--tone-glass-pill-shadow);
+      -webkit-backdrop-filter: blur(var(--tone-glass-pill-blur, 6px))
+        saturate(var(--tone-glass-pill-saturate, 178%)) brightness(var(--tone-glass-brightness, 1));
+      backdrop-filter: blur(var(--tone-glass-pill-blur, 6px))
+        saturate(var(--tone-glass-pill-saturate, 178%)) brightness(var(--tone-glass-brightness, 1));
+    }
+  }
+
+  [data-tone-surface="solid"] .tone-segmented-pill {
+    background-color: var(--tone-bg-surface);
+    background-image: none;
+    border-color: var(--tone-border-strong);
+    box-shadow: var(--tone-shadow-xs);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  /* Suppress static item background when motion spring pill renders the active capsule */
+  .tone-segmented-item[data-motion-pill="true"]:is([aria-checked="true"], [data-state="active"]),
+  .tone-tabs-trigger[data-motion-pill="true"]:is([aria-selected="true"], [data-state="active"]) {
+    background-color: transparent;
+    background-image: none;
+    border-color: transparent;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 
@@ -466,7 +643,7 @@
 }
 
 /*
- * Window translucency / macOS Vibrancy + Tone UI v12 Pure CSS Overlay Glass.
+ * Window translucency / macOS Vibrancy + Tone UI v1.3 Pure CSS Overlay Glass.
  * Preserves native macOS NSVisualEffectView vibrancy on the shell while keeping
  * layout panels opaque warm-neutral `--tone-bg-surface` and reserving CSS glass
  * strictly for floating overlays (`data-tone-surface="glass" | "solid"`).
@@ -504,7 +681,7 @@
 :root[data-translucent="true"]:not([data-high-contrast="true"]):not([data-tone-surface="solid"])
   .ide-sidebar-selected:hover {
   background-color: var(--tone-glass-nested-bg);
-  background-image: var(--tone-glass-lens-fill);
+  background-image: var(--tone-glass-pill-fill);
   box-shadow:
     inset 0 0 0 1px var(--tone-glass-nested-border),
     var(--tone-glass-nested-shadow);
@@ -925,4 +1102,99 @@
   resize: none;
   overflow: hidden;
   pointer-events: none;
+}
+
+/* ============================================================================
+ * Tone UI v1.3 Semantic Z-Index Utilities (0 -> 80 Stack · /zh/system/shape)
+ * ============================================================================ */
+@utility z-tone-base {
+  z-index: var(--tone-z-base);
+}
+@utility z-tone-sticky {
+  z-index: var(--tone-z-sticky);
+}
+@utility z-tone-header {
+  z-index: var(--tone-z-header);
+}
+@utility z-tone-dock {
+  z-index: var(--tone-z-dock);
+}
+@utility z-tone-modal {
+  z-index: var(--tone-z-modal);
+}
+@utility z-tone-popover {
+  z-index: var(--tone-z-popover);
+}
+@utility z-tone-toast {
+  z-index: var(--tone-z-toast);
+}
+@utility z-tone-tooltip {
+  z-index: var(--tone-z-tooltip);
+}
+
+/* ============================================================================
+ * Tone UI v1.3 Forced White-Paper Printing (/zh/system/printing)
+ * Complements `tone-tokens.css` white-paper token overrides by unlocking desktop
+ * viewport scroll containers, hiding ephemeral window chrome/overlays, and
+ * preventing cards, tables, and logs from splitting across printed pages.
+ * ============================================================================ */
+@media print {
+  html,
+  body,
+  #root,
+  .app,
+  .workbench-shell,
+  .settings-page {
+    /* biome-ignore lint/complexity/noImportantStyles: Print layout must unlock fixed viewport shells for multi-page white-paper output */
+    position: static !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Print layout must unlock 100dvh viewport bounds */
+    height: auto !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Print layout must allow natural document height */
+    min-height: 0 !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Print layout must prevent scroll clipping */
+    overflow: visible !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Forced white-paper print background via Tone print tokens */
+    background: var(--tone-bg) !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Forced high-contrast dark ink via Tone print tokens */
+    color: var(--tone-ink) !important;
+  }
+
+  .workbench-topbar,
+  .workbench-tab-strip,
+  .workbench-toast-host,
+  .tone-modal-scrim,
+  .box-control-popover,
+  .tone-floating-bar,
+  .macos-titlebar-drag,
+  .tone-no-print,
+  [data-slot="toast"],
+  [role="tooltip"] {
+    /* biome-ignore lint/complexity/noImportantStyles: Ephemeral desktop chrome, overlays, and toasts must be hidden in print output */
+    display: none !important;
+  }
+
+  .tone-card,
+  [data-slot="card"],
+  [data-slot="callout"],
+  table,
+  pre,
+  .job-log {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    /* biome-ignore lint/complexity/noImportantStyles: Printed cards and tables must strip screen shadows for crisp ink output */
+    box-shadow: none !important;
+  }
+
+  .tone-glass-floating,
+  .tone-glass-bar,
+  .tone-glass-pill {
+    /* biome-ignore lint/complexity/noImportantStyles: Print media must strip glass blur filters */
+    -webkit-backdrop-filter: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Print media must strip glass blur filters */
+    backdrop-filter: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Print media must strip floating glass shadows */
+    box-shadow: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: Print media uses crisp white paper surface */
+    background: var(--tone-bg-surface) !important;
+  }
 }

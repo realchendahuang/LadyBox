@@ -184,7 +184,7 @@ export function installRemoteInput<
   target.className =
     "remote-text-input outline-none focus:outline-none focus-visible:outline-none focus:ring-0 border-0";
   target.style.cssText =
-    "position:fixed;left:0;top:0;width:1px;height:1px;padding:0;margin:0;border:0;outline:none;box-shadow:none;background:transparent;color:transparent;caret-color:transparent;opacity:0;resize:none;overflow:hidden;pointer-events:none;";
+    "position:fixed;left:0;top:0;width:1px;height:1px;padding:0;margin:0;border:0;outline:none;box-shadow:none;background:transparent;color:transparent;caret-color:transparent;opacity:0;resize:none;overflow:hidden;pointer-events:none;font-family:var(--tone-font-sans);";
   container.append(target);
   transport.setKeyboardTarget(target);
 

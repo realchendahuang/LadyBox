@@ -73,20 +73,20 @@ type Appearance struct {
 // DefaultAppearance returns the built-in default workbench appearance configuration.
 func DefaultAppearance() Appearance {
 	return Appearance{
-		Mode:          "system",
-		Light:         AppearanceTheme{Preset: "codex", Accent: "#0b7fff", Surface: "#ffffff", Ink: "#09090b", Contrast: 45},
-		Dark:          AppearanceTheme{Preset: "codex", Accent: "#4099ff", Surface: "#09090b", Ink: "#fafafa", Contrast: 60},
+		Mode:           "system",
+		Light:          AppearanceTheme{Preset: "codex", Accent: "#ba5b3c", Surface: "#fdfdfc", Ink: "#171615", Contrast: 45},
+		Dark:           AppearanceTheme{Preset: "codex", Accent: "#d27f65", Surface: "#101010", Ink: "#f5f4f2", Contrast: 60},
 		UIFontSize:     13,
 		CodeFontSize:   12,
 		ClaudeFontSize: 14,
 		FontSmoothing:  true,
-		ReducedMotion: "system",
-		DhAccent:      "blue",
-		DhRadius:      "balanced",
-		DhDensity:     "comfortable",
-		DhSurface:     "liquid-glass",
-		DhMotion:      "crisp",
-		GlassClarity:  "regular",
+		ReducedMotion:  "system",
+		DhAccent:       "terracotta",
+		DhRadius:       "balanced",
+		DhDensity:      "compact",
+		DhSurface:      "glass",
+		DhMotion:       "crisp",
+		GlassClarity:   "regular",
 	}
 }
 
@@ -109,22 +109,26 @@ func (a Appearance) validate() error {
 	if a.UIFontSize < 12 || a.UIFontSize > 24 || a.CodeFontSize < 10 || a.CodeFontSize > 24 {
 		return errors.New("界面字号范围为 12–24，代码字号范围为 10–24")
 	}
-	if a.ClaudeFontSize != 0 && (a.ClaudeFontSize < 11 || a.ClaudeFontSize > 22) {
-		return errors.New("Claude 对话字号范围为 11–22")
+	if a.ClaudeFontSize != 0 && (a.ClaudeFontSize < 12 || a.ClaudeFontSize > 22) {
+		return errors.New("Claude 对话字号范围为 12–22")
 	}
 	if a.ReducedMotion != "system" && a.ReducedMotion != "on" && a.ReducedMotion != "off" {
 		return errors.New("减少动态效果选项无效")
 	}
-	if !validOptionalEnum(a.DhAccent, "blue", "emerald", "violet", "amber", "rose", "mono") {
+	if !validOptionalEnum(
+		a.DhAccent,
+		"terracotta", "cobalt", "forest", "indigo", "crimson", "obsidian",
+		"blue", "emerald", "violet", "amber", "rose", "mono",
+	) {
 		return errors.New("强调色预设无效")
 	}
 	if !validOptionalEnum(a.DhRadius, "sharp", "balanced", "soft") {
 		return errors.New("圆角风格预设无效")
 	}
-	if !validOptionalEnum(a.DhDensity, "micro", "compact", "comfortable", "spacious") {
+	if !validOptionalEnum(a.DhDensity, "compact", "default", "spacious", "micro", "comfortable", "dense") {
 		return errors.New("界面密度预设无效")
 	}
-	if !validOptionalEnum(a.DhSurface, "liquid-glass", "crisp", "soft-canvas", "hairline-shadow") {
+	if !validOptionalEnum(a.DhSurface, "glass", "solid", "liquid-glass", "crisp", "soft-canvas", "hairline-shadow") {
 		return errors.New("材质风格预设无效")
 	}
 	if !validOptionalEnum(a.DhMotion, "instant", "crisp", "fluid") {
@@ -324,40 +328,45 @@ func (a Appearance) ideThemeForMode(resolvedSystemVariant ...string) (variant, c
 	return variant, colorTheme, colors, true
 }
 
-func resolveIDEAccent(preset, dhAccent, variant, fallback string) string {
-	defaultAccent := "#4099ff"
-	if variant == "light" {
-		defaultAccent = "#0b7fff"
+type ideAccentPair struct {
+	light string
+	dark  string
+}
+
+var ideAccentPalettes = map[string]ideAccentPair{
+	// Tone UI v1.2.1 accents (Claude Orange default; keep in sync with ui/src/appearance-state.ts TONE_ACCENT_PALETTES).
+	"terracotta": {light: "#ba5b3c", dark: "#d27f65"},
+	"cobalt":     {light: "#006fca", dark: "#0068c0"},
+	"forest":     {light: "#1a7e64", dark: "#17785e"},
+	"indigo":     {light: "#5b5bd6", dark: "#5858d2"},
+	"crimson":    {light: "#ce2d32", dark: "#c6292e"},
+	"obsidian":   {light: "#171615", dark: "#f5f4f2"},
+	// Legacy persisted dhAccent compatibility.
+	"blue":    {light: "#0b7fff", dark: "#4099ff"},
+	"emerald": {light: "#10b981", dark: "#34d399"},
+	"violet":  {light: "#7c3aed", dark: "#a78bfa"},
+	"amber":   {light: "#d97706", dark: "#fbbf24"},
+	"rose":    {light: "#e11d48", dark: "#fb7185"},
+	"mono":    {light: "#09090b", dark: "#fafafa"},
+}
+
+func isDefaultCodexAccent(variant, accent string) bool {
+	if accent == "" {
+		return true
 	}
-	if preset == "codex" && dhAccent != "" && (fallback == "" || strings.EqualFold(fallback, defaultAccent)) {
-		switch dhAccent {
-		case "blue":
-			return defaultAccent
-		case "emerald":
+	if variant == "light" {
+		return strings.EqualFold(accent, "#ba5b3c") || strings.EqualFold(accent, "#1a1a17") || strings.EqualFold(accent, "#cc3a1d") || strings.EqualFold(accent, "#0b7fff")
+	}
+	return strings.EqualFold(accent, "#d27f65") || strings.EqualFold(accent, "#eeeeec") || strings.EqualFold(accent, "#f0f0ec") || strings.EqualFold(accent, "#c43519") || strings.EqualFold(accent, "#4099ff")
+}
+
+func resolveIDEAccent(preset, dhAccent, variant, fallback string) string {
+	if preset == "codex" && dhAccent != "" && isDefaultCodexAccent(variant, fallback) {
+		if pair, ok := ideAccentPalettes[dhAccent]; ok {
 			if variant == "light" {
-				return "#10b981"
+				return pair.light
 			}
-			return "#34d399"
-		case "violet":
-			if variant == "light" {
-				return "#7c3aed"
-			}
-			return "#a78bfa"
-		case "amber":
-			if variant == "light" {
-				return "#d97706"
-			}
-			return "#fbbf24"
-		case "rose":
-			if variant == "light" {
-				return "#e11d48"
-			}
-			return "#fb7185"
-		case "mono":
-			if variant == "light" {
-				return "#09090b"
-			}
-			return "#fafafa"
+			return pair.dark
 		}
 	}
 	return fallback
@@ -386,6 +395,9 @@ func (s *Service) handleGetAppearance(c *gin.Context) {
 			}
 		} else {
 			loadedFromDisk = true
+			if a.ClaudeFontSize == 11 {
+				a.ClaudeFontSize = 12
+			}
 		}
 	}
 	if err != nil && !os.IsNotExist(err) {

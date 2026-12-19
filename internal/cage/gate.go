@@ -323,7 +323,43 @@ func (g *EgressGate) Close(reason string) {
 	g.mu.Lock()
 	connections := g.transitionLocked(GateClosed, false, reason)
 	g.mu.Unlock()
+	g.raw.ClearDNSCache()
 	closeGateConnections(connections)
+}
+
+// DrainConnectionsOnDrift closes all active tracked connections and flushes
+// cached DNS mappings plus idle DoH HTTP sockets so long-lived HTTP/2 or
+// WebSocket sessions cannot stay pinned to a previous exit IP or host uplink.
+// When the gate is currently GateOpen within a valid lease, the authorization
+// lease is preserved while advancing the connection epoch so existing sockets
+// fail closed and fresh connections dial over the updated path.
+func (g *EgressGate) DrainConnectionsOnDrift(reason string) int {
+	g.mu.Lock()
+	expired := g.checkClockLocked()
+	var connections []*gateConn
+	if g.state.Mode == GateOpen && g.validLocked(g.epoch) {
+		until := g.state.Until
+		g.cancel()
+		g.epoch++
+		g.epochContext, g.cancel = context.WithCancel(context.Background())
+		connections = make([]*gateConn, 0, len(g.connections))
+		for c := range g.connections {
+			connections = append(connections, c)
+		}
+		g.connections = make(map[*gateConn]struct{})
+		g.armUntilLocked(until)
+	} else {
+		connections = make([]*gateConn, 0, len(g.connections))
+		for c := range g.connections {
+			connections = append(connections, c)
+		}
+		g.connections = make(map[*gateConn]struct{})
+	}
+	g.mu.Unlock()
+	g.raw.ClearDNSCache()
+	closeGateConnections(expired)
+	closeGateConnections(connections)
+	return len(connections) + len(expired)
 }
 
 func (g *EgressGate) BeginCheck() error {

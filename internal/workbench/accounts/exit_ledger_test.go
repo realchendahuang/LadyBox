@@ -1022,8 +1022,8 @@ func TestRemoveAccountCleansUnreferencedBannedIPsAndEnforcesCapAndTTL(t *testing
 		t.Fatal(err)
 	}
 
-	// Removing acctA must purge exclusive IP1, keep shared IP2 (owned by still-banned acctB),
-	// expire TTL-aged IP3, and evict oldest entries down to maxBannedIPs (512).
+	// Removing banned acctA must preserve its exclusive IP1 as a 180-day tombstone in BannedIPs,
+	// keep shared IP2 (owned by still-banned acctB), expire TTL-aged IP3, and evict oldest entries down to maxBannedIPs (512).
 	w := h.request("POST", "/api/claude-accounts", h.runtime.Origin(), `{"action":"remove","id":"`+acctA+`"}`, true)
 	if w.Code != http.StatusOK {
 		t.Fatalf("remove acctA failed: %d %s", w.Code, w.Body.String())
@@ -1033,8 +1033,8 @@ func TestRemoveAccountCleansUnreferencedBannedIPsAndEnforcesCapAndTTL(t *testing
 	after := h.svc.loadExitLedgerLocked()
 	h.svc.state.mu.Unlock()
 
-	if _, exists := after.BannedIPs["198.51.100.1"]; exists {
-		t.Fatal("exclusive banned IP of removed account was not cleaned from BannedIPs")
+	if _, exists := after.BannedIPs["198.51.100.1"]; !exists {
+		t.Fatal("exclusive banned IP of removed banned account must remain retained as a tombstone in BannedIPs")
 	}
 	if _, exists := after.BannedIPs["198.51.100.2"]; !exists {
 		t.Fatal("shared banned IP still referenced by remaining banned acctB was wrongly removed")

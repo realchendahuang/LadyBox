@@ -1,100 +1,506 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-tone-font="system">
 <head>
   <meta charset="utf-8" />
+  <meta name="color-scheme" content="light dark" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
   <title>LadyBox</title>
   <style>
     @font-face {
-      font-family: "Tone CJK Sans";
-      src:
-        local("PingFang SC"),
-        local("Hiragino Sans GB"),
-        local("Microsoft YaHei"),
-        local("Noto Sans CJK SC");
-      font-weight: 100 900;
+      font-family: "Tone CJK Local";
       font-style: normal;
-      size-adjust: 96%;
-      ascent-override: 96%;
+      font-weight: 100 400;
+      size-adjust: 100%;
+      ascent-override: 97%;
       descent-override: 24%;
       line-gap-override: 0%;
+      unicode-range:
+        U+2E80-2FDF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE10-FE6F, U+FF00-FFEF,
+        U+20000-2A6DF;
+      src:
+        local("MiSans VF"),
+        local("MiSans-Regular"),
+        local("MiSans Regular"),
+        local("MiSans"),
+        local("HarmonyOS_Sans_SC_Regular"),
+        local("HarmonyOS Sans SC Regular"),
+        local("HarmonyOS Sans SC"),
+        local("OPPO Sans 4.0"),
+        local("PingFangSC-Regular"),
+        local("PingFang SC Regular"),
+        local("PingFang SC"),
+        local("SourceHanSansSC-Regular"),
+        local("Source Han Sans SC Regular"),
+        local("NotoSansCJKsc-Regular"),
+        local("Noto Sans CJK SC Regular"),
+        local("NotoSansSC-Regular"),
+        local("Noto Sans SC Regular"),
+        local("Noto Sans SC"),
+        local("HiraginoSansGB-W3"),
+        local("Hiragino Sans GB W3"),
+        local("Hiragino Sans GB");
+    }
+
+    @font-face {
+      font-family: "Tone CJK Local";
+      font-style: normal;
+      font-weight: 500;
+      size-adjust: 100%;
+      ascent-override: 97%;
+      descent-override: 24%;
+      line-gap-override: 0%;
+      unicode-range:
+        U+2E80-2FDF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE10-FE6F, U+FF00-FFEF,
+        U+20000-2A6DF;
+      src:
+        local("MiSans VF"),
+        local("MiSans-Medium"),
+        local("MiSans Medium"),
+        local("HarmonyOS_Sans_SC_Medium"),
+        local("HarmonyOS Sans SC Medium"),
+        local("OPPO Sans 4.0 Medium"),
+        local("PingFangSC-Medium"),
+        local("PingFang SC Medium"),
+        local("SourceHanSansSC-Medium"),
+        local("Source Han Sans SC Medium"),
+        local("NotoSansCJKsc-Medium"),
+        local("Noto Sans CJK SC Medium"),
+        local("NotoSansSC-Medium"),
+        local("Noto Sans SC Medium"),
+        local("HiraginoSansGB-W3"),
+        local("Hiragino Sans GB W3");
+    }
+
+    @font-face {
+      font-family: "Tone CJK Local";
+      font-style: normal;
+      font-weight: 600;
+      size-adjust: 100%;
+      ascent-override: 97%;
+      descent-override: 24%;
+      line-gap-override: 0%;
+      unicode-range:
+        U+2E80-2FDF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE10-FE6F, U+FF00-FFEF,
+        U+20000-2A6DF;
+      src:
+        local("MiSans VF"),
+        local("MiSans-Demibold"),
+        local("MiSans Demibold"),
+        local("MiSans-Semibold"),
+        local("MiSans Semibold"),
+        local("HarmonyOS_Sans_SC_SemiBold"),
+        local("HarmonyOS Sans SC SemiBold"),
+        local("HarmonyOS_Sans_SC_Bold"),
+        local("HarmonyOS Sans SC Bold"),
+        local("OPPO Sans 4.0 SemiBold"),
+        local("PingFangSC-Semibold"),
+        local("PingFang SC Semibold"),
+        local("NotoSansSC-SemiBold"),
+        local("Noto Sans SC SemiBold"),
+        local("SourceHanSansSC-Bold"),
+        local("Source Han Sans SC Bold"),
+        local("NotoSansCJKsc-Bold"),
+        local("Noto Sans CJK SC Bold"),
+        local("NotoSansSC-Bold"),
+        local("Noto Sans SC Bold"),
+        local("HiraginoSansGB-W6"),
+        local("Hiragino Sans GB W6");
+    }
+
+    @font-face {
+      font-family: "Tone CJK Fallback";
+      font-style: normal;
+      font-weight: 100 500;
+      size-adjust: 100%;
+      ascent-override: 97%;
+      descent-override: 24%;
+      line-gap-override: 0%;
+      unicode-range:
+        U+2E80-2FDF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE10-FE6F, U+FF00-FFEF,
+        U+20000-2A6DF;
+      src:
+        local("Microsoft YaHei UI"),
+        local("MicrosoftYaHeiUI"),
+        local("Microsoft YaHei"),
+        local("MicrosoftYaHei");
+    }
+
+    @font-face {
+      font-family: "Tone CJK Fallback";
+      font-style: normal;
+      font-weight: 600;
+      size-adjust: 100%;
+      ascent-override: 97%;
+      descent-override: 24%;
+      line-gap-override: 0%;
+      unicode-range:
+        U+2E80-2FDF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE10-FE6F, U+FF00-FFEF,
+        U+20000-2A6DF;
+      src:
+        local("Microsoft YaHei UI Bold"),
+        local("MicrosoftYaHeiUI-Bold"),
+        local("Microsoft YaHei Bold"),
+        local("MicrosoftYaHei-Bold");
+    }
+
+    @font-face {
+      font-family: "Tone CJK Punct";
+      font-style: normal;
+      font-weight: 100 400;
+      size-adjust: 100%;
+      ascent-override: 97%;
+      descent-override: 24%;
+      line-gap-override: 0%;
+      unicode-range: U+2014, U+2018-2019, U+201C-201D, U+2026;
+      src:
+        local("MiSans VF"),
+        local("MiSans-Regular"),
+        local("MiSans Regular"),
+        local("MiSans"),
+        local("HarmonyOS_Sans_SC_Regular"),
+        local("HarmonyOS Sans SC Regular"),
+        local("HarmonyOS Sans SC"),
+        local("OPPO Sans 4.0"),
+        local("PingFangSC-Regular"),
+        local("PingFang SC Regular"),
+        local("PingFang SC"),
+        local("SourceHanSansSC-Regular"),
+        local("Source Han Sans SC Regular"),
+        local("NotoSansCJKsc-Regular"),
+        local("Noto Sans CJK SC Regular"),
+        local("NotoSansSC-Regular"),
+        local("Noto Sans SC Regular"),
+        local("Noto Sans SC"),
+        local("HiraginoSansGB-W3"),
+        local("Hiragino Sans GB W3"),
+        local("Microsoft YaHei UI"),
+        local("Microsoft YaHei");
+    }
+
+    @font-face {
+      font-family: "Tone CJK Punct";
+      font-style: normal;
+      font-weight: 500;
+      size-adjust: 100%;
+      ascent-override: 97%;
+      descent-override: 24%;
+      line-gap-override: 0%;
+      unicode-range: U+2014, U+2018-2019, U+201C-201D, U+2026;
+      src:
+        local("MiSans VF"),
+        local("MiSans-Medium"),
+        local("MiSans Medium"),
+        local("HarmonyOS_Sans_SC_Medium"),
+        local("HarmonyOS Sans SC Medium"),
+        local("OPPO Sans 4.0 Medium"),
+        local("PingFangSC-Medium"),
+        local("PingFang SC Medium"),
+        local("SourceHanSansSC-Medium"),
+        local("Source Han Sans SC Medium"),
+        local("NotoSansCJKsc-Medium"),
+        local("Noto Sans CJK SC Medium"),
+        local("NotoSansSC-Medium"),
+        local("Noto Sans SC Medium"),
+        local("HiraginoSansGB-W3"),
+        local("Hiragino Sans GB W3"),
+        local("Microsoft YaHei UI"),
+        local("Microsoft YaHei");
+    }
+
+    @font-face {
+      font-family: "Tone CJK Punct";
+      font-style: normal;
+      font-weight: 600;
+      size-adjust: 100%;
+      ascent-override: 97%;
+      descent-override: 24%;
+      line-gap-override: 0%;
+      unicode-range: U+2014, U+2018-2019, U+201C-201D, U+2026;
+      src:
+        local("MiSans VF"),
+        local("MiSans-Demibold"),
+        local("MiSans Demibold"),
+        local("MiSans-Semibold"),
+        local("MiSans Semibold"),
+        local("HarmonyOS_Sans_SC_SemiBold"),
+        local("HarmonyOS Sans SC SemiBold"),
+        local("HarmonyOS_Sans_SC_Bold"),
+        local("HarmonyOS Sans SC Bold"),
+        local("OPPO Sans 4.0 SemiBold"),
+        local("PingFangSC-Semibold"),
+        local("PingFang SC Semibold"),
+        local("NotoSansSC-SemiBold"),
+        local("Noto Sans SC SemiBold"),
+        local("SourceHanSansSC-Bold"),
+        local("Source Han Sans SC Bold"),
+        local("NotoSansCJKsc-Bold"),
+        local("Noto Sans CJK SC Bold"),
+        local("NotoSansSC-Bold"),
+        local("Noto Sans SC Bold"),
+        local("HiraginoSansGB-W6"),
+        local("Hiragino Sans GB W6"),
+        local("Microsoft YaHei UI Bold"),
+        local("Microsoft YaHei Bold");
     }
 
     :root {
       color-scheme: light dark;
-      --tone-bg: #fbfbfc;
-      --tone-stage: #ececee;
-      --tone-surface: #ffffff;
-      --tone-ink: #09090b;
-      --tone-ink-secondary: #3f3f46;
-      --tone-ink-muted: #52525b;
-      --tone-primary: #09090b;
-      --tone-primary-hover: #27272a;
-      --tone-ink-on-primary: #ffffff;
-      --tone-accent: #3291ff;
-      --tone-border: rgba(10, 20, 40, 0.085);
-      --tone-border-control: rgba(10, 20, 40, 0.14);
-      --tone-border-hover: rgba(10, 20, 40, 0.22);
-      --tone-grid-line: rgba(9, 9, 11, 0.05);
-      --tone-glass-bg: rgba(255, 255, 255, 0.84);
-      --tone-glass-border: rgba(9, 9, 11, 0.09);
-      --tone-glass-shadow:
-        0 20px 48px -14px rgba(9, 9, 11, 0.12),
-        0 4px 12px -3px rgba(9, 9, 11, 0.06),
-        inset 0 1px 0 rgba(255, 255, 255, 0.92);
-      --tone-hover: rgba(9, 9, 11, 0.045);
-      --tone-ring: rgba(50, 145, 255, 0.3);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      font-optical-sizing: auto;
+      font-kerning: normal;
+      font-feature-settings:
+        "cv02" 1,
+        "cv03" 1,
+        "cv04" 1;
+      font-synthesis-weight: none;
+      text-autospace: normal;
+      text-spacing-trim: trim-start;
+
+      --tone-font-sans: "Tone CJK Punct", "InterVariable", "Inter Variable", "Inter", "MiSans VF", "MiSans", "HarmonyOS Sans", "HarmonyOS Sans SC", "OPPO Sans 4.0", "Tone CJK Local", "Tone CJK Fallback", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif;
+      --tone-font-display: "Tone CJK Punct", "Instrument Sans Variable", "Instrument Sans", "InterVariable", "Inter Variable", "Inter", "MiSans VF", "MiSans", "HarmonyOS Sans", "HarmonyOS Sans SC", "OPPO Sans 4.0", "Tone CJK Local", "Tone CJK Fallback", -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif;
+      --tone-font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "MiSans VF", "MiSans", "HarmonyOS Sans", "PingFang SC", "Microsoft YaHei UI", monospace;
+
+      --tone-ui-font-size: 15px;
+      --tone-text-sm: 13px;
+      --tone-text-caption: 14px;
+      --tone-text-base: 15px;
+      --tone-weight-regular: 400;
+      --tone-weight-medium: 500;
+      --tone-weight-semibold: 600;
+      --tone-leading-tight: 1.22;
+      --tone-leading-snug: 1.38;
+      --tone-leading-normal: 1.65;
+      --tone-tracking-heading: 0em;
+
+      --tone-radius-md: 10px;
+      --tone-radius-lg: 16px;
+      --tone-radius-xl: 22px;
+      --tone-radius-pill: 9999px;
+      --tone-corner-shape: superellipse(1.75);
+
+      --tone-bg: #fdfdfc;
+      --tone-canvas-base: #fdfdfc;
+      --tone-bg-stage: #f5f4f2;
+      --tone-bg-surface: #ffffff;
+      --tone-bg-card: #ffffff;
+      --tone-bg-elevated: #ffffff;
+      --tone-bg-subtle: #f9f9f8;
+      --tone-bg-hover: rgba(23, 22, 21, 0.04);
+      --tone-bg-active: rgba(23, 22, 21, 0.08);
+      --tone-ink: #171615;
+      --tone-ink-secondary: #363432;
+      --tone-ink-muted: #504e4b;
+      --tone-ink-faint: #64625e;
+      --tone-primary: #171615;
+      --tone-primary-hover: #2d2b29;
+      --tone-primary-active: #101010;
+      --tone-ink-on-primary: #fdfdfc;
+      --tone-accent: #ba5b3c;
+      --tone-accent-hover: #983d1d;
+      --tone-accent-ink: #ac4f30;
+      --tone-accent-soft: #ffefea;
+      --tone-control-accent: #ba5b3c;
+      --tone-ink-on-accent: #ffffff;
+      --tone-border: #eceae6;
+      --tone-border-subtle: rgba(23, 22, 21, 0.055);
+      --tone-border-strong: #d8d5d0;
+      --tone-border-control: #8c8984;
+      --tone-border-control-soft: color-mix(in srgb, var(--tone-border-control) 48%, var(--tone-border-strong));
+      --tone-border-hover: #716e69;
+      --tone-ring: rgba(186, 91, 60, 0.28);
+      --tone-grid-line: rgba(23, 22, 21, 0.045);
+      --tone-shadow-xs: 0 1px 2px rgba(23, 22, 21, 0.032);
+      --tone-corner-smoothing: 0.65;
+      --tone-glass-floating-bg: rgba(255, 255, 255, 0.84);
+      --tone-glass-floating-blur: 18px;
+      --tone-glass-floating-saturate: 170%;
+      --tone-glass-floating-border: rgba(23, 22, 21, 0.08);
+      --tone-glass-floating-shadow:
+        inset 0 1px 0 0 rgba(255, 255, 255, 0.72),
+        0 20px 48px rgba(23, 22, 21, 0.105),
+        0 3px 10px rgba(23, 22, 21, 0.045);
+      --tone-glass-pill-rim-edge: rgba(255, 255, 255, 0.6);
+      --tone-glass-pill-specular: rgba(255, 255, 255, 0.85);
+      --tone-glass-pill-specular-bottom: rgba(255, 255, 255, 0.35);
+      --tone-bevel-primary: 0 1px 2px rgba(23, 22, 21, 0.08);
+      --tone-bevel-pressed: inset 0 1px 2px rgba(23, 22, 21, 0.2);
+      --tone-shadow-focus:
+        0 0 0 2px var(--tone-bg),
+        0 0 0 4px var(--tone-control-accent),
+        0 0 0 6px var(--tone-ring);
+      --tone-dur-instant: 75ms;
+      --tone-dur-press-in: 90ms;
+      --tone-dur-micro: 110ms;
+      --tone-dur-page-exit: 120ms;
+      --tone-dur-control: 160ms;
+      --tone-dur-page-enter: 180ms;
+      --tone-dur-press-out: 200ms;
+      --tone-dur-surface: 220ms;
+      --tone-dur-spring-snappy: 240ms;
+      --tone-press-scale: 0.98;
       --tone-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --tone-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+      --tone-ease-exit-spatial: cubic-bezier(0.55, 0, 1, 0.45);
+      --tone-ease-press-release: cubic-bezier(0.22, 1.04, 0.36, 1);
+      --tone-ease-spring-snappy: linear(
+        0, 0.0251, 0.0873, 0.1709, 0.2645, 0.3605, 0.4533, 0.5399, 0.6182, 0.6874, 0.7475, 0.7987,
+        0.8417, 0.8773, 0.9065, 0.9299, 0.9486, 0.9633, 0.9746, 0.9832, 0.9896, 0.9944, 0.9977, 1, 1
+      );
+    }
+
+    :root.light,
+    :root[data-tone-mode="light"] {
+      color-scheme: light;
     }
 
     @media (prefers-color-scheme: dark) {
-      :root {
-        --tone-bg: #08090a;
-        --tone-stage: #121315;
-        --tone-surface: #0d0e10;
-        --tone-ink: #fafafa;
-        --tone-ink-secondary: #d4d4d8;
-        --tone-ink-muted: #a1a1aa;
-        --tone-primary: #fafafa;
-        --tone-primary-hover: #ffffff;
-        --tone-ink-on-primary: #09090b;
-        --tone-accent: #4099ff;
-        --tone-border: rgba(255, 255, 255, 0.1);
-        --tone-border-control: rgba(255, 255, 255, 0.14);
-        --tone-border-hover: rgba(255, 255, 255, 0.24);
-        --tone-grid-line: rgba(255, 255, 255, 0.05);
-        --tone-glass-bg: rgba(16, 17, 20, 0.84);
-        --tone-glass-border: rgba(255, 255, 255, 0.12);
-        --tone-glass-shadow:
-          0 24px 56px -14px rgba(0, 0, 0, 0.68),
-          0 4px 14px -3px rgba(0, 0, 0, 0.4),
-          inset 0 1px 0 rgba(255, 255, 255, 0.12);
-        --tone-hover: rgba(255, 255, 255, 0.07);
-        --tone-ring: rgba(64, 153, 255, 0.35);
+      :root:not(.light):not([data-tone-mode="light"]) {
+        color-scheme: dark;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+
+        --tone-bg: #101010;
+        --tone-canvas-base: #101010;
+        --tone-bg-stage: #232221;
+        --tone-bg-surface: #1b1a19;
+        --tone-bg-card: #1b1a19;
+        --tone-bg-elevated: #232221;
+        --tone-bg-subtle: #161515;
+        --tone-bg-hover: rgba(245, 244, 242, 0.065);
+        --tone-bg-active: rgba(245, 244, 242, 0.11);
+        --tone-ink: #f5f4f2;
+        --tone-ink-secondary: #d7d4cf;
+        --tone-ink-muted: #b7b4ae;
+        --tone-ink-faint: #97948e;
+        --tone-primary: #f5f4f2;
+        --tone-primary-hover: #e2dfd9;
+        --tone-primary-active: #ffffff;
+        --tone-ink-on-primary: #101010;
+        --tone-accent: #d27f65;
+        --tone-accent-hover: #e2947b;
+        --tone-accent-ink: #e19982;
+        --tone-accent-soft: rgba(210, 127, 101, 0.15);
+        --tone-control-accent: #d27f65;
+        --tone-ink-on-accent: #101010;
+        --tone-border: #292725;
+        --tone-border-subtle: rgba(245, 244, 242, 0.06);
+        --tone-border-strong: #43403d;
+        --tone-border-control: #706d68;
+        --tone-border-control-soft: color-mix(in srgb, var(--tone-border-control) 48%, var(--tone-border-strong));
+        --tone-border-hover: #88847e;
+        --tone-ring: rgba(210, 127, 101, 0.36);
+        --tone-grid-line: rgba(245, 244, 242, 0.055);
+        --tone-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+        --tone-glass-floating-bg: rgba(27, 26, 25, 0.84);
+        --tone-glass-floating-saturate: 145%;
+        --tone-glass-floating-border: rgba(245, 244, 242, 0.14);
+        --tone-glass-floating-shadow:
+          inset 0 1px 0 0 rgba(255, 255, 255, 0.1),
+          0 20px 48px rgba(0, 0, 0, 0.38),
+          0 4px 12px rgba(0, 0, 0, 0.22);
+        --tone-glass-pill-rim-edge: rgba(255, 255, 255, 0.16);
+        --tone-glass-pill-specular: rgba(255, 255, 255, 0.24);
+        --tone-glass-pill-specular-bottom: rgba(255, 255, 255, 0.08);
+        --tone-bevel-primary: 0 1px 2px rgba(0, 0, 0, 0.34);
+        --tone-bevel-pressed: inset 0 1px 2px rgba(0, 0, 0, 0.28);
+        --tone-shadow-focus:
+          0 0 0 2px var(--tone-bg),
+          0 0 0 4px var(--tone-control-accent),
+          0 0 0 6px var(--tone-ring);
       }
+    }
+
+    :root.dark,
+    :root[data-tone-mode="dark"] {
+      color-scheme: dark;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+
+      --tone-bg: #101010;
+      --tone-canvas-base: #101010;
+      --tone-bg-stage: #232221;
+      --tone-bg-surface: #1b1a19;
+      --tone-bg-card: #1b1a19;
+      --tone-bg-elevated: #232221;
+      --tone-bg-subtle: #161515;
+      --tone-bg-hover: rgba(245, 244, 242, 0.065);
+      --tone-bg-active: rgba(245, 244, 242, 0.11);
+      --tone-ink: #f5f4f2;
+      --tone-ink-secondary: #d7d4cf;
+      --tone-ink-muted: #b7b4ae;
+      --tone-ink-faint: #97948e;
+      --tone-primary: #f5f4f2;
+      --tone-primary-hover: #e2dfd9;
+      --tone-primary-active: #ffffff;
+      --tone-ink-on-primary: #101010;
+      --tone-accent: #d27f65;
+      --tone-accent-hover: #e2947b;
+      --tone-accent-ink: #e19982;
+      --tone-accent-soft: rgba(210, 127, 101, 0.15);
+      --tone-control-accent: #d27f65;
+      --tone-ink-on-accent: #101010;
+      --tone-border: #292725;
+      --tone-border-subtle: rgba(245, 244, 242, 0.06);
+      --tone-border-strong: #43403d;
+      --tone-border-control: #706d68;
+      --tone-border-control-soft: color-mix(in srgb, var(--tone-border-control) 48%, var(--tone-border-strong));
+      --tone-border-hover: #88847e;
+      --tone-ring: rgba(210, 127, 101, 0.36);
+      --tone-grid-line: rgba(245, 244, 242, 0.055);
+      --tone-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+      --tone-glass-floating-bg: rgba(27, 26, 25, 0.84);
+      --tone-glass-floating-saturate: 145%;
+      --tone-glass-floating-border: rgba(245, 244, 242, 0.14);
+      --tone-glass-floating-shadow:
+        inset 0 1px 0 0 rgba(255, 255, 255, 0.1),
+        0 20px 48px rgba(0, 0, 0, 0.38),
+        0 4px 12px rgba(0, 0, 0, 0.22);
+      --tone-glass-pill-rim-edge: rgba(255, 255, 255, 0.16);
+      --tone-glass-pill-specular: rgba(255, 255, 255, 0.24);
+      --tone-glass-pill-specular-bottom: rgba(255, 255, 255, 0.08);
+      --tone-bevel-primary: 0 1px 2px rgba(0, 0, 0, 0.34);
+      --tone-bevel-pressed: inset 0 1px 2px rgba(0, 0, 0, 0.28);
+      --tone-shadow-focus:
+        0 0 0 2px var(--tone-bg),
+        0 0 0 4px var(--tone-control-accent),
+        0 0 0 6px var(--tone-ring);
     }
 
     * { box-sizing: border-box; }
 
-    html, body {
+    html, body, .tone-app {
       margin: 0;
       padding: 0;
       width: 100%;
       height: 100%;
       background: var(--tone-bg);
       color: var(--tone-ink);
-      font-family:
-        "Geist", "Tone CJK Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text",
-        "PingFang SC", "Helvetica Neue", sans-serif;
-      font-feature-settings: "ss03" 1, "ss05" 1;
+      font-family: var(--tone-font-sans);
+      font-size: var(--tone-text-caption);
+      font-feature-settings:
+        "cv02" 1,
+        "cv03" 1,
+        "cv04" 1;
       text-autospace: normal;
-      -webkit-font-smoothing: antialiased;
+      text-spacing-trim: trim-start;
       user-select: none;
       overflow: hidden;
       display: flex;
       align-items: center;
       justify-content: center;
       position: relative;
+    }
+
+    code, kbd, pre, .tone-mono {
+      font-family: var(--tone-font-mono);
+      letter-spacing: 0;
+      text-autospace: no-autospace;
+      text-spacing-trim: space-all;
+      font-feature-settings:
+        "zero" 1,
+        "ss03" 1;
+      font-variant-numeric: slashed-zero tabular-nums;
     }
 
     .optical-grid {
@@ -106,8 +512,8 @@
         linear-gradient(to bottom, var(--tone-grid-line) 1px, transparent 1px);
       background-size: 40px 40px;
       background-position: center center;
-      -webkit-mask-image: radial-gradient(ellipse 68% 64% at 50% 50%, #000 30%, transparent 100%);
-      mask-image: radial-gradient(ellipse 68% 64% at 50% 50%, #000 30%, transparent 100%);
+      -webkit-mask-image: radial-gradient(ellipse 68% 64% at 50% 50%, black 30%, transparent 100%);
+      mask-image: radial-gradient(ellipse 68% 64% at 50% 50%, black 30%, transparent 100%);
     }
 
     .drag-bar {
@@ -124,31 +530,42 @@
       z-index: 1;
       width: min(400px, calc(100vw - 48px));
       padding: 32px 32px 28px;
-      border-radius: 36px;
-      border: 0.5px solid var(--tone-glass-border);
-      background: var(--tone-glass-bg);
-      -webkit-backdrop-filter: blur(18px) saturate(140%);
-      backdrop-filter: blur(18px) saturate(140%);
-      box-shadow: var(--tone-glass-shadow);
+      border-radius: var(--tone-radius-xl);
+      border: 1px solid var(--tone-glass-floating-border);
+      background: var(--tone-glass-floating-bg);
+      -webkit-backdrop-filter: blur(var(--tone-glass-floating-blur)) saturate(var(--tone-glass-floating-saturate));
+      backdrop-filter: blur(var(--tone-glass-floating-blur)) saturate(var(--tone-glass-floating-saturate));
+      box-shadow: var(--tone-glass-floating-shadow);
       text-align: center;
       display: flex;
       flex-direction: column;
       align-items: center;
       gap: 10px;
-      animation: card-enter 260ms var(--tone-ease-out) both;
+      animation: card-enter var(--tone-dur-surface) var(--tone-ease-out) both;
     }
 
     .crest-stage {
       position: relative;
       width: 80px;
       height: 80px;
-      border-radius: 22px;
-      border: 1px solid var(--tone-border);
-      background: var(--tone-stage);
+      border-radius: var(--tone-radius-lg);
+      background: var(--tone-bg-stage);
       display: flex;
       align-items: center;
       justify-content: center;
       margin-bottom: 6px;
+    }
+
+    @supports (corner-shape: squircle) {
+      .card,
+      .crest-stage,
+      button {
+        corner-shape: var(--tone-corner-shape, superellipse(1.75));
+      }
+
+      .spinner {
+        corner-shape: round;
+      }
     }
 
     .crest-img {
@@ -163,7 +580,7 @@
       width: 18px;
       height: 18px;
       border-radius: 50%;
-      border: 1.5px solid var(--tone-border-control);
+      border: 1.5px solid var(--tone-border);
       border-top-color: var(--tone-accent);
       animation: spin 0.78s linear infinite;
       margin-top: 6px;
@@ -185,17 +602,21 @@
 
     h1 {
       margin: 0;
+      font-family: var(--tone-font-display);
       font-size: 16px;
-      font-weight: 600;
-      letter-spacing: -0.02em;
+      font-weight: var(--tone-weight-semibold);
+      line-height: var(--tone-leading-snug);
+      letter-spacing: var(--tone-tracking-heading);
+      text-wrap: balance;
       color: var(--tone-ink);
     }
 
     p {
       margin: 0;
-      font-size: 13px;
-      line-height: 1.58;
-      color: var(--tone-ink-muted);
+      font-size: var(--tone-text-sm);
+      line-height: var(--tone-leading-normal);
+      color: var(--tone-ink-secondary);
+      text-wrap: pretty;
       white-space: pre-line;
     }
 
@@ -209,81 +630,218 @@
 
     button {
       appearance: none;
-      border: 1px solid var(--tone-border-control);
-      background: var(--tone-surface);
+      border: 1px solid var(--tone-border-strong);
+      background: var(--tone-bg-surface);
       color: var(--tone-ink);
-      border-radius: 9999px;
-      padding: 7px 16px;
+      border-radius: var(--tone-radius-md);
+      padding: 8px 16px;
       font-family: inherit;
-      font-size: 13px;
-      font-weight: 500;
+      font-size: var(--tone-text-sm);
+      font-weight: var(--tone-weight-medium);
       line-height: 1.25;
+      box-shadow: var(--tone-shadow-xs);
       cursor: pointer;
       transition:
-        background-color 120ms var(--tone-ease-out),
-        border-color 120ms var(--tone-ease-out),
-        transform 110ms var(--tone-ease-out),
-        box-shadow 120ms var(--tone-ease-out);
+        background-color var(--tone-dur-control) var(--tone-ease-out),
+        border-color var(--tone-dur-control) var(--tone-ease-out),
+        color var(--tone-dur-control) var(--tone-ease-out),
+        transform var(--tone-dur-press-out) var(--tone-ease-press-release),
+        box-shadow var(--tone-dur-control) var(--tone-ease-out);
     }
 
     button:hover {
-      background: var(--tone-hover);
-      border-color: var(--tone-border-hover);
+      background: var(--tone-bg-hover);
+      border-color: var(--tone-border-control);
+      color: var(--tone-ink);
     }
 
     button:active {
-      transform: scale(0.97);
+      background: var(--tone-bg-active);
+      box-shadow: var(--tone-bevel-pressed);
+      transform: scale(var(--tone-press-scale));
+      transition-property: background-color, border-color, color, transform, box-shadow;
+      transition-duration: var(--tone-dur-press-in);
     }
 
     button:focus-visible {
-      outline: none;
-      box-shadow: 0 0 0 3px var(--tone-ring);
+      outline: 2px solid transparent;
+      box-shadow: var(--tone-shadow-focus);
     }
 
     button.primary {
       background: var(--tone-primary);
       border-color: transparent;
       color: var(--tone-ink-on-primary);
+      box-shadow: var(--tone-bevel-primary);
     }
 
     button.primary:hover {
       background: var(--tone-primary-hover);
+      border-color: transparent;
+      color: var(--tone-ink-on-primary);
+    }
+
+    button.primary:active {
+      background: var(--tone-primary-active);
+      box-shadow: var(--tone-bevel-pressed);
+    }
+
+    button.primary:focus-visible {
+      outline: 2px solid transparent;
+      box-shadow: var(--tone-shadow-focus);
+    }
+
+    @media (pointer: coarse) {
+      button {
+        min-height: 44px;
+      }
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .card, .crest-img { animation: none !important; }
-      button { transition: none !important; }
+      :root {
+        --tone-dur-instant: 0ms;
+        --tone-dur-press-in: 0ms;
+        --tone-dur-micro: 0ms;
+        --tone-dur-page-exit: 0ms;
+        --tone-dur-control: 0ms;
+        --tone-dur-page-enter: 0ms;
+        --tone-dur-press-out: 0ms;
+        --tone-dur-surface: 0ms;
+        --tone-dur-spring-snappy: 0ms;
+      }
+      .card, .crest-img, .spinner { animation: none !important; }
+      button { transition: none !important; transition-duration: 0ms !important; }
       button:active { transform: none; }
+    }
+
+    :root[data-tone-motion="instant"],
+    :root[data-reduced-motion="true"] {
+      --tone-dur-instant: 0ms;
+      --tone-dur-press-in: 0ms;
+      --tone-dur-micro: 0ms;
+      --tone-dur-page-exit: 0ms;
+      --tone-dur-control: 0ms;
+      --tone-dur-page-enter: 0ms;
+      --tone-dur-press-out: 0ms;
+      --tone-dur-surface: 0ms;
+      --tone-dur-spring-snappy: 0ms;
+    }
+
+    :root[data-tone-motion="instant"] .card,
+    :root[data-tone-motion="instant"] .crest-img,
+    :root[data-tone-motion="instant"] .spinner,
+    :root[data-reduced-motion="true"] .card,
+    :root[data-reduced-motion="true"] .crest-img,
+    :root[data-reduced-motion="true"] .spinner,
+    :root[data-window-hidden="true"] .crest-img,
+    :root[data-window-hidden="true"] .spinner {
+      animation: none !important;
+    }
+
+    :root[data-tone-motion="instant"] button,
+    :root[data-reduced-motion="true"] button {
+      transition: none !important;
+      transition-duration: 0ms !important;
+    }
+
+    :root[data-tone-motion="instant"] button:active,
+    :root[data-reduced-motion="true"] button:active {
+      transform: none;
+    }
+
+    :root[data-tone-surface="solid"] .card {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+      background: var(--tone-bg-surface);
+      border: 1px solid var(--tone-border);
     }
 
     @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
       .card {
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
-        background: var(--tone-surface);
+        background: var(--tone-bg-surface);
         border: 1px solid var(--tone-border-control);
+      }
+    }
+
+    @media (prefers-contrast: more) {
+      .spinner {
+        border-color: var(--tone-border-control);
+        border-top-color: var(--tone-accent);
+      }
+
+      button:focus-visible,
+      button.primary:focus-visible {
+        outline: 2px solid var(--tone-accent);
+        outline-offset: 2px;
+      }
+    }
+
+    @media (forced-colors: active) {
+      .optical-grid {
+        display: none;
+      }
+
+      .card {
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+        background: Canvas;
+        color: CanvasText;
+        border: 1px solid CanvasText;
+        box-shadow: none;
+      }
+
+      button:focus-visible,
+      button.primary:focus-visible {
+        outline: 2px solid Highlight;
+        outline-offset: 2px;
+        box-shadow: none;
+      }
+    }
+
+    @media print {
+      .optical-grid,
+      .drag-bar,
+      .spinner {
+        display: none !important;
+      }
+
+      .card {
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+        background: #ffffff;
+        color: #000000;
+        border: 1px solid #d8d5d0;
+        box-shadow: none;
       }
     }
   </style>
 </head>
-<body>
+<body class="tone-app">
   <div class="optical-grid" aria-hidden="true"></div>
   <div class="drag-bar"></div>
-  <main class="card">
+  <main class="card tone-glass-floating" role="status" aria-live="polite">
     <div class="crest-stage" aria-hidden="true">
       <img class="crest-img" src="./crest.webp" alt="" draggable="false" />
     </div>
     <h1 id="title">正在启动 LadyBox</h1>
     <p id="detail">正在连接本机工作台…</p>
-    <div id="spinner" class="spinner"></div>
+    <div id="spinner" class="spinner" aria-hidden="true"></div>
     <div id="actions" class="actions hidden">
-      <button id="btn-retry" class="primary hidden">重试连接</button>
-      <button id="btn-complete-update" class="primary hidden">保存后停止环境并完成更新</button>
-      <button id="btn-existing" class="hidden">继续打开现有环境</button>
-      <button id="btn-diagnostics" class="hidden">导出诊断包</button>
+      <button id="btn-retry" class="tone-btn primary hidden" data-variant="primary">重试连接</button>
+      <button id="btn-complete-update" class="tone-btn primary hidden" data-variant="primary">保存后停止环境并完成更新</button>
+      <button id="btn-existing" class="tone-btn hidden">继续打开现有环境</button>
+      <button id="btn-diagnostics" class="tone-btn hidden">导出诊断包</button>
     </div>
   </main>
   <script>
+    const syncVisibilityMotion = () => {
+      document.documentElement.dataset.windowHidden =
+        document.visibilityState === "hidden" ? "true" : "false";
+    };
+    document.addEventListener("visibilitychange", syncVisibilityMotion);
+    syncVisibilityMotion();
     window.__setSplashState = (state) => {
       document.getElementById("title").textContent = state.title || "LadyBox";
       document.getElementById("detail").textContent = state.detail || "";

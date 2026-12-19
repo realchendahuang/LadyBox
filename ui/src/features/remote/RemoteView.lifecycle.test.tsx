@@ -1,14 +1,16 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { apiMock, rfbInstances } = vi.hoisted(() => ({
+const { apiMock, rfbInstances, capturedInputOptions } = vi.hoisted(() => ({
   apiMock: vi.fn(),
   rfbInstances: [] as FakeRFBInstance[],
+  capturedInputOptions: [] as Array<Record<string, unknown>>,
 }));
 
 interface FakeRFBInstance {
   container: HTMLElement;
   url: string;
+  options: Record<string, unknown>;
   canvas: HTMLCanvasElement;
   scaleViewport: boolean;
   resizeSession: boolean;
@@ -32,6 +34,7 @@ vi.mock("../../../.generated/novnc/core/rfb.js", () => {
   class MockRFB extends EventTarget {
     container: HTMLElement;
     url: string;
+    options: Record<string, unknown>;
     canvas: HTMLCanvasElement;
     scaleViewport = false;
     resizeSession = false;
@@ -57,10 +60,11 @@ vi.mock("../../../.generated/novnc/core/rfb.js", () => {
     cagePasteContent = vi.fn(() => Promise.resolve());
     cagePasteText = vi.fn(() => Promise.resolve());
 
-    constructor(container: HTMLElement, url: string) {
+    constructor(container: HTMLElement, url: string, options: Record<string, unknown> = {}) {
       super();
       this.container = container;
       this.url = url;
+      this.options = options;
       this.canvas = container.ownerDocument.createElement("canvas");
       this.canvas.width = 1440;
       this.canvas.height = 900;
@@ -85,17 +89,20 @@ vi.mock("../../client-context", () => ({
 }));
 
 vi.mock("../../remote-input", () => ({
-  installRemoteInput: () => ({
-    dispose: vi.fn(),
-    cancelCopy: vi.fn(),
-    focused: () => false,
-    edit: () => false,
-    copy: () => Promise.resolve(),
-    receiveCopy: () => Promise.resolve(),
-    readAndPaste: () => Promise.resolve(),
-    paste: vi.fn(),
-    text: () => "",
-  }),
+  installRemoteInput: (_transport: unknown, _container: unknown, opts: Record<string, unknown>) => {
+    capturedInputOptions.push(opts);
+    return {
+      dispose: vi.fn(),
+      cancelCopy: vi.fn(),
+      focused: () => false,
+      edit: () => false,
+      copy: () => Promise.resolve(),
+      receiveCopy: () => Promise.resolve(),
+      readAndPaste: () => Promise.resolve(),
+      paste: vi.fn(),
+      text: () => "",
+    };
+  },
 }));
 
 import { MotionRoot } from "../../motion";
@@ -110,6 +117,8 @@ describe("RemoteView two-tier window switch recovery and deep background release
   beforeEach(() => {
     vi.useFakeTimers();
     rfbInstances.length = 0;
+    capturedInputOptions.length = 0;
+    apiMock.mockReset();
     window.cageWindowVisible = true;
     Object.defineProperty(document, "visibilityState", {
       configurable: true,
@@ -298,5 +307,84 @@ describe("RemoteView two-tier window switch recovery and deep background release
     expect(snapshotContainer?.className ?? "").not.toContain("hidden");
     expect(snapshotContainer?.querySelector("canvas")).not.toBeNull();
     expect(overlay?.className ?? "").toContain("opacity-0");
+  });
+
+  it("uses secure-login VNC credentials, skips Chromium CDP hooks, and resizes via resizeEndpoint in secureLoginMode", async () => {
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/vnc-credentials?mode=secure-login") {
+        return Promise.resolve({
+          password: "pod-secret",
+          display_scale: 1,
+          dynamic_scale: false,
+          pixel_wheel: true,
+        });
+      }
+      if (path === "/browser/secure-login/resize") {
+        return Promise.resolve({ ok: true, width: 1024, height: 768 });
+      }
+      return Promise.resolve({});
+    });
+
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      width: 1024,
+      height: 768,
+      right: 1024,
+      bottom: 768,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    const { container } = render(
+      <MotionRoot reducedMotion="always">
+        <RemoteView
+          visible={true}
+          secureLoginMode={true}
+          resizeEndpoint="/api/browser/secure-login/resize"
+          onStatus={vi.fn()}
+          onFallback={vi.fn()}
+        />
+      </MotionRoot>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(apiMock).toHaveBeenCalledWith("/vnc-credentials?mode=secure-login");
+    expect(container.querySelector('[data-secure-login="true"]')).not.toBeNull();
+    expect(rfbInstances).toHaveLength(1);
+    const client = rfbInstances[0];
+    if (!client) throw new Error("expected RFB client");
+    expect(client.options.cageWheelSink).toBeUndefined();
+
+    await act(async () => {
+      client.emit("connect");
+      vi.advanceTimersByTime(500);
+      await Promise.resolve();
+    });
+
+    const inputOpts = capturedInputOptions.at(-1);
+    expect(inputOpts).toBeDefined();
+    expect(inputOpts?.setCopyContext).toBeUndefined();
+    expect(inputOpts?.copyText).toBeUndefined();
+    expect(inputOpts?.insertComposition).toBeNull();
+    expect(inputOpts?.caretRect).toBeNull();
+
+    // insertText uses native RFB paste instead of Chromium /browser/insert-text
+    const insertText = inputOpts?.insertText as ((text: string) => Promise<unknown>) | undefined;
+    await act(async () => {
+      await insertText?.("hello@example.com");
+    });
+    expect(client.cagePasteText).toHaveBeenCalledWith("hello@example.com");
+    expect(apiMock).not.toHaveBeenCalledWith("/browser/insert-text", expect.anything());
+    expect(apiMock).not.toHaveBeenCalledWith("/browser/copy-context", expect.anything());
+    expect(apiMock).not.toHaveBeenCalledWith("/browser/resize", expect.anything());
+    expect(apiMock).toHaveBeenCalledWith(
+      "/browser/secure-login/resize",
+      expect.objectContaining({ width: expect.any(Number), height: expect.any(Number) }),
+    );
   });
 });

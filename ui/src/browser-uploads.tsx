@@ -4,11 +4,11 @@ import { api, native, nativeAvailable, uploadFile } from "./api";
 import {
   ToneAlert,
   ToneButton,
+  ToneDialog,
   ToneFileDropzone,
   ToneProgress,
   type ToneUploadFile,
 } from "./components/tone";
-import { Modal } from "./modal";
 import { useWorkspaceStore } from "./stores";
 
 export interface UploadRequestItem {
@@ -205,9 +205,11 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
 
   if (request.directory) {
     return (
-      <Modal
+      <ToneDialog
+        open
         title="不支持上传文件夹"
         onClose={cancel}
+        maxWidth="md"
         footer={
           <ToneButton variant="primary" size="sm" onClick={cancel}>
             关闭
@@ -219,14 +221,16 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
             隔离环境暂不支持直接上传文件夹，请压缩为 ZIP 后再上传。
           </ToneAlert>
         </div>
-      </Modal>
+      </ToneDialog>
     );
   }
 
   return (
-    <Modal
+    <ToneDialog
+      open
       title="上传本机文件"
       onClose={cancel}
+      maxWidth="md"
       footer={
         <ToneButton variant="ghost" size="sm" onClick={cancel}>
           取消上传
@@ -267,7 +271,7 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
           <div className="space-y-1.5">
             <p
               role="status"
-              className="tone-tabular m-0 font-sans text-xs text-[var(--tone-ink-secondary)] tabular-nums"
+              className="tone-tabular m-0 font-sans text-[length:var(--tone-text-caption)] text-[var(--tone-ink-secondary)] tabular-nums"
             >
               {progress}
               {nativeAvailable() ? "" : ` · ${percent}%`}
@@ -280,8 +284,8 @@ export function BrowserUploads({ requests, onStatus }: BrowserUploadsProps) {
             />
           </div>
         )}
-        {error && <ToneAlert tone="danger">{error}</ToneAlert>}
+        {error && <ToneAlert tone="destructive">{error}</ToneAlert>}
       </div>
-    </Modal>
+    </ToneDialog>
   );
 }

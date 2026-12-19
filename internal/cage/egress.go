@@ -445,13 +445,19 @@ func proxyConnectionError(ctx context.Context, action string, err error) error {
 	return usererror.Wrap(action, err, "请检查代理；请求不会改为直连。")
 }
 
-// ClearDNSCache drops all cached IP->domain mappings and forward DoH responses
-// (called on exit node switch or revocation).
+// ClearDNSCache drops all cached IP->domain mappings, forward DoH responses,
+// and idle DoH HTTP connections (called on exit node switch, drift, or revocation).
 func (e *Egress) ClearDNSCache() {
+	if e == nil {
+		return
+	}
 	e.dnsMu.Lock()
 	clear(e.dnsHosts)
 	clear(e.dnsCache)
 	e.dnsMu.Unlock()
+	if e.client != nil {
+		e.client.CloseIdleConnections()
+	}
 }
 
 func forwardDNSCacheKey(q *dns.Msg) (dnsCacheKey, bool) {

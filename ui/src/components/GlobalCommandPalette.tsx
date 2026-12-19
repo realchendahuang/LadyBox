@@ -1,3 +1,4 @@
+import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import {
   ArrowRightLeft,
   Camera,
@@ -10,7 +11,6 @@ import {
   Power,
   Search,
   SlidersHorizontal,
-  Sparkles,
   SquareCode,
   SquareTerminal,
   Star,
@@ -18,10 +18,12 @@ import {
   X,
 } from "lucide-react";
 import {
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -37,19 +39,23 @@ import {
 } from "../features/settings/settingsCatalog";
 import { isKeyboardModality } from "../focus-modality";
 import { normalizeClaudeActivity } from "../hooks/useClaudeNotifications";
-import { isImeComposing, MODAL_SCRIM } from "../panel-helpers";
-import { GLASS_ELEVATED } from "../panel-ui";
+import { isImeComposing } from "../panel-helpers";
 import { primaryModifier } from "../platform";
 import { useNativeOverlayMask } from "../stores";
 import { type ProjectGroup, projectName } from "../workspace-state";
 import {
   TONE_ICON_STROKE,
+  ToneBadge,
+  ToneButton,
   ToneGlassSurface,
+  ToneInput,
   ToneKbd,
-  TonePortal,
+  ToneSpinner,
   useModalStack,
+  useToneBasePortal,
   useToneMotionEnabled,
 } from "./tone";
+import { WarmRayMark } from "./WarmRayMark";
 
 export interface PaletteSessionRecord {
   id: string;
@@ -158,7 +164,7 @@ function quotaToneClass(usedPercentage: number | undefined): string {
 const MODAL_DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]';
 
 const DIALOG_FOCUSABLE_SELECTOR =
-  'input:not([disabled]):not([type="hidden"]),button:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])';
+  'input:not([disabled]):not([type="hidden"]),button:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"]):not([data-base-ui-focus-guard])';
 
 function getDialogFocusables(container: HTMLElement | null): HTMLElement[] {
   if (!container) return [];
@@ -175,7 +181,7 @@ function matchesTokens(haystack: string, rawQuery: string): boolean {
 }
 
 /**
- * Tone UI v12 pure-CSS floating glass Global `⌘K` Command Palette.
+ * Tone UI v1.3 pure-CSS floating glass Global `⌘K` Command Palette built on Base UI Dialog.
  * Provides 0ms synchronous open/focus, opaque inner results surface, CJK IME safety,
  * and unified search across workspace actions, projects, Claude sessions, accounts/providers, and settings.
  */
@@ -217,18 +223,27 @@ export function GlobalCommandPalette({
   onSelectSetting,
 }: GlobalCommandPaletteProps) {
   useNativeOverlayMask(open);
+  const portal = useToneBasePortal();
   const { isTop } = useModalStack(open);
   const isTopRef = useRef(isTop);
   isTopRef.current = isTop;
   const motionEnabled = useToneMotionEnabled();
+  const paletteId = useId();
+  const listboxId = `${paletteId}-listbox`;
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const [inputEl, setInputEl] = useState<HTMLInputElement | null>(null);
+  const setInputRef = useCallback((node: HTMLInputElement | null) => {
+    inputRef.current = node;
+    setInputEl(node);
+  }, []);
   const listRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const skipFocusRestoreRef = useRef(false);
+  const openedSessionRef = useRef(false);
 
   const closePalette = useCallback(
     (restoreFocus = true) => {
@@ -241,6 +256,7 @@ export function GlobalCommandPalette({
   // Synchronous 0ms input focus on open + clean reset on close.
   useLayoutEffect(() => {
     if (!open) {
+      openedSessionRef.current = false;
       setQuery("");
       setActiveIndex(0);
       if (!skipFocusRestoreRef.current && isKeyboardModality()) {
@@ -253,13 +269,16 @@ export function GlobalCommandPalette({
       skipFocusRestoreRef.current = false;
       return;
     }
-    previousFocusRef.current =
-      typeof document !== "undefined" && document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    skipFocusRestoreRef.current = false;
-    inputRef.current?.focus({ preventScroll: true });
-  }, [open]);
+    if (!openedSessionRef.current) {
+      openedSessionRef.current = true;
+      previousFocusRef.current =
+        typeof document !== "undefined" && document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      skipFocusRestoreRef.current = false;
+    }
+    inputEl?.focus({ preventScroll: true });
+  }, [open, inputEl]);
 
   // Global capture listener for Escape, Mod+K toggle, and cage-close-modal while open.
   useEffect(() => {
@@ -547,7 +566,7 @@ export function GlobalCommandPalette({
           />
         ),
         trailing: isCurrentProject ? (
-          <span className="rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-selected)] px-1.5 py-0.5 text-xs font-medium text-[var(--tone-ink)]">
+          <span className="rounded-[var(--tone-radius-sm)] bg-[var(--tone-accent-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--tone-accent-ink)]">
             当前项目
           </span>
         ) : (
@@ -610,33 +629,25 @@ export function GlobalCommandPalette({
               />
             )}
             {activity === "waiting_permission" && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--tone-warning-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--tone-warning-ink)]">
-                <span
-                  className="h-1.5 w-1.5 rounded-full bg-[var(--tone-warning)]"
-                  aria-hidden="true"
-                />
+              <ToneBadge tone="warning" size="sm">
                 待确认
-              </span>
+              </ToneBadge>
             )}
             {activity === "running" && (
-              <span className="inline-flex items-center gap-1 text-xs text-[var(--tone-accent-ink)]">
-                <span
-                  className={`h-1.5 w-1.5 rounded-full bg-[var(--tone-accent)] ${motionEnabled ? "animate-pulse motion-reduce:animate-none" : ""}`}
-                  aria-hidden="true"
-                />
+              <ToneBadge
+                tone="accent"
+                size="sm"
+                icon={<ToneSpinner size={12} animated={motionEnabled} />}
+              >
                 运行中
-              </span>
+              </ToneBadge>
             )}
             {activity === "completed" && (
-              <span className="inline-flex items-center gap-1 text-xs text-[var(--tone-success-ink)]">
-                <span
-                  className="h-1.5 w-1.5 rounded-full bg-[var(--tone-success)]"
-                  aria-hidden="true"
-                />
+              <ToneBadge tone="success" size="sm">
                 已完成
-              </span>
+              </ToneBadge>
             )}
-            <span className="max-w-[110px] truncate rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-muted)] px-1.5 py-0.5 text-xs text-[var(--tone-ink-secondary)]">
+            <span className="max-w-[110px] truncate rounded-[var(--tone-radius-sm)] bg-[var(--tone-bg-muted)] px-1.5 py-0.5 text-xs text-[var(--tone-ink-secondary)]">
               {projectLabel}
             </span>
             {relTime && (
@@ -645,7 +656,7 @@ export function GlobalCommandPalette({
               </span>
             )}
             {isCurrentSession && (
-              <span className="rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-selected)] px-1.5 py-0.5 text-xs font-medium text-[var(--tone-ink)]">
+              <span className="rounded-[var(--tone-radius-sm)] bg-[var(--tone-accent-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--tone-accent-ink)]">
                 当前
               </span>
             )}
@@ -692,7 +703,7 @@ export function GlobalCommandPalette({
               <span className={`text-xs ${quotaToneClass(used7d)}`}>7d 余 {rem7d}%</span>
             )}
             {isCurrentAccount && (
-              <span className="rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-selected)] px-1.5 py-0.5 text-xs font-medium text-[var(--tone-ink)]">
+              <span className="rounded-[var(--tone-radius-sm)] bg-[var(--tone-accent-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--tone-accent-ink)]">
                 当前
               </span>
             )}
@@ -720,21 +731,14 @@ export function GlobalCommandPalette({
             groupLabel: "账号与模型",
             label: `切换模型 · ${modelId}`,
             keywords: `model 模型 热切 切换模型 ${modelId} ${currentProvider.name}`,
-            icon: (
-              <Sparkles
-                size={14}
-                strokeWidth={TONE_ICON_STROKE}
-                absoluteStrokeWidth
-                aria-hidden="true"
-              />
-            ),
+            icon: <WarmRayMark size={14} />,
             trailing: (
               <span className="inline-flex shrink-0 items-center gap-1.5">
                 <span className="max-w-[120px] truncate text-xs text-[var(--tone-ink-muted)]">
                   {currentProvider.name}
                 </span>
                 {isCurrentModel ? (
-                  <span className="rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-selected)] px-1.5 py-0.5 text-xs font-medium text-[var(--tone-ink)]">
+                  <span className="rounded-[var(--tone-radius-sm)] bg-[var(--tone-accent-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--tone-accent-ink)]">
                     当前
                   </span>
                 ) : (
@@ -771,7 +775,7 @@ export function GlobalCommandPalette({
               </span>
             )}
             {isCurrentProvider && (
-              <span className="rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-selected)] px-1.5 py-0.5 text-xs font-medium text-[var(--tone-ink)]">
+              <span className="rounded-[var(--tone-radius-sm)] bg-[var(--tone-accent-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--tone-accent-ink)]">
                 当前
               </span>
             )}
@@ -905,143 +909,194 @@ export function GlobalCommandPalette({
     }
   };
 
-  if (!open) return null;
-
   // Group items in canonical section order while preserving flat navigation indices.
   let runningIndex = 0;
-  const groupedSections = GROUP_ORDER.map((section) => {
-    const groupItems = items.filter((item) => item.group === section.key);
-    const indexed = groupItems.map((item) => ({
-      item,
-      index: runningIndex++,
-    }));
-    return { ...section, entries: indexed };
-  }).filter((section) => section.entries.length > 0);
+  const groupedSections = open
+    ? GROUP_ORDER.map((section) => {
+        const groupItems = items.filter((item) => item.group === section.key);
+        const indexed = groupItems.map((item) => ({
+          item,
+          index: runningIndex++,
+        }));
+        return { ...section, entries: indexed };
+      }).filter((section) => section.entries.length > 0)
+    : [];
 
   return (
-    <TonePortal>
-      <div
-        data-testid="global-command-palette-scrim"
-        data-macos-no-drag="true"
-        className={`${MODAL_SCRIM} macos-titlebar-no-drag fixed inset-0 z-[var(--tone-z-popover)] flex items-start justify-center overscroll-contain px-4 pt-[min(12vh,84px)]`}
-      >
-        <div
-          aria-hidden="true"
-          className="fixed inset-0"
-          onPointerDown={() => closePalette(false)}
-        />
-        <ToneGlassSurface
-          ref={dialogRef}
-          role="dialog"
-          aria-modal="true"
-          aria-label="全局命令面板"
-          data-tone-modal-stack="true"
-          data-macos-no-drag="true"
-          tier="floating"
-          variant="elevated"
-          preset="dialog"
-          rounded="2xl"
-          className={`${GLASS_ELEVATED} tn-prose-cjk relative z-10 flex w-full max-w-[580px] flex-col gap-2 overflow-visible !rounded-[28px] p-2.5`}
+    <>
+      <span ref={portal.probeRef} style={{ display: "none" }} aria-hidden="true" />
+      {open && (
+        <BaseDialog.Root
+          open
+          modal={false}
+          disablePointerDismissal
+          onOpenChange={(_next, details) => {
+            details.cancel();
+          }}
         >
-          {/* Recessed neutral search input header */}
-          <div className="relative z-10 flex h-10 items-center gap-2.5 rounded-[16px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]/80 px-3.5 transition-[border-color,box-shadow] duration-[var(--tone-dur-micro)] focus-within:border-[var(--tone-accent)] focus-within:shadow-[var(--tone-shadow-focus)]">
-            <Search
-              size={15}
-              strokeWidth={TONE_ICON_STROKE}
-              absoluteStrokeWidth
-              className="shrink-0 text-[var(--tone-ink-muted)]"
-              aria-hidden="true"
-            />
-            <input
-              ref={inputRef}
-              type="text"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setActiveIndex(0);
+          <BaseDialog.Portal container={portal.container}>
+            <div
+              data-tone-portal-layer="true"
+              {...portal.attrs}
+              className={portal.className || undefined}
+              style={{
+                display: "contents",
+                ...(portal.inlineVars as CSSProperties),
               }}
-              onKeyDown={handleInputKeyDown}
-              placeholder="搜索项目、对话、账号、操作或设置…"
-              aria-label="搜索全局命令"
-              autoComplete="off"
-              autoCorrect="off"
-              spellCheck={false}
-              className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[13px] text-[var(--tone-ink)] placeholder:text-[var(--tone-ink-faint)] focus:outline-none focus-visible:outline-none"
-            />
-            {query ? (
-              <button
-                type="button"
-                aria-label="清空搜索词"
-                onClick={() => {
-                  setQuery("");
-                  setActiveIndex(0);
-                  inputRef.current?.focus({ preventScroll: true });
-                }}
-                className="tone-focus inline-flex h-6 w-6 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-[var(--tone-radius-sm)] border-0 bg-transparent text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+            >
+              <BaseDialog.Viewport
+                data-testid="global-command-palette-scrim"
+                data-macos-no-drag="true"
+                className="tone-modal-scrim macos-titlebar-no-drag fixed inset-0 z-tone-modal flex items-start justify-center overscroll-contain bg-[var(--tone-scrim)] px-4 pt-[min(12vh,84px)]"
               >
-                <X
-                  size={13}
-                  strokeWidth={TONE_ICON_STROKE}
-                  absoluteStrokeWidth
+                <div
                   aria-hidden="true"
+                  className="fixed inset-0"
+                  onPointerDown={() => closePalette(false)}
                 />
-              </button>
-            ) : (
-              <ToneKbd>Esc</ToneKbd>
-            )}
-          </div>
-
-          {/* Clean architectural results surface */}
-          <div
-            ref={listRef}
-            role="listbox"
-            aria-label="命令结果"
-            className="tone-scrollbar relative z-10 max-h-[min(420px,62vh)] space-y-2 overflow-y-auto overscroll-contain rounded-[18px] border border-[var(--tone-border)] bg-[var(--tone-glass-nested-recessed-bg)] p-1.5"
-          >
-            {groupedSections.length === 0 ? (
-              <div className="py-8 text-center text-xs text-[var(--tone-ink-muted)]">
-                无匹配结果
-              </div>
-            ) : (
-              groupedSections.map((section) => (
-                <div key={section.key} className="space-y-0.5">
-                  <div className="px-2.5 pt-1 pb-0.5 text-xs font-medium text-[var(--tone-ink-muted)] select-none">
-                    {section.title}
+                <BaseDialog.Popup
+                  ref={dialogRef}
+                  initialFocus={false}
+                  finalFocus={false}
+                  aria-modal="true"
+                  aria-label="全局命令面板"
+                  data-slot="command-palette"
+                  data-tone-modal-stack="true"
+                  data-macos-no-drag="true"
+                  render={
+                    <ToneGlassSurface
+                      tier="floating"
+                      rounded="xl"
+                      className="tn-prose-cjk tone-focus relative z-10 flex w-full max-w-[580px] flex-col gap-2 overflow-visible border p-2.5 text-[var(--tone-ink)]"
+                    />
+                  }
+                >
+                  {/* ToneInput search header with native focus ring contract */}
+                  <div className="relative z-10">
+                    <ToneInput
+                      ref={setInputRef}
+                      type="text"
+                      size="md"
+                      data-slot="command-input"
+                      aria-controls={listboxId}
+                      aria-activedescendant={
+                        items.length > 0 ? `${paletteId}-opt-${safeActiveIndex}` : undefined
+                      }
+                      value={query}
+                      onChange={(event) => {
+                        setQuery(event.target.value);
+                        setActiveIndex(0);
+                      }}
+                      onKeyDown={handleInputKeyDown}
+                      placeholder="搜索项目、对话、账号、操作或设置…"
+                      aria-label="搜索全局命令"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      leadingIcon={
+                        <Search
+                          size={15}
+                          strokeWidth={TONE_ICON_STROKE}
+                          absoluteStrokeWidth
+                          aria-hidden="true"
+                        />
+                      }
+                      trailing={
+                        query ? (
+                          <ToneButton
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label="清空搜索词"
+                            onClick={() => {
+                              setQuery("");
+                              setActiveIndex(0);
+                              inputRef.current?.focus({ preventScroll: true });
+                            }}
+                            className="h-6 min-h-6 w-6 rounded-[var(--tone-radius-sm)] text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
+                          >
+                            <X
+                              size={13}
+                              strokeWidth={TONE_ICON_STROKE}
+                              absoluteStrokeWidth
+                              aria-hidden="true"
+                            />
+                          </ToneButton>
+                        ) : (
+                          <ToneKbd>Esc</ToneKbd>
+                        )
+                      }
+                      className="h-10 rounded-[var(--tone-radius-lg)] bg-[var(--tone-glass-nested-bg)] shadow-none sm:text-[13px]"
+                    />
                   </div>
-                  {section.entries.map(({ item, index }) => {
-                    const active = index === safeActiveIndex;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        role="option"
-                        aria-selected={active}
-                        data-palette-index={index}
-                        onMouseEnter={() => setActiveIndex(index)}
-                        onClick={() => runItem(item)}
-                        className={`tone-focus flex w-full cursor-[var(--control-cursor,pointer)] items-center justify-between gap-2.5 rounded-[10px] border-0 px-2.5 py-2 text-left text-[13px] transition-colors duration-[var(--tone-dur-instant)] focus-visible:shadow-[var(--tone-shadow-focus)] ${
-                          active
-                            ? "bg-[var(--tone-bg-selected)] font-medium text-[var(--tone-ink)]"
-                            : "bg-transparent text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)]"
-                        }`}
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span className="shrink-0 text-[var(--tone-ink-muted)]">{item.icon}</span>
-                          <span className="truncate">{item.label}</span>
-                        </span>
-                        <span className="flex shrink-0 items-center gap-1.5">
-                          {item.trailing}
-                          {item.shortcut && <ToneKbd>{item.shortcut}</ToneKbd>}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ))
-            )}
-          </div>
-        </ToneGlassSurface>
-      </div>
-    </TonePortal>
+
+                  {/* Clean architectural results surface */}
+                  <div
+                    ref={listRef}
+                    id={listboxId}
+                    role="listbox"
+                    aria-label="命令结果"
+                    className="tone-scrollbar relative z-10 max-h-[min(420px,62vh)] space-y-2 overflow-y-auto overscroll-contain rounded-[var(--tone-radius-lg)] bg-[var(--tone-glass-nested-bg)] p-1.5"
+                  >
+                    {groupedSections.length === 0 ? (
+                      <div className="py-8 text-center text-xs text-[var(--tone-ink-muted)]">
+                        无匹配结果
+                      </div>
+                    ) : (
+                      groupedSections.map((section) => (
+                        <div key={section.key} className="space-y-0.5">
+                          <div className="px-2.5 pt-1 pb-0.5 text-xs font-medium text-[var(--tone-ink-muted)] select-none">
+                            {section.title}
+                          </div>
+                          {section.entries.map(({ item, index }) => {
+                            const active = index === safeActiveIndex;
+                            return (
+                              <ToneButton
+                                key={item.id}
+                                id={`${paletteId}-opt-${index}`}
+                                variant="ghost"
+                                size="sm"
+                                role="option"
+                                data-slot="command-item"
+                                data-state={active ? "active" : "inactive"}
+                                aria-selected={active}
+                                data-palette-index={index}
+                                onMouseEnter={() => setActiveIndex(index)}
+                                onClick={() => runItem(item)}
+                                className={`h-auto w-full justify-between gap-2.5 rounded-[var(--tone-radius-md)] border-0 px-2.5 py-2 text-left text-[13px] transition-[transform,background-color,color] duration-[120ms] ease-[var(--tone-ease-out)] ${
+                                  active
+                                    ? "bg-[var(--tone-bg-selected)] font-medium text-[var(--tone-ink)]"
+                                    : "bg-transparent font-normal text-[var(--tone-ink)] hover:bg-[var(--tone-bg-hover)]"
+                                }`}
+                              >
+                                <span className="flex min-w-0 items-center gap-2">
+                                  <span
+                                    className={
+                                      active
+                                        ? "shrink-0 text-[var(--tone-accent)]"
+                                        : "shrink-0 text-[var(--tone-ink-muted)]"
+                                    }
+                                  >
+                                    {item.icon}
+                                  </span>
+                                  <span className="truncate">{item.label}</span>
+                                </span>
+                                <span className="flex shrink-0 items-center gap-1.5">
+                                  {item.trailing}
+                                  {item.shortcut && <ToneKbd>{item.shortcut}</ToneKbd>}
+                                </span>
+                              </ToneButton>
+                            );
+                          })}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </BaseDialog.Popup>
+              </BaseDialog.Viewport>
+            </div>
+          </BaseDialog.Portal>
+        </BaseDialog.Root>
+      )}
+    </>
   );
 }

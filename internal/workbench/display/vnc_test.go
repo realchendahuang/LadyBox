@@ -3,6 +3,7 @@ package display
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -514,5 +515,67 @@ func TestVNCOverlapsColdVisibilityWakeupWithGuestDialAndTracksActiveViews(t *tes
 	}
 	if svc.HasActiveBrowserViews() || svc.ActiveBrowserViewCount() != 0 {
 		t.Fatalf("expected active browser views to drop to 0 on WS close, got (%v, %d)", svc.HasActiveBrowserViews(), svc.ActiveBrowserViewCount())
+	}
+}
+
+func TestVNCCredentialsSecureLoginModeRefreshesEmptyPasswordAndDisablesPixelWheel(t *testing.T) {
+	rt := newFakeRuntime(t)
+	rt.SetReady(true)
+	rt.mu.Lock()
+	rt.creds = core.GuestCredentials{
+		Token:        "guest-token",
+		VNCPassword:  "", // Headless VM booted without reading VNC password yet.
+		DisplayScale: 2,
+		DynamicScale: true,
+	}
+	rt.mu.Unlock()
+
+	var guestCalls atomic.Int32
+	guest := &fakeGuestExecutor{
+		guestQuickFn: func(ctx context.Context, cmd string) ([]byte, error) {
+			guestCalls.Add(1)
+			if strings.Contains(cmd, "browser-password") {
+				return []byte("a1b2c3d4\n"), nil
+			}
+			return nil, nil
+		},
+	}
+	svc := New(Deps{Runtime: rt, Guest: guest})
+	const secret = "session-secret"
+	handler := newTestRouter(rt, svc, secret)
+
+	// 1. ?mode=secure-login returns pixel_wheel=false, dynamic_scale=false, and refreshed password.
+	req := httptest.NewRequest(http.MethodGet, rt.Origin()+"/api/vnc-credentials?mode=secure-login", nil)
+	req.AddCookie(&http.Cookie{Name: core.SessionCookieName(rt.Origin()), Value: secret})
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("secure-login /api/vnc-credentials status = %d body=%s", w.Code, w.Body.String())
+	}
+	var got VNCCredentialsResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if got.Password != "a1b2c3d4" || got.PixelWheel || got.DynamicScale {
+		t.Fatalf("unexpected secure-login credentials: %+v", got)
+	}
+	if guestCalls.Load() != 1 {
+		t.Fatalf("expected 1 guest password refresh call, got %d", guestCalls.Load())
+	}
+
+	// 2. Default mode still returns pixel_wheel=true and dynamic_scale=true.
+	reqDefault := httptest.NewRequest(http.MethodGet, rt.Origin()+"/api/vnc-credentials", nil)
+	reqDefault.AddCookie(&http.Cookie{Name: core.SessionCookieName(rt.Origin()), Value: secret})
+	wDef := httptest.NewRecorder()
+	handler.ServeHTTP(wDef, reqDefault)
+	if wDef.Code != http.StatusOK {
+		t.Fatalf("default /api/vnc-credentials status = %d", wDef.Code)
+	}
+	var gotDef VNCCredentialsResponse
+	if err := json.Unmarshal(wDef.Body.Bytes(), &gotDef); err != nil {
+		t.Fatalf("unmarshal default response: %v", err)
+	}
+	if !gotDef.PixelWheel || !gotDef.DynamicScale {
+		t.Fatalf("expected default mode pixel_wheel=true dynamic_scale=true, got %+v", gotDef)
 	}
 }

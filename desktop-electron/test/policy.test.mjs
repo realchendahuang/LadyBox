@@ -18,9 +18,11 @@ import {
   evaluateIsolatedRequest,
   evaluateWorkbenchRequest,
   expandAcceptLanguages,
+  FAIL_CLOSED_REASONS,
   fileCommandProtectsQuit,
   formatAcceptLanguageHeader,
   ISOLATED_PROXY_BYPASS_RULES,
+  isAllowedIsolatedNavigationURL,
   isControlledMainFrameURL,
   isControlledSubframeURL,
   isControlledWorkbenchPermissionOrigin,
@@ -31,6 +33,7 @@ import {
   isSensitiveAuthURL,
   isSplashPageURL,
   isTrustedMainWindowSender,
+  mapFailClosedReason,
   normalizeRuntimePolicy,
   parseBrowserSettingsURL,
   partitionForAccount,
@@ -38,6 +41,8 @@ import {
   partitionForIncognito,
   partitionForLogin,
   proxyUsernameForPartition,
+  readBootLocaleAndTimezone,
+  resolveAccountPolicyFromRuntime,
   resolveDesktopEnvironment,
   resolveLoginAccountId,
   sanitizeDownloadName,
@@ -61,7 +66,9 @@ test("CHROMIUM_ANTI_LEAK_SWITCHES locks DNS, QUIC, WebRTC, AutomationControlled,
   assert.ok(map.has("disable-component-update"));
   assert.ok(map.has("disable-domain-reliability"));
   assert.ok(map.has("no-pings"));
-  assert.equal(map.get("disable-features"), "AsyncDns,DnsOverHttps");
+  assert.ok(map.has("use-mock-keychain"));
+  assert.ok(map.has("disable-speech-api"));
+  assert.equal(map.get("disable-features"), "AsyncDns,DnsOverHttps,MediaRouter,DialMediaRouteProvider");
   assert.ok(map.has("disable-backgrounding-occluded-windows"));
 
   const sharedArgs = buildChromiumAntiLeakArgs(CHROMIUM_SHARED_ANTI_LEAK_SWITCHES);
@@ -69,6 +76,9 @@ test("CHROMIUM_ANTI_LEAK_SWITCHES locks DNS, QUIC, WebRTC, AutomationControlled,
   assert.ok(sharedArgs.includes("--disable-component-update"));
   assert.ok(sharedArgs.includes("--no-pings"));
   assert.ok(sharedArgs.includes("--disable-quic"));
+  assert.ok(sharedArgs.includes("--use-mock-keychain"));
+  assert.ok(sharedArgs.includes("--disable-speech-api"));
+  assert.ok(sharedArgs.includes("--disable-features=AsyncDns,DnsOverHttps,MediaRouter,DialMediaRouteProvider"));
   assert.equal(sharedArgs.includes("--disable-backgrounding-occluded-windows"), false);
 });
 
@@ -188,7 +198,9 @@ test("User-Agent and Sec-CH-UA completely strip Electron and LadyBox markers", (
 
   const meta = buildUserAgentMetadata("148.0.1.2", "15.2.0");
   assert.equal(meta.platform, "macOS");
-  assert.equal(meta.architecture, "arm");
+  assert.equal(meta.architecture, process.arch === "arm64" ? "arm" : "x86");
+  assert.equal(buildUserAgentMetadata("148.0.1.2", "15.2.0", "arm64").architecture, "arm");
+  assert.equal(buildUserAgentMetadata("148.0.1.2", "15.2.0", "x64").architecture, "x86");
   assert.ok(meta.brands.every((b) => !/electron|ladybox/i.test(b.brand)));
 
   const chHeaders = buildSecChUaHeaders("148.0.1.2");
@@ -539,4 +551,249 @@ test("SYSTEM_WAKE_SCRIPT prioritizes structured network_paused fields over fragi
     }),
     true,
   );
+
+  // 6. Open gate with unexpired gate.until STILL forces safety check on macOS wake (anti-IP-drift)
+  assert.equal(
+    await runWakeWithStatus({
+      vm_running: true,
+      safety: {
+        network_paused: false,
+        proxy_configured: true,
+        gate: { mode: "open", until: new Date(Date.now() + 60_000).toISOString(), fault: false },
+      },
+    }),
+    true,
+  );
+
+  // 7. Dispatches CustomEvent('cage-system-wake', { detail: { suspendedMs } }) when CustomEvent is available
+  let dispatchedWakeEvent = null;
+  await vm.runInNewContext(scriptCode, {
+    CustomEvent: class FakeCustomEvent {
+      constructor(type, init) {
+        this.type = type;
+        this.detail = init?.detail;
+      }
+    },
+    Event: class FakeEvent {
+      constructor(type) {
+        this.type = type;
+      }
+    },
+    window: {
+      __cageLastSuspendedMs: 42000,
+      dispatchEvent(ev) {
+        dispatchedWakeEvent = ev;
+      },
+    },
+    fetch: async () => ({ ok: false, json: async () => ({}) }),
+    Date,
+    Number,
+    Boolean,
+  });
+  assert.equal(dispatchedWakeEvent?.type, "cage-system-wake");
+  assert.equal(dispatchedWakeEvent?.detail?.suspendedMs, 42000);
+
+  // 8. Verify main.mjs enforces defaultSession sinkhole, webview/open-url guards, and full powerMonitor lifecycle
+  assert.ok(mainSrc.includes('proxyBypassRules: "localhost,127.0.0.1"'));
+  assert.ok(mainSrc.includes('wc.on("will-attach-webview"'));
+  assert.ok(mainSrc.includes('app.on("open-url"'));
+  assert.ok(mainSrc.includes('powerMonitor.on("suspend"'));
+  assert.ok(mainSrc.includes('powerMonitor.on("resume"'));
+  assert.ok(mainSrc.includes('powerMonitor.on("lock-screen"'));
+  assert.ok(mainSrc.includes('powerMonitor.on("unlock-screen"'));
+  assert.ok(mainSrc.includes("net?.isOnline"));
+});
+
+test("readBootLocaleAndTimezone parses valid config and safely degrades on missing or corrupt input", () => {
+  const valid = readBootLocaleAndTimezone("/tmp/config.json", {
+    readFile: () =>
+      JSON.stringify({
+        timezone: "America/Los_Angeles",
+        browser_language: "en-US",
+        locale: "en_US.UTF-8",
+      }),
+  });
+  assert.deepEqual(valid, {
+    timezone: "America/Los_Angeles",
+    language: "en-US",
+    acceptLanguages: "en-US,en",
+    locale: "en_US.UTF-8",
+  });
+
+  const derivedLocale = readBootLocaleAndTimezone("/tmp/config.json", {
+    readFile: () => JSON.stringify({ timezone: "Asia/Tokyo", browser_language: "ja-JP" }),
+  });
+  assert.deepEqual(derivedLocale, {
+    timezone: "Asia/Tokyo",
+    language: "ja-JP",
+    acceptLanguages: "ja-JP,ja,en-US,en",
+    locale: "ja_JP.UTF-8",
+  });
+
+  const invalid = readBootLocaleAndTimezone("/tmp/config.json", {
+    readFile: () => JSON.stringify({ timezone: "Mars/Olympus", browser_language: "not a lang!", locale: "bad locale" }),
+  });
+  assert.deepEqual(invalid, {
+    timezone: "UTC",
+    language: "en-US",
+    acceptLanguages: "en-US,en",
+    locale: "en_US.UTF-8",
+  });
+
+  const missing = readBootLocaleAndTimezone("/nonexistent/config.json", {
+    readFile: () => {
+      throw new Error("ENOENT");
+    },
+  });
+  assert.deepEqual(missing, {
+    timezone: "UTC",
+    language: "en-US",
+    acceptLanguages: "en-US,en",
+    locale: "en_US.UTF-8",
+  });
+
+  // Verify main.mjs sets TZ/LANG/LC_ALL/LANGUAGE and --lang/--accept-lang BEFORE app.whenReady()
+  const mainSrc = readFileSync(join(import.meta.dirname, "..", "src", "main.mjs"), "utf8");
+  const whenReadyIdx = mainSrc.indexOf("app.whenReady().then(");
+  assert.ok(whenReadyIdx > 0);
+  const preReady = mainSrc.slice(0, whenReadyIdx);
+  assert.ok(preReady.includes("readBootLocaleAndTimezone(configPath)"));
+  assert.ok(preReady.includes("process.env.TZ = bootLocale.timezone"));
+  assert.ok(preReady.includes("process.env.LANG = bootLocale.locale"));
+  assert.ok(preReady.includes("process.env.LC_ALL = bootLocale.locale"));
+  assert.ok(preReady.includes("process.env.LANGUAGE = bootLocale.language"));
+  assert.ok(preReady.includes('app.commandLine.appendSwitch("lang", bootLocale.language)'));
+  assert.ok(preReady.includes('app.commandLine.appendSwitch("accept-lang", bootLocale.acceptLanguages)'));
+  assert.ok(mainSrc.includes("browserManager.shouldAutoAttachEmulation(wc.session)"));
+});
+
+test("normalizeRuntimePolicy and resolveAccountPolicyFromRuntime isolate per-account timezone and language", () => {
+  const acctA = "aaaaaaaaaaaaaaaaaaaaaaaa";
+  const acctB = "bbbbbbbbbbbbbbbbbbbbbbbb";
+  const pol = normalizeRuntimePolicy({
+    account_id: acctA,
+    timezone: "UTC",
+    language: "en-US",
+    account_policies: {
+      [acctA]: { timezone: "America/Los_Angeles", language: "en-US" },
+      [acctB]: { timezone: "Asia/Tokyo", language: "ja-JP", accept_languages: "ja-JP,ja" },
+      "../invalid": { timezone: "Asia/Shanghai", language: "zh-CN" },
+    },
+  });
+
+  assert.equal("../invalid" in pol.account_policies, false);
+  assert.equal(pol.account_policies[acctA].timezone, "America/Los_Angeles");
+  assert.equal(pol.account_policies[acctB].accept_languages, "ja-JP,ja,en-US,en");
+
+  const resolvedA = resolveAccountPolicyFromRuntime(pol, acctA);
+  assert.equal(resolvedA.account_id, acctA);
+  assert.equal(resolvedA.timezone, "America/Los_Angeles");
+  assert.equal(resolvedA.language, "en-US");
+  assert.equal(resolvedA.accept_languages, "en-US,en");
+
+  const resolvedB = resolveAccountPolicyFromRuntime(pol, acctB);
+  assert.equal(resolvedB.account_id, acctB);
+  assert.equal(resolvedB.timezone, "Asia/Tokyo");
+  assert.equal(resolvedB.language, "ja-JP");
+  assert.equal(resolvedB.accept_languages, "ja-JP,ja,en-US,en");
+
+  const resolvedDefault = resolveAccountPolicyFromRuntime(pol, "default");
+  assert.equal(resolvedDefault.timezone, "UTC");
+  assert.equal(resolvedDefault.language, "en-US");
+
+  // Partial account_policies update preserves other accounts, and top-level switch caches active account
+  const step1 = normalizeRuntimePolicy({
+    account_id: acctA,
+    timezone: "America/New_York",
+    language: "en-US",
+  });
+  assert.equal(step1.account_policies[acctA].timezone, "America/New_York");
+  const step2 = normalizeRuntimePolicy(
+    {
+      account_id: acctB,
+      timezone: "Asia/Tokyo",
+      language: "ja-JP",
+    },
+    step1,
+  );
+  assert.equal(resolveAccountPolicyFromRuntime(step2, acctA).timezone, "America/New_York");
+  assert.equal(resolveAccountPolicyFromRuntime(step2, acctA).language, "en-US");
+  assert.equal(resolveAccountPolicyFromRuntime(step2, acctB).timezone, "Asia/Tokyo");
+  assert.equal(resolveAccountPolicyFromRuntime(step2, acctB).language, "ja-JP");
+
+  const step3 = normalizeRuntimePolicy(
+    {
+      account_id: acctB,
+      account_policies: {
+        [acctA]: { timezone: "Europe/Berlin", language: "de-DE" },
+      },
+    },
+    step2,
+  );
+  assert.equal(resolveAccountPolicyFromRuntime(step3, acctA).timezone, "Europe/Berlin");
+  assert.equal(resolveAccountPolicyFromRuntime(step3, acctA).language, "de-DE");
+  assert.equal(resolveAccountPolicyFromRuntime(step3, acctB).timezone, "Asia/Tokyo");
+  assert.equal(resolveAccountPolicyFromRuntime(step3, acctB).language, "ja-JP");
+
+  // Authoritative account_policies snapshot drops unbound accounts so they never stay stuck on a stale country
+  const boundState = normalizeRuntimePolicy({
+    account_id: acctB,
+    timezone: "Asia/Tokyo",
+    language: "ja-JP",
+    account_policies: {
+      default: { timezone: "Asia/Tokyo", language: "ja-JP" },
+      [acctA]: { timezone: "America/Los_Angeles", language: "en-US" },
+      [acctB]: { timezone: "Asia/Tokyo", language: "ja-JP" },
+    },
+  });
+  assert.equal(resolveAccountPolicyFromRuntime(boundState, acctA).timezone, "America/Los_Angeles");
+
+  const afterUnbindA = normalizeRuntimePolicy(
+    {
+      account_id: acctB,
+      timezone: "Asia/Tokyo",
+      language: "ja-JP",
+      account_policies: {
+        default: { timezone: "Asia/Tokyo", language: "ja-JP" },
+        [acctB]: { timezone: "Asia/Tokyo", language: "ja-JP" },
+      },
+    },
+    boundState,
+  );
+  assert.equal(acctA in afterUnbindA.account_policies, false);
+  assert.equal(resolveAccountPolicyFromRuntime(afterUnbindA, acctA).timezone, "Asia/Tokyo");
+  assert.equal(resolveAccountPolicyFromRuntime(afterUnbindA, acctA).language, "ja-JP");
+});
+
+test("mapFailClosedReason and isAllowedIsolatedNavigationURL enforce canonical reasons and scheme allowlist", () => {
+  assert.equal(mapFailClosedReason("fail_closed"), FAIL_CLOSED_REASONS.GATE_CLOSED);
+  assert.equal(mapFailClosedReason("host_port_blocked"), FAIL_CLOSED_REASONS.HOST_PORT_BLOCKED);
+  assert.equal(mapFailClosedReason("loopback_blocked"), FAIL_CLOSED_REASONS.PRIVATE_NETWORK_BLOCKED);
+  assert.equal(mapFailClosedReason("unsupported_scheme"), FAIL_CLOSED_REASONS.SCHEME_BLOCKED);
+  assert.equal(mapFailClosedReason("proxy_apply_failed"), FAIL_CLOSED_REASONS.PROXY_APPLY_FAILED);
+  assert.equal(mapFailClosedReason("wake_recheck"), FAIL_CLOSED_REASONS.WAKE_RECHECK);
+
+  assert.equal(isAllowedIsolatedNavigationURL("https://claude.ai/chats"), true);
+  assert.equal(isAllowedIsolatedNavigationURL("http://localhost:3000/"), true);
+  assert.equal(isAllowedIsolatedNavigationURL("about:blank"), true);
+  assert.equal(
+    isAllowedIsolatedNavigationURL(
+      "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/options.html",
+      "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/popup.html",
+    ),
+    true,
+  );
+  assert.equal(
+    isAllowedIsolatedNavigationURL(
+      "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/options.html",
+      "https://evil.example/",
+    ),
+    false,
+  );
+  assert.equal(isAllowedIsolatedNavigationURL("file:///etc/passwd"), false);
+  assert.equal(isAllowedIsolatedNavigationURL("mailto:user@example.com"), false);
+  assert.equal(isAllowedIsolatedNavigationURL("slack://open"), false);
+  assert.equal(isAllowedIsolatedNavigationURL("vscode://file/etc/hosts"), false);
+  assert.equal(isAllowedIsolatedNavigationURL("javascript:alert(1)"), false);
+  assert.equal(isAllowedIsolatedNavigationURL("data:text/html,<h1>x</h1>"), false);
 });

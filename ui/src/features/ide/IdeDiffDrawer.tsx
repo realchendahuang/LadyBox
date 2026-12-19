@@ -7,7 +7,7 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import {
   createToneDiffHunks,
   ToneAlert,
@@ -45,7 +45,7 @@ function statusBadgeInfo(status: string): { code: string; tone: ToneBadgeTone } 
   if (normalized.startsWith("D")) {
     return {
       code: "D",
-      tone: "danger",
+      tone: "destructive",
     };
   }
   if (normalized.startsWith("R")) {
@@ -153,7 +153,7 @@ function parseUnifiedDiffToToneHunks(
   return hunks;
 }
 
-export function IdeDiffDrawer({
+export const IdeDiffDrawer = memo(function IdeDiffDrawer({
   diff,
   loading = false,
   error = "",
@@ -292,8 +292,9 @@ export function IdeDiffDrawer({
                   className="overflow-hidden rounded-[var(--tone-radius-lg)] bg-[var(--tone-bg-subtle)]/55"
                 >
                   <div className="group/diff-file flex items-center justify-between gap-2 px-2.5 py-2 transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)]/65">
-                    <button
-                      type="button"
+                    <ToneButton
+                      variant="ghost"
+                      size="xs"
                       onClick={() =>
                         setCollapsedFiles((prev) => ({
                           ...prev,
@@ -301,7 +302,7 @@ export function IdeDiffDrawer({
                         }))
                       }
                       aria-expanded={!isCollapsed}
-                      className="tone-focus flex min-w-0 flex-1 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-[var(--tone-radius-sm)] border-0 bg-transparent p-0 text-left"
+                      className="h-auto min-w-0 flex-1 justify-start gap-1.5 rounded-[var(--tone-radius-sm)] p-0 text-left font-normal hover:bg-transparent"
                       title={file.path}
                     >
                       {isCollapsed ? (
@@ -321,7 +322,7 @@ export function IdeDiffDrawer({
                       )}
                       <ToneBadge
                         tone={badge.tone}
-                        variant="soft"
+                        icon={null}
                         className="min-w-[20px] shrink-0 justify-center px-1.5 py-0 font-mono"
                       >
                         {badge.code}
@@ -341,7 +342,7 @@ export function IdeDiffDrawer({
                           )}
                         </span>
                       )}
-                    </button>
+                    </ToneButton>
 
                     <ToneButton
                       variant="ghost"
@@ -350,7 +351,7 @@ export function IdeDiffDrawer({
                       className={`h-6 w-6 shrink-0 text-[var(--tone-ink-muted)] transition-opacity duration-[var(--tone-dur-instant)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)] ${
                         isReverting
                           ? "opacity-100"
-                          : "opacity-0 group-focus-within/diff-file:opacity-100 group-hover/diff-file:opacity-100 focus-visible:opacity-100"
+                          : "tone-hover-reveal opacity-0 group-focus-within/diff-file:opacity-100 group-hover/diff-file:opacity-100 focus-visible:opacity-100"
                       }`}
                       aria-label={`放弃改动 ${file.path}`}
                       title="放弃此文件改动"
@@ -420,4 +421,4 @@ export function IdeDiffDrawer({
       />
     </m.aside>
   );
-}
+});

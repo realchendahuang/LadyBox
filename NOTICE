@@ -9,8 +9,10 @@ Based on agent-vm.
 The LadyBox macOS desktop bundle additionally includes Electron (MIT),
 Chromium (BSD-3-Clause and third-party open-source components), React (MIT),
 @base-ui/react (MIT), Motion (MIT), @tanstack/react-query (MIT), Zustand (MIT),
-Lucide (ISC), Geist & Geist Mono fonts (@fontsource-variable/geist and
-@fontsource-variable/geist-mono, SIL OFL 1.1), noVNC (MPL-2.0, including the
+Lucide (ISC), Instrument Sans, Inter, and IBM Plex Mono fonts
+(@fontsource-variable/instrument-sans, inter-ui, and @ibm/plex-mono,
+SIL OFL 1.1), MiSans VF by Xiaomi Inc. (@luzixu/mi-sans, MiSans License),
+noVNC (MPL-2.0, including the
 local modifications vendored in ui/vendor/novnc and distributed under
 Contents/Resources/licenses/novnc-source), and the separately executed Mihomo
 core (GPL-3.0).

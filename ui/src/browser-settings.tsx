@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Check,
   ExternalLink,
   Globe2,
   Info,
@@ -23,9 +22,10 @@ import {
   ToneEmptyState,
   ToneInput,
   ToneProgressiveBlur,
+  ToneSelect,
+  ToneStatusIcon,
 } from "./components/tone";
 import { SettingsGroup, SettingsRow } from "./features/settings/SettingsPrimitives";
-import { InlineSelect } from "./inline-select";
 import { AnimatedPill, animatePopover, LayoutGroup } from "./motion";
 import { isImeComposing } from "./panel-helpers";
 import { type BrowserTabLayout, useWorkspaceStore, type WorkspaceTab } from "./stores";
@@ -198,7 +198,7 @@ export function BrowserSettingsPage({
     >
       <aside className="tone-scrollbar flex w-[228px] flex-none flex-col gap-3 overflow-y-auto px-3 py-4 select-none @max-[720px]/browser:hidden">
         <div className="px-2">
-          <h1 className="m-0 text-[19px] leading-[1.3] font-semibold tracking-[-0.025em] text-[var(--tone-ink)]">
+          <h1 className="m-0 text-[19px] leading-[1.3] font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)]">
             浏览器设置
           </h1>
         </div>
@@ -226,40 +226,41 @@ export function BrowserSettingsPage({
             {sections.map(({ id, title, icon: Icon }) => {
               const selected = !query && section === id;
               return (
-                <button
-                  type="button"
-                  key={id}
-                  className={`tone-focus relative z-0 flex h-8 cursor-[var(--control-cursor,pointer)] items-center justify-start gap-2.5 rounded-md border-0 px-2.5 text-left text-[13px] transition-colors duration-[var(--tone-dur-instant)] ${
-                    selected
-                      ? "font-medium text-[var(--tone-ink)]"
-                      : "bg-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
-                  }`}
-                  aria-label={title}
-                  aria-description={
-                    id === "general" && home !== savedHome ? "有未保存的更改" : undefined
-                  }
-                  aria-current={selected ? "page" : undefined}
-                  onClick={() => changeSection(id)}
-                >
+                <div key={id} className="relative">
                   {selected && (
                     <AnimatedPill
                       layoutId="browser-settings-pill"
-                      className="motion-pill--elevated browser-settings-pill"
+                      className="motion-pill--subtle browser-settings-pill !z-0 !rounded-[var(--tone-radius-sm)]"
                     />
                   )}
-                  <Icon
-                    size={14.5}
-                    strokeWidth={TONE_ICON_STROKE}
-                    className="relative z-10 shrink-0"
-                  />
-                  <span className="relative z-10 truncate">{title}</span>
-                  {id === "general" && home !== savedHome && (
-                    <span
-                      className="settings-unsaved-dot relative z-10 ml-auto h-1.5 w-1.5 rounded-full bg-[var(--tone-accent)]"
-                      title="有未保存的更改"
-                    />
-                  )}
-                </button>
+                  <ToneButton
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={`relative z-10 h-8 w-full justify-start gap-2.5 rounded-[var(--tone-radius-sm)] border-0 border-transparent bg-transparent px-2.5 text-left text-[13px] shadow-none ${
+                      selected
+                        ? "font-medium text-[var(--tone-ink)] hover:bg-transparent"
+                        : "font-normal text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+                    }`}
+                    aria-label={title}
+                    aria-description={
+                      id === "general" && home !== savedHome ? "有未保存的更改" : undefined
+                    }
+                    aria-current={selected ? "page" : undefined}
+                    onClick={() => changeSection(id)}
+                  >
+                    <Icon size={14.5} strokeWidth={TONE_ICON_STROKE} className="shrink-0" />
+                    <span className="truncate">{title}</span>
+                    {id === "general" && home !== savedHome && (
+                      <span
+                        className="settings-unsaved-dot ml-auto inline-flex items-center"
+                        title="有未保存的更改"
+                      >
+                        <ToneStatusIcon tone="accent" size={12} />
+                      </span>
+                    )}
+                  </ToneButton>
+                </div>
               );
             })}
           </nav>
@@ -269,18 +270,17 @@ export function BrowserSettingsPage({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-[var(--tone-border-subtle)] bg-[var(--tone-bg)] @max-[720px]/browser:border-l-0">
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="browser-settings-compact-nav hidden items-center gap-2 border-b border-[var(--tone-border-subtle)] px-4 py-2.5 @max-[720px]/browser:flex">
-            <InlineSelect
-              aria-label="浏览器设置分类"
+            <ToneSelect
+              size="sm"
+              ariaLabel="浏览器设置分类"
               value={section}
               onValueChange={changeSection}
               className="flex-1"
-            >
-              {sections.map((item) => (
-                <option value={item.id} key={item.id}>
-                  {item.title}
-                </option>
-              ))}
-            </InlineSelect>
+              options={sections.map((item) => ({
+                value: item.id,
+                label: item.title,
+              }))}
+            />
           </div>
 
           <div
@@ -302,7 +302,7 @@ export function BrowserSettingsPage({
                   className="browser-settings-section min-w-0 space-y-4"
                   aria-label={item.title}
                 >
-                  <h2 className="m-0 border-b border-[var(--tone-border-subtle)] pb-3 text-[20px] font-semibold tracking-[-0.02em] text-[var(--tone-ink)]">
+                  <h2 className="m-0 border-b border-[var(--tone-border-subtle)] pb-3 text-[20px] font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)]">
                     {item.title}
                   </h2>
 
@@ -352,18 +352,12 @@ export function BrowserSettingsPage({
                             </ToneButton>
                           </div>
                           {saved && (
-                            <ToneBadge
-                              tone="success"
-                              variant="plain"
-                              role="status"
-                              className="gap-1 text-xs text-[var(--tone-success-ink)]"
-                            >
-                              <Check size={12} strokeWidth={TONE_ICON_STROKE} aria-hidden="true" />
-                              <span>已保存</span>
+                            <ToneBadge tone="success" role="status">
+                              已保存
                             </ToneBadge>
                           )}
                           {error && (
-                            <ToneAlert tone="danger" className="w-full text-xs">
+                            <ToneAlert tone="destructive" className="w-full text-xs">
                               {error}
                             </ToneAlert>
                           )}
@@ -375,15 +369,17 @@ export function BrowserSettingsPage({
                   {item.id === "appearance" && (
                     <SettingsGroup>
                       <SettingsRow label="标签栏布局">
-                        <InlineSelect
+                        <ToneSelect
+                          size="sm"
                           className="min-w-[152px]"
-                          aria-label="标签栏布局"
+                          ariaLabel="标签栏布局"
                           value={layout}
                           onValueChange={(value) => onLayoutChange(value as BrowserTabLayout)}
-                        >
-                          <option value="horizontal">横排（顶部）</option>
-                          <option value="vertical">竖排（左侧）</option>
-                        </InlineSelect>
+                          options={[
+                            { value: "horizontal", label: "横排（顶部）" },
+                            { value: "vertical", label: "竖排（左侧）" },
+                          ]}
+                        />
                       </SettingsRow>
                     </SettingsGroup>
                   )}

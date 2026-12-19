@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/user"
@@ -146,11 +147,42 @@ func buildExecEnv(u *user.User, shell string, switching bool, extra []string) []
 	return buildUserEnv(u, shell, switching, false, extra)
 }
 
+func isAlwaysBlockedUserEnvKey(upper string) bool {
+	switch upper {
+	case "SSH_AUTH_SOCK", "GPG_AGENT_INFO", "ALL_PROXY", "FTP_PROXY", "GRPC_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY":
+		return true
+	default:
+		return false
+	}
+}
+
+func isHTTPProxyEnvKey(upper string) bool {
+	return upper == "HTTP_PROXY" || upper == "HTTPS_PROXY"
+}
+
+// isAllowedBridgeProxyURL permits only the scoped local maintenance bridge
+// (http://cage-install:<token>@127.0.0.1:<port>) when explicitly passed via extra.
+func isAllowedBridgeProxyURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u == nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.User == nil {
+		return false
+	}
+	if u.User.Username() != "cage-install" {
+		return false
+	}
+	pass, hasPass := u.User.Password()
+	return hasPass && pass != ""
+}
+
 func buildUserEnv(u *user.User, shell string, switching bool, defaultTerm bool, extra []string) []string {
 	envMap := make(map[string]string, 16)
 	if !switching {
 		for _, kv := range os.Environ() {
 			if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
+				upper := strings.ToUpper(k)
+				if isAlwaysBlockedUserEnvKey(upper) || isHTTPProxyEnvKey(upper) {
+					continue
+				}
 				envMap[k] = v
 			}
 		}
@@ -193,6 +225,13 @@ func buildUserEnv(u *user.User, shell string, switching bool, defaultTerm bool, 
 		}
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok || k == "" {
+			continue
+		}
+		upper := strings.ToUpper(k)
+		if isAlwaysBlockedUserEnvKey(upper) {
+			continue
+		}
+		if isHTTPProxyEnvKey(upper) && !isAllowedBridgeProxyURL(v) {
 			continue
 		}
 		envMap[k] = v

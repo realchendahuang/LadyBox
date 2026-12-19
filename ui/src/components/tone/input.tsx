@@ -182,10 +182,11 @@ export const ToneInput = React.forwardRef<HTMLInputElement, ToneInputProps>(func
     <div data-tone-input-root="" className={toneCn("w-full min-w-0", wrapperClassName)}>
       <div
         ref={shakeScope}
+        data-slot="input-wrapper"
         className={toneCn(
           "relative flex h-full items-center",
           isGlassSurface &&
-            "tone-glass-lens overflow-visible rounded-[var(--tone-radius-md)] border transition-colors duration-[var(--tone-dur-micro)] ease-[var(--tone-ease-out)]",
+            "tone-glass-floating overflow-visible rounded-[var(--tone-radius-md)] border transition-colors duration-[var(--tone-dur-micro)] ease-[var(--tone-ease-out)]",
           isGlassSurface && hasError && "border-[var(--tone-danger)]",
           useGlassClearDrop && canClear && "pr-11",
         )}
@@ -201,6 +202,7 @@ export const ToneInput = React.forwardRef<HTMLInputElement, ToneInputProps>(func
         <input
           {...rest}
           ref={mergeRefs(innerRef, ref)}
+          data-slot="input"
           size={htmlSize}
           id={effectiveId}
           name={resolvedName}
@@ -231,15 +233,15 @@ export const ToneInput = React.forwardRef<HTMLInputElement, ToneInputProps>(func
               ? "border-transparent bg-transparent shadow-none"
               : surface === "ghost"
                 ? hasError
-                  ? "border-[var(--tone-danger)] bg-transparent shadow-none focus:shadow-[var(--tone-shadow-danger-focus,var(--tone-shadow-focus))]"
-                  : "border-transparent bg-transparent shadow-none hover:bg-[var(--tone-bg-hover)] focus:border-[var(--tone-control-accent,var(--tone-accent))] focus:bg-[var(--tone-bg-surface)] focus:shadow-[var(--tone-shadow-input-focus,var(--tone-shadow-focus))]"
+                  ? "border-[var(--tone-danger)] bg-transparent shadow-none focus:shadow-[var(--tone-shadow-danger-focus)]"
+                  : "border-transparent bg-transparent shadow-none hover:bg-[var(--tone-bg-hover)] focus:border-[var(--tone-control-accent)] focus:bg-[var(--tone-bg-surface)] focus:shadow-[var(--tone-shadow-input-focus)]"
                 : surface === "subtle"
                   ? hasError
-                    ? "border-[var(--tone-danger)] bg-[var(--tone-bg-subtle)] shadow-[var(--tone-input-trough,none)] focus:shadow-[var(--tone-shadow-danger-focus,var(--tone-shadow-focus))]"
-                    : "border-transparent bg-[var(--tone-bg-subtle)] shadow-[var(--tone-input-trough,none)] hover:border-[var(--tone-border)] focus:border-[var(--tone-control-accent,var(--tone-accent))] focus:bg-[var(--tone-bg-surface)] focus:shadow-[var(--tone-shadow-input-focus,var(--tone-shadow-focus))]"
+                    ? "border-[var(--tone-danger)] bg-[var(--tone-bg-subtle)] shadow-[var(--tone-input-trough)] focus:shadow-[var(--tone-shadow-danger-focus)]"
+                    : "border-transparent bg-[var(--tone-bg-subtle)] shadow-[var(--tone-input-trough)] hover:border-[var(--tone-border)] focus:border-[var(--tone-control-accent)] focus:bg-[var(--tone-bg-surface)] focus:shadow-[var(--tone-shadow-input-focus)]"
                   : hasError
-                    ? "border-[var(--tone-danger)] bg-[var(--tone-bg-input)] shadow-[var(--tone-input-trough,none)] focus:shadow-[var(--tone-shadow-danger-focus,var(--tone-shadow-focus))]"
-                    : "border-[var(--tone-border-control)] bg-[var(--tone-bg-input)] shadow-[var(--tone-input-trough,none)] hover:border-[var(--tone-border-hover)] focus:border-[var(--tone-control-accent,var(--tone-accent))] focus:shadow-[var(--tone-shadow-input-focus,var(--tone-shadow-focus))]",
+                    ? "border-[var(--tone-danger)] bg-[var(--tone-bg-input)] shadow-[var(--tone-input-trough)] focus:shadow-[var(--tone-shadow-danger-focus)]"
+                    : "border-[var(--tone-border-control-soft)] bg-[var(--tone-bg-input)] shadow-[var(--tone-input-trough)] hover:border-[var(--tone-border-control)] focus:border-[var(--tone-control-accent)] focus:shadow-[var(--tone-shadow-input-focus)]",
             resolvedLeading ? "pl-9" : "px-3.5",
             effectiveTrailingSlotCount > 0 ? fallbackPaddingRightClass : "",
             className,

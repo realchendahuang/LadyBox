@@ -1,4 +1,4 @@
-import { Check, LoaderCircle, RefreshCw } from "lucide-react";
+import { Check, RefreshCw } from "lucide-react";
 import { type DragEvent, useMemo, useRef, useState } from "react";
 import { useAppearance } from "../appearance";
 import { playBoxSound } from "../features/box-status/boxSound";
@@ -6,7 +6,6 @@ import { deriveBoxState } from "../features/box-status/boxStateMachine";
 import { LadyBoxTerrarium } from "../features/box-status/LadyBoxTerrarium";
 import { useBoxResources } from "../features/box-status/useBoxResources";
 import { AnimatedView, MOTION_EASE, m, reducedMotionMode, useReducedMotionActive } from "../motion";
-import { BTN_TEXT } from "../panel-ui";
 import { ProjectRecovery } from "../project-recovery";
 import { SafetyMessage } from "../safety-message";
 import type { NetworkStateResult } from "../safety-state";
@@ -19,7 +18,7 @@ import {
   type WorkspaceTab,
 } from "../stores";
 import type { WorkbenchStatus } from "../types/workbench";
-import { TONE_ICON_STROKE, ToneButton, ToneProgress } from "./tone";
+import { TONE_ICON_STROKE, ToneAlert, ToneButton, ToneProgress, ToneSpinner } from "./tone";
 
 export interface WorkbenchWelcomeProps {
   status: WorkbenchStatus;
@@ -234,9 +233,9 @@ export function WorkbenchWelcome({
       onDragOver={handleWelcomeDragOver}
       onDragLeave={handleWelcomeDragLeave}
       onDrop={handleWelcomeDrop}
-      initial={{ opacity: 0 }}
+      initial={reducedMotion ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
-      transition={{ duration: 0.18, ease: MOTION_EASE }}
+      transition={{ duration: reducedMotion ? 0 : 0.18, ease: MOTION_EASE }}
     >
       {/* Crisp 40px radial-faded Tone UI optical grid backing the standby stage */}
       <div
@@ -250,7 +249,7 @@ export function WorkbenchWelcome({
       >
         {showVisibleHeader ? (
           <header className="welcome-header flex max-w-[60ch] flex-col items-center text-center">
-            <h1 className="tone-display-heading m-0 font-sans text-[clamp(24px,2.7vw,30px)] leading-[1.3] font-semibold tracking-[-0.025em] text-balance [overflow-wrap:anywhere] text-[var(--tone-ink)]">
+            <h1 className="tone-display-heading m-0 font-sans text-[clamp(24px,2.7vw,30px)] leading-[1.3] font-semibold text-balance [overflow-wrap:anywhere] text-[var(--tone-ink)]">
               {pageTitle}
             </h1>
           </header>
@@ -328,15 +327,13 @@ export function WorkbenchWelcome({
                   ? "正在重启隔离环境…"
                   : "正在唤醒隔离环境…");
             const currentStepIdx = resolveLifecycleStepIndex(jobKind, liveMessage);
-            const badgeText =
-              jobKind === "stop" ? "停止中" : jobKind === "restart" ? "重启中" : "启动中";
 
             return (
               <m.div
                 key={`lifecycle-progress-${jobKind}`}
-                initial={{ opacity: 0, y: 6 }}
+                initial={reducedMotion ? false : { opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.18, ease: MOTION_EASE }}
+                transition={{ duration: reducedMotion ? 0 : 0.18, ease: MOTION_EASE }}
                 role="status"
                 aria-live="polite"
                 className="welcome-lifecycle-card tone-card flex w-full max-w-[540px] flex-col gap-3 px-5 py-4 text-left"
@@ -350,7 +347,7 @@ export function WorkbenchWelcome({
                         key={stepLabel}
                         className={`flex items-center gap-1 border-t-2 pt-1.5 text-xs leading-[1.35] transition-colors duration-200 ${
                           isCurrent
-                            ? "border-[var(--tone-primary)] font-medium text-[var(--tone-ink)]"
+                            ? "border-[var(--tone-accent)] font-medium text-[var(--tone-ink)]"
                             : isDone
                               ? "border-[var(--tone-success)] text-[var(--tone-ink-secondary)]"
                               : "border-[var(--tone-border)] text-[var(--tone-ink-muted)]"
@@ -358,7 +355,7 @@ export function WorkbenchWelcome({
                       >
                         {isDone && (
                           <Check
-                            size={11}
+                            size={12}
                             strokeWidth={TONE_ICON_STROKE}
                             absoluteStrokeWidth
                             className="shrink-0 text-[var(--tone-success)]"
@@ -371,35 +368,30 @@ export function WorkbenchWelcome({
                   })}
                 </ol>
 
-                <div className="flex min-w-0 items-center justify-between gap-2.5">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <LoaderCircle
-                      size={14}
-                      strokeWidth={TONE_ICON_STROKE}
-                      absoluteStrokeWidth
-                      className="spin shrink-0 text-[var(--tone-accent)]"
-                      aria-hidden="true"
-                    />
-                    <span className="truncate text-[13px] font-medium text-[var(--tone-ink)]">
-                      {liveMessage}
-                    </span>
-                  </div>
-                  <span className="shrink-0 text-xs font-medium whitespace-nowrap text-[var(--tone-ink-muted)]">
-                    {badgeText}
+                <div className="flex min-w-0 items-center gap-2">
+                  <ToneSpinner
+                    size={14}
+                    animated={animateSprites}
+                    className="text-[var(--tone-accent)]"
+                  />
+                  <span className="truncate text-[13px] font-medium text-[var(--tone-ink)]">
+                    {liveMessage}
                   </span>
                 </div>
 
-                <ToneProgress indeterminate ariaLabel={liveMessage} tone="primary" size="sm" />
+                <ToneProgress indeterminate ariaLabel={liveMessage} tone="accent" size="sm" />
 
                 {status.job?.log && (
                   <div className="flex items-center justify-end pt-0.5">
-                    <button
+                    <ToneButton
                       type="button"
-                      className={`${BTN_TEXT} details-link text-xs text-[var(--tone-ink-muted)]`}
+                      variant="link"
+                      size="xs"
+                      className="details-link text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
                       onClick={() => setDetails(true)}
                     >
                       查看操作详情
-                    </button>
+                    </ToneButton>
                   </div>
                 )}
               </m.div>
@@ -426,19 +418,17 @@ export function WorkbenchWelcome({
         ) : null}
 
         {status.project_error && (
-          <div
-            className="start-error tone-wrap-phrase w-full rounded-[var(--tone-radius-md)] border border-l-[3px] border-[var(--tone-danger-border)] border-l-[var(--tone-danger)] bg-[var(--tone-danger-soft)] px-3.5 py-2.5 text-left text-[length:var(--tone-text-caption)] leading-[1.6] [overflow-wrap:anywhere] text-[var(--tone-ink)]"
-            role="alert"
+          <ToneAlert
+            tone="destructive"
+            title="部分项目文件夹尚未连接"
+            className="start-error tone-wrap-phrase w-full text-left [overflow-wrap:anywhere]"
           >
-            <strong className="font-medium text-[var(--tone-danger-ink)]">
-              部分项目文件夹尚未连接
-            </strong>
             {status.project_errors?.length ? (
               <ul className="project-connection-errors mt-2 mb-0 list-none p-0">
                 {status.project_errors.map(({ path, message, recovery }) => (
                   <li
                     key={path}
-                    className="[&+&]:mt-2 [&+&]:border-t [&+&]:border-[var(--tone-danger-border)] [&+&]:pt-2"
+                    className="[&+&]:mt-2 [&+&]:border-t [&+&]:border-[var(--tone-border)] [&+&]:pt-2"
                   >
                     <strong className="font-medium text-[var(--tone-danger-ink)]">
                       {projectName(path, groups)}
@@ -446,7 +436,7 @@ export function WorkbenchWelcome({
                     <span className="project-error-path block font-mono text-[length:var(--tone-text-xs)] text-[var(--tone-ink-muted)]">
                       {path}
                     </span>
-                    <p className="my-1">{message}</p>
+                    <p className="my-1 text-[var(--tone-ink)]">{message}</p>
                     <ProjectRecovery
                       recovery={recovery}
                       disabled={!status.ready || busy}
@@ -457,42 +447,45 @@ export function WorkbenchWelcome({
                 ))}
               </ul>
             ) : (
-              <p className="my-1">{status.project_error}</p>
+              <p className="my-1 text-[var(--tone-ink)]">{status.project_error}</p>
             )}
-          </div>
+          </ToneAlert>
         )}
 
         {!storageRecovery && !setupProgress && status.job?.error && (
-          <div
-            className="start-error tone-wrap-phrase w-full rounded-[var(--tone-radius-md)] border border-l-[3px] border-[var(--tone-danger-border)] border-l-[var(--tone-danger)] bg-[var(--tone-danger-soft)] px-3.5 py-2.5 text-left text-[length:var(--tone-text-caption)] leading-[1.6] [overflow-wrap:anywhere] text-[var(--tone-ink)]"
-            role="alert"
+          <ToneAlert
+            tone="destructive"
+            title={status.job?.message || "本次操作未完成"}
+            className="start-error tone-wrap-phrase w-full text-left [overflow-wrap:anywhere]"
+            action={
+              status.can_restore ? (
+                <ToneButton
+                  type="button"
+                  variant="link"
+                  size="xs"
+                  onClick={() => openSettings("maintenance", "maintenance.restore")}
+                >
+                  查看恢复选项
+                </ToneButton>
+              ) : undefined
+            }
           >
-            <strong className="font-medium text-[var(--tone-danger-ink)]">
-              {status.job?.message || "本次操作未完成"}
-            </strong>
-            <p className="my-1">
+            <p className="my-0.5 text-[var(--tone-ink)]">
               <SafetyMessage message={status.job.error} />
             </p>
-            {status.can_restore && (
-              <button
-                type="button"
-                className={BTN_TEXT}
-                onClick={() => openSettings("maintenance", "maintenance.restore")}
-              >
-                查看恢复选项
-              </button>
-            )}
-          </div>
+          </ToneAlert>
         )}
 
         {!setupProgress && !busy && status.job?.log && (
-          <button
+          <ToneButton
             type="button"
-            className={`${BTN_TEXT} details-link text-xs text-[var(--tone-ink-muted)]`}
+            variant="link"
+            size="xs"
+            className="details-link text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
             onClick={() => setDetails(true)}
           >
             查看操作详情
-          </button>
+          </ToneButton>
         )}
       </AnimatedView>
     </m.div>

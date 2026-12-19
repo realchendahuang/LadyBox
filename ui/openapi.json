@@ -552,6 +552,230 @@
         }
       }
     },
+    "/api/browser/secure-login": {
+      "get": {
+        "operationId": "getSecureLoginStatus",
+        "summary": "Get in-VM clean Firefox secure login pod status",
+        "tags": [
+          "browser"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecureLoginStatusResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/browser/secure-login/close": {
+      "post": {
+        "operationId": "closeSecureLogin",
+        "summary": "Close the in-VM secure login pod and reclaim VM display memory",
+        "tags": [
+          "browser"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureLoginCloseRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecureLoginStatusResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/browser/secure-login/open": {
+      "post": {
+        "operationId": "openSecureLogin",
+        "summary": "Open the in-VM clean Firefox secure login pod for an account",
+        "tags": [
+          "browser"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureLoginOpenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecureLoginStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/browser/secure-login/resize": {
+      "post": {
+        "operationId": "resizeSecureLogin",
+        "summary": "Resize the in-VM secure login pod display via xrandr",
+        "tags": [
+          "browser"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecureLoginResizeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecureLoginResizeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/browser/tabs": {
       "get": {
         "operationId": "getBrowserTabs",
@@ -2105,7 +2329,7 @@
       "get": {
         "operationId": "connectControlWS",
         "summary": "Sequence-numbered control-plane WebSocket event stream",
-        "description": "Multiplexes status, browser.event, downloads, safety, claude.accounts, diagnostics, ide.status, and ide.sessions updates with ?since=\u003cseq\u003e ring-buffer replay.",
+        "description": "Multiplexes status, browser.event, downloads, safety, claude.accounts, diagnostics, ide.status, ide.sessions, and secure_login_state updates with ?since=\u003cseq\u003e ring-buffer replay.",
         "tags": [
           "control"
         ],
@@ -2131,7 +2355,7 @@
           {
             "name": "topics",
             "in": "query",
-            "description": "Optional comma-separated topic filter (status,browser.event,downloads,safety,claude.accounts,diagnostics,ide.status,ide.sessions)",
+            "description": "Optional comma-separated topic filter (status,browser.event,downloads,safety,claude.accounts,diagnostics,ide.status,ide.sessions,secure_login_state)",
             "required": false,
             "schema": {
               "type": "string"
@@ -7309,6 +7533,17 @@
         "tags": [
           "display"
         ],
+        "parameters": [
+          {
+            "name": "mode",
+            "in": "query",
+            "description": "Optional viewer mode; set to secure-login for the in-VM clean Firefox login pod (disables pixel_wheel and dynamic_scale)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -7322,6 +7557,16 @@
           },
           "409": {
             "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -9251,6 +9496,54 @@
             "format": "date-time"
           }
         },
+        "additionalProperties": false
+      },
+      "ControlWsSecureLoginStatePayload": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "engine": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "oauth_completed": {
+            "type": "boolean"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "installing",
+              "starting",
+              "ready",
+              "error"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "oauth",
+              "google_fallback"
+            ]
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "active",
+          "phase",
+          "engine",
+          "account_id"
+        ],
         "additionalProperties": false
       },
       "ControlWsStatusPayload": {
@@ -13542,6 +13835,110 @@
           },
           "type": {}
         },
+        "additionalProperties": false
+      },
+      "SecureLoginCloseRequest": {
+        "type": "object",
+        "properties": {
+          "stop_display": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SecureLoginOpenRequest": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "source": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SecureLoginResizeRequest": {
+        "type": "object",
+        "properties": {
+          "height": {
+            "type": "integer"
+          },
+          "scale": {
+            "type": "number"
+          },
+          "width": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SecureLoginResizeResponse": {
+        "type": "object",
+        "properties": {
+          "height": {
+            "type": "integer"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "width": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "width",
+          "height"
+        ],
+        "additionalProperties": false
+      },
+      "SecureLoginStatusResponse": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "engine": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "oauth_completed": {
+            "type": "boolean"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "active",
+          "phase",
+          "engine",
+          "account_id"
+        ],
         "additionalProperties": false
       },
       "SessionTokenRequest": {

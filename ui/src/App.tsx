@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, LoaderCircle, RefreshCw, Wrench } from "lucide-react";
+import { ArrowLeft, RefreshCw, Wrench } from "lucide-react";
 import {
   lazy,
   type ReactNode,
@@ -24,8 +24,9 @@ import {
   ToneBanner,
   ToneButton,
   ToneGlassBar,
-  ToneToaster,
+  ToneSpinner,
   ToneTooltipProvider,
+  toneToast,
 } from "./components/tone";
 import { ConnectingBootScreen, FatalBootScreen } from "./components/WorkbenchBootScreens";
 import { WorkbenchDialogs } from "./components/WorkbenchDialogs";
@@ -35,13 +36,14 @@ import { WorkbenchWelcome } from "./components/WorkbenchWelcome";
 import { deriveBoxState } from "./features/box-status/boxStateMachine";
 import { useIdeSessions, useIdeStatus } from "./features/ide/useIdeWorkspace";
 import { useClaudeProviders } from "./features/providers/useClaudeProviders";
+import { armorQueryKey } from "./features/safety/useArmorReport";
 import { useBrowserActions } from "./hooks/useBrowserActions";
 import { useClaudeNotifications } from "./hooks/useClaudeNotifications";
 import { useEnvironmentActions } from "./hooks/useEnvironmentActions";
 import { useWorkbenchKeyboard } from "./hooks/useWorkbenchKeyboard";
 import { useWorkbenchSession } from "./hooks/useWorkbenchSession";
 import { AnimatePresence, MotionRoot, reducedMotionMode } from "./motion";
-import { isHostNativeBrowserMode } from "./native-browser";
+import { getNativeBrowserBridge, isHostNativeBrowserMode } from "./native-browser";
 import { needsProxySetup } from "./onboarding-state";
 import { SafetyChecklistContext } from "./safety-message";
 import { networkState } from "./safety-state";
@@ -252,9 +254,72 @@ export function AppContent() {
     claudeProfiles.detected?.id ||
     (claudeProfiles.accounts ?? []).some((acc) => acc.status !== "signed_out"),
   );
+  const [wakeRecheckPending, setWakeRecheckPending] = useState(false);
+  const wakeRecheckAtRef = useRef(0);
+  const wakeRecheckTimerRef = useRef<number | null>(null);
+  const runningRef = useRef(false);
+  const pausedRef = useRef(false);
+  runningRef.current = running;
+  pausedRef.current = Boolean(
+    (status?.safety as { network_paused?: boolean } | undefined)?.network_paused,
+  );
+
+  useEffect(() => {
+    if (!wakeRecheckPending) return;
+    const reportAt = Date.parse(status?.safety?.report?.created_at ?? "");
+    const gateMode = status?.safety?.gate?.mode;
+    if (
+      !running ||
+      gateMode === "closed" ||
+      (Number.isFinite(reportAt) && reportAt >= wakeRecheckAtRef.current)
+    ) {
+      setWakeRecheckPending(false);
+      if (wakeRecheckTimerRef.current !== null) {
+        window.clearTimeout(wakeRecheckTimerRef.current);
+        wakeRecheckTimerRef.current = null;
+      }
+    }
+  }, [wakeRecheckPending, running, status?.safety?.report?.created_at, status?.safety?.gate?.mode]);
+
+  useEffect(() => {
+    const startWakeRecheck = () => {
+      if (runningRef.current && !pausedRef.current) {
+        wakeRecheckAtRef.current = Date.now();
+        setWakeRecheckPending(true);
+        if (wakeRecheckTimerRef.current !== null) {
+          window.clearTimeout(wakeRecheckTimerRef.current);
+        }
+        wakeRecheckTimerRef.current = window.setTimeout(() => {
+          wakeRecheckTimerRef.current = null;
+          setWakeRecheckPending(false);
+        }, 15_000);
+      }
+      void queryClient.invalidateQueries({ queryKey: armorQueryKey });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.status() });
+    };
+
+    window.addEventListener("cage-system-wake", startWakeRecheck);
+    const bridge = getNativeBrowserBridge();
+    const unsubBridge = bridge?.onStateChange?.((event) => {
+      if (event.type === "host-resume-recheck") {
+        startWakeRecheck();
+      } else if (event.type === "background-account-tab-opened") {
+        toneToast.info("已在对应账号的独立分区后台打开链接");
+      }
+    });
+    return () => {
+      window.removeEventListener("cage-system-wake", startWakeRecheck);
+      unsubBridge?.();
+      if (wakeRecheckTimerRef.current !== null) {
+        window.clearTimeout(wakeRecheckTimerRef.current);
+        wakeRecheckTimerRef.current = null;
+      }
+    };
+  }, [queryClient]);
+
   const network = connectionError
     ? { mode: "unknown" as const, label: "外网状态待确认" }
-    : networkState(status);
+    : networkState(status, Date.now(), { wakeRecheckPending });
   const runtimeLabel = connectionError
     ? "连接中断"
     : busy
@@ -411,6 +476,37 @@ export function AppContent() {
       notify("未能保存界面偏好，请检查本地存储空间。");
     }
   }, [showWorkspace, setSidebarCollapsed, sidebarCollapsed, notify]);
+
+  // Global fallback for external links intercepted by the macOS native shell when
+  // the user is viewing Settings, BoxStatus, or another non-IDE screen so links are
+  // never silently dropped.
+  useEffect(() => {
+    const onGlobalExternalUrl = (event: Event) => {
+      if (event.defaultPrevented || showWorkspace) return;
+      const detail = (event as CustomEvent<{ url?: unknown }>).detail;
+      const url = typeof detail?.url === "string" ? detail.url.trim() : "";
+      if (!url || !/^https?:\/\//i.test(url)) return;
+      event.preventDefault();
+      closeSettings();
+      setManagementPage("");
+      setBrowserDrawerOpen(true);
+      if (!status?.ready) {
+        notify("浏览器尚未就绪");
+        return;
+      }
+      void action("/browser/new", { url, incognito: false });
+    };
+    window.addEventListener("cage-open-external-url", onGlobalExternalUrl);
+    return () => window.removeEventListener("cage-open-external-url", onGlobalExternalUrl);
+  }, [
+    showWorkspace,
+    closeSettings,
+    setManagementPage,
+    setBrowserDrawerOpen,
+    status?.ready,
+    notify,
+    action,
+  ]);
 
   const handleNewDrawerBrowserTab = useCallback(
     (incognito = false) => {
@@ -1015,7 +1111,7 @@ export function AppContent() {
                     className="connection-banner border-t-0"
                     action={
                       <ToneButton
-                        variant="outline"
+                        variant="secondary"
                         size="xs"
                         onClick={() =>
                           nativeAvailable() ? void native("reconnect") : location.reload()
@@ -1035,13 +1131,7 @@ export function AppContent() {
                         className="flex min-h-0 flex-1 items-center justify-center gap-2 text-[length:var(--tone-text-sm)] text-[var(--tone-ink-muted)]"
                         role="status"
                       >
-                        <LoaderCircle
-                          size={15}
-                          strokeWidth={TONE_ICON_STROKE}
-                          absoluteStrokeWidth
-                          className="spin text-[var(--tone-accent)]"
-                          aria-hidden="true"
-                        />
+                        <ToneSpinner size={15} className="text-[var(--tone-accent)]" />
                         <span>正在载入工作区…</span>
                       </div>
                     ) : null
@@ -1139,7 +1229,7 @@ export function AppContent() {
                   className={
                     showWelcome && !managementPage
                       ? "workbench-main-frame relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-                      : "workbench-main-frame relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]"
+                      : "workbench-main-frame relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)]"
                   }
                 >
                   {browserError && running && !connectionError && (
@@ -1149,7 +1239,7 @@ export function AppContent() {
                       className="connection-banner border-t-0"
                       action={
                         <ToneButton
-                          variant="outline"
+                          variant="secondary"
                           size="xs"
                           onClick={() => void refreshStatus()}
                         >
@@ -1167,7 +1257,7 @@ export function AppContent() {
                       className="connection-banner border-t-0"
                       action={
                         <ToneButton
-                          variant="outline"
+                          variant="secondary"
                           size="xs"
                           onClick={() =>
                             nativeAvailable() ? void native("reconnect") : location.reload()
@@ -1195,13 +1285,7 @@ export function AppContent() {
                             className="flex min-h-0 flex-1 items-center justify-center gap-2 text-xs text-[var(--tone-ink-muted)]"
                             role="status"
                           >
-                            <LoaderCircle
-                              size={15}
-                              strokeWidth={TONE_ICON_STROKE}
-                              absoluteStrokeWidth
-                              className="spin text-[var(--tone-accent)]"
-                              aria-hidden="true"
-                            />
+                            <ToneSpinner size={15} className="text-[var(--tone-accent)]" />
                             <span>正在载入环境状态…</span>
                           </div>
                         }
@@ -1254,7 +1338,7 @@ export function AppContent() {
                       <ToneGlassBar
                         as="div"
                         edge="bottom"
-                        className="tone-chrome-glass-bar flex flex-none items-center gap-2 px-4 py-2"
+                        className="flex flex-none items-center gap-2 px-4 py-2"
                       >
                         <ToneButton
                           id="browser-settings-title"
@@ -1281,13 +1365,7 @@ export function AppContent() {
                               className="flex h-full flex-1 items-center justify-center gap-2 text-xs text-[var(--tone-ink-muted)]"
                               role="status"
                             >
-                              <LoaderCircle
-                                size={15}
-                                strokeWidth={TONE_ICON_STROKE}
-                                absoluteStrokeWidth
-                                className="spin text-[var(--tone-accent)]"
-                                aria-hidden="true"
-                              />
+                              <ToneSpinner size={15} className="text-[var(--tone-accent)]" />
                               <span>正在载入浏览器设置…</span>
                             </div>
                           }
@@ -1335,19 +1413,13 @@ export function AppContent() {
                         className="flex min-h-0 flex-1 items-center justify-center gap-2 text-[length:var(--tone-text-sm)] text-[var(--tone-ink-muted)]"
                         role="status"
                       >
-                        <LoaderCircle
-                          size={15}
-                          strokeWidth={TONE_ICON_STROKE}
-                          absoluteStrokeWidth
-                          className="spin text-[var(--tone-accent)]"
-                          aria-hidden="true"
-                        />
+                        <ToneSpinner size={15} className="text-[var(--tone-accent)]" />
                         <span>正在载入工作区…</span>
                       </div>
                     ) : (
                       <div className="flex min-h-0 flex-1 items-center justify-center p-8">
-                        <div className="tone-card tn-prose-cjk flex w-full max-w-[440px] flex-col items-center gap-3.5 rounded-[24px] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-6 text-center">
-                          <h1 className="tone-display-heading m-0 font-sans text-[length:var(--tone-text-xl)] leading-[1.3] font-semibold tracking-[-0.02em] text-[var(--tone-ink)]">
+                        <div className="tn-prose-cjk flex w-full max-w-[440px] flex-col items-center gap-3.5 rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-subtle)] p-6 text-center">
+                          <h1 className="tone-display-heading m-0 font-sans text-[length:var(--tone-text-xl)] leading-[1.3] font-semibold text-[var(--tone-ink)]">
                             工作区组件尚未就绪
                           </h1>
                           {ideStatus?.error && (
@@ -1370,7 +1442,7 @@ export function AppContent() {
                               <span>检查并更新组件</span>
                             </ToneButton>
                             <ToneButton
-                              variant="outline"
+                              variant="secondary"
                               size="sm"
                               onClick={() => void ideStatusQuery.refetch()}
                             >
@@ -1394,7 +1466,6 @@ export function AppContent() {
         </div>
 
         <WorkbenchToast message={toast} onDismiss={clearToast} />
-        <ToneToaster />
 
         <BrowserUploads
           requests={
@@ -1409,7 +1480,7 @@ export function AppContent() {
               key="settings-panel-suspense"
               fallback={
                 <section
-                  className="settings-page fixed inset-0 z-20 flex bg-[var(--tone-bg)]"
+                  className="settings-page fixed inset-0 z-tone-sticky flex bg-[var(--tone-bg)]"
                   aria-label="设置"
                 />
               }
@@ -1417,7 +1488,7 @@ export function AppContent() {
               <SectionErrorBoundary
                 section="settings"
                 title="设置页面显示遇到异常"
-                className="fixed inset-0 z-20 flex bg-[var(--tone-bg)]"
+                className="fixed inset-0 z-tone-sticky flex bg-[var(--tone-bg)]"
                 resetKeys={[activeConnectionId, settingsSection, settingsOpen]}
                 onBackToWorkbench={closeSettings}
                 backLabel="返回工作区"

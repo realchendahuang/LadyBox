@@ -62,6 +62,12 @@ export function operationName(path = "", method = "GET"): string {
   if (path === "/restore" || path.startsWith("/restore/")) return "恢复隔离环境";
   if (path.startsWith("/appearance")) return reading ? "读取外观设置" : "保存外观设置";
   if (path.startsWith("/input/files") || path.startsWith("/browser/files")) return "传递文件";
+  if (path.startsWith("/browser/secure-login")) {
+    if (reading) return "读取安全登录舱状态";
+    if (path.endsWith("/close")) return "关闭安全登录舱";
+    if (path.endsWith("/resize")) return "调整安全登录舱画面";
+    return "打开安全登录舱";
+  }
   if (path.startsWith("/browser")) return "操作浏览器";
   if (path.startsWith("/proxy")) return reading ? "读取代理设置" : "应用代理设置";
   if (path.startsWith("/safety/armor")) {

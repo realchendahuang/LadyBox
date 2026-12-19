@@ -1172,7 +1172,7 @@ if isinstance(raw_typo, dict):
             if cfg.get(k) != code_size:
                 cfg[k] = code_size
                 changed = True
-    claude_size = clean_font_size(raw_typo.get("claudeFontSize"), 11, 22)
+    claude_size = clean_font_size(raw_typo.get("claudeFontSize"), 12, 22)
     if claude_size is not None:
         for k in ("chat.editor.fontSize", "markdown.preview.fontSize"):
             if cfg.get(k) != claude_size:
@@ -1258,40 +1258,45 @@ func sanitizeIDEFontFamily(raw string) string {
 	return font
 }
 
-func resolveSavedIDEAccent(preset, dhAccent, variant, fallback string) string {
-	defaultAccent := "#4099ff"
-	if variant == "light" {
-		defaultAccent = "#0b7fff"
+type savedIDEAccentPair struct {
+	light string
+	dark  string
+}
+
+var savedIDEAccentPalettes = map[string]savedIDEAccentPair{
+	// Tone UI v1.2.1 accents (Claude Orange default; keep in sync with ui/src/appearance-state.ts TONE_ACCENT_PALETTES).
+	"terracotta": {light: "#ba5b3c", dark: "#d27f65"},
+	"cobalt":     {light: "#006fca", dark: "#0068c0"},
+	"forest":     {light: "#1a7e64", dark: "#17785e"},
+	"indigo":     {light: "#5b5bd6", dark: "#5858d2"},
+	"crimson":    {light: "#ce2d32", dark: "#c6292e"},
+	"obsidian":   {light: "#171615", dark: "#f5f4f2"},
+	// Legacy persisted dhAccent compatibility.
+	"blue":    {light: "#0b7fff", dark: "#4099ff"},
+	"emerald": {light: "#10b981", dark: "#34d399"},
+	"violet":  {light: "#7c3aed", dark: "#a78bfa"},
+	"amber":   {light: "#d97706", dark: "#fbbf24"},
+	"rose":    {light: "#e11d48", dark: "#fb7185"},
+	"mono":    {light: "#09090b", dark: "#fafafa"},
+}
+
+func isDefaultCodexSavedAccent(variant, accent string) bool {
+	if accent == "" {
+		return true
 	}
-	if preset == "codex" && dhAccent != "" && (fallback == "" || strings.EqualFold(fallback, defaultAccent)) {
-		switch dhAccent {
-		case "blue":
-			return defaultAccent
-		case "emerald":
+	if variant == "light" {
+		return strings.EqualFold(accent, "#ba5b3c") || strings.EqualFold(accent, "#1a1a17") || strings.EqualFold(accent, "#cc3a1d") || strings.EqualFold(accent, "#0b7fff")
+	}
+	return strings.EqualFold(accent, "#d27f65") || strings.EqualFold(accent, "#eeeeec") || strings.EqualFold(accent, "#f0f0ec") || strings.EqualFold(accent, "#c43519") || strings.EqualFold(accent, "#4099ff")
+}
+
+func resolveSavedIDEAccent(preset, dhAccent, variant, fallback string) string {
+	if preset == "codex" && dhAccent != "" && isDefaultCodexSavedAccent(variant, fallback) {
+		if pair, ok := savedIDEAccentPalettes[dhAccent]; ok {
 			if variant == "light" {
-				return "#10b981"
+				return pair.light
 			}
-			return "#34d399"
-		case "violet":
-			if variant == "light" {
-				return "#7c3aed"
-			}
-			return "#a78bfa"
-		case "amber":
-			if variant == "light" {
-				return "#d97706"
-			}
-			return "#fbbf24"
-		case "rose":
-			if variant == "light" {
-				return "#e11d48"
-			}
-			return "#fb7185"
-		case "mono":
-			if variant == "light" {
-				return "#09090b"
-			}
-			return "#fafafa"
+			return pair.dark
 		}
 	}
 	return fallback
@@ -1325,7 +1330,7 @@ func (s *Service) resolveSavedAppearanceTypography(variantOverride string) ideTy
 	if saved.CodeFontSize >= 10 && saved.CodeFontSize <= 24 {
 		typo.CodeFontSize = saved.CodeFontSize
 	}
-	if saved.ClaudeFontSize >= 11 && saved.ClaudeFontSize <= 22 {
+	if saved.ClaudeFontSize >= 12 && saved.ClaudeFontSize <= 22 {
 		typo.ClaudeFontSize = saved.ClaudeFontSize
 	}
 	variant := strings.TrimSpace(variantOverride)

@@ -115,7 +115,7 @@ func buildChromeJS(initialMode, wbOrigin string, initialTypography ...ideTypogra
 		if initialTypography[0].CodeFontSize >= 10 && initialTypography[0].CodeFontSize <= 24 {
 			typo.CodeFontSize = initialTypography[0].CodeFontSize
 		}
-		if initialTypography[0].ClaudeFontSize >= 11 && initialTypography[0].ClaudeFontSize <= 22 {
+		if initialTypography[0].ClaudeFontSize >= 12 && initialTypography[0].ClaudeFontSize <= 22 {
 			typo.ClaudeFontSize = initialTypography[0].ClaudeFontSize
 		}
 		typo.CodeFontFamily = sanitizeIDEFontFamily(initialTypography[0].CodeFontFamily)
@@ -156,12 +156,12 @@ function normalizeTypography(raw){
   return {
     codeFontSize:cleanFontSize(raw.codeFontSize,10,24,typography.codeFontSize||12),
     codeFontFamily:raw.codeFontFamily!==undefined?cleanFontFamily(raw.codeFontFamily):(typography.codeFontFamily||""),
-    claudeFontSize:cleanFontSize(raw.claudeFontSize,11,22,typography.claudeFontSize||14),
+    claudeFontSize:cleanFontSize(raw.claudeFontSize,12,22,typography.claudeFontSize||14),
     claudeFontFamily:raw.claudeFontFamily!==undefined?cleanFontFamily(raw.claudeFontFamily):(typography.claudeFontFamily||"")
   };
 }
 function buildTypographyCSS(t,isWebview){
-  var claudeSize=cleanFontSize(t&&t.claudeFontSize,11,22,14);
+  var claudeSize=cleanFontSize(t&&t.claudeFontSize,12,22,14);
   var codeSize=cleanFontSize(t&&t.codeFontSize,10,24,12);
   var claudeFamily=cleanFontFamily(t&&t.claudeFontFamily);
   var codeFamily=cleanFontFamily(t&&t.codeFontFamily);

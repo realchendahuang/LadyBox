@@ -383,8 +383,13 @@ assert.ok(
   "privacy page missing mobile nav-guide link or skip link",
 );
 assert.ok(
-  privacyHTML.includes("SIL Open Font License 1.1"),
-  "privacy page missing Geist OFL notice",
+  privacyHTML.includes("SIL Open Font License 1.1") &&
+    privacyHTML.includes("Instrument Sans") &&
+    privacyHTML.includes("Inter") &&
+    privacyHTML.includes("MiSans VF") &&
+    privacyHTML.includes("IBM Plex Mono") &&
+    !privacyHTML.includes("Geist"),
+  "privacy page missing Tone UI font notice or still references Geist",
 );
 
 const notFoundHTML = fs.readFileSync(path.join(dist, "404.html"), "utf8");

@@ -6,7 +6,6 @@ import {
   Globe,
   Globe2,
   Info,
-  LoaderCircle,
   type LucideIcon,
   Palette,
   Plug,
@@ -16,14 +15,17 @@ import {
   UsersRound,
   Wrench,
 } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import type { UseAppUpdatesResult } from "./app-updates";
 import type { ClaudeAccountsTabLike, UseClaudeAccountsResult } from "./claude-accounts";
 import {
+  ToneAlert,
   ToneButton,
   ToneFluidToolbar,
+  ToneInput,
   ToneKbd,
+  ToneSelect,
   ToneShortcutSheet,
   ToneSkeleton,
   ToneSwitch,
@@ -46,13 +48,7 @@ import { isKeyboardModality } from "./focus-modality";
 import { InlineSelect } from "./inline-select";
 import { AnimatedPill, AnimatedView, LayoutGroup, MOTION_EASE, m } from "./motion";
 import { isHostNativeBrowserMode } from "./native-browser";
-import {
-  BTN_PRIMARY,
-  BTN_TEXT,
-  ERROR_BANNER,
-  INPUT_BASE,
-  useActiveQueryClient,
-} from "./panel-helpers";
+import { useActiveQueryClient } from "./panel-helpers";
 import type { ProxySettingsStatus } from "./proxy-settings";
 import { SafetyMessage } from "./safety-message";
 import { canonicalExitPolicy } from "./safety-state";
@@ -470,12 +466,121 @@ function ProxySearchTargetBlock({ children }: { children: React.ReactNode }) {
       ref={ref}
       data-settings-search-id="network.proxy"
       data-settings-search-highlighted={highlighted ? "true" : undefined}
-      className={highlighted ? "rounded-xl ring-1 ring-[var(--tone-accent)]/35" : undefined}
+      className={
+        highlighted
+          ? "rounded-[var(--tone-radius-lg)] ring-1 ring-[var(--tone-accent)]/35"
+          : undefined
+      }
     >
       {children}
     </div>
   );
 }
+
+interface SettingsSidebarProps {
+  section: SettingsSectionId;
+  hostNativeBrowser: boolean;
+  globalPaletteActive: boolean;
+  onClose: () => void;
+  onSelectSection: (id: SettingsSectionId) => void;
+  onSearchSelect: (selection: SettingsSearchSelection) => void;
+}
+
+const SettingsSidebar = memo(function SettingsSidebar({
+  section,
+  hostNativeBrowser,
+  globalPaletteActive,
+  onClose,
+  onSelectSection,
+  onSearchSelect,
+}: SettingsSidebarProps) {
+  const renderNavItem = (id: SettingsSectionId, label: string, Icon: LucideIcon) => {
+    const selected = section === id;
+    return (
+      <div key={id} className="relative">
+        {selected && (
+          <AnimatedPill
+            layoutId="settings-sidebar-active"
+            className="motion-pill--subtle !z-0 !rounded-[var(--tone-radius-md)]"
+          />
+        )}
+        <ToneButton
+          type="button"
+          variant="ghost"
+          size="sm"
+          className={`tone-nav-item relative z-10 h-9 w-full justify-start gap-2.5 rounded-[var(--tone-radius-md)] border-0 border-transparent bg-transparent px-3 text-[13.5px] shadow-none [&_svg]:flex-none ${
+            selected
+              ? "selected font-medium text-[var(--tone-ink)] hover:bg-transparent [&_svg]:text-[var(--tone-accent-ink)]"
+              : "font-normal text-[var(--tone-ink-muted)] hover:not-disabled:bg-[var(--tone-bg-hover)] hover:not-disabled:text-[var(--tone-ink)] [&_svg]:text-[var(--tone-ink-faint)] hover:not-disabled:[&_svg]:text-[var(--tone-ink-muted)]"
+          }`}
+          aria-current={selected ? "page" : undefined}
+          onClick={() => onSelectSection(id)}
+        >
+          <Icon size={15} strokeWidth={1.5} aria-hidden="true" />
+          <span className="truncate">{label}</span>
+        </ToneButton>
+      </div>
+    );
+  };
+
+  return (
+    <aside className="settings-sidebar tone-scrollbar flex w-[248px] flex-[0_0_248px] flex-col overflow-y-auto border-r border-[var(--tone-rail)] bg-[var(--tone-bg-sidebar)] px-3.5 pt-4 pb-4 select-none max-[800px]:w-[212px] max-[800px]:basis-[212px]">
+      <div className="sticky top-0 z-10 -mx-1 bg-transparent px-1 pb-3">
+        <ToneButton
+          id="settings-back"
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label="返回工作台"
+          className="back-to-workspace h-8 w-full justify-between rounded-[var(--tone-radius-md)] border-0 border-transparent bg-transparent px-3 text-xs font-medium text-[var(--tone-ink-muted)] shadow-none hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+          onClick={onClose}
+        >
+          <span className="inline-flex items-center gap-2">
+            <ArrowLeft size={14} strokeWidth={1.5} aria-hidden="true" />
+            返回工作台
+          </span>
+          <ToneKbd>Esc</ToneKbd>
+        </ToneButton>
+
+        <div className="mt-3 mb-2.5 px-3">
+          <h1 className="m-0 text-[21px] leading-[1.28] font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)]">
+            设置
+          </h1>
+        </div>
+
+        <SettingsSearch
+          hostNativeBrowser={hostNativeBrowser}
+          globalPaletteActive={globalPaletteActive}
+          onSelect={onSearchSelect}
+        />
+      </div>
+
+      <LayoutGroup id="settings-sidebar-nav">
+        <nav aria-label="设置导航" className="mt-2 flex min-h-0 flex-1 flex-col">
+          <div className="space-y-6">
+            {SECTION_GROUPS.map((group) => (
+              <section key={group.id} aria-labelledby={`settings-nav-group-${group.id}`}>
+                <div
+                  id={`settings-nav-group-${group.id}`}
+                  className="px-3 pb-1.5 text-xs font-medium tracking-[0.02em] text-[var(--tone-ink-faint)]"
+                >
+                  {group.label}
+                </div>
+                <div className="space-y-1">
+                  {group.items.map(([id, label, Icon]) => renderNavItem(id, label, Icon))}
+                </div>
+              </section>
+            ))}
+          </div>
+
+          <div className="mt-auto border-t border-[var(--tone-border-subtle)] pt-4">
+            {renderNavItem("about", "关于", Info)}
+          </div>
+        </nav>
+      </LayoutGroup>
+    </aside>
+  );
+});
 
 /** Full-screen workspace, appearance, region, network, resources, and maintenance settings overlay. */
 export function SettingsPanel({
@@ -605,21 +710,21 @@ export function SettingsPanel({
   const busyRef = useRef(busy);
   busyRef.current = busy;
 
-  const update = <K extends keyof SettingsValues>(key: K, value: SettingsValues[K]) => {
+  const update = useCallback(<K extends keyof SettingsValues>(key: K, value: SettingsValues[K]) => {
     syncOnNextCurrentRef.current = false;
     setDraft((prev) => ({ ...prev, [key]: value }));
     if (key === "dns_url") setProbe(null);
     setError("");
-  };
+  }, []);
 
-  const resetDraft = () => {
+  const resetDraft = useCallback(() => {
     lastSyncedSnapshotRef.current = currentSnapshot;
     syncOnNextCurrentRef.current = false;
     setDraft({ ...current });
     setProbe(null);
     setProbeFailed(false);
     setError("");
-  };
+  }, [current, currentSnapshot]);
 
   const close = async () => {
     if (submitting) return;
@@ -933,104 +1038,45 @@ export function SettingsPanel({
   const showFooter = changed || proxyDirty || resourceDirty || Boolean(status.job?.running);
   const [shortcutSheetOpen, setShortcutSheetOpen] = useState(false);
 
-  const renderNavItem = (id: SettingsSectionId, label: string, Icon: LucideIcon) => {
-    const selected = section === id;
-    return (
-      <button
-        type="button"
-        key={id}
-        className={`tone-focus relative z-0 flex h-9 w-full cursor-[var(--control-cursor,pointer)] items-center justify-start gap-2.5 rounded-[var(--tone-radius-md)] border-0 px-3 text-[13.5px] transition-colors duration-[var(--tone-dur-instant)] [&_svg]:flex-none ${
-          selected
-            ? "selected font-medium text-[var(--tone-ink)] [&_svg]:text-[var(--tone-ink)]"
-            : "bg-transparent text-[var(--tone-ink-muted)] hover:not-disabled:bg-[var(--tone-bg-hover)] hover:not-disabled:text-[var(--tone-ink)] [&_svg]:text-[var(--tone-ink-faint)] hover:not-disabled:[&_svg]:text-[var(--tone-ink-muted)]"
-        }`}
-        aria-current={selected ? "page" : undefined}
-        onClick={() => {
-          setSearchTarget(null);
-          void selectSection(id);
-        }}
-      >
-        {selected && (
-          <AnimatedPill
-            layoutId="settings-sidebar-active"
-            className="motion-pill--subtle !rounded-[10px]"
-          />
-        )}
-        <Icon size={15} strokeWidth={1.5} className="relative z-10" aria-hidden="true" />
-        <span className="relative z-10 truncate">{label}</span>
-      </button>
-    );
-  };
+  const handleSidebarClose = useCallback(() => {
+    void closeRef.current();
+  }, []);
+
+  const handleSidebarSelect = useCallback((id: SettingsSectionId) => {
+    setSearchTarget(null);
+    void selectSectionRef.current(id);
+  }, []);
+
+  const handleSearchSelectRef = useRef(handleSearchSelect);
+  handleSearchSelectRef.current = handleSearchSelect;
+  const handleSidebarSearch = useCallback((selection: SettingsSearchSelection) => {
+    void handleSearchSelectRef.current(selection);
+  }, []);
 
   return (
     <SettingsSearchTargetProvider value={searchTarget}>
       <m.section
         ref={panelRef}
         tabIndex={-1}
-        className="settings-page fixed inset-0 z-[var(--tone-z-sticky)] flex min-h-dvh bg-[var(--tone-bg)] text-base text-[var(--tone-ink)] focus:outline-none focus-visible:outline-none"
+        className="settings-page fixed inset-0 z-[var(--tone-z-sticky)] flex min-h-dvh bg-[var(--tone-bg)] text-base text-[var(--tone-ink)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tone-accent)]/40 focus-visible:ring-inset"
         aria-label="设置"
         initial={{ opacity: 0, scale: 0.992 }}
         animate={{ opacity: 1, scale: 1 }}
         exit={{ opacity: 0, scale: 0.992 }}
         transition={{ duration: 0.14, ease: MOTION_EASE }}
       >
-        <aside className="settings-sidebar tone-scrollbar flex w-[248px] flex-[0_0_248px] flex-col overflow-y-auto border-r border-[var(--tone-rail)] bg-[var(--tone-bg-sidebar)] px-3.5 pt-4 pb-4 select-none max-[800px]:w-[212px] max-[800px]:basis-[212px]">
-          <div className="sticky top-0 z-10 -mx-1 bg-transparent px-1 pb-3">
-            <button
-              id="settings-back"
-              type="button"
-              aria-label="返回工作台"
-              className="back-to-workspace tone-focus tone-pressable flex h-8 w-full cursor-[var(--control-cursor,pointer)] items-center justify-between rounded-[var(--tone-radius-md)] border-0 bg-transparent px-3 text-xs font-medium text-[var(--tone-ink-muted)] transition-colors duration-[var(--tone-dur-instant)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
-              onClick={() => void close()}
-            >
-              <span className="inline-flex items-center gap-2">
-                <ArrowLeft size={14} strokeWidth={1.5} aria-hidden="true" />
-                返回工作台
-              </span>
-              <ToneKbd>Esc</ToneKbd>
-            </button>
-
-            <div className="mt-3 mb-2.5 px-3">
-              <h1 className="m-0 text-[21px] leading-[1.28] font-semibold tracking-[-0.025em] text-[var(--tone-ink)]">
-                设置
-              </h1>
-            </div>
-
-            <SettingsSearch
-              hostNativeBrowser={hostNativeBrowser}
-              globalPaletteActive={globalPaletteActive}
-              onSelect={(selection) => void handleSearchSelect(selection)}
-            />
-          </div>
-
-          <LayoutGroup id="settings-sidebar-nav">
-            <nav aria-label="设置导航" className="mt-2 flex min-h-0 flex-1 flex-col">
-              <div className="space-y-6">
-                {SECTION_GROUPS.map((group) => (
-                  <section key={group.id} aria-labelledby={`settings-nav-group-${group.id}`}>
-                    <div
-                      id={`settings-nav-group-${group.id}`}
-                      className="px-3 pb-1.5 text-xs font-medium tracking-[0.02em] text-[var(--tone-ink-faint)]"
-                    >
-                      {group.label}
-                    </div>
-                    <div className="space-y-1">
-                      {group.items.map(([id, label, Icon]) => renderNavItem(id, label, Icon))}
-                    </div>
-                  </section>
-                ))}
-              </div>
-
-              <div className="mt-auto border-t border-[var(--tone-border-subtle)] pt-4">
-                {renderNavItem("about", "关于", Info)}
-              </div>
-            </nav>
-          </LayoutGroup>
-        </aside>
+        <SettingsSidebar
+          section={section}
+          hostNativeBrowser={hostNativeBrowser}
+          globalPaletteActive={globalPaletteActive}
+          onClose={handleSidebarClose}
+          onSelectSection={handleSidebarSelect}
+          onSearchSelect={handleSidebarSearch}
+        />
 
         <div className="settings-main flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="settings-panel-frame relative flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="macos-titlebar-drag absolute inset-x-0 top-0 z-20 h-9" />
+            <div className="macos-titlebar-drag absolute inset-x-0 top-0 z-tone-header h-9" />
             <div
               className="settings-content tn-prose-cjk tone-scrollbar min-h-0 min-w-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto px-12 pt-[48px] pb-20 max-[920px]:px-8 max-[640px]:px-5 max-[640px]:pb-16"
               ref={contentRef}
@@ -1303,12 +1349,14 @@ export function SettingsPanel({
                             </InlineSelect>
                           </div>
                           <div className="flex flex-wrap items-center gap-1">
-                            <button
+                            <ToneButton
                               type="button"
-                              className={`tone-focus inline-flex h-6 cursor-[var(--control-cursor,pointer)] items-center rounded-full border-0 px-2.5 text-xs font-medium transition-colors disabled:cursor-default disabled:opacity-45 ${
+                              size="xs"
+                              variant="ghost"
+                              className={`h-6 rounded-full px-2.5 text-xs ${
                                 !draft.auto_timezone && draft.timezone === "Asia/Singapore"
                                   ? "bg-[var(--tone-bg-selected)] text-[var(--tone-ink)]"
-                                  : "bg-transparent text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)]"
+                                  : ""
                               }`}
                               disabled={busy}
                               onClick={() => {
@@ -1322,13 +1370,15 @@ export function SettingsPanel({
                               }}
                             >
                               安全东八区 · 新加坡
-                            </button>
-                            <button
+                            </ToneButton>
+                            <ToneButton
                               type="button"
-                              className={`tone-focus inline-flex h-6 cursor-[var(--control-cursor,pointer)] items-center rounded-full border-0 px-2.5 text-xs font-medium transition-colors disabled:cursor-default disabled:opacity-45 ${
+                              size="xs"
+                              variant="ghost"
+                              className={`h-6 rounded-full px-2.5 text-xs ${
                                 !draft.auto_timezone && draft.timezone === "Asia/Taipei"
                                   ? "bg-[var(--tone-bg-selected)] text-[var(--tone-ink)]"
-                                  : "bg-transparent text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)]"
+                                  : ""
                               }`}
                               disabled={busy}
                               onClick={() => {
@@ -1342,7 +1392,7 @@ export function SettingsPanel({
                               }}
                             >
                               安全东八区 · 台北
-                            </button>
+                            </ToneButton>
                           </div>
                         </div>
                       </SettingsRow>
@@ -1353,22 +1403,22 @@ export function SettingsPanel({
                         searchId="region.locale"
                         responsiveStack
                       >
-                        <InlineSelect
-                          aria-label="系统语言"
+                        <ToneSelect
+                          size="sm"
+                          mobileSheet={false}
+                          ariaLabel="系统语言"
                           value={localeValue}
                           disabled={busy}
-                          className="w-full max-w-full text-sm @[640px]:w-[280px]"
+                          className="w-full max-w-full @[640px]:w-[280px]"
+                          triggerClassName="text-sm"
+                          options={[
+                            ...PRESET_LOCALES.map(([value, label]) => ({ value, label })),
+                            ...(!PRESET_LOCALES.some(([value]) => value === localeValue)
+                              ? [{ value: localeValue, label: localeValue }]
+                              : []),
+                          ]}
                           onValueChange={(next) => update("locale", next)}
-                        >
-                          {PRESET_LOCALES.map(([value, label]) => (
-                            <option key={value} value={value}>
-                              {label}
-                            </option>
-                          ))}
-                          {!PRESET_LOCALES.some(([value]) => value === localeValue) && (
-                            <option value={localeValue}>{localeValue}</option>
-                          )}
-                        </InlineSelect>
+                        />
                       </SettingsRow>
 
                       <SettingsRow
@@ -1378,28 +1428,34 @@ export function SettingsPanel({
                         responsiveStack
                       >
                         <div className="flex w-full flex-col items-start gap-1.5 @[640px]:w-auto @[640px]:items-end">
-                          <InlineSelect
-                            aria-label="网页首选语言"
+                          <ToneSelect
+                            size="sm"
+                            mobileSheet={false}
+                            ariaLabel="网页首选语言"
                             value={browserLangValue}
                             disabled={busy || Boolean(draft.auto_browser_language)}
-                            className="w-full max-w-full text-sm @[640px]:w-[280px]"
+                            className="w-full max-w-full @[640px]:w-[280px]"
+                            triggerClassName="text-sm"
+                            options={[
+                              ...PRESET_BROWSER_LANGUAGES.map(([value, label]) => ({
+                                value,
+                                label,
+                              })),
+                              ...(!PRESET_BROWSER_LANGUAGES.some(
+                                ([value]) => value === browserLangValue,
+                              )
+                                ? [{ value: browserLangValue, label: browserLangValue }]
+                                : []),
+                            ]}
                             onValueChange={(next) => update("browser_language", next)}
-                          >
-                            {PRESET_BROWSER_LANGUAGES.map(([value, label]) => (
-                              <option key={value} value={value}>
-                                {label}
-                              </option>
-                            ))}
-                            {!PRESET_BROWSER_LANGUAGES.some(
-                              ([value]) => value === browserLangValue,
-                            ) && <option value={browserLangValue}>{browserLangValue}</option>}
-                          </InlineSelect>
+                          />
                           {currentLoc?.suggested_browser_language &&
                             currentLoc.suggested_browser_language !== browserLangValue &&
                             !draft.auto_browser_language && (
-                              <button
+                              <ToneButton
                                 type="button"
-                                className={BTN_TEXT}
+                                size="xs"
+                                variant="ghost"
                                 disabled={busy}
                                 onClick={() =>
                                   update(
@@ -1409,7 +1465,7 @@ export function SettingsPanel({
                                 }
                               >
                                 采用出口推荐（{currentLoc.suggested_browser_language}）
-                              </button>
+                              </ToneButton>
                             )}
                         </div>
                       </SettingsRow>
@@ -1459,7 +1515,9 @@ export function SettingsPanel({
                         />
                       </Suspense>
                     ) : (
-                      <p className="m-0 text-sm text-muted">当前上下文未连接账号管理服务。</p>
+                      <p className="m-0 text-sm text-[var(--tone-ink-muted)]">
+                        当前上下文未连接账号管理服务。
+                      </p>
                     )}
                   </>
                 )}
@@ -1567,31 +1625,34 @@ export function SettingsPanel({
                           responsiveStack
                         >
                           <div className="flex w-full max-w-full flex-col items-start gap-1.5 @[640px]:w-[356px] @[640px]:items-end">
-                            <input
+                            <ToneInput
                               id="settings-dns-url"
+                              size="sm"
                               aria-label="加密 DNS"
                               value={draft.dns_url ?? ""}
                               onChange={(e) => update("dns_url", e.target.value)}
-                              spellCheck="false"
-                              className={`${INPUT_BASE} h-8 w-full px-3 font-mono text-xs`}
+                              spellCheck={false}
+                              className="w-full font-mono text-xs"
                             />
                             <div className="flex flex-wrap items-center gap-1">
                               {DOH_PRESETS.map((preset) => {
                                 const active = (draft.dns_url ?? "").trim() === preset.url;
                                 return (
-                                  <button
+                                  <ToneButton
                                     key={preset.label}
                                     type="button"
-                                    className={`tone-focus inline-flex h-6 cursor-[var(--control-cursor,pointer)] items-center rounded-full border-0 px-2.5 text-xs font-medium transition-colors disabled:cursor-default disabled:opacity-45 ${
+                                    size="xs"
+                                    variant="ghost"
+                                    className={`h-6 rounded-full px-2.5 text-xs ${
                                       active
                                         ? "bg-[var(--tone-bg-selected)] text-[var(--tone-ink)]"
-                                        : "bg-transparent text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-bg-hover)] hover:enabled:text-[var(--tone-ink)]"
+                                        : ""
                                     }`}
                                     disabled={busy}
                                     onClick={() => update("dns_url", preset.url)}
                                   >
                                     {preset.label}
-                                  </button>
+                                  </ToneButton>
                                 );
                               })}
                             </div>
@@ -1737,27 +1798,33 @@ export function SettingsPanel({
                 )}
 
                 {error && (
-                  <div role="alert" className={ERROR_BANNER}>
+                  <ToneAlert
+                    tone="destructive"
+                    role="alert"
+                    action={
+                      probeFailed && draft.auto_timezone ? (
+                        <ToneButton
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => {
+                            setDraft((prev) => ({
+                              ...prev,
+                              auto_timezone: false,
+                            }));
+                            setProbeFailed(false);
+                            setError("");
+                            setSection("region");
+                          }}
+                        >
+                          手动设置时区
+                        </ToneButton>
+                      ) : undefined
+                    }
+                  >
                     <SafetyMessage message={error} />
-                    {probeFailed && draft.auto_timezone && (
-                      <button
-                        type="button"
-                        className={`${BTN_TEXT} mt-1 text-xs`}
-                        disabled={busy}
-                        onClick={() => {
-                          setDraft((prev) => ({
-                            ...prev,
-                            auto_timezone: false,
-                          }));
-                          setProbeFailed(false);
-                          setError("");
-                          setSection("region");
-                        }}
-                      >
-                        手动设置时区
-                      </button>
-                    )}
-                  </div>
+                  </ToneAlert>
                 )}
               </AnimatedView>
             </div>
@@ -1780,9 +1847,11 @@ export function SettingsPanel({
               </span>
 
               {proxyDirty && !changed && (
-                <button
+                <ToneButton
                   type="button"
-                  className={BTN_TEXT}
+                  size="xs"
+                  variant="ghost"
+                  className="rounded-full"
                   onClick={() =>
                     contentRef.current
                       ?.querySelector(".proxy-apply-bar, .proxy-route")
@@ -1790,13 +1859,15 @@ export function SettingsPanel({
                   }
                 >
                   定位到代理
-                </button>
+                </ToneButton>
               )}
 
               {resourceDirty && !changed && !proxyDirty && (
-                <button
+                <ToneButton
                   type="button"
-                  className={BTN_TEXT}
+                  size="xs"
+                  variant="ghost"
+                  className="rounded-full"
                   onClick={() =>
                     contentRef.current
                       ?.querySelector(".resource-save-bar")
@@ -1804,7 +1875,7 @@ export function SettingsPanel({
                   }
                 >
                   定位到保存栏
-                </button>
+                </ToneButton>
               )}
 
               {changed && !busy && (
@@ -1820,19 +1891,18 @@ export function SettingsPanel({
               )}
 
               {changed && (
-                <button
+                <ToneButton
                   type="button"
-                  className={`${BTN_PRIMARY} h-7 min-h-control-sm rounded-full px-3.5 py-1 text-xs font-medium`}
+                  size="sm"
+                  variant="primary"
+                  loading={busy}
                   disabled={busy}
+                  className="h-7 min-h-control-sm rounded-full px-3.5 py-1 text-xs font-medium"
                   onClick={() => void save()}
                 >
-                  {busy ? (
-                    <LoaderCircle size={12} strokeWidth={1.5} className="spin" />
-                  ) : (
-                    <Check size={12} strokeWidth={1.5} />
-                  )}
+                  <Check size={12} strokeWidth={1.5} />
                   {environmentChanged && status.vm_running ? "保存并重启" : "保存设置"}
-                </button>
+                </ToneButton>
               )}
             </ToneFluidToolbar>
           </div>

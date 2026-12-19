@@ -203,6 +203,18 @@ func Running(ctx context.Context, profile string, s Store) bool {
 	return checkRunning(ctx, profile, s) == nil
 }
 
+// CloseAllConnections asks the running managed Mihomo core to tear down all
+// active proxy tunnels (DELETE /connections) so uplink or exit-IP changes do
+// not leave long-lived HTTP/2 or WebSocket sessions pinned to a stale tunnel.
+func CloseAllConnections(ctx context.Context, profile string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	closeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return API(closeCtx, profile, http.MethodDelete, "/connections", nil, nil)
+}
+
 // ReloadNodes hot-reloads the running Mihomo core's node list via PUT /configs?force=false
 // without resetting mixed-port, dedicated listeners, or active connections, while keeping
 // the active exit route (Group selection) intact. It only proceeds when the core is already
@@ -398,6 +410,7 @@ func checkRunning(ctx context.Context, profile string, s Store) error {
 	}
 	return nil
 }
+
 const (
 	launchctlBinary   = "/bin/launchctl"
 	stopLaunchTimeout = 10 * time.Second

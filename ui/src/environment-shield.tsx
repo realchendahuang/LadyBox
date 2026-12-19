@@ -20,6 +20,7 @@ export function EnvironmentShield({
       role="img"
       aria-label={healthy ? "环境运行正常，网络检查通过" : "LadyBox 环境"}
       strokeWidth={1.5}
+      absoluteStrokeWidth
     />
   );
 }

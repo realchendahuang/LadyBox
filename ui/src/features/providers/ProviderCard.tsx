@@ -1,5 +1,5 @@
-import { Check, Copy, LoaderCircle, MoreHorizontal, Pencil, Trash2, Unplug } from "lucide-react";
-import { useState } from "react";
+import { Copy, KeyRound, LoaderCircle, MoreHorizontal, Pencil, Trash2, Unplug } from "lucide-react";
+import { memo, useState } from "react";
 import { writeClipboard } from "../../api";
 import {
   ToneBadge,
@@ -31,7 +31,7 @@ export interface ProviderCardProps {
 }
 
 /** Studio card displaying a configured Claude Code provider, route state, models, key status, and progressive actions. */
-export function ProviderCard({
+export const ProviderCard = memo(function ProviderCard({
   provider,
   active,
   activating = false,
@@ -144,12 +144,12 @@ export function ProviderCard({
 
         <div className="flex shrink-0 items-center gap-1">
           {active ? (
-            <ToneBadge tone="success" dot className="shrink-0">
+            <ToneBadge tone="success" className="shrink-0">
               使用中
             </ToneBadge>
           ) : (
             <ToneButton
-              variant="soft"
+              variant="secondary"
               size="xs"
               loading={activating}
               disabled={busy || activating}
@@ -176,8 +176,8 @@ export function ProviderCard({
                 title="更多操作"
                 className={
                   menuOpen
-                    ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)] opacity-100"
-                    : "text-[var(--tone-ink-muted)] opacity-60 transition-opacity duration-[var(--tone-dur-instant)] group-hover:opacity-100 focus-visible:opacity-100"
+                    ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)]"
+                    : "text-[var(--tone-ink-faint)] transition-colors duration-[var(--tone-dur-instant)] group-hover:text-[var(--tone-ink-secondary)] hover:text-[var(--tone-ink)] focus-visible:text-[var(--tone-ink)]"
                 }
               >
                 <MoreHorizontal size={14} strokeWidth={1.5} aria-hidden="true" />
@@ -193,7 +193,7 @@ export function ProviderCard({
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {provider.default_model && (
               <span
-                className="inline-flex max-w-full items-center truncate rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-subtle)] px-1.5 py-0.5 font-mono text-xs text-[var(--tone-ink)]"
+                className="inline-flex max-w-full items-center truncate rounded-[var(--tone-radius-sm)] bg-[var(--tone-bg-subtle)] px-1.5 py-0.5 font-mono text-xs text-[var(--tone-ink)]"
                 title={`默认模型：${provider.default_model}`}
               >
                 {provider.default_model}
@@ -212,10 +212,14 @@ export function ProviderCard({
 
         <div className="flex min-w-0 items-center justify-between gap-2 text-xs">
           <span className="inline-flex min-w-0 items-center gap-1.5 text-[var(--tone-ink-muted)]">
-            <span
-              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                provider.has_api_key ? "bg-[var(--tone-success)]" : "bg-[var(--tone-ink-faint)]/60"
-              }`}
+            <KeyRound
+              size={12}
+              strokeWidth={1.5}
+              className={
+                provider.has_api_key
+                  ? "shrink-0 text-[var(--tone-success)]"
+                  : "shrink-0 text-[var(--tone-ink-faint)]"
+              }
               aria-hidden="true"
             />
             <span className="tone-tabular truncate font-sans tabular-nums">
@@ -256,16 +260,12 @@ export function ProviderCard({
             </span>
           ) : testResult ? (
             <ToneBadge
-              tone={testResult.ok ? "success" : "danger"}
-              dot={!testResult.ok}
+              tone={testResult.ok ? "success" : "destructive"}
               className="max-w-[54%] shrink-0 overflow-hidden"
               title={testResult.message || (testResult.ok ? "接口探测连通" : "连接测试失败")}
             >
               {testResult.ok ? (
-                <>
-                  <Check size={11} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
-                  <span className="truncate">{latencyText || "已连通"}</span>
-                </>
+                <span className="truncate">{latencyText || "已连通"}</span>
               ) : (
                 <span className="truncate">
                   {testResult.message ? `失败 · ${testResult.message}` : "连接失败"}
@@ -277,4 +277,4 @@ export function ProviderCard({
       </div>
     </article>
   );
-}
+});

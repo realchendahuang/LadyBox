@@ -4,6 +4,8 @@ import {
   ArrowRightLeft,
   Ban,
   Check,
+  CheckCircle2,
+  CircleDashed,
   Globe2,
   MoreHorizontal,
   Pencil,
@@ -12,7 +14,7 @@ import {
   TerminalSquare,
   Trash2,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import crabIcon from "../../claude-account-crab.svg";
 import {
   ToneAlert,
@@ -20,9 +22,11 @@ import {
   ToneButton,
   ToneDropdownMenu,
   type ToneDropdownMenuItem,
+  ToneInput,
+  ToneSwitch,
 } from "../../components/tone";
 import { AnimatePresence, MOTION_EASE, m } from "../../motion";
-import { INPUT_BASE, isImeComposing } from "../../panel-helpers";
+import { isImeComposing } from "../../panel-helpers";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "../../stores";
 import { ProfileUsage, UsageNote, useUsageCheck } from "./QuotaDisplay";
 import {
@@ -42,7 +46,7 @@ export interface DetectedProfileProps {
 }
 
 /** Card for an unmanaged default-terminal Claude login detected inside the guest. */
-export function DetectedProfile({
+export const DetectedProfile = memo(function DetectedProfile({
   profile,
   usageEnvironment,
   busy,
@@ -53,7 +57,7 @@ export function DetectedProfile({
   const usage = useUsageCheck(profile, usageEnvironment, perform, change);
   return (
     <m.article
-      className="claude-profile claude-detected tone-card mb-2.5 rounded-[var(--tone-radius-xl)] border !border-dashed border-[var(--tone-border)] bg-[var(--tone-bg-subtle)]/55 px-[9px] pt-2 pb-1.5 @[391px]:px-4 @[391px]:pt-3.5 @[391px]:pb-3"
+      className="claude-profile claude-detected tone-card mb-2.5 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-subtle)]/55 px-[9px] pt-2 pb-1.5 @[391px]:px-4 @[391px]:pt-3.5 @[391px]:pb-3"
       aria-label={profile.email}
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
@@ -84,7 +88,13 @@ export function DetectedProfile({
             )}
           </div>
           <div className="claude-profile-meta mt-px flex min-w-0 items-center gap-1.5 text-xs text-[var(--tone-ink-muted)]">
-            <span className="claude-profile-status inline-flex flex-none items-center gap-1 before:h-[5px] before:w-[5px] before:rounded-full before:bg-[var(--tone-ink-faint)] before:content-['']">
+            <span className="claude-profile-status inline-flex flex-none items-center gap-1">
+              <CircleDashed
+                size={12}
+                strokeWidth={1.5}
+                className="shrink-0 text-[var(--tone-ink-faint)]"
+                aria-hidden="true"
+              />
               普通终端 · 已发现，未加入
             </span>
             {profile.organization && (
@@ -100,7 +110,7 @@ export function DetectedProfile({
       </div>
       <ProfileUsage quota={profile.quota} state={usage.state} />
       <div className="claude-profile-actions mt-2 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
-        <ToneButton variant="soft" size="xs" disabled={busy} onClick={join}>
+        <ToneButton variant="secondary" size="xs" disabled={busy} onClick={join}>
           <Plus size={12} strokeWidth={1.5} aria-hidden="true" />
           加入调度
         </ToneButton>
@@ -117,7 +127,7 @@ export function DetectedProfile({
       </div>
     </m.article>
   );
-}
+});
 
 export interface ProfileCardProps {
   profile: ClaudeAccountProfile;
@@ -129,6 +139,13 @@ export interface ProfileCardProps {
   exitNodes?: ClaudeExitNode[];
   activeExitNode?: string;
   activeBrowserAccount?: string;
+  highRiskAlerts?: readonly {
+    code: string;
+    severity: string;
+    message: string;
+    detail?: string;
+    account_id?: string;
+  }[];
   perform: (operation: () => Promise<unknown>) => Promise<void>;
   change: UseClaudeAccountsResult["load"];
   login: (id?: string) => Promise<unknown>;
@@ -138,7 +155,7 @@ export interface ProfileCardProps {
 }
 
 /** Card for a managed Claude account profile with progressive disclosure overflow actions and quota telemetry. */
-export function ProfileCard({
+export const ProfileCard = memo(function ProfileCard({
   profile,
   environment,
   usageEnvironment,
@@ -147,6 +164,7 @@ export function ProfileCard({
   exitNodes = [],
   activeExitNode = "",
   activeBrowserAccount = "",
+  highRiskAlerts = [],
   perform,
   change,
   login,
@@ -379,10 +397,12 @@ export function ProfileCard({
                   });
                 }}
               >
-                <input
+                <ToneInput
                   ref={renameInputRef}
+                  size="sm"
                   aria-label="账号备注"
-                  className={`${INPUT_BASE} h-6 min-h-6 min-w-0 flex-1 px-2 text-xs`}
+                  wrapperClassName="min-w-0 flex-1"
+                  className="h-6 min-h-6 px-2 text-xs"
                   maxLength={64}
                   placeholder={profile.email || "账号名称"}
                   value={label}
@@ -395,7 +415,7 @@ export function ProfileCard({
                 />
                 <ToneButton
                   type="submit"
-                  variant="soft"
+                  variant="secondary"
                   size="xs"
                   disabled={busy || !savedLabel}
                   aria-label="保存备注"
@@ -434,37 +454,38 @@ export function ProfileCard({
                     {profile.plan}
                   </ToneBadge>
                 )}
-                {profile.banned && (
-                  <ToneBadge tone="danger" dot>
-                    已封禁
-                  </ToneBadge>
-                )}
-                {profile.archived && (
-                  <ToneBadge tone="neutral" dot>
-                    已归档
-                  </ToneBadge>
-                )}
+                {profile.banned && <ToneBadge tone="destructive">已封禁</ToneBadge>}
+                {profile.archived && <ToneBadge tone="neutral">已归档</ToneBadge>}
                 {!profile.banned &&
                   !profile.archived &&
                   activeBrowserAccount &&
                   (browserAccountKey === activeBrowserAccount ||
                     (fromTerminal && activeBrowserAccount === "default")) && (
-                    <ToneBadge tone="success" dot>
-                      当前浏览器
-                    </ToneBadge>
+                    <ToneBadge tone="success">当前浏览器</ToneBadge>
                   )}
               </m.div>
             )}
           </AnimatePresence>
           <div className="claude-profile-meta mt-px contents min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--tone-ink-muted)] @[301px]:flex">
             <span
-              className={`claude-profile-status col-[1/3] row-start-2 inline-flex flex-none items-center gap-1 before:h-[5px] before:w-[5px] before:rounded-full before:content-[''] @[301px]:col-auto @[301px]:row-auto ${
-                profile.status === "ready"
-                  ? "before:bg-[var(--tone-success)]"
-                  : "before:bg-[var(--tone-ink-faint)]"
-              }`}
+              className="claude-profile-status col-[1/3] row-start-2 inline-flex flex-none items-center gap-1 @[301px]:col-auto @[301px]:row-auto"
               data-ready={profile.status === "ready"}
             >
+              {profile.status === "ready" ? (
+                <CheckCircle2
+                  size={12}
+                  strokeWidth={1.5}
+                  className="shrink-0 text-[var(--tone-success)]"
+                  aria-hidden="true"
+                />
+              ) : (
+                <CircleDashed
+                  size={12}
+                  strokeWidth={1.5}
+                  className="shrink-0 text-[var(--tone-ink-faint)]"
+                  aria-hidden="true"
+                />
+              )}
               {STATUS_LABELS[profile.status] || "状态未知"}
             </span>
             {profile.email && (
@@ -498,24 +519,17 @@ export function ProfileCard({
           </div>
         </div>
         <div className="col-start-3 row-start-2 flex shrink-0 items-center gap-1.5 @[301px]:col-auto @[301px]:row-auto">
-          <label className="check-line claude-participation relative m-0 inline-flex min-h-6 cursor-[var(--control-cursor,pointer)] items-center gap-[5px] text-xs text-[var(--tone-ink-muted)] has-[:disabled]:cursor-default has-[:disabled]:opacity-60">
-            <input
-              type="checkbox"
-              aria-label="参与自动分配"
-              className="peer cursor-inherit absolute inset-0 m-0 h-full w-full opacity-0"
+          <div className="check-line claude-participation inline-flex min-h-6 items-center gap-1.5 text-xs text-[var(--tone-ink-muted)]">
+            <ToneSwitch
+              ariaLabel="参与自动分配"
               checked={profile.enabled}
               disabled={busy}
-              onChange={(e) => {
-                const enabled = e.target.checked;
+              onCheckedChange={(enabled) => {
                 void perform(() => change({ action: "update", id: profile.id, enabled }));
               }}
             />
-            <span
-              className="h-[16px] w-[28px] rounded-full border border-[var(--tone-border)] bg-[var(--tone-bg-muted)] p-0.5 peer-checked:border-[var(--tone-primary)] peer-checked:bg-[var(--tone-primary)] peer-focus-visible:shadow-[var(--tone-shadow-focus)] before:block before:h-2.5 before:w-2.5 before:rounded-full before:bg-[var(--tone-bg-card)] before:shadow-[var(--tone-shadow-xs)] before:transition-transform before:duration-[var(--tone-dur-control)] before:ease-[var(--tone-ease-spring-snappy)] before:content-[''] peer-checked:before:translate-x-3 peer-checked:before:bg-[var(--tone-ink-on-primary)]"
-              aria-hidden="true"
-            />
             <span>{profile.enabled ? "参与分配" : "已暂停"}</span>
-          </label>
+          </div>
           <ToneDropdownMenu
             items={menuItems}
             align="end"
@@ -533,8 +547,8 @@ export function ProfileCard({
                 title="更多操作"
                 className={
                   menuOpen
-                    ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)] opacity-100"
-                    : "text-[var(--tone-ink-muted)] opacity-60 transition-opacity duration-[var(--tone-dur-instant)] group-hover:opacity-100 focus-visible:opacity-100"
+                    ? "bg-[var(--tone-bg-hover)] text-[var(--tone-ink)]"
+                    : "text-[var(--tone-ink-faint)] transition-colors duration-[var(--tone-dur-instant)] group-hover:text-[var(--tone-ink-secondary)] hover:text-[var(--tone-ink)] focus-visible:text-[var(--tone-ink)]"
                 }
               >
                 <MoreHorizontal size={14} strokeWidth={1.5} aria-hidden="true" />
@@ -557,12 +571,26 @@ export function ProfileCard({
       <div className="claude-profile-actions mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         {canAtomicSwitch && (
           <ToneButton
-            variant="soft"
+            variant="secondary"
             size="xs"
             loading={switching}
             disabled={busy || Boolean(environment)}
             onClick={() =>
               void perform(async () => {
+                if (boundMismatch || highRiskAlerts.length > 0) {
+                  const reason =
+                    highRiskAlerts[0]?.message ||
+                    (boundMissing
+                      ? `未找到绑定节点「${boundRaw}」，切号可能沿用当前出口`
+                      : `绑定节点「${matchedNode?.name || boundRaw}」与当前出口「${activeNode?.name || activeExitNode}」不一致`);
+                  const confirmed = await onConfirm({
+                    title: `确认切换至「${displayName}」？`,
+                    body: reason,
+                    confirm: "继续切换",
+                    danger: highRiskAlerts.length > 0,
+                  });
+                  if (confirmed !== true) return;
+                }
                 setSwitching(true);
                 try {
                   await change({
@@ -582,7 +610,7 @@ export function ProfileCard({
         )}
         {needsLoginAction && (
           <ToneButton
-            variant="soft"
+            variant="secondary"
             size="xs"
             disabled={busy || Boolean(environment) || active > 0}
             onClick={() => perform(() => login(profile.id))}
@@ -595,4 +623,4 @@ export function ProfileCard({
       </div>
     </m.article>
   );
-}
+});

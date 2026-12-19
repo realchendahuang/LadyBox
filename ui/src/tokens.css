@@ -1,7 +1,7 @@
 /* ============================================================================
  * LadyBox Host Semantic & Compatibility Token Bridge
- * Loaded AFTER canonical `styles/tone-tokens.css` (Tone UI TN-BRAND-111 v12.0:
- * Radix Sand 14-Step Warm Neutrals · Flexoki 90/9/1 Restraint · Pure CSS Overlay Glass).
+ * Loaded AFTER canonical `styles/tone-tokens.css` (Tone UI TN-BRAND-111 v1.2.1:
+ * Radix Sand 90/9/1 Surfaces · Claude Orange #D97757 OKLCH Default Accent · 3-Primitive Overlay Glass).
  *
  * Single Source of Truth:
  * - All canonical `--tone-*` tokens, Apple G² continuous squircle corners,
@@ -14,16 +14,8 @@
  * ============================================================================ */
 
 :root {
-  /* 0. Backward-Compatible Tone v12 Bridge Aliases (Preserves Wave 1/2 Consumers) */
-  --tone-radius-xs: 4px;
-  --tone-radius-2xl: var(--tone-radius-lg);
-  --tone-radius-3xl: var(--tone-radius-xl);
-  --tone-space-2-5: 10px;
-  --tone-z-dropdown: var(--tone-z-popover);
-  --tone-shadow-composer: var(--tone-shadow-sm);
-  --tone-shadow-sheet: -12px 0 32px -8px rgba(17, 17, 16, 0.14);
-  --tone-dur-fast: var(--tone-dur-micro);
-  --tone-dur-base: var(--tone-dur-control);
+  /* 0. LadyBox Desktop Default Scale (13px compact workbench floor) */
+  --tone-ui-font-size: 13px;
 
   /* 1. Host Semantic Palette (Default Light — Live-Bound by Theme Presets) */
   --paper: var(--tone-bg);
@@ -74,7 +66,7 @@
   --space-1: var(--tone-space-1);
   --space-1-5: var(--tone-space-1-5);
   --space-2: var(--tone-space-2);
-  --space-2-5: var(--tone-space-2-5);
+  --space-2-5: 10px;
   --space-3: var(--tone-space-3);
   --space-4: var(--tone-space-4);
   --space-5: var(--tone-space-5);
@@ -92,12 +84,12 @@
   --statusbar-height: 30px;
 
   /* 4. Concentric Radii & Shadows Mapped 1:1 to Tone UI v12 */
-  --radius-xs: var(--tone-radius-xs);
+  --radius-xs: 4px;
   --radius-sm: var(--tone-radius-sm);
   --radius-md: var(--tone-radius-md);
   --radius-lg: var(--tone-radius-lg);
   --radius-xl: var(--tone-radius-xl);
-  --radius-2xl: var(--tone-radius-2xl);
+  --radius-2xl: var(--tone-radius-xl);
   --radius-pill: var(--tone-radius-pill);
 
   --shadow-xs: var(--tone-shadow-xs);
@@ -119,32 +111,32 @@
  * ============================================================================ */
 
 [data-tone-radius="sharp"] {
-  --tone-radius-xs: 2px;
+  --radius-xs: 2px;
   --tone-radius-sm: 4px;
   --tone-radius-md: 6px;
   --tone-radius-lg: 10px;
   --tone-radius-xl: 14px;
-  --tone-radius-2xl: 10px;
+  --radius-2xl: 14px;
 }
 
 [data-tone-radius="soft"] {
-  --tone-radius-xs: 6px;
+  --radius-xs: 6px;
   --tone-radius-sm: 8px;
   --tone-radius-md: 12px;
   --tone-radius-lg: 18px;
   --tone-radius-xl: 24px;
-  --tone-radius-2xl: 18px;
+  --radius-2xl: 24px;
 }
 
 /* ============================================================================
- * Scoped Tone UI v12 Flexoki Accent Swatch Tokens (Light & Dark)
+ * Scoped Tone UI v1.2.1 Accent Swatch Tokens (Claude Orange Default · Light & Dark)
  * Scoped strictly to non-`:root` elements (Accent Picker swatches & BoxShareCard
  * probe) so `<html>` itself always resolves canonical `tone-tokens.css` / inline
  * theme tokens without light-mode cascade clobbering.
  * ============================================================================ */
 
 :where(:not(:root))[data-tone-accent="terracotta"] {
-  --tone-accent: #cc3a1d;
+  --tone-accent: #ba5b3c;
 }
 
 :where(:not(:root))[data-tone-accent="cobalt"] {
@@ -164,7 +156,7 @@
 }
 
 :where(:not(:root))[data-tone-accent="obsidian"] {
-  --tone-accent: #1a1a17;
+  --tone-accent: #171615;
 }
 
 :where(.dark, [data-theme="dark"], [data-tone-mode="dark"])
@@ -172,7 +164,7 @@
 :where(.dark, [data-theme="dark"], [data-tone-mode="dark"]):where(
     :not(:root)
   )[data-tone-accent="terracotta"] {
-  --tone-accent: #e54d2e;
+  --tone-accent: #d27f65;
 }
 
 :where(.dark, [data-theme="dark"], [data-tone-mode="dark"])
@@ -180,7 +172,7 @@
 :where(.dark, [data-theme="dark"], [data-tone-mode="dark"]):where(
     :not(:root)
   )[data-tone-accent="cobalt"] {
-  --tone-accent: #0090ff;
+  --tone-accent: #0068c0;
 }
 
 :where(.dark, [data-theme="dark"], [data-tone-mode="dark"])
@@ -188,7 +180,7 @@
 :where(.dark, [data-theme="dark"], [data-tone-mode="dark"]):where(
     :not(:root)
   )[data-tone-accent="forest"] {
-  --tone-accent: #29a383;
+  --tone-accent: #17785e;
 }
 
 :where(.dark, [data-theme="dark"], [data-tone-mode="dark"])
@@ -196,7 +188,7 @@
 :where(.dark, [data-theme="dark"], [data-tone-mode="dark"]):where(
     :not(:root)
   )[data-tone-accent="indigo"] {
-  --tone-accent: #6e6ade;
+  --tone-accent: #5858d2;
 }
 
 :where(.dark, [data-theme="dark"], [data-tone-mode="dark"])
@@ -204,7 +196,7 @@
 :where(.dark, [data-theme="dark"], [data-tone-mode="dark"]):where(
     :not(:root)
   )[data-tone-accent="crimson"] {
-  --tone-accent: #e5484d;
+  --tone-accent: #c6292e;
 }
 
 :where(.dark, [data-theme="dark"], [data-tone-mode="dark"])
@@ -212,5 +204,5 @@
 :where(.dark, [data-theme="dark"], [data-tone-mode="dark"]):where(
     :not(:root)
   )[data-tone-accent="obsidian"] {
-  --tone-accent: #f0f0ec;
+  --tone-accent: #f5f4f2;
 }

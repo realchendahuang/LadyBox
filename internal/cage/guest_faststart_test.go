@@ -22,6 +22,7 @@ func TestStartScriptFastPathSkipsComponentProvisionWhenManifestCurrent(t *testin
 		`command -v Xkasmvnc`,
 		`command -v openbox`,
 		`[ -x /usr/local/libexec/ws-account-ns ]`,
+		`[ -x /usr/local/libexec/ws-secure-browser ]`,
 		`if [ "${cage_components_current:-0}" != "1" ] || [ "${cage_profile_changed:-0}" = "1" ]; then`,
 	} {
 		if !strings.Contains(script, want) {
@@ -92,6 +93,7 @@ func TestStartScriptFastPathSkipsComponentProvisionWhenManifestCurrent(t *testin
 		filepath.Join(binDir, "Xkasmvnc"),
 		filepath.Join(binDir, "openbox"),
 		filepath.Join(libexecDir, "ws-account-ns"),
+		filepath.Join(libexecDir, "ws-secure-browser"),
 	} {
 		if err := os.WriteFile(exe, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 			t.Fatal(err)
@@ -109,6 +111,7 @@ func TestStartScriptFastPathSkipsComponentProvisionWhenManifestCurrent(t *testin
 	patched := strings.ReplaceAll(precheck, "/etc/workbench/components.json", compFile)
 	patched = strings.ReplaceAll(patched, "/usr/bin/chromium", filepath.Join(binDir, "chromium"))
 	patched = strings.ReplaceAll(patched, "/usr/local/libexec/ws-account-ns", filepath.Join(libexecDir, "ws-account-ns"))
+	patched = strings.ReplaceAll(patched, "/usr/local/libexec/ws-secure-browser", filepath.Join(libexecDir, "ws-secure-browser"))
 	patched = strings.ReplaceAll(patched, "/usr/local/lib/ws-browser-agent.mjs", filepath.Join(libDir, "ws-browser-agent.mjs"))
 	patched = strings.ReplaceAll(patched, "/usr/local/lib/ws-wait-services.py", filepath.Join(libDir, "ws-wait-services.py"))
 	patched += "\nprintf '%s' \"$cage_components_current\"\n"

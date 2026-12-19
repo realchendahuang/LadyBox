@@ -96,6 +96,11 @@ func (b *safetyBridge) RestoreNetworkIntent() error { return b.s.safetySvc.Resto
 func (b *safetyBridge) SafetySnapshot() core.SafetySnapshot {
 	return b.s.safetySvc.SafetySnapshot()
 }
+func (b *safetyBridge) ClearHardRevoke() {
+	if b.s.safetySvc != nil {
+		b.s.safetySvc.ClearHardRevoke()
+	}
+}
 
 type proxyBridge struct{ s *Server }
 
@@ -201,6 +206,18 @@ func (b *browserBridge) CloseActiveProxyConnections() {
 		return
 	}
 	b.s.browserSvc.CloseActiveProxyConnections()
+}
+func (b *browserBridge) RevokeAccountProxyEgress(accountID, reason string) {
+	if b.s.browserSvc == nil {
+		return
+	}
+	b.s.browserSvc.RevokeAccountProxyEgress(accountID, reason)
+}
+func (b *browserBridge) ClearAccountProxyEgressRevoke(accountID string) {
+	if b.s.browserSvc == nil {
+		return
+	}
+	b.s.browserSvc.ClearAccountProxyEgressRevoke(accountID)
 }
 
 type displayBridge struct{ s *Server }
@@ -367,6 +384,18 @@ func (b *accountBridge) ExitLedgerAlerts() []core.ExitLedgerAlert {
 		return nil
 	}
 	return b.s.accountsSvc.ExitLedgerAlerts()
+}
+func (b *accountBridge) RecordAccountLiveExit(accountID, ip, country, asn string, isHosting bool) (bool, bool, string) {
+	if b.s.accountsSvc == nil {
+		return false, false, ""
+	}
+	return b.s.accountsSvc.RecordAccountLiveExit(accountID, ip, country, asn, isHosting)
+}
+func (b *accountBridge) IsBannedExitIP(ip string) bool {
+	if b.s.accountsSvc == nil {
+		return false
+	}
+	return b.s.accountsSvc.IsBannedExitIP(ip)
 }
 
 type mobileBridge struct{ s *Server }

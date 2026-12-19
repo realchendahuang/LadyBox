@@ -255,14 +255,19 @@ func newServer(opts serverOptions) *Server {
 		Events:   s.hub,
 		Assets:   assets,
 		Logger:   domainLogger("safety"),
-		OnGatePublished: func(_ cage.GateStatus) {
+		OnGatePublished: func(state cage.GateStatus) {
 			if s.providersSvc != nil {
 				s.providersSvc.CloseIdleConnections()
 			}
-			if s.browserSvc != nil && s.browserSvc.IsHostBrowserMode() {
-				pushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				_ = s.browserSvc.PushRuntimePolicy(pushCtx)
-				cancel()
+			if s.browserSvc != nil {
+				if state.Mode == cage.GateClosed {
+					s.browserSvc.CloseActiveProxyConnections()
+				}
+				if s.browserSvc.IsHostBrowserMode() {
+					pushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+					_ = s.browserSvc.PushRuntimePolicy(pushCtx)
+					cancel()
+				}
 			}
 		},
 	})

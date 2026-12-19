@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import RFB from "../../../.generated/novnc/core/rfb.js";
-import { resolveRemoteCanvasBackground } from "./RemoteView";
+import { normalizeRemoteApiPath, resolveRemoteCanvasBackground } from "./RemoteView";
 
 describe("resolveRemoteCanvasBackground", () => {
   afterEach(() => {
@@ -30,7 +30,7 @@ describe("resolveRemoteCanvasBackground", () => {
     expect(document.documentElement.classList.contains("dark")).toBe(false);
     const container = document.createElement("div");
     document.body.appendChild(container);
-    expect(resolveRemoteCanvasBackground(container)).toBe("#09090b");
+    expect(resolveRemoteCanvasBackground(container)).toBe("#111110");
     container.remove();
   });
 
@@ -43,7 +43,7 @@ describe("resolveRemoteCanvasBackground", () => {
     });
     const container = document.createElement("div");
     document.body.appendChild(container);
-    expect(resolveRemoteCanvasBackground(container)).toBe("#ffffff");
+    expect(resolveRemoteCanvasBackground(container)).toBe("#f7f7f5");
     container.remove();
   });
 
@@ -55,8 +55,23 @@ describe("resolveRemoteCanvasBackground", () => {
     });
     const container = document.createElement("div");
     document.body.appendChild(container);
-    expect(resolveRemoteCanvasBackground(container)).toBe("#09090b");
+    expect(resolveRemoteCanvasBackground(container)).toBe("#111110");
     container.remove();
+  });
+});
+
+describe("normalizeRemoteApiPath", () => {
+  it("strips /api prefix and preserves relative API paths for resizeEndpoint", () => {
+    expect(normalizeRemoteApiPath("/api/browser/secure-login/resize")).toBe(
+      "/browser/secure-login/resize",
+    );
+    expect(normalizeRemoteApiPath("/browser/secure-login/resize")).toBe(
+      "/browser/secure-login/resize",
+    );
+    expect(normalizeRemoteApiPath("browser/secure-login/resize")).toBe(
+      "/browser/secure-login/resize",
+    );
+    expect(normalizeRemoteApiPath("   ", "/browser/resize")).toBe("/browser/resize");
   });
 });
 

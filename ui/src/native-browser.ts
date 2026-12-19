@@ -29,6 +29,76 @@ export interface NativeBrowserFindOptions {
   matchCase?: boolean;
 }
 
+export type SecureLoginRecommendReason =
+  | "google_oauth_popup"
+  | "google_signin_rejected"
+  | (string & {});
+
+export type FailClosedBlockReason =
+  | "gate_closed"
+  | "host_port_blocked"
+  | "private_network_blocked"
+  | "proxy_apply_failed"
+  | "wake_recheck"
+  | "scheme_blocked"
+  | (string & {});
+
+export interface FailClosedBlockState {
+  blocked: boolean;
+  reason?: FailClosedBlockReason;
+  url?: string;
+}
+
+export interface FailClosedReasonDisplay {
+  message: string;
+  tone: "warning" | "destructive";
+  actionKind: "proxy_or_safety" | "safety" | "dismiss";
+}
+
+/** Maps a canonical Electron fail-closed block reason to concise minimalist UI copy. */
+export function formatFailClosedReasonCopy(
+  reason?: FailClosedBlockReason,
+): FailClosedReasonDisplay {
+  switch (reason) {
+    case "wake_recheck":
+      return {
+        message: "系统唤醒复检中，外网暂保持隔离保护",
+        tone: "warning",
+        actionKind: "safety",
+      };
+    case "host_port_blocked":
+      return {
+        message: "已拦截对宿主机本地端口的访问",
+        tone: "warning",
+        actionKind: "dismiss",
+      };
+    case "private_network_blocked":
+      return {
+        message: "已拦截内网或未授权本地地址访问",
+        tone: "warning",
+        actionKind: "dismiss",
+      };
+    case "proxy_apply_failed":
+      return {
+        message: "隔离代理规则应用异常，已自动断网保护",
+        tone: "destructive",
+        actionKind: "safety",
+      };
+    case "scheme_blocked":
+      return {
+        message: "已拦截非 HTTP(S) 外部协议跳转，防止唤起宿主机应用",
+        tone: "warning",
+        actionKind: "dismiss",
+      };
+    default:
+      return {
+        message: "外网直连已阻断，当前页面需要通过代理隧道访问",
+        tone: "warning",
+        actionKind: "proxy_or_safety",
+      };
+  }
+}
+
 export interface NativeBrowserStateEvent {
   type:
     | "focus"
@@ -36,42 +106,18 @@ export interface NativeBrowserStateEvent {
     | "zoom"
     | "fail-closed-blocked"
     | "loading"
-    | "isolated-chrome-fallback"
-    | "isolated-chrome-unavailable"
-    | "isolated-chrome-error";
+    | "secure-login-recommended"
+    | "background-account-tab-opened"
+    | "host-resume-recheck";
   zoom?: number;
   loading?: boolean;
   blocked?: boolean;
   url?: string;
-  browserName?: string;
-  reusedWindow?: boolean;
+  accountId?: string;
+  tabId?: string;
+  suspendedMs?: number;
+  reason?: SecureLoginRecommendReason | FailClosedBlockReason;
   message?: string;
-}
-
-export interface IsolatedBrowserEntry {
-  id: string;
-  name: string;
-  engine: "chromium" | "firefox" | "";
-  path: string;
-}
-
-export interface IsolatedChromeOpenResult {
-  ok: boolean;
-  account_id?: string;
-  browser_name?: string;
-  engine?: "chromium" | "firefox";
-  url?: string;
-  bridge_port?: number;
-  reused_window?: boolean;
-}
-
-export interface IsolatedChromeStatus {
-  available: boolean;
-  browserName?: string;
-  engine?: "chromium" | "firefox" | "";
-  binaryPath?: string;
-  running: boolean;
-  installedBrowsers?: IsolatedBrowserEntry[];
 }
 
 export interface LadyboxBrowserBridge {
@@ -87,8 +133,6 @@ export interface LadyboxBrowserBridge {
   openDevTools: (mode?: string) => Promise<void> | void;
   findInPage: (text: string, opts?: NativeBrowserFindOptions) => Promise<void> | void;
   stopFindInPage: () => Promise<void> | void;
-  openInIsolatedChrome?: (url?: string) => Promise<IsolatedChromeOpenResult>;
-  getIsolatedChromeStatus?: () => Promise<IsolatedChromeStatus>;
   onStateChange: (cb: (evt: NativeBrowserStateEvent) => void) => () => void;
 }
 
@@ -110,26 +154,6 @@ export function getNativeBrowserBridge(): LadyboxBrowserBridge | null {
 /** True when the Electron WebContentsView preload IPC bridge is active in this window. */
 export function isNativeBrowserAvailable(): boolean {
   return getNativeBrowserBridge() !== null;
-}
-
-/** Launches the active account's managed isolated external browser for the given URL. */
-export async function openUrlInIsolatedChrome(url?: string): Promise<IsolatedChromeOpenResult> {
-  const bridge = getNativeBrowserBridge();
-  if (!bridge?.openInIsolatedChrome) {
-    throw new Error("当前运行环境不支持隔离外部浏览器通道");
-  }
-  return bridge.openInIsolatedChrome(url);
-}
-
-/** Queries which isolatable external browsers (Chrome/Brave/Edge/Firefox) are installed on host. */
-export async function getIsolatedBrowserStatus(): Promise<IsolatedChromeStatus | null> {
-  const bridge = getNativeBrowserBridge();
-  if (!bridge?.getIsolatedChromeStatus) return null;
-  try {
-    return await bridge.getIsolatedChromeStatus();
-  } catch {
-    return null;
-  }
 }
 
 /**

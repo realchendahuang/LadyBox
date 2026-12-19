@@ -12,10 +12,14 @@ import {
   themeFileLimit,
   validateThemeName,
 } from "../../appearance-state";
-import { ToneButton, ToneDropdownMenu, ToneInput } from "../../components/tone";
-import { InlineSelect } from "../../inline-select";
-import { Modal } from "../../modal";
-import { AnimatePresence } from "../../motion";
+import {
+  ToneButton,
+  ToneDialog,
+  ToneDropdownMenu,
+  ToneFileDropzone,
+  ToneInput,
+  ToneSelect,
+} from "../../components/tone";
 import { isImeComposing } from "../../panel-helpers";
 import type { AppearanceUpdater } from "../../stores";
 
@@ -79,7 +83,8 @@ export function ThemeLibrary({
     item: CustomThemeEntry;
     index: number;
   } | null>(null);
-  const input = useRef<HTMLInputElement>(null);
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
+  const [importError, setImportError] = useState("");
   const lastPresetSwitchTokenRef = useRef(presetSwitchToken);
   const lastPresetsRef = useRef({
     light: appearance.lightTheme.preset,
@@ -236,7 +241,8 @@ export function ThemeLibrary({
 
   const importFile = () => {
     if (!nativeAvailable()) {
-      input.current?.click();
+      setImportError("");
+      setImportDialogOpen(true);
       return;
     }
     void run(async () => {
@@ -309,47 +315,27 @@ export function ThemeLibrary({
           ]}
         />
       </div>
-      <input
-        ref={input}
-        type="file"
-        accept=".json,.ladybox-theme.json,.cage-theme.json,application/json"
-        hidden
-        aria-label="选择主题文件"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = "";
-          if (file) {
-            void run(async () => {
-              if (file.size > themeFileLimit) throw new Error("主题文件不能超过 256 KB");
-              await importText(await file.text());
-            });
-          }
-        }}
-      />
       <div className="theme-library-fields grid grid-cols-1 gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-        <InlineSelect
-          aria-label="已保存的主题"
+        <ToneSelect
+          size="sm"
+          mobileSheet={false}
+          ariaLabel="已保存的主题"
           value={currentKey}
+          placeholder={themes.length ? "选择已保存的主题" : "尚无自定义主题"}
           disabled={busy || saving}
+          options={themes.map((item, index) => {
+            const key = getThemeEntryKey(item, index);
+            return {
+              value: key,
+              label: `${item.name}${key === currentKey && dirty ? " · 已修改" : ""}`,
+            };
+          })}
           onValueChange={(next) => {
             const idx = themes.findIndex((theme, index) => getThemeEntryKey(theme, index) === next);
             const item = idx >= 0 ? themes[idx] : undefined;
             if (item) apply(item, idx);
           }}
-        >
-          <option value="" disabled>
-            {themes.length ? "选择已保存的主题" : "尚无自定义主题"}
-          </option>
-          {themes.map((item, index) => {
-            const key = getThemeEntryKey(item, index);
-            return (
-              <option key={key} value={key}>
-                {item.name}
-                {key === currentKey && dirty ? " · 已修改" : ""}
-              </option>
-            );
-          })}
-        </InlineSelect>
+        />
         <ToneInput
           size="sm"
           aria-label="主题名称"
@@ -368,7 +354,7 @@ export function ThemeLibrary({
         <ToneButton
           type="button"
           size="sm"
-          variant="soft"
+          variant="secondary"
           disabled={busy || saving || !name.trim()}
           onClick={() => save(false)}
         >
@@ -416,40 +402,84 @@ export function ThemeLibrary({
       )}
       {notice && (
         <p
-          className="theme-library-notice mt-2.5 mb-0 text-xs text-[var(--tone-success-ink)]"
+          className="theme-library-notice mt-2.5 mb-0 text-[length:var(--tone-text-caption)] text-[var(--tone-success-ink)]"
           role="status"
         >
           {notice}
         </p>
       )}
-      <AnimatePresence>
-        {pendingDelete && (
-          <Modal
-            key="delete-theme-modal"
-            title="删除自定义主题"
-            onClose={() => setPendingDelete(null)}
-            footer={
-              <>
-                <ToneButton
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => setPendingDelete(null)}
-                >
-                  取消
-                </ToneButton>
-                <ToneButton type="button" size="sm" variant="destructive" onClick={confirmDelete}>
-                  删除主题
-                </ToneButton>
-              </>
+      <ToneDialog
+        open={importDialogOpen}
+        onOpenChange={(nextOpen) => {
+          setImportDialogOpen(nextOpen);
+          if (!nextOpen) setImportError("");
+        }}
+        title="导入主题文件"
+        maxWidth="sm"
+      >
+        <ToneFileDropzone
+          files={[]}
+          accept=".json,.ladybox-theme.json,.cage-theme.json,application/json"
+          maxSizeBytes={themeFileLimit}
+          multiple={false}
+          disabled={busy || saving}
+          error={importError || undefined}
+          locale="zh"
+          hint="支持 .ladybox-theme.json / .json（最大 256 KB）"
+          onRemoveFile={() => {}}
+          onReject={(rejected) => {
+            const first = rejected[0];
+            if (!first) return;
+            if (first.reason === "maxSize") {
+              setImportError("主题文件不能超过 256 KB");
+            } else {
+              setImportError("请选择 .json 主题配置文件");
             }
-          >
-            <div className="modal-body tn-prose-cjk">
-              <p>确定删除「{pendingDelete.item.name}」吗？</p>
-            </div>
-          </Modal>
+          }}
+          onFilesSelected={(files) => {
+            const file = files[0];
+            if (!file) return;
+            setImportError("");
+            void run(async () => {
+              if (file.size > themeFileLimit) {
+                setImportError("主题文件不能超过 256 KB");
+                throw new Error("主题文件不能超过 256 KB");
+              }
+              await importText(await file.text());
+              setImportDialogOpen(false);
+            });
+          }}
+        />
+      </ToneDialog>
+      <ToneDialog
+        open={Boolean(pendingDelete)}
+        title="删除自定义主题"
+        maxWidth="sm"
+        onClose={() => setPendingDelete(null)}
+        footer={
+          <>
+            <ToneButton
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => setPendingDelete(null)}
+            >
+              取消
+            </ToneButton>
+            <ToneButton type="button" size="sm" variant="destructive" onClick={confirmDelete}>
+              删除主题
+            </ToneButton>
+          </>
+        }
+      >
+        {pendingDelete && (
+          <div className="modal-body tn-prose-cjk">
+            <p className="m-0 text-sm text-[var(--tone-ink)]">
+              确定删除「{pendingDelete.item.name}」吗？
+            </p>
+          </div>
         )}
-      </AnimatePresence>
+      </ToneDialog>
     </section>
   );
 }

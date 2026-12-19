@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { SecureLoginStatusResponse } from "../api/secure-login";
 import { clientStorageKey } from "./client-context";
 
 export type IdeLayoutMode = "pure" | "ide";
@@ -6,6 +7,43 @@ export type BrowserDisplayMode = "docked" | "full";
 export const IDE_LRU_LIMIT_UNLIMITED = 0 as const;
 export const IDE_LRU_LIMIT_VALUES = [1, 2, 3, 5, 8, IDE_LRU_LIMIT_UNLIMITED] as const;
 export type IdeLruLimit = (typeof IDE_LRU_LIMIT_VALUES)[number];
+
+export const DEFAULT_SECURE_LOGIN_STATE: SecureLoginStatusResponse = {
+  active: false,
+  phase: "idle",
+  engine: "",
+  account_id: "",
+};
+
+function normalizeSecureLoginState(
+  raw: Partial<SecureLoginStatusResponse> | null | undefined,
+): SecureLoginStatusResponse {
+  if (!raw || typeof raw !== "object") return DEFAULT_SECURE_LOGIN_STATE;
+  const active = Boolean(raw.active);
+  const phase =
+    raw.phase === "installing" ||
+    raw.phase === "starting" ||
+    raw.phase === "ready" ||
+    raw.phase === "error" ||
+    raw.phase === "idle"
+      ? raw.phase
+      : active
+        ? "starting"
+        : "idle";
+  const engine = raw.engine === "firefox" || raw.engine === "firefox-esr" ? raw.engine : "";
+  return {
+    active,
+    phase,
+    engine,
+    account_id: typeof raw.account_id === "string" ? raw.account_id : "",
+    ...(typeof raw.url === "string" && raw.url ? { url: raw.url } : {}),
+    ...(raw.source === "manual" || raw.source === "oauth" || raw.source === "google_fallback"
+      ? { source: raw.source }
+      : {}),
+    ...(raw.oauth_completed === true ? { oauth_completed: true } : {}),
+    ...(typeof raw.message === "string" && raw.message ? { message: raw.message } : {}),
+  };
+}
 
 export interface IdeViewportEntry {
   project: string;
@@ -161,6 +199,8 @@ export interface IdeStoreState {
   browserDrawerExpanded: boolean;
   browserDisplayMode: BrowserDisplayMode;
   browserPreferredMode: BrowserDisplayMode;
+  secureLoginState: SecureLoginStatusResponse;
+  secureLoginEventSeq: number;
   lruLimit: IdeLruLimit;
   pool: IdeViewportEntry[];
   setLayoutMode: (mode: IdeLayoutMode) => void;
@@ -173,6 +213,8 @@ export interface IdeStoreState {
   setBrowserDrawerExpanded: (expanded: boolean) => void;
   setBrowserDisplayMode: (mode: BrowserDisplayMode) => void;
   setBrowserPreferredMode: (mode: BrowserDisplayMode, persist?: boolean) => void;
+  applySecureLoginState: (state: Partial<SecureLoginStatusResponse> | null | undefined) => void;
+  resetSecureLoginState: () => void;
   setLruLimit: (limit: IdeLruLimit) => void;
   ensurePoolEntry: (
     project: string,
@@ -201,6 +243,8 @@ export const useIdeStore = create<IdeStoreState>()((set) => ({
   browserDrawerExpanded: false,
   browserDisplayMode: "docked",
   browserPreferredMode: initialStoredPreferredMode,
+  secureLoginState: DEFAULT_SECURE_LOGIN_STATE,
+  secureLoginEventSeq: 0,
   lruLimit: initialStoredLru,
   pool: [],
 
@@ -247,6 +291,20 @@ export const useIdeStore = create<IdeStoreState>()((set) => ({
     if (persist) writeStoredBrowserPreferredMode(browserPreferredMode);
     set({ browserPreferredMode });
   },
+
+  applySecureLoginState: (rawState) =>
+    set((state) => ({
+      secureLoginState: normalizeSecureLoginState(rawState),
+      secureLoginEventSeq: state.secureLoginEventSeq + 1,
+    })),
+
+  resetSecureLoginState: () =>
+    set((state) => ({
+      secureLoginState: DEFAULT_SECURE_LOGIN_STATE,
+      secureLoginEventSeq: state.secureLoginState.active
+        ? state.secureLoginEventSeq + 1
+        : state.secureLoginEventSeq,
+    })),
 
   setLruLimit: (rawLimit) => {
     const lruLimit = clampLruLimit(rawLimit);
@@ -333,6 +391,8 @@ export const useIdeStore = create<IdeStoreState>()((set) => ({
       browserDrawerExpanded: false,
       browserDisplayMode: "docked",
       browserPreferredMode: "full",
+      secureLoginState: DEFAULT_SECURE_LOGIN_STATE,
+      secureLoginEventSeq: 0,
       lruLimit: 2,
       pool: [],
     });

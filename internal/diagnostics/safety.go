@@ -7,11 +7,23 @@ import (
 	"path/filepath"
 )
 
+type safetyAccountExitEvidence struct {
+	AccountID   string `json:"account_id"`
+	ExitClass   string `json:"exit_class,omitempty"`
+	CountryCode string `json:"country_code,omitempty"`
+	State       string `json:"state,omitempty"`
+	Revoked     bool   `json:"revoked,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	CheckedAt   string `json:"checked_at,omitempty"`
+}
+
 // Exclude run identities, configuration hashes and future private fields.
 type safetyEvidence struct {
-	Policy    string `json:"policy"`
-	CreatedAt string `json:"created_at"`
-	Checks    []struct {
+	Policy           string                      `json:"policy"`
+	CreatedAt        string                      `json:"created_at"`
+	GuestClockSkewMs *int64                      `json:"guest_clock_skew_ms,omitempty"`
+	AccountExits     []safetyAccountExitEvidence `json:"account_exits,omitempty"`
+	Checks           []struct {
 		ID        string `json:"id"`
 		Title     string `json:"title"`
 		State     string `json:"state"`
@@ -37,6 +49,15 @@ func (s *Store) safetySnapshot() ([]byte, string) {
 		return nil, "saved report invalid or oversized"
 	}
 	report.Policy, report.CreatedAt = Redact(report.Policy), Redact(report.CreatedAt)
+	for i := range report.AccountExits {
+		ae := &report.AccountExits[i]
+		ae.AccountID = Redact(ae.AccountID)
+		ae.ExitClass = Redact(ae.ExitClass)
+		ae.CountryCode = Redact(ae.CountryCode)
+		ae.State = Redact(ae.State)
+		ae.Reason = Redact(ae.Reason)
+		ae.CheckedAt = Redact(ae.CheckedAt)
+	}
 	for i := range report.Checks {
 		c := &report.Checks[i]
 		c.ID, c.Title, c.State = Redact(c.ID), Redact(c.Title), Redact(c.State)

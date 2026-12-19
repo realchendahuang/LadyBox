@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [ -n "${CAGE_TZ:-}" ] && [[ "$CAGE_TZ" != /* ]] && [[ "$CAGE_TZ" != *..* ]] && [ -f "/usr/share/zoneinfo/$CAGE_TZ" ]; then
-  sudo ln -sf "/usr/share/zoneinfo/$CAGE_TZ" /etc/localtime
+  sudo rm -f /etc/localtime
+  sudo cp -f "/usr/share/zoneinfo/$CAGE_TZ" /etc/localtime
+  sudo chmod 0644 /etc/localtime
   printf '%s\n' "$CAGE_TZ" | sudo tee /etc/timezone >/dev/null
 else
   echo "Unsupported timezone '${CAGE_TZ:-}'; falling back to UTC." >&2
   CAGE_TZ="UTC"
   if [ -f /usr/share/zoneinfo/UTC ]; then
-    sudo ln -sf /usr/share/zoneinfo/UTC /etc/localtime
+    sudo rm -f /etc/localtime
+    sudo cp -f /usr/share/zoneinfo/UTC /etc/localtime
+    sudo chmod 0644 /etc/localtime
     printf 'UTC\n' | sudo tee /etc/timezone >/dev/null
   fi
 fi

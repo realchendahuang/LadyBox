@@ -134,7 +134,11 @@ def probe(path):
 
 def timezone_observation(expected):
     now = time.time()
-    observation = {"localtime_target": "", "utc_offset_actual": time.localtime(now).tm_gmtoff}
+    observation = {
+        "localtime_target": "",
+        "localtime_is_symlink": os.path.islink("/etc/localtime"),
+        "utc_offset_actual": time.localtime(now).tm_gmtoff,
+    }
     try:
         observation["localtime_target"] = os.readlink("/etc/localtime")
     except OSError:
@@ -159,11 +163,24 @@ def timezone_observation(expected):
 
 
 if args["stage"] in ("boundary", "environment"):
+    leaked_env_keys = (
+        "SSH_AUTH_SOCK",
+        "GPG_AGENT_INFO",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "FTP_PROXY",
+        "GRPC_PROXY",
+        "NO_PROXY",
+        "NODE_USE_ENV_PROXY",
+    )
+    leaked_env_vars = sorted({k for k, v in os.environ.items() if k.upper() in leaked_env_keys and str(v).strip()})
     result.update(
         tz=os.environ.get("TZ", ""),
         lang=os.environ.get("LANG", ""),
         lc_all=os.environ.get("LC_ALL", ""),
         unix_time_ms=int(time.time() * 1000),
+        leaked_env_vars=leaked_env_vars,
     )
     try:
         result["system_timezone"] = Path("/etc/timezone").read_text().strip()

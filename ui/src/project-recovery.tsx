@@ -40,7 +40,7 @@ export function ProjectRecovery({ recovery, disabled, onRetry, onSettings }: Pro
           查看诊断记录
         </ToneButton>
       )}
-      <ToneButton type="button" size="xs" variant="soft" disabled={disabled} onClick={onRetry}>
+      <ToneButton type="button" size="xs" variant="secondary" disabled={disabled} onClick={onRetry}>
         重新连接项目
       </ToneButton>
     </div>

@@ -5,6 +5,7 @@ import { apiClient } from "../../api";
 import { createAppQueryClient } from "../../api/query-client";
 import { ProxyConnectionsTab } from "../proxy/ProxyConnectionsTab";
 import { ArmorCenterModal } from "./ArmorCenterModal";
+import { isModuleCoveredByAlert, resolveSafetyTarget } from "./safetyHelpers";
 import type { ArmorReport } from "./useArmorReport";
 
 const sampleReport: ArmorReport = {
@@ -517,5 +518,144 @@ describe("ArmorCenterModal (Safety Center Overview) & Network Radar", () => {
     expect(screen.getByText("Claude 核心")).toBeInTheDocument();
     expect(screen.getByText("认证 / KYC")).toBeInTheDocument();
     expect(screen.getByText("遥测 / 风控")).toBeInTheDocument();
+  });
+
+  it("maps Wave 2 Go alert codes to canonical modules/targets and executes sync_guest_clock & flush_dns_and_conns mutations", async () => {
+    expect(resolveSafetyTarget({ alertCode: "anthropic_api_direct_host_ip" })).toMatchObject({
+      kind: "settings",
+      section: "providers",
+      searchId: "providers.custom",
+    });
+    expect(resolveSafetyTarget({ alertCode: "exit_ip_drifted" })).toMatchObject({
+      kind: "settings",
+      section: "network",
+      searchId: "network.exitProbe",
+    });
+    expect(resolveSafetyTarget({ alertCode: "vm_clock_skew" })).toMatchObject({
+      kind: "checks",
+    });
+    expect(resolveSafetyTarget({ alertCode: "localtime_is_symlink" })).toMatchObject({
+      kind: "checks",
+    });
+    expect(resolveSafetyTarget({ alertCode: "banned_exit_tainted" })).toMatchObject({
+      kind: "accounts",
+    });
+    expect(resolveSafetyTarget({ alertCode: "account_exit_conflict" })).toMatchObject({
+      kind: "accounts",
+    });
+
+    const hostSanMod = {
+      id: "host_sanitization",
+      layer: "base",
+      title: "宿主脱敏",
+      description: "时钟与环境脱敏",
+      earned_points: 0,
+      max_points: 10,
+      status: "fault",
+      evidence: "时钟偏移 180 秒",
+      action_route: "safety",
+      apply_action: "sync_guest_clock",
+    };
+    const exitPurityMod = {
+      id: "exit_purity",
+      layer: "upgrade",
+      title: "出口纯净度",
+      description: "出口一致",
+      earned_points: 0,
+      max_points: 10,
+      status: "available",
+      evidence: "出口 IP 发生漂移",
+      action_route: "proxy",
+      apply_action: "flush_dns_and_conns",
+    };
+
+    const wave2Report: ArmorReport = {
+      ...sampleReport,
+      base_modules: [hostSanMod],
+      upgrade_modules: [exitPurityMod],
+      active_alerts: [
+        {
+          code: "exit_ip_drifted",
+          severity: "high",
+          title: "运行中出口 IP 发生漂移",
+          detail: "原 198.51.100.10 → 现 203.0.113.22",
+          action_route: "proxy",
+          apply_action: "flush_dns_and_conns",
+          apply_label: "清理连接并重检",
+        },
+        {
+          code: "vm_clock_skew",
+          severity: "high",
+          title: "虚拟机系统时钟偏移",
+          detail: "偏移超过阈值",
+          action_route: "safety",
+          apply_action: "sync_guest_clock",
+          apply_label: "校准时钟",
+        },
+        {
+          code: "localtime_is_symlink",
+          severity: "warning",
+          title: "/etc/localtime 非标准符号链接",
+          detail: "建议重新同步时区",
+          action_route: "safety",
+        },
+      ],
+    };
+
+    expect(isModuleCoveredByAlert(hostSanMod, wave2Report.active_alerts)).toBe(true);
+    expect(isModuleCoveredByAlert(exitPurityMod, wave2Report.active_alerts)).toBe(true);
+    expect(
+      isModuleCoveredByAlert(hostSanMod, [
+        {
+          code: "localtime_is_symlink",
+          severity: "warning",
+          title: "localtime",
+          detail: "",
+          action_route: "safety",
+        },
+      ]),
+    ).toBe(true);
+
+    const postSpy = vi.spyOn(apiClient, "POST").mockResolvedValue({
+      data: {
+        applied: true,
+        message: "已完成安全自愈",
+        report: { ...wave2Report, active_alerts: [] },
+      },
+      response: new Response(null, { status: 200 }),
+    } as never);
+    try {
+      const client = createAppQueryClient();
+      render(
+        <QueryClientProvider client={client}>
+          <ArmorCenterModal
+            report={wave2Report}
+            onRefresh={vi.fn()}
+            onNavigate={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+
+      expect(screen.getByText("运行中出口 IP 发生漂移")).toBeInTheDocument();
+      expect(screen.getByText("虚拟机系统时钟偏移")).toBeInTheDocument();
+      expect(screen.getByText("/etc/localtime 非标准符号链接")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "清理连接并重检" }));
+      await waitFor(() => {
+        expect(postSpy).toHaveBeenCalledWith("/api/safety/armor/apply", {
+          body: { action: "flush_dns_and_conns", enable: true },
+        });
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: "校准时钟" }));
+      await waitFor(() => {
+        expect(postSpy).toHaveBeenCalledWith("/api/safety/armor/apply", {
+          body: { action: "sync_guest_clock", enable: true },
+        });
+      });
+    } finally {
+      postSpy.mockRestore();
+    }
   });
 });

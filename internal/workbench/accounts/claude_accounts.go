@@ -509,6 +509,8 @@ func (s *Service) SelectClaudeAccount(requestedID string, login bool, workspace 
 	}
 	if login {
 		guestID := requestedID
+		boundNode := ""
+		accountKey := requestedID
 		if a := list.find(requestedID); a != nil {
 			if a.Banned {
 				return empty, errors.New("该账号已标记封禁，请先解除封禁状态后再重新登录")
@@ -520,13 +522,37 @@ func (s *Service) SelectClaudeAccount(requestedID string, login bool, workspace 
 				return empty, bindErr
 			}
 			guestID = a.guestID()
+			boundNode = strings.TrimSpace(a.BoundExitNode)
+			accountKey = a.ID
+		}
+		m.mu.Lock()
+		targetIP, targetCountry := s.targetAccountExitMetaLocked(list, accountKey, boundNode)
+		preflightErr := s.preflightAccountExitSafetyLocked(list, accountKey, targetIP, targetCountry, time.Now())
+		m.mu.Unlock()
+		if preflightErr != nil {
+			return empty, preflightErr
 		}
 		return core.ClaudeSelection{ID: requestedID, GuestID: guestID}, nil
 	}
 	if len(list.Accounts) == 0 {
 		return empty, nil
 	}
-	return s.allocateClaudeAccount(list, workspace, s.readClaudeGuestQuotas)
+	sel, err := s.allocateClaudeAccount(list, workspace, s.readClaudeGuestQuotas)
+	if err != nil || sel.ID == "" {
+		return sel, err
+	}
+	m.mu.Lock()
+	var selBound string
+	if a := list.find(sel.ID); a != nil {
+		selBound = strings.TrimSpace(a.BoundExitNode)
+	}
+	targetIP, targetCountry := s.targetAccountExitMetaLocked(list, sel.ID, selBound)
+	preflightErr := s.preflightAccountExitSafetyLocked(list, sel.ID, targetIP, targetCountry, time.Now())
+	m.mu.Unlock()
+	if preflightErr != nil {
+		return empty, preflightErr
+	}
+	return sel, nil
 }
 
 // SelectTerminalClaudeAccount selects the Claude account binding for a terminal launch.
@@ -650,6 +676,27 @@ func (s *Service) ResolveActiveGuestAccount(id string) (string, error) {
 		if err := s.DefaultAccountBindingError(); err != nil {
 			return "", err
 		}
+		s.state.mu.Lock()
+		list, listErr := s.loadClaudeAccounts()
+		if listErr == nil {
+			acctKey := "default"
+			boundNode := ""
+			for i := range list.Accounts {
+				if list.Accounts[i].Source == "default" && !list.Accounts[i].Archived && !list.Accounts[i].Banned {
+					acctKey = list.Accounts[i].ID
+					boundNode = strings.TrimSpace(list.Accounts[i].BoundExitNode)
+					break
+				}
+			}
+			targetIP, targetCountry := s.targetAccountExitMetaLocked(list, acctKey, boundNode)
+			preflightErr := s.preflightAccountExitSafetyLocked(list, acctKey, targetIP, targetCountry, time.Now())
+			s.state.mu.Unlock()
+			if preflightErr != nil {
+				return "", preflightErr
+			}
+		} else {
+			s.state.mu.Unlock()
+		}
 		return "default", nil
 	}
 	s.state.mu.Lock()
@@ -670,6 +717,13 @@ func (s *Service) ResolveActiveGuestAccount(id string) (string, error) {
 	}
 	if bindErr := s.claudeExitBindingError(a); bindErr != nil {
 		return "", bindErr
+	}
+	s.state.mu.Lock()
+	targetIP, targetCountry := s.targetAccountExitMetaLocked(list, a.ID, strings.TrimSpace(a.BoundExitNode))
+	preflightErr := s.preflightAccountExitSafetyLocked(list, a.ID, targetIP, targetCountry, time.Now())
+	s.state.mu.Unlock()
+	if preflightErr != nil {
+		return "", preflightErr
 	}
 	return a.guestID(), nil
 }

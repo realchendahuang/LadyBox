@@ -1,5 +1,6 @@
-import { Plus, Server, Sparkles } from "lucide-react";
+import { Plus, Server } from "lucide-react";
 import { useId } from "react";
+import { WarmRayMark } from "../../components/WarmRayMark";
 
 export type ProviderIconKey =
   | "magpie"
@@ -277,10 +278,10 @@ export interface ProviderIconBadgeProps extends ProviderIconProps {
 }
 
 const BADGE_BOX_CLASSES = {
-  xs: "w-[18px] h-[18px] rounded-[5px]",
-  sm: "w-6 h-6 rounded-sm",
-  md: "w-[30px] h-[30px] rounded-md",
-  lg: "w-9 h-9 rounded-lg",
+  xs: "w-[18px] h-[18px] rounded-[var(--tone-radius-sm)]",
+  sm: "w-6 h-6 rounded-[var(--tone-radius-sm)]",
+  md: "w-[30px] h-[30px] rounded-[var(--tone-radius-md)]",
+  lg: "w-9 h-9 rounded-[var(--tone-radius-lg)]",
 } as const;
 
 const BADGE_ICON_SIZE = {
@@ -318,10 +319,10 @@ export function ProviderIconBadge({
       } ${
         isAddCustom
           ? minimal
-            ? "bg-[var(--tone-accent-soft)] border-transparent text-[var(--tone-accent-ink)]"
-            : "bg-[var(--tone-accent-soft)] border-[var(--tone-accent-border)] text-[var(--tone-accent-ink)]"
+            ? "bg-[var(--tone-bg-subtle)] border-transparent text-[var(--tone-accent-ink)]"
+            : "bg-[var(--tone-bg-subtle)] border-[var(--tone-border)] text-[var(--tone-accent-ink)]"
           : active
-            ? "bg-[var(--tone-success-soft)] border-[var(--tone-success-border)] text-[var(--tone-ink)]"
+            ? "bg-[var(--tone-bg-surface)] border-[var(--tone-border-strong)] shadow-[var(--tone-shadow-xs)] text-[var(--tone-ink)]"
             : minimal
               ? "bg-[var(--tone-bg-subtle)] border-transparent text-[var(--tone-ink)]"
               : "bg-[var(--tone-bg-subtle)] border-[var(--tone-border)] text-[var(--tone-ink)]"
@@ -348,7 +349,7 @@ export function OfficialSubscriptionIcon({ size = 16 }: { size?: number }) {
       className="inline-flex shrink-0 items-center justify-center text-[var(--tone-accent)]"
       aria-hidden="true"
     >
-      <Sparkles size={size} strokeWidth={1.5} />
+      <WarmRayMark size={size} />
     </span>
   );
 }

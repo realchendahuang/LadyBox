@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryKeys } from "./api/query-client";
 import {
@@ -300,9 +301,10 @@ describe("ClaudeAccountsPanel & useClaudeAccounts", () => {
     });
 
     // Switch scheduling mode to sequential and move second account up
+    const user = userEvent.setup();
     fireEvent.click(screen.getByText(/调度设置/));
     fireEvent.click(screen.getByRole("combobox", { name: "新会话分配" }));
-    fireEvent.click(screen.getByRole("option", { name: "按列表顺序优先" }));
+    await user.click(screen.getByRole("option", { name: "按列表顺序优先" }));
 
     const moveUp = await screen.findByRole("button", { name: "提高 备用号 的优先级" });
     fireEvent.click(moveUp);
@@ -697,5 +699,108 @@ describe("ClaudeAccountsPanel & useClaudeAccounts", () => {
       window.cageWindowVisible = prevCageVisible;
       window.dispatchEvent(new Event("cage-window-visibility"));
     }
+  });
+
+  it("enforces pre-flight confirmation before login and atomic_switch under exit conflict and exposes 调整出口 action", async () => {
+    const onConfigureProxy = vi.fn();
+    const onConfirm = vi.fn(async () => false);
+    const login = vi.fn(async () => {});
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/claude-accounts") {
+        return makeRegistry({
+          active_exit_node: "node-us",
+          shared_exit_warning: "当前出口被多个账号共用",
+          exit_alerts: [
+            {
+              account_id: "acc-1",
+              code: "account_exit_conflict",
+              severity: "high",
+              message: "主力号与当前出口存在冲突",
+            },
+          ],
+          accounts: [
+            {
+              id: "acc-1",
+              email: "alice@example.com",
+              label: "主力号",
+              status: "ready",
+              enabled: true,
+              source: "isolated",
+              bound_exit_node: "node-sg",
+            },
+            {
+              id: "acc-2",
+              email: "bob@example.com",
+              label: "备用号",
+              status: "ready",
+              enabled: true,
+              source: "isolated",
+            },
+          ],
+          detected: undefined,
+        });
+      }
+      return {};
+    });
+
+    const client = makeTestClient();
+    render(
+      <QueryClientProvider client={client}>
+        <MotionRoot reducedMotion="always">
+          <AccountsHarness
+            running
+            visible
+            onConfigureProxy={onConfigureProxy}
+            onConfirm={onConfirm}
+            login={login}
+          />
+        </MotionRoot>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("主力号与当前出口存在冲突")).toBeInTheDocument();
+
+    // 1. Clicking "调整出口" navigates to proxy settings
+    fireEvent.click(screen.getByRole("button", { name: "调整出口" }));
+    expect(onConfigureProxy).toHaveBeenCalledTimes(1);
+
+    // 2. Clicking "登录新账号" triggers pre-flight confirmation and cancels when declined
+    fireEvent.click(screen.getByRole("button", { name: "登录新账号" }));
+    await waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "当前出口存在关联风险，仍要登录新账号？",
+          danger: true,
+        }),
+      );
+    });
+    expect(login).not.toHaveBeenCalled();
+
+    // 3. Switching to mismatched/conflicting account prompts onConfirm before atomic_switch
+    onConfirm.mockClear();
+    const switchBtn = screen.getAllByRole("button", { name: "一键切号" })[0] as HTMLElement;
+    fireEvent.click(switchBtn);
+    await waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "确认切换至「主力号」？",
+          danger: true,
+        }),
+      );
+    });
+    expect(mockApi).not.toHaveBeenCalledWith(
+      "/claude-accounts",
+      expect.objectContaining({ action: "atomic_switch" }),
+    );
+
+    // 4. Approving confirmation proceeds with atomic_switch
+    onConfirm.mockResolvedValueOnce(true);
+    fireEvent.click(switchBtn);
+    await waitFor(() => {
+      expect(mockApi).toHaveBeenCalledWith("/claude-accounts", {
+        action: "atomic_switch",
+        id: "acc-1",
+      });
+    });
   });
 });

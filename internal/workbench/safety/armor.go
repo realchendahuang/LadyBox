@@ -17,6 +17,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/cage"
 	"github.com/sylvinus/agent-vm/internal/exitpolicy"
 	"github.com/sylvinus/agent-vm/internal/gitguard"
+	"github.com/sylvinus/agent-vm/internal/managedproxy"
 	"github.com/sylvinus/agent-vm/internal/workbench/core"
 )
 
@@ -51,37 +52,37 @@ type ArmorAlert struct {
 
 // ArmorReport is returned by GET /api/safety/armor and powers the TopBar capsule & Armor Center.
 type ArmorReport struct {
-	TotalScore         int           `json:"total_score"`
-	MaxAchievableScore int           `json:"max_achievable_score"`
-	BaseScore          int           `json:"base_score"`
-	BaseMaxScore       int           `json:"base_max_score"`
-	UpgradeScore       int           `json:"upgrade_score"`
-	UpgradeMaxScore    int           `json:"upgrade_max_score"`
-	ScoringMode        string        `json:"scoring_mode,omitempty"` // "online" | "offline" | "local_provider"
-	ModeLabel          string        `json:"mode_label,omitempty"`
-	Tier               string        `json:"tier"` // "hardened" | "solid" | "ready" | "degraded"
-	SummaryTag         string        `json:"summary_tag"`
-	PlatformNote       string        `json:"platform_note,omitempty"`
-	ExitIP             string        `json:"exit_ip,omitempty"`
-	ExitCountry        string        `json:"exit_country,omitempty"`
-	ExitRIRCountry     string        `json:"exit_rir_country,omitempty"`
-	ExitNativeIP       *bool         `json:"exit_native_ip,omitempty"`
-	ExitRiskScore      *int          `json:"exit_risk_score,omitempty"`
-	ExitIsProxy        bool          `json:"exit_is_proxy,omitempty"`
-	ExitIsVPN          bool          `json:"exit_is_vpn,omitempty"`
-	ExitIntelSource    string        `json:"exit_intel_source,omitempty"`
+	TotalScore             int           `json:"total_score"`
+	MaxAchievableScore     int           `json:"max_achievable_score"`
+	BaseScore              int           `json:"base_score"`
+	BaseMaxScore           int           `json:"base_max_score"`
+	UpgradeScore           int           `json:"upgrade_score"`
+	UpgradeMaxScore        int           `json:"upgrade_max_score"`
+	ScoringMode            string        `json:"scoring_mode,omitempty"` // "online" | "offline" | "local_provider"
+	ModeLabel              string        `json:"mode_label,omitempty"`
+	Tier                   string        `json:"tier"` // "hardened" | "solid" | "ready" | "degraded"
+	SummaryTag             string        `json:"summary_tag"`
+	PlatformNote           string        `json:"platform_note,omitempty"`
+	ExitIP                 string        `json:"exit_ip,omitempty"`
+	ExitCountry            string        `json:"exit_country,omitempty"`
+	ExitRIRCountry         string        `json:"exit_rir_country,omitempty"`
+	ExitNativeIP           *bool         `json:"exit_native_ip,omitempty"`
+	ExitRiskScore          *int          `json:"exit_risk_score,omitempty"`
+	ExitIsProxy            bool          `json:"exit_is_proxy,omitempty"`
+	ExitIsVPN              bool          `json:"exit_is_vpn,omitempty"`
+	ExitIntelSource        string        `json:"exit_intel_source,omitempty"`
 	ExitASN                string        `json:"exit_asn,omitempty"`
 	ExitClass              string        `json:"exit_class,omitempty"` // "residential" | "clean" | "hosting" | "high_risk" | "unknown"
 	BlockHostingASN        bool          `json:"block_hosting_asn,omitempty"`
 	LockStandardResolution bool          `json:"lock_standard_resolution,omitempty"`
 	HostNativeBrowser      bool          `json:"host_native_browser,omitempty"`
 	Timezone               string        `json:"timezone,omitempty"`
-	BrowserLanguage    string        `json:"browser_language,omitempty"`
-	ConcurrentSessions int           `json:"concurrent_sessions"`
-	GeneratedAt        time.Time     `json:"generated_at"`
-	BaseModules        []ArmorModule `json:"base_modules"`
-	UpgradeModules     []ArmorModule `json:"upgrade_modules"`
-	ActiveAlerts       []ArmorAlert  `json:"active_alerts"`
+	BrowserLanguage        string        `json:"browser_language,omitempty"`
+	ConcurrentSessions     int           `json:"concurrent_sessions"`
+	GeneratedAt            time.Time     `json:"generated_at"`
+	BaseModules            []ArmorModule `json:"base_modules"`
+	UpgradeModules         []ArmorModule `json:"upgrade_modules"`
+	ActiveAlerts           []ArmorAlert  `json:"active_alerts"`
 }
 
 // ArmorApplyRequest triggers a safe one-click armor upgrade from the Armor Center UI.
@@ -158,6 +159,8 @@ func browserHasSecurityFault(evidence string) bool {
 		"本地 DNS",
 		"Electron",
 		"自动化标记",
+		"bare_baseline",
+		"代理端口与受控代理端口不匹配",
 	} {
 		if strings.Contains(evidence, marker) {
 			return true
@@ -402,6 +405,33 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 		loc = &cp
 	}
 	paused := s.networkPaused
+	lastGuestProbeAt := s.lastGuestProbeAt
+	var lastGuestClockSkewMs *int64
+	if s.lastGuestClockSkewMs != nil {
+		v := *s.lastGuestClockSkewMs
+		lastGuestClockSkewMs = &v
+	}
+	lastLeakedEnvVars := append([]string(nil), s.lastLeakedEnvVars...)
+	var lastLocaltimeIsSymlink *bool
+	if s.lastLocaltimeIsSymlink != nil {
+		v := *s.lastLocaltimeIsSymlink
+		lastLocaltimeIsSymlink = &v
+	}
+	lastBrowserBareBaselineFailed := s.lastBrowserBareBaselineFailed
+	lastBrowserLeakDetail := s.lastBrowserLeakDetail
+	lastGlobalIPDrifted := s.lastGlobalIPDrifted
+	lastGlobalDriftDetail := s.lastGlobalDriftDetail
+	lastCountryFlipped := s.lastCountryFlipped
+	lastCountryFlipDetail := s.lastCountryFlipDetail
+	wakeRecheckFailed := s.wakeRecheckFailed
+	wakeRecheckDetail := s.wakeRecheckDetail
+	dedicatedExits := make([]DedicatedExitHealth, 0, len(s.dedicatedExits))
+	for _, de := range s.dedicatedExits {
+		dedicatedExits = append(dedicatedExits, de)
+	}
+	sort.Slice(dedicatedExits, func(i, j int) bool {
+		return dedicatedExits[i].AccountID < dedicatedExits[j].AccountID
+	})
 	s.mu.Unlock()
 
 	if exitIP == "" && loc != nil {
@@ -417,6 +447,7 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 	exitASN := ""
 	exitTZ := ""
 	suggestedLang := ""
+	suggestedLocale := ""
 	var exitIntel exitpolicy.IPIntel
 	if loc != nil {
 		exitCountry = strings.ToUpper(strings.TrimSpace(loc.CountryCode))
@@ -429,6 +460,7 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 		exitASN = strings.TrimSpace(loc.ASN)
 		exitTZ = strings.TrimSpace(loc.Timezone)
 		suggestedLang = strings.TrimSpace(loc.SuggestedBrowserLanguage)
+		suggestedLocale = strings.TrimSpace(loc.SuggestedLocale)
 		exitIntel = exitpolicy.IPIntel{
 			IP:           exitIP,
 			CountryCode:  exitCountry,
@@ -659,8 +691,15 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 	a4Earned := 12
 	a4Status := "active"
 	a4Evidence := "工作区路径已脱敏为 ~/Workspace，设备标识独立，未发现宿主痕迹"
+	a4Action := ""
+	a4ActionLabel := ""
+	guestProbed := report != nil || !lastGuestProbeAt.IsZero()
 	if managedProviderActive {
 		a4Evidence = "工作区已脱敏为 ~/Workspace；当前通过本机桥接使用「" + managedProviderName + "」，密钥不进入隔离环境"
+	} else if !guestProbed && !offlineLocalMode && !paused && !(offlineNoProxy && gate != nil && gate.Mode == cage.GateClosed) {
+		a4Earned = 8
+		a4Status = "partial"
+		a4Evidence = "尚未完成隔离环境探针检测，启动并运行安全检测后将核验路径脱敏、环境变量与系统时钟"
 	} else if customBase := s.checkGuestAnthropicBaseURL(ctx); customBase != "" {
 		a4Earned = 4
 		a4Status = "warning"
@@ -673,16 +712,70 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 			ActionRoute: "safety",
 		})
 	}
+	if len(lastLeakedEnvVars) > 0 {
+		if a4Earned > 4 {
+			a4Earned = 4
+		}
+		a4Status = "fault"
+		a4Evidence = "隔离环境检测到未清洗的环境变量（" + strings.Join(lastLeakedEnvVars, ", ") + "），可能绕过受控代理或暴露宿主套接字"
+		alerts = append(alerts, ArmorAlert{
+			Code:        "guest_env_leaked",
+			Severity:    "high",
+			Title:       "隔离环境存在敏感环境变量泄露",
+			Detail:      a4Evidence,
+			ActionRoute: "safety",
+		})
+	}
+	if lastGuestClockSkewMs != nil {
+		absSkew := *lastGuestClockSkewMs
+		if absSkew < 0 {
+			absSkew = -absSkew
+		}
+		if absSkew > guestClockMaxSlewDeltaMs {
+			if a4Earned >= 4 {
+				a4Earned -= 4
+			} else {
+				a4Earned = 0
+			}
+			if a4Status != "fault" {
+				a4Status = "warning"
+			}
+			a4Action = "sync_guest_clock"
+			a4ActionLabel = "立即校准时钟"
+			a4Evidence += "；系统时钟与标准时间偏差超过 2 秒"
+			alerts = append(alerts, ArmorAlert{
+				Code:        "vm_clock_skew",
+				Severity:    "warning",
+				Title:       "隔离环境系统时钟存在偏差",
+				Detail:      "当前隔离环境时钟与宿主机标准时间偏差超过 2 秒，建议立即校准时钟",
+				ActionRoute: "safety",
+				ApplyAction: "sync_guest_clock",
+				ApplyLabel:  "立即校准时钟",
+			})
+		}
+	}
+	if lastLocaltimeIsSymlink != nil && !*lastLocaltimeIsSymlink {
+		a4Evidence += "；/etc/localtime 为静态文件而非符号链接"
+		alerts = append(alerts, ArmorAlert{
+			Code:        "localtime_is_symlink",
+			Severity:    "warning",
+			Title:       "系统时区链接配置异常",
+			Detail:      "/etc/localtime 当前为静态文件而非指向 zoneinfo 的符号链接，可能导致时区同步不一致",
+			ActionRoute: "settings",
+		})
+	}
 	baseModules = append(baseModules, ArmorModule{
 		ID:           "host_sanitization",
 		Layer:        "base",
 		Title:        "宿主信息脱敏",
-		Description:  "隐藏宿主机真实路径，校验官方 API 连接纯净度",
+		Description:  "隐藏宿主机真实路径，校验官方 API 连接、环境变量与时钟一致性",
 		EarnedPoints: a4Earned,
 		MaxPoints:    12,
 		Status:       a4Status,
 		Evidence:     a4Evidence,
 		ActionRoute:  "safety",
+		ApplyAction:  a4Action,
+		ApplyLabel:   a4ActionLabel,
 	})
 
 	// A5: Browser Baseline Stealth (+8)
@@ -707,6 +800,15 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 					Detail:      a5Evidence,
 					ActionRoute: "safety",
 				})
+				if lastBrowserBareBaselineFailed || strings.Contains(chk.Evidence, "bare_baseline") || strings.Contains(chk.Evidence, "WebRTC ICE") {
+					alerts = append(alerts, ArmorAlert{
+						Code:        "browser_bare_baseline_leak",
+						Severity:    "high",
+						Title:       "浏览器基础指纹基线或 WebRTC ICE 存在泄露",
+						Detail:      firstNonEmpty(lastBrowserLeakDetail, a5Evidence),
+						ActionRoute: "safety",
+					})
+				}
 			} else {
 				a5Earned = 2
 				a5Status = "warning"
@@ -795,6 +897,38 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 
 		hostingBlockedByPolicy := prefs.BlockHostingASN && (exitClass == "hosting" || exitChkIsHostingBlock || (repChkCriticalFail && exitClass != "high_risk"))
 
+		if wakeRecheckFailed {
+			alerts = append(alerts, ArmorAlert{
+				Code:        "wake_recheck_failed",
+				Severity:    "high",
+				Title:       "休眠唤醒复检未通过",
+				Detail:      firstNonEmpty(wakeRecheckDetail, "系统休眠唤醒后的安全复检未通过，外网保持关闭"),
+				ActionRoute: "safety",
+				ApplyAction: "flush_dns_and_conns",
+				ApplyLabel:  "刷新连接与 DNS",
+			})
+		}
+		if lastCountryFlipped {
+			alerts = append(alerts, ArmorAlert{
+				Code:        "exit_country_flipped",
+				Severity:    "high",
+				Title:       "运行中出口国家发生跳变",
+				Detail:      firstNonEmpty(lastCountryFlipDetail, "运行期间检测到出口国家发生变化，请核对节点稳定性"),
+				ActionRoute: "proxy",
+				ApplyAction: "flush_dns_and_conns",
+				ApplyLabel:  "刷新连接与 DNS",
+			})
+		} else if lastGlobalIPDrifted {
+			alerts = append(alerts, ArmorAlert{
+				Code:        "exit_ip_drifted",
+				Severity:    "warning",
+				Title:       "运行中出口 IP 发生漂移",
+				Detail:      firstNonEmpty(lastGlobalDriftDetail, "运行期间检测到出口 IP 变化，已自动刷新连接与 DNS 缓存"),
+				ActionRoute: "proxy",
+				ApplyAction: "flush_dns_and_conns",
+				ApplyLabel:  "刷新连接与 DNS",
+			})
+		}
 		if exitRegionUnsupported {
 			b1Earned = 0
 			b1Status = "warning"
@@ -999,7 +1133,8 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 			}
 		}
 		langPts := 0
-		if suggestedLang != "" && primaryLangCode(cfg.BrowserLanguage) == primaryLangCode(suggestedLang) {
+		localeMismatch := suggestedLocale != "" && cfg.Locale != "" && primaryLangCode(cfg.Locale) != primaryLangCode(suggestedLocale)
+		if suggestedLang != "" && primaryLangCode(cfg.BrowserLanguage) == primaryLangCode(suggestedLang) && !localeMismatch {
 			langPts = 2
 		}
 		b2Earned = tzPts + langPts
@@ -1065,7 +1200,11 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 			}
 		default:
 			b2Status = "partial"
-			if suggestedLang != "" {
+			if localeMismatch {
+				b2Action = "sync_browser_language"
+				b2ActionLabel = "同步语言与区域"
+				b2Evidence = "时区已对齐（" + tz + "），但系统语言（" + cfg.Locale + "）与出口推荐区域（" + suggestedLocale + "）不一致"
+			} else if suggestedLang != "" {
 				b2Action = "sync_browser_language"
 				b2ActionLabel = "同步网页语言"
 				b2Evidence = "时区已对齐（" + tz + "），可将网页语言同步为 " + suggestedLang
@@ -1106,6 +1245,45 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 			Detail:      la.Detail,
 			ActionRoute: "accounts",
 		})
+	}
+	revokedDedicatedCount := 0
+	hostingDedicatedByIP := map[string][]string{}
+	for _, de := range dedicatedExits {
+		if de.Revoked {
+			revokedDedicatedCount++
+			highLedgerAlert = true
+			code := de.AlertCode
+			if code == "" {
+				code = "dedicated_exit_revoked"
+			}
+			title := "独立账号出口已隔离熔断"
+			switch code {
+			case "banned_exit_tainted":
+				title = "独立账号出口命中封禁黑名单"
+			case "impossible_travel_risk":
+				title = "独立账号触发跨国瞬移熔断"
+			}
+			alerts = append(alerts, ArmorAlert{
+				Code:        code,
+				Severity:    "high",
+				Title:       title,
+				Detail:      firstNonEmpty(de.Reason, "账号专属出口校验未通过，已仅隔离该账号出站连接，不影响其他健康账号"),
+				ActionRoute: "accounts",
+			})
+		} else if de.ExitIP != "" && de.ExitClass == "hosting" {
+			hostingDedicatedByIP[de.ExitIP] = append(hostingDedicatedByIP[de.ExitIP], de.AccountID)
+		}
+	}
+	for ip, acctIDs := range hostingDedicatedByIP {
+		if len(acctIDs) >= 2 {
+			alerts = append(alerts, ArmorAlert{
+				Code:        "account_exit_conflict",
+				Severity:    "warning",
+				Title:       "多个独立账号解析至同一机房出口",
+				Detail:      "多个账号的专属监听当前指向同一机房出口 IP（" + ip + "），建议分配互不冲突的独立节点",
+				ActionRoute: "accounts",
+			})
+		}
 	}
 	sharedExitWarn := ""
 	if !offlineLocalMode && s.deps.Accounts != nil {
@@ -1157,7 +1335,11 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 		b3Evidence = "出口行为记录正常，无异常切换或风险出口记录（当前并发会话 " + itoa(concurrentSessions) + " 个）"
 		if b3HealthPts == 0 {
 			b3Status = "warning"
-			b3Evidence = "检测到出口异常记录或并发会话偏高，请查看顶部风险提醒"
+			if revokedDedicatedCount > 0 {
+				b3Evidence = "检测到 " + itoa(revokedDedicatedCount) + " 个独立账号出口已触发局部隔离熔断，请更换对应账号绑定节点"
+			} else {
+				b3Evidence = "检测到出口异常记录或并发会话偏高，请查看顶部风险提醒"
+			}
 		} else if sharedExitWarn != "" {
 			b3Status = "warning"
 			b3Evidence = "检测到多个启用账号共用同一出口节点，存在关联连坐风控；请为各账号绑定互不重复的专属出口节点"
@@ -1366,37 +1548,37 @@ func (s *Service) BuildArmorReport(ctx context.Context) ArmorReport {
 		alerts = []ArmorAlert{}
 	}
 	return ArmorReport{
-		TotalScore:         total,
-		MaxAchievableScore: maxAchievable,
-		BaseScore:          baseScore,
-		BaseMaxScore:       baseMax,
-		UpgradeScore:       upgradeScore,
-		UpgradeMaxScore:    upgradeMax,
-		ScoringMode:        scoringMode,
-		ModeLabel:          modeLabel,
-		Tier:               tier,
-		SummaryTag:         summaryTag,
-		PlatformNote:       platformNote,
-		ExitIP:             exitIP,
-		ExitCountry:        exitCountry,
-		ExitRIRCountry:     exitRIRCountry,
-		ExitNativeIP:       exitNativeIP,
-		ExitRiskScore:      exitRiskScore,
-		ExitIsProxy:        exitIsProxy,
-		ExitIsVPN:          exitIsVPN,
-		ExitIntelSource:    exitIntelSource,
+		TotalScore:             total,
+		MaxAchievableScore:     maxAchievable,
+		BaseScore:              baseScore,
+		BaseMaxScore:           baseMax,
+		UpgradeScore:           upgradeScore,
+		UpgradeMaxScore:        upgradeMax,
+		ScoringMode:            scoringMode,
+		ModeLabel:              modeLabel,
+		Tier:                   tier,
+		SummaryTag:             summaryTag,
+		PlatformNote:           platformNote,
+		ExitIP:                 exitIP,
+		ExitCountry:            exitCountry,
+		ExitRIRCountry:         exitRIRCountry,
+		ExitNativeIP:           exitNativeIP,
+		ExitRiskScore:          exitRiskScore,
+		ExitIsProxy:            exitIsProxy,
+		ExitIsVPN:              exitIsVPN,
+		ExitIntelSource:        exitIntelSource,
 		ExitASN:                exitASN,
 		ExitClass:              exitClass,
 		BlockHostingASN:        prefs.BlockHostingASN,
 		LockStandardResolution: prefs.LockStandardResolution,
 		HostNativeBrowser:      hostNativeBrowser,
 		Timezone:               tz,
-		BrowserLanguage:    cfg.BrowserLanguage,
-		ConcurrentSessions: concurrentSessions,
-		GeneratedAt:        now,
-		BaseModules:        baseModules,
-		UpgradeModules:     upgradeModules,
-		ActiveAlerts:       alerts,
+		BrowserLanguage:        cfg.BrowserLanguage,
+		ConcurrentSessions:     concurrentSessions,
+		GeneratedAt:            now,
+		BaseModules:            baseModules,
+		UpgradeModules:         upgradeModules,
+		ActiveAlerts:           alerts,
 	}
 }
 
@@ -1408,6 +1590,70 @@ func (s *Service) handleGetArmor(c *gin.Context) {
 func (s *Service) handleApplyArmor(c *gin.Context) {
 	var req ArmorApplyRequest
 	if !core.ReadJSON(c, &req) {
+		return
+	}
+	switch strings.TrimSpace(req.Action) {
+	case "sync_guest_clock":
+		if s.deps.Guest == nil || !s.vmRunning() {
+			core.AbortError(c, http.StatusConflict, "隔离环境未运行，暂无法校准系统时钟")
+			return
+		}
+		syncCtx, syncCancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+		defer syncCancel()
+		synced := false
+		if rpc, ok := s.deps.Guest.(core.GuestRPCClient); ok {
+			var slewRes struct {
+				DeltaMs int64  `json:"delta_ms"`
+				Method  string `json:"method"`
+			}
+			if rpc.CallGuestRPC(syncCtx, "clock.slew", map[string]any{"host_unix_ms": time.Now().UnixMilli()}, &slewRes) == nil {
+				synced = true
+			}
+		}
+		if !synced {
+			if _, err := s.deps.Guest.GuestControl(syncCtx, "sudo -n date -u -s '@"+itoa(int(time.Now().Unix()))+"' >/dev/null", "clock-sync"); err != nil {
+				core.AbortError(c, http.StatusConflict, "校准隔离环境时钟失败："+err.Error())
+				return
+			}
+		}
+		zero := int64(0)
+		s.mu.Lock()
+		s.lastGuestClockSkewMs = &zero
+		s.lastClockSyncAt = time.Now()
+		s.mu.Unlock()
+		s.publishSafety()
+		report := s.BuildArmorReport(c.Request.Context())
+		c.JSON(http.StatusOK, ArmorApplyResponse{
+			Applied: true,
+			Message: "已完成隔离环境时钟校准",
+			Report:  report,
+		})
+		return
+	case "flush_dns_and_conns":
+		flushCtx, flushCancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+		defer flushCancel()
+		if client, gErr := s.GateClient(); gErr == nil {
+			_, _ = client.Drain(flushCtx, "手动刷新外网连接与 DNS 缓存")
+		}
+		if prof := s.profile(); prof != "" {
+			_ = managedproxy.CloseAllConnections(flushCtx, prof)
+		}
+		if s.deps.Guest != nil && s.vmRunning() {
+			_, _ = s.deps.Guest.GuestQuick(flushCtx, "sudo -n resolvectl flush-caches 2>/dev/null || true")
+		}
+		s.mu.Lock()
+		s.lastGlobalIPDrifted = false
+		s.lastGlobalDriftDetail = ""
+		s.lastCountryFlipped = false
+		s.lastCountryFlipDetail = ""
+		s.mu.Unlock()
+		s.publishSafety()
+		report := s.BuildArmorReport(c.Request.Context())
+		c.JSON(http.StatusOK, ArmorApplyResponse{
+			Applied: true,
+			Message: "已清空活跃代理连接与 DNS 缓存",
+			Report:  report,
+		})
 		return
 	}
 	if s.deps.Env == nil || s.deps.Prefs == nil {

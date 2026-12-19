@@ -359,9 +359,9 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
       </QueryClientProvider>,
     );
 
-    const glassBtn = screen.getByRole("button", { name: "浮层玻璃" });
-    const solidBtn = screen.getByRole("button", { name: "纯色" });
-    expect(glassBtn).toHaveAttribute("aria-pressed", "true");
+    const glassBtn = screen.getByRole("radio", { name: "浮层玻璃" });
+    const solidBtn = screen.getByRole("radio", { name: "纯色" });
+    expect(glassBtn).toHaveAttribute("aria-checked", "true");
     await act(async () => {
       fireEvent.click(solidBtn);
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -370,7 +370,7 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
     expect(updated.dhSurface).toBe("solid");
     expect(updated.lightTheme.opaqueWindows).toBe(true);
     expect(updated.darkTheme.opaqueWindows).toBe(true);
-    expect(screen.getByRole("button", { name: "磨砂" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "磨砂" })).toBeDisabled();
     expect(useAppearanceStore.getState().saving).toBe(false);
   });
 
@@ -412,11 +412,12 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: /自定义高级颜色与字体/ }));
-    const summaries = container.querySelectorAll(".theme-color-group > summary");
-    expect(summaries).toHaveLength(3);
-    for (const summary of summaries) {
-      expect(summary.className).toContain("list-none");
-      expect(summary.querySelector("svg")).not.toBeNull();
+    const triggers = container.querySelectorAll(
+      '.theme-color-group [data-slot="collapsible-trigger"]',
+    );
+    expect(triggers).toHaveLength(3);
+    for (const trigger of triggers) {
+      expect(trigger.querySelector("svg")).not.toBeNull();
     }
 
     const deleteBtn = screen.getByRole("button", { name: "删除" });
@@ -446,21 +447,18 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
       </QueryClientProvider>,
     );
 
-    expect(screen.getByRole("button", { name: "浮层玻璃" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    expect(screen.getByRole("button", { name: "磨砂" })).not.toBeDisabled();
-    expect(screen.getByRole("button", { name: "紧凑" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("radio", { name: "浮层玻璃" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: "磨砂" })).not.toBeDisabled();
+    expect(screen.getByRole("radio", { name: "紧凑" })).toHaveAttribute("aria-checked", "true");
     // Dead/placebo controls remain removed from UI.
-    expect(screen.queryByRole("button", { name: "流畅" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "流畅" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "指针光标" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "字体平滑" })).toBeNull();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "磨砂" }));
+      fireEvent.click(screen.getByRole("radio", { name: "磨砂" }));
       fireEvent.click(screen.getByRole("button", { name: "松绿" }));
-      fireEvent.click(screen.getByRole("button", { name: "宽松" }));
+      fireEvent.click(screen.getByRole("radio", { name: "宽松" }));
       fireEvent.click(screen.getByRole("button", { name: "增大Claude 对话字号" }));
       fireEvent.click(screen.getByRole("button", { name: "增大代码与终端字号" }));
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -500,11 +498,11 @@ describe("ThemeEditor, ThemeLibrary, FontControls & AppearanceSettings", () => {
 
     // Switching to solid disables glass clarity presets.
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "纯色" }));
+      fireEvent.click(screen.getByRole("radio", { name: "纯色" }));
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(useAppearanceStore.getState().appearance.dhSurface).toBe("solid");
-    expect(screen.getByRole("button", { name: "磨砂" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "磨砂" })).toBeDisabled();
 
     // IME composition Enter (keyCode 229) must NOT blur/commit FontSizeInput prematurely.
     const onChange = vi.fn();

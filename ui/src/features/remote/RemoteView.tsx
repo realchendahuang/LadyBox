@@ -3,6 +3,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import RFB from "../../../.generated/novnc/core/rfb.js";
 import { api } from "../../api";
 import { runtimeSocketURL } from "../../client-context";
+import { ToneButton, ToneGlass, ToneGlassBar } from "../../components/tone";
 import { sendFiles } from "../../file-transfer";
 import { type GuestKeysController, guestKeys } from "../../guest-keys";
 import {
@@ -11,7 +12,6 @@ import {
   sendImage,
 } from "../../image-transfer";
 import { useReducedMotionActive } from "../../motion";
-import { BTN_PRIMARY, GLASS_BAR, GLASS_ELEVATED } from "../../panel-ui";
 import {
   type DisplaySizeSync,
   displayGeometry,
@@ -48,6 +48,8 @@ export interface RemoteViewProps {
   onFallback: (text: string, message: string) => void;
   zoom?: number | "auto";
   fixedResolution?: boolean;
+  secureLoginMode?: boolean;
+  resizeEndpoint?: string;
 }
 
 interface VncCredentialsResponse {
@@ -129,11 +131,19 @@ export function resolveRemoteCanvasBackground(
     (theme !== "light" &&
       typeof matchMedia === "function" &&
       matchMedia("(prefers-color-scheme: dark)").matches);
-  return isDark ? "#09090b" : "#ffffff";
+  return isDark ? "#111110" : "#f7f7f5";
+}
+
+export function normalizeRemoteApiPath(endpoint: string, fallback = "/browser/resize"): string {
+  const trimmed = endpoint.trim();
+  if (!trimmed) return fallback;
+  if (trimmed === "/api") return "/";
+  if (trimmed.startsWith("/api/")) return trimmed.slice(4);
+  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
 }
 
 /**
- * Interactive KasmVNC/noVNC viewport hosting the guest Chromium browser display,
+ * Interactive KasmVNC/noVNC viewport hosting the guest browser display,
  * synchronized resize observer, clipboard bridge, and IME composition input.
  */
 export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function RemoteView(
@@ -148,12 +158,20 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
     onFallback,
     zoom = 1,
     fixedResolution,
+    secureLoginMode = false,
+    resizeEndpoint,
   },
   ref,
 ) {
   const windowVisible = useWindowVisibility();
   const reducedMotion = useReducedMotionActive();
   const lockResolution = Boolean(fixedResolution);
+  const credentialsPath = secureLoginMode
+    ? "/vnc-credentials?mode=secure-login"
+    : "/vnc-credentials";
+  const resolvedResizePath = normalizeRemoteApiPath(
+    resizeEndpoint ?? (secureLoginMode ? "/browser/secure-login/resize" : "/browser/resize"),
+  );
   const streamingActive = visible && windowVisible;
   const interactiveVisible = streamingActive && focused;
   const [sessionActive, setSessionActive] = useState(() => streamingActive);
@@ -324,19 +342,20 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
       );
     };
 
-    api<VncCredentialsResponse>("/vnc-credentials")
+    api<VncCredentialsResponse>(credentialsPath)
       .then(({ password, display_scale, dynamic_scale, pixel_wheel, lock_standard_resolution }) => {
         if (disposed) return;
         const standardResLocked = lockResolution || lock_standard_resolution === true;
         // Renders at the density of the screen showing it.
-        let followScreen = !standardResLocked && dynamic_scale === true;
+        let followScreen = !secureLoginMode && !standardResLocked && dynamic_scale === true;
         const options = {
           credentials: { password: password || "" },
           cageBrowserDisplay: true,
           // The Linux browser scrolls its page by the distance of a trackpad
           // gesture. A menu or a second pane declines it and gets wheel steps.
+          // Secure Login Pod runs pure Firefox without CDP, so always use native RFB wheel.
           cageWheelSink:
-            pixel_wheel === true
+            !secureLoginMode && pixel_wheel === true
               ? (wheel: unknown) =>
                   api<{ handled?: boolean }>("/browser/wheel", wheel).then(
                     (reply) => reply?.handled === true,
@@ -382,7 +401,7 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
           if (!standardResLocked) {
             sizeSync = displaySizeSync(
               async (size) => {
-                const reply = await api<{ scale?: number } | null>("/browser/resize", size);
+                const reply = await api<{ scale?: number } | null>(resolvedResizePath, size);
                 // The guest kept its own density: size the display for that one.
                 if (size.scale !== undefined && reply?.scale !== size.scale && followScreen) {
                   followScreen = false;
@@ -418,7 +437,9 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
             focus: () => client?.focus(),
             pasteText: (text) => {
               if (!client) return Promise.resolve();
-              if (current.current.systemClipboard) return client.cagePasteText(text);
+              if (secureLoginMode || current.current.systemClipboard) {
+                return client.cagePasteText(text);
+              }
               const prepared = preparePaste();
               return client
                 .cageRunInput(() => prepared.send({ text }))
@@ -428,95 +449,121 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
               client ? client.cageRunInput(action) : Promise.resolve(undefined as never),
           };
 
-          input.current = installRemoteInput(transport, container, {
-            systemClipboard: () => current.current.systemClipboard,
-            copyText: (_sendCopy, valid, { id, context, key }) => {
-              if (current.current.systemClipboard !== false) return undefined;
-              if (!valid()) throw new Error("复制位置已切换，请重新复制");
-              return api(`/browser/${key === "x" ? "cut" : "copy"}`, { id, context });
-            },
-            setCopyContext: (context, valid) =>
-              client?.cageRunInput(async () => {
-                if (!valid()) return;
-                try {
-                  await api("/browser/copy-context", { id: current.current.tabId, context });
-                } catch {
-                  if (valid()) {
-                    input.current?.cancelCopy();
-                    current.current.onStatus("复制按钮同步暂未就绪，可使用复制快捷键或文本传递");
-                  }
-                  // A metadata failure must not cancel the user's queued click.
-                }
-              }),
-            preparePaste,
-            pasteContent: (content, prepared) => {
-              const id = current.current.tabId || "";
-              const valid = () =>
-                !disposed && current.current.visible && current.current.tabId === id;
-              if (!client) return Promise.resolve();
-              return client.cagePasteContent(
-                content,
-                (payload) => {
-                  if (!valid()) throw new Error("输入目标已切换，请重新粘贴图片");
-                  const typedPayload = payload as ClipboardContentPayload & {
-                    files?: readonly File[];
-                  };
-                  return typedPayload.files || typedPayload.fileSelection
-                    ? sendFiles(typedPayload, "browser", id, { valid })
-                    : sendImage(typedPayload, "browser", id, { prepared });
+          input.current = secureLoginMode
+            ? installRemoteInput(transport, container, {
+                systemClipboard: () => true,
+                pasteContent: (content) => {
+                  if (!client) return Promise.resolve();
+                  const valid = () => !disposed && current.current.visible;
+                  return client.cagePasteContent(
+                    content,
+                    async () => {
+                      throw new Error("安全登录舱仅支持文本粘贴");
+                    },
+                    valid,
+                  );
                 },
-                valid,
-                !current.current.systemClipboard ? (text) => prepared?.send({ text }) : undefined,
-              );
-            },
-            insertText: (text) => {
-              if (!client) return Promise.resolve();
-              const id = current.current.tabId;
-              return client.cageRunInput(() => {
-                if (disposed || !current.current.visible || current.current.tabId !== id) {
-                  throw new Error("输入位置已切换，请重新输入");
-                }
-                return api("/browser/insert-text", { id, text });
+                insertText: (text) => (client ? client.cagePasteText(text) : Promise.resolve()),
+                insertComposition: null,
+                caretRect: null,
+                mode: () => current.current.keyboard,
+                isActive: () => current.current.visible,
+                onStatus: (text) => current.current.onStatus(text),
+                onFallback: (text, message) => current.current.onFallback(text, message),
+              })
+            : installRemoteInput(transport, container, {
+                systemClipboard: () => current.current.systemClipboard,
+                copyText: (_sendCopy, valid, { id, context, key }) => {
+                  if (current.current.systemClipboard !== false) return undefined;
+                  if (!valid()) throw new Error("复制位置已切换，请重新复制");
+                  return api(`/browser/${key === "x" ? "cut" : "copy"}`, { id, context });
+                },
+                setCopyContext: (context, valid) =>
+                  client?.cageRunInput(async () => {
+                    if (!valid()) return;
+                    try {
+                      await api("/browser/copy-context", { id: current.current.tabId, context });
+                    } catch {
+                      if (valid()) {
+                        input.current?.cancelCopy();
+                        current.current.onStatus(
+                          "复制按钮同步暂未就绪，可使用复制快捷键或文本传递",
+                        );
+                      }
+                      // A metadata failure must not cancel the user's queued click.
+                    }
+                  }),
+                preparePaste,
+                pasteContent: (content, prepared) => {
+                  const id = current.current.tabId || "";
+                  const valid = () =>
+                    !disposed && current.current.visible && current.current.tabId === id;
+                  if (!client) return Promise.resolve();
+                  return client.cagePasteContent(
+                    content,
+                    (payload) => {
+                      if (!valid()) throw new Error("输入目标已切换，请重新粘贴图片");
+                      const typedPayload = payload as ClipboardContentPayload & {
+                        files?: readonly File[];
+                      };
+                      return typedPayload.files || typedPayload.fileSelection
+                        ? sendFiles(typedPayload, "browser", id, { valid })
+                        : sendImage(typedPayload, "browser", id, { prepared });
+                    },
+                    valid,
+                    !current.current.systemClipboard
+                      ? (text) => prepared?.send({ text })
+                      : undefined,
+                  );
+                },
+                insertText: (text) => {
+                  if (!client) return Promise.resolve();
+                  const id = current.current.tabId;
+                  return client.cageRunInput(() => {
+                    if (disposed || !current.current.visible || current.current.tabId !== id) {
+                      throw new Error("输入位置已切换，请重新输入");
+                    }
+                    return api("/browser/insert-text", { id, text });
+                  });
+                },
+                insertComposition: (id, value) => {
+                  if (!client) return Promise.resolve();
+                  return client.cageRunInput(async () => {
+                    if (
+                      value.mode !== "cancel" &&
+                      (disposed || !current.current.visible || current.current.tabId !== id)
+                    ) {
+                      throw new Error("输入位置已切换，请重新输入");
+                    }
+                    const result = await api<InputModeResponse>("/input", {
+                      target: "browser",
+                      id,
+                      ...value,
+                    });
+                    if (value.mode !== "cancel" && !result.available) {
+                      throw new Error("输入位置已失去焦点，请重新输入");
+                    }
+                    return result;
+                  });
+                },
+                tabId: () => current.current.tabId || "",
+                caretRect: async (session) => {
+                  const id = current.current.tabId;
+                  const value = await api<Record<string, unknown>>("/input", {
+                    target: "browser",
+                    id,
+                    mode: "status",
+                    session,
+                  });
+                  return !disposed && current.current.visible && current.current.tabId === id
+                    ? value
+                    : null;
+                },
+                mode: () => current.current.keyboard,
+                isActive: () => current.current.visible,
+                onStatus: (text) => current.current.onStatus(text),
+                onFallback: (text, message) => current.current.onFallback(text, message),
               });
-            },
-            insertComposition: (id, value) => {
-              if (!client) return Promise.resolve();
-              return client.cageRunInput(async () => {
-                if (
-                  value.mode !== "cancel" &&
-                  (disposed || !current.current.visible || current.current.tabId !== id)
-                ) {
-                  throw new Error("输入位置已切换，请重新输入");
-                }
-                const result = await api<InputModeResponse>("/input", {
-                  target: "browser",
-                  id,
-                  ...value,
-                });
-                if (value.mode !== "cancel" && !result.available) {
-                  throw new Error("输入位置已失去焦点，请重新输入");
-                }
-                return result;
-              });
-            },
-            tabId: () => current.current.tabId || "",
-            caretRect: async (session) => {
-              const id = current.current.tabId;
-              const value = await api<Record<string, unknown>>("/input", {
-                target: "browser",
-                id,
-                mode: "status",
-                session,
-              });
-              return !disposed && current.current.visible && current.current.tabId === id
-                ? value
-                : null;
-            },
-            mode: () => current.current.keyboard,
-            isActive: () => current.current.visible,
-            onStatus: (text) => current.current.onStatus(text),
-            onFallback: (text, message) => current.current.onFallback(text, message),
-          });
           if (current.current.visible && !document.activeElement?.closest(".chrome")) {
             client.focus();
           }
@@ -555,7 +602,15 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
       rfb.current = null;
       streamingPaused.current = false;
     };
-  }, [attempt, sessionActive, lockResolution, clearResumeSnapshot]);
+  }, [
+    attempt,
+    sessionActive,
+    lockResolution,
+    clearResumeSnapshot,
+    credentialsPath,
+    resolvedResizePath,
+    secureLoginMode,
+  ]);
 
   useEffect(() => {
     if (!visible || !sessionActive || connection !== "connected") return undefined;
@@ -578,7 +633,8 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
 
   return (
     <div
-      className={`remote-view absolute inset-0 ${visible ? "" : "concealed pointer-events-none invisible -z-10"}`}
+      data-secure-login={secureLoginMode ? "true" : undefined}
+      className={`remote-view absolute inset-0 bg-[var(--tone-bg)] ${visible ? "" : "concealed pointer-events-none invisible -z-10"}`}
     >
       <div
         aria-hidden="true"
@@ -588,27 +644,30 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
         ref={snapshotBox}
       />
       <div
-        className="remote-canvas flex h-full w-full items-center justify-center outline-none [&_.remote-text-input]:border-0 [&_.remote-text-input]:ring-0 [&_.remote-text-input]:outline-none [&_.remote-text-input:focus]:outline-none [&_.remote-text-input:focus-visible]:outline-none [&_canvas:focus]:outline-none [&_canvas:focus-visible]:outline-none"
+        className="remote-canvas flex h-full w-full items-center justify-center focus-visible:ring-2 focus-visible:ring-[var(--tone-control-accent)] focus-visible:outline-none focus-visible:ring-inset [&_.remote-text-input]:border-0 [&_.remote-text-input]:ring-0 [&_canvas:focus-visible]:ring-2 [&_canvas:focus-visible]:ring-[var(--tone-control-accent)] [&_canvas:focus-visible]:outline-none [&_canvas:focus-visible]:ring-inset"
         ref={box}
       />
       {sizeError && connection === "connected" && (
-        <div
-          className={`remote-size-warning connection-banner ${GLASS_BAR} absolute inset-x-0 top-0 z-[2] flex items-center gap-2 border-b px-3 py-1.5 text-xs`}
+        <ToneGlassBar
+          as="div"
+          edge="bottom"
+          className="remote-size-warning connection-banner absolute inset-x-0 top-0 z-tone-sticky flex items-center gap-2 px-3 py-1.5 text-xs"
           role="alert"
         >
           画面比例待同步
-          <button
+          <ToneButton
             type="button"
-            className="cursor-[var(--control-cursor,default)] border-0 bg-transparent p-0 text-xs text-[var(--tone-accent-ink)] hover:underline"
+            variant="link"
+            size="xs"
             onClick={() => displayResize.current?.retry()}
           >
             重试调整
-          </button>
-        </div>
+          </ToneButton>
+        </ToneGlassBar>
       )}
       {connection !== "connected" && (
         <div
-          className={`view-overlay absolute inset-0 flex flex-col items-center justify-center text-ink ${
+          className={`view-overlay absolute inset-0 flex flex-col items-center justify-center text-[var(--tone-ink)] ${
             suppressConnectingOverlay
               ? "pointer-events-none opacity-0"
               : hasResumeFrame && connection === "connecting"
@@ -616,35 +675,52 @@ export const RemoteView = forwardRef<RemoteViewHandle, RemoteViewProps>(function
                 : "bg-[var(--tone-bg)]"
           } ${reducedMotion ? "" : "transition-opacity duration-150"}`}
         >
-          <div
-            className={`flex flex-col items-center justify-center ${
-              hasResumeFrame && connection === "connecting"
-                ? `${GLASS_ELEVATED} rounded-xl border-[var(--tone-border-strong)] px-5 py-4`
-                : ""
-            }`}
-          >
-            <RefreshCw
-              size={18}
-              strokeWidth={1.5}
-              className={
-                connection === "connecting" && windowVisible && !reducedMotion
-                  ? "spin text-muted"
-                  : "text-muted"
-              }
-            />
-            <h3 className="mt-3 mb-1 text-md font-semibold tracking-[-0.015em] text-strong">
-              {connection === "connecting" ? "正在连接画面" : "画面连接已断开"}
-            </h3>
-            {connection === "disconnected" && (
-              <button
-                type="button"
-                className={`${BTN_PRIMARY} mt-2`}
-                onClick={() => setAttempt((value) => value + 1)}
-              >
-                重新连接画面
-              </button>
-            )}
-          </div>
+          {hasResumeFrame && connection === "connecting" ? (
+            <ToneGlass
+              tier="floating"
+              rounded="lg"
+              className="flex flex-col items-center justify-center px-5 py-4"
+            >
+              <RefreshCw
+                size={18}
+                strokeWidth={1.5}
+                className={
+                  windowVisible && !reducedMotion
+                    ? "spin text-[var(--tone-ink-muted)]"
+                    : "text-[var(--tone-ink-muted)]"
+                }
+              />
+              <h3 className="mt-3 mb-1 text-[length:var(--tone-text-base)] font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)]">
+                正在连接画面
+              </h3>
+            </ToneGlass>
+          ) : (
+            <div className="flex flex-col items-center justify-center">
+              <RefreshCw
+                size={18}
+                strokeWidth={1.5}
+                className={
+                  connection === "connecting" && windowVisible && !reducedMotion
+                    ? "spin text-[var(--tone-ink-muted)]"
+                    : "text-[var(--tone-ink-muted)]"
+                }
+              />
+              <h3 className="mt-3 mb-1 text-[length:var(--tone-text-base)] font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)]">
+                {connection === "connecting" ? "正在连接画面" : "画面连接已断开"}
+              </h3>
+              {connection === "disconnected" && (
+                <ToneButton
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  className="mt-2 rounded-full"
+                  onClick={() => setAttempt((value) => value + 1)}
+                >
+                  重新连接画面
+                </ToneButton>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

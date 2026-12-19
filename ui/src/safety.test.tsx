@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EnvironmentShield } from "./environment-shield";
 import { SafetyPanel, type SafetyPanelStatus } from "./safety";
 import { SafetyChecklistContext, SafetyMessage } from "./safety-message";
+import { networkState } from "./safety-state";
 
 const mockApi = vi.fn();
 const mockWriteClipboard = vi.fn();
@@ -158,6 +159,7 @@ describe("SafetyPanel & SafetyMessage", () => {
       />,
     );
 
+    fireEvent.click(screen.getByRole("button", { name: "外部站点自检" }));
     fireEvent.click(screen.getByRole("button", { name: /IP 质量诊断/ }));
     expect(onOpenPage).toHaveBeenCalledWith("https://ip.net.coffee/claude/");
   });
@@ -362,5 +364,57 @@ describe("SafetyPanel & SafetyMessage", () => {
     fireEvent.click(screen.getByRole("button", { name: /网络与代理/ }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onSettings).toHaveBeenCalledWith("network", "network.blockHostingAsn");
+  });
+
+  it("reports 唤醒复检中 via networkState while wakeRecheckPending is true and offers 重启环境并重检 for browser security faults", async () => {
+    const runningOpen = makeSafetyStatus();
+    const now = Date.now();
+    expect(networkState(runningOpen, now)).toEqual({ mode: "open", label: "外网已放行" });
+    expect(networkState(runningOpen, now, { wakeRecheckPending: true })).toEqual({
+      mode: "checking",
+      label: "唤醒复检中",
+    });
+    // Closed gate must still report closed even if wake recheck flag is set
+    const runningClosed = makeSafetyStatus({
+      safety: { gate: { mode: "closed" }, error: "代理校验未通过" },
+    });
+    expect(networkState(runningClosed, now, { wakeRecheckPending: true }).mode).toBe("closed");
+
+    mockApi.mockResolvedValue({ id: "job-restart" });
+    const onConfirm = vi.fn(async () => true);
+    const onSettings = vi.fn();
+    render(
+      <SafetyPanel
+        status={makeSafetyStatus({
+          safety: {
+            gate: { mode: "closed" },
+            report: {
+              checks: [
+                {
+                  id: "browser_settings",
+                  title: "浏览器网络隔离",
+                  state: "failed",
+                  evidence: "检测到 WebRTC 非代理 UDP 泄露风险（bare_baseline 未就绪）",
+                  remedy: "重启环境以恢复防泄露代理基线",
+                },
+              ],
+            },
+          },
+        })}
+        onClose={vi.fn()}
+        onSettings={onSettings}
+        onOpenPage={vi.fn()}
+        onConfirm={onConfirm}
+      />,
+    );
+
+    const restartBtn = screen.getByRole("button", { name: "重启环境并重检" });
+    expect(screen.queryByRole("button", { name: "前往语言与时区" })).toBeNull();
+    fireEvent.click(restartBtn);
+    await waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+      expect(mockApi).toHaveBeenCalledWith("/restart", {});
+    });
+    expect(onSettings).not.toHaveBeenCalled();
   });
 });

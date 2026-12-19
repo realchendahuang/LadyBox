@@ -167,9 +167,78 @@ cage_configure_claude_npm_prefix() {
   fi
 }
 
+cage_find_secure_browser() {
+  local cand
+  for cand in /opt/firefox/firefox /usr/bin/firefox /usr/bin/firefox-esr; do
+    if [ -x "$cand" ]; then
+      printf '%s' "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Install the clean, zero-CDP Firefox secure login pod browser and any missing
+# X11/KasmVNC display prerequisites on demand. Uses signed Debian 13 APT
+# packages (firefox-esr, openbox, x11-xserver-utils) plus pinned kasmvnc.
+cage_install_secure_browser() (
+  set -euo pipefail
+  local arch
+  arch="$(dpkg --print-architecture)"
+  case "$arch" in arm64) ;; *) echo 'Secure browser packages support arm64 only.' >&2; exit 1 ;; esac
+
+  local need_kasmvnc=0
+  if ! command -v Xkasmvnc >/dev/null 2>&1; then
+    need_kasmvnc=1
+  fi
+
+  local pkgs=()
+  if ! cage_find_secure_browser >/dev/null 2>&1; then
+    pkgs+=(firefox-esr)
+  fi
+  if ! command -v openbox >/dev/null 2>&1; then
+    pkgs+=(openbox)
+  fi
+  if ! command -v xrandr >/dev/null 2>&1; then
+    pkgs+=(x11-xserver-utils)
+  fi
+
+  # Ensure APT package indexes exist BEFORE installing kasmvnc (.deb depends on
+  # APT resolving runtime dependencies) or any Firefox/X11 packages.
+  if [ "$need_kasmvnc" = 1 ] || [ "${#pkgs[@]}" -gt 0 ]; then
+    if ! find /var/lib/apt/lists -maxdepth 1 -type f -name '*_Packages*' -size +0c -print -quit 2>/dev/null | grep -q .; then
+      sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get \
+        -o 'APT::Update::Pre-Invoke::=find /var/lib/apt/lists -maxdepth 1 -type f -name "*_Packages*" -empty -delete' \
+        -o APT::Update::Error-Mode=any update </dev/null
+    fi
+  fi
+
+  if [ "$need_kasmvnc" = 1 ]; then
+    cage_install_tool kasmvnc
+  fi
+
+  if [ "${#pkgs[@]}" -gt 0 ]; then
+    sudo env DEBIAN_FRONTEND=noninteractive APT_CONFIG="${CAGE_APT_CONFIG:-/dev/null}" apt-get \
+      -o Acquire::Retries=3 install -y --no-install-recommends "${pkgs[@]}" </dev/null
+  fi
+
+  if ! cage_find_secure_browser >/dev/null 2>&1; then
+    echo 'Secure browser installation finished without a runnable Firefox binary.' >&2
+    exit 1
+  fi
+  if ! command -v Xkasmvnc >/dev/null 2>&1 || ! command -v openbox >/dev/null 2>&1 || ! command -v xrandr >/dev/null 2>&1; then
+    echo 'Secure browser display dependencies remain incomplete after installation.' >&2
+    exit 1
+  fi
+)
+
 cage_install_tool() (
   set -euo pipefail
   local tool="$1" arch current='' wanted url checksum artifact mirror=''
+  if [ "$tool" = "secure-browser" ]; then
+    cage_install_secure_browser
+    exit 0
+  fi
   arch="$(dpkg --print-architecture)"
   case "$arch" in arm64) ;; *) echo 'LadyBox tool packages support arm64 only.' >&2; exit 1 ;; esac
   case "$tool" in

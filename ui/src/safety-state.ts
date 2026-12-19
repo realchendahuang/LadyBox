@@ -65,18 +65,26 @@ export interface SharedSafetyReport {
 export function isSafetyCheckMessage(message: unknown): boolean {
   return (
     typeof message === "string" &&
-    /关键(?:检查|检测)(?:尚未|未|失败|证据不完整)|完成关键检查|外网(?:未放行|保持关闭)|浏览器配置检查未通过/.test(
+    /关键(?:检查|检测)(?:尚未|未|失败|证据不完整)|完成关键检查|外网(?:未放行|保持关闭)|浏览器配置检查未通过|唤醒复检|代理规则应用异常|出口漂移|时钟偏差/.test(
       message,
     )
   );
 }
 
+export interface NetworkStateOptions {
+  wakeRecheckPending?: boolean;
+}
+
 export function networkState(
   status: SafetyStatusInput | null | undefined,
   now = Date.now(),
+  options?: NetworkStateOptions,
 ): NetworkStateResult {
   if (!status?.vm_running) return { mode: "stopped", label: "环境已停止" };
   const gate = status.safety?.gate;
+  if (options?.wakeRecheckPending && gate?.mode !== "closed" && gate?.mode !== "paused") {
+    return { mode: "checking", label: "唤醒复检中" };
+  }
   if (!gate) return { mode: "unknown", label: "外网状态待确认" };
   const until = Date.parse(gate.until ?? "");
   if (gate.mode === "open" && Number.isFinite(until) && until > now) {

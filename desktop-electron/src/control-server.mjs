@@ -215,11 +215,8 @@ export class HostControlServer {
         case "/login-finish":
           result = await bm.finishLogin(input.login);
           break;
-        case "/open-isolated-chrome":
-          result = await bm.openInIsolatedChrome(input.url, input.account_id);
-          break;
         case "/new":
-          result = await bm.newTab(input.url || undefined, input.incognito === true);
+          result = await bm.newTab(input.url || undefined, input.incognito === true, input.account_id);
           break;
         case "/activate":
           result = await bm.activateTab(input.id);

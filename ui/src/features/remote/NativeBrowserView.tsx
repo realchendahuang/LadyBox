@@ -10,6 +10,7 @@ import {
 import { writeClipboard } from "../../api";
 import {
   boundsEqual,
+  type FailClosedBlockReason,
   getNativeBrowserBridge,
   type NativeBrowserFindOptions,
   type NativeBrowserRect,
@@ -30,7 +31,10 @@ export interface NativeBrowserViewProps {
   zoom?: number;
   onZoomChange?: (zoom: number) => void;
   onLoadingChange?: (loading: boolean) => void;
-  onBlockedChange?: (blocked: boolean) => void;
+  onBlockedChange?: (
+    blocked: boolean,
+    detail?: { reason?: FailClosedBlockReason; url?: string },
+  ) => void;
   onStatus: (text: string) => void;
   onFallback: (text: string, message: string) => void;
 }
@@ -41,14 +45,14 @@ const FULL_VIEWPORT_OVERLAY_SELECTOR =
   ".modal-scrim, .tone-modal-scrim, .settings-page, .diagnostic-fallback-viewport";
 
 const FLOATING_OVERLAY_SELECTOR =
-  '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .browser-download-panel, .box-control-popover, .inline-select-list';
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="select-content"], .browser-download-panel, .box-control-popover, .inline-select-list';
 
 const COLLIDING_TOAST_SELECTOR = ".workbench-toast, .app-update-error";
 
 const ALL_OVERLAY_SELECTOR = `${FULL_VIEWPORT_OVERLAY_SELECTOR}, ${FLOATING_OVERLAY_SELECTOR}, ${COLLIDING_TOAST_SELECTOR}`;
 
 const OVERLAY_CLASS_HINT_RE =
-  /\b(?:modal|scrim|popover|dialog|overlay|dropdown|toast|settings-page|diagnostic-fallback-viewport|browser-download-panel|box-control-popover|inline-select-list|app-update-error)\b/i;
+  /\b(?:modal|scrim|popover|dialog|overlay|dropdown|toast|settings-page|diagnostic-fallback-viewport|browser-download-panel|box-control-popover|inline-select-list|tone-popup-motion|select-content|app-update-error)\b/i;
 
 function isElementVisiblyMounted(node: Element): node is HTMLElement {
   if (!(node instanceof HTMLElement)) return false;
@@ -365,16 +369,24 @@ export const NativeBrowserView = forwardRef<WorkbenchRemoteHandle, NativeBrowser
         } else if (event.type === "loading" && typeof event.loading === "boolean") {
           callbacksRef.current.onLoadingChange?.(event.loading);
         } else if (event.type === "fail-closed-blocked") {
-          callbacksRef.current.onBlockedChange?.(event.blocked !== false);
+          const isBlocked = event.blocked !== false;
+          if (event.reason !== undefined || event.url !== undefined) {
+            callbacksRef.current.onBlockedChange?.(isBlocked, {
+              reason: event.reason,
+              url: event.url,
+            });
+          } else {
+            callbacksRef.current.onBlockedChange?.(isBlocked);
+          }
         }
       });
     }, []);
 
-    // Reset transient fail-closed indicator when switching tabs.
-    useEffect(() => {
-      void tabId;
-      callbacksRef.current.onBlockedChange?.(false);
-    }, [tabId]);
+    // Note: intentionally do NOT reset fail-closed blocked state on tab switches;
+    // a closed gate or proxy fault applies across the isolated browser session and
+    // clears only when Electron emits `{ type: "fail-closed-blocked", blocked: false }`
+    // or the user explicitly dismisses a transient scheme/host-port block.
+    void tabId;
 
     // Keep native zoom synchronized with drawer zoom controls.
     useEffect(() => {

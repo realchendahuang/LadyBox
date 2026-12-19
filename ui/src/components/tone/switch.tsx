@@ -144,6 +144,8 @@ export const ToneSwitch = React.forwardRef<HTMLButtonElement, ToneSwitchProps>(f
       required={effectiveRequired}
       checked={checked}
       disabled={effectiveDisabled}
+      data-slot="switch"
+      data-state={checked ? "checked" : "unchecked"}
       data-tone={tone}
       aria-label={resolvedAriaLabel}
       aria-invalid={hasError || undefined}
@@ -214,9 +216,8 @@ export const ToneSwitch = React.forwardRef<HTMLButtonElement, ToneSwitchProps>(f
         backgroundColor: checked ? activeTrackBg : "var(--tone-switch-track)",
       }}
       className={toneCn(
-        "tone-switch tone-focus relative inline-flex h-[26px] w-[44px] shrink-0 cursor-pointer touch-none items-center rounded-full p-[3px] select-none",
-        "shadow-[var(--tone-input-trough)]",
-        effectiveDisabled && "cursor-not-allowed opacity-45",
+        "tone-switch tone-focus relative inline-flex h-[22px] w-[40px] shrink-0 cursor-pointer touch-none items-center rounded-full p-[2px] select-none",
+        effectiveDisabled && (label ? "cursor-not-allowed" : "cursor-not-allowed opacity-55"),
         !label && className,
       )}
     >
@@ -225,7 +226,7 @@ export const ToneSwitch = React.forwardRef<HTMLButtonElement, ToneSwitchProps>(f
           transformOrigin: checked ? "right center" : "left center",
           transform: thumbTransform,
         }}
-        className="tone-switch-thumb pointer-events-none block h-[20px] w-[20px] rounded-full shadow-[var(--tone-control-thumb-shadow)]"
+        className="tone-switch-thumb pointer-events-none block h-[18px] w-[18px] rounded-full"
       />
     </BaseSwitch.Root>
   );
@@ -235,15 +236,22 @@ export const ToneSwitch = React.forwardRef<HTMLButtonElement, ToneSwitchProps>(f
   return (
     <label
       htmlFor={switchId}
+      data-multiline={description ? "true" : undefined}
+      style={{ "--tone-control-size": "var(--tone-switch-h, 22px)" } as React.CSSProperties}
       className={toneCn(
-        "inline-flex items-start gap-2.5 select-none",
+        "tone-control-row select-none",
         effectiveDisabled ? "cursor-not-allowed opacity-55" : "cursor-pointer",
         className,
       )}
     >
-      {control}
-      <span className="flex flex-col gap-0.5 pt-0.5">
-        <span className="text-[length:var(--tone-text-caption)] leading-snug font-medium text-[var(--tone-ink)]">
+      <span className="tone-control-row-leading inline-flex shrink-0">{control}</span>
+      <span className="tone-control-row-body flex flex-col gap-0.5">
+        <span
+          className={toneCn(
+            "text-[length:var(--tone-text-caption)] leading-snug text-[var(--tone-ink)]",
+            description ? "font-medium" : "font-normal",
+          )}
+        >
           {label}
         </span>
         {description && (

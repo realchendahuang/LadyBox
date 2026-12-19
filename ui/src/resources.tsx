@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Activity, Power } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, memo, useCallback, useEffect, useRef, useState } from "react";
 import { apiClient, unwrapApi } from "./api";
 import { useControlWSConnected } from "./api/control-ws";
 import { queryKeys } from "./api/query-client";
@@ -79,7 +79,7 @@ function getErrorMessage(error: unknown): string {
 }
 
 /** Configures guest VM memory/CPU limits via interactive equipment cards and displays live telemetry. */
-export function ResourceSettings({
+export const ResourceSettings = memo(function ResourceSettings({
   status,
   onConfirm,
   onStopEnvironment,
@@ -104,6 +104,7 @@ export function ResourceSettings({
           "GET",
         )) as EnvironmentResources,
       refetchInterval: status.vm_running && windowVisible ? (wsConnected ? 7_500 : 5_000) : false,
+      refetchIntervalInBackground: false,
     },
     activeQueryClient,
   );
@@ -284,34 +285,39 @@ export function ResourceSettings({
     return () => onDirtyChange?.(false);
   }, [dirty, onDirtyChange]);
 
-  const edit = (key: "memory_gib" | "cpus", value: string) => {
+  const dataRef = useRef(data);
+  dataRef.current = data;
+
+  const edit = useCallback((key: "memory_gib" | "cpus", value: string) => {
     setDraft((current) => {
       if (!current) return current;
       const nextValue = value === "" ? "" : Number(value);
       const next = { ...current, [key]: nextValue };
-      const recMem = data?.recommended_memory_bytes
-        ? Math.round(data.recommended_memory_bytes / 1073741824)
+      const currentData = dataRef.current;
+      const recMem = currentData?.recommended_memory_bytes
+        ? Math.round(currentData.recommended_memory_bytes / 1073741824)
         : null;
       const matchesDefault =
         recMem !== null &&
-        typeof data?.recommended_cpus === "number" &&
+        typeof currentData?.recommended_cpus === "number" &&
         next.memory_gib === recMem &&
-        next.cpus === data.recommended_cpus;
+        next.cpus === currentData.recommended_cpus;
       return { ...next, automatic: matchesDefault };
     });
     setSaved(false);
-  };
+  }, []);
 
-  const reset = () => {
-    if (!data?.recommended_memory_bytes || !data.recommended_cpus) return;
+  const reset = useCallback(() => {
+    const currentData = dataRef.current;
+    if (!currentData?.recommended_memory_bytes || !currentData.recommended_cpus) return;
     setDraft({
       automatic: true,
-      memory_gib: data.recommended_memory_bytes / 1073741824,
-      cpus: data.recommended_cpus,
+      memory_gib: currentData.recommended_memory_bytes / 1073741824,
+      cpus: currentData.recommended_cpus,
     });
     setSaved(false);
     setActionError("");
-  };
+  }, []);
 
   const usedMemBytes =
     guest && guest.total_bytes > 0 && Number.isFinite(guest.total_bytes - guest.available_bytes)
@@ -345,13 +351,13 @@ export function ResourceSettings({
 
   return (
     <div className="resource-settings tn-prose-cjk space-y-7">
-      <section className="settings-group" aria-label="计算资源">
+      <section className="tone-settings-section" aria-label="计算资源">
         <div className="mb-3 flex min-h-[22px] items-center justify-between gap-2 px-1">
           <h3 className="m-0 text-[length:var(--tone-text-caption)] leading-[1.35] font-medium text-[var(--tone-ink-muted)]">
             算力配置
           </h3>
           {data?.runtime && (
-            <ToneBadge variant="outline" className="font-mono">
+            <ToneBadge tone="neutral" className="font-mono">
               {data.runtime}
             </ToneBadge>
           )}
@@ -385,7 +391,7 @@ export function ResourceSettings({
           </form>
         ) : (
           <div
-            className="tone-card rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] px-5 py-6 text-xs text-[var(--tone-ink-muted)]"
+            className="tone-card rounded-[var(--tone-radius-xl)] bg-[var(--tone-bg-surface)] px-5 py-6 text-xs text-[var(--tone-ink-muted)]"
             role="status"
           >
             {resourceError ? "读取失败" : "读取算力配置中…"}
@@ -399,8 +405,10 @@ export function ResourceSettings({
           ariaLabel="运行状态"
           action={
             <div className="inline-flex items-center gap-2.5">
-              <ToneBadge tone="success" variant="plain" dot>
-                <Activity size={12} strokeWidth={1.5} aria-hidden="true" />
+              <ToneBadge
+                tone="success"
+                icon={<Activity size={12} strokeWidth={1.5} aria-hidden="true" />}
+              >
                 运行中
               </ToneBadge>
               {onStopEnvironment && (
@@ -408,7 +416,7 @@ export function ResourceSettings({
                   type="button"
                   size="xs"
                   variant="ghost"
-                  className="rounded-full text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]"
+                  className="rounded-[var(--tone-radius-pill)] text-[var(--tone-ink-muted)] hover:enabled:bg-[var(--tone-danger-soft)] hover:enabled:text-[var(--tone-danger-ink)]"
                   disabled={Boolean(status.job?.running)}
                   title="手动停止虚拟机，释放内存与 CPU"
                   onClick={() => void onStopEnvironment()}
@@ -430,7 +438,7 @@ export function ResourceSettings({
                   </span>
                 )}
               </div>
-              <div className="tone-tabular truncate font-sans text-[19px] leading-tight font-semibold tracking-[-0.02em] text-[var(--tone-ink)] tabular-nums">
+              <div className="tone-tabular truncate font-sans text-[19px] leading-tight font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)] tabular-nums">
                 {usedMemBytes !== null && guest
                   ? ballooned
                     ? `已用 ${formatGb(usedMemBytes)}`
@@ -457,7 +465,7 @@ export function ResourceSettings({
                   </span>
                 )}
               </div>
-              <div className="tone-tabular truncate font-sans text-[19px] leading-tight font-semibold tracking-[-0.02em] text-[var(--tone-ink)] tabular-nums">
+              <div className="tone-tabular truncate font-sans text-[19px] leading-tight font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)] tabular-nums">
                 {cpuPct !== null ? `${cpuPct}%` : "采样中…"}
               </div>
               <ToneProgress value={cpuPct ?? 0} tone="accent" size="sm" ariaLabel="CPU 负载" />
@@ -465,7 +473,7 @@ export function ResourceSettings({
 
             <div className="min-w-0 space-y-2 px-5 py-4">
               <div className="text-xs text-[var(--tone-ink-muted)]">当前生效配额</div>
-              <div className="tone-tabular truncate font-sans text-[19px] leading-tight font-semibold tracking-[-0.02em] text-[var(--tone-ink)] tabular-nums">
+              <div className="tone-tabular truncate font-sans text-[19px] leading-tight font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)] tabular-nums">
                 {[
                   formatGb(data.configured_memory_bytes),
                   Number.isFinite(data.configured_cpus) ? `${data.configured_cpus} 核` : "",
@@ -481,14 +489,17 @@ export function ResourceSettings({
 
           {(guest?.oom_kills ?? 0) > 0 && (
             <p
-              className="tone-tabular m-0 px-5 py-2.5 font-sans text-xs text-[var(--tone-warning-ink)] tabular-nums"
+              className="tone-tabular m-0 px-5 py-2.5 font-sans text-[length:var(--tone-text-caption)] text-[var(--tone-warning-ink)] tabular-nums"
               role="status"
             >
               累计因内存不足被中止 {guest?.oom_kills} 次
             </p>
           )}
           {(observation?.pressure || observation?.host_pressure) && (
-            <p className="m-0 px-5 py-2.5 text-xs text-[var(--tone-ink-muted)]" role="status">
+            <p
+              className="m-0 px-5 py-2.5 text-[length:var(--tone-text-caption)] text-[var(--tone-ink-muted)]"
+              role="status"
+            >
               {observation.host_pressure ? "宿主机内存紧张" : "隔离环境内存紧张"}
             </p>
           )}
@@ -502,4 +513,4 @@ export function ResourceSettings({
       )}
     </div>
   );
-}
+});

@@ -218,6 +218,15 @@ func browserSettingsMismatch(v browserObservation, cfg cage.Config) string {
 	if v.Device != nil && v.Device.WorkerTimezone != "" && v.Timezone != "" && v.Device.WorkerTimezone != v.Timezone {
 		mismatches = append(mismatches, fmt.Sprintf("Worker 时区（%s）与页面主线程时区（%s）不一致", v.Device.WorkerTimezone, v.Timezone))
 	}
+	if v.BareBaseline != nil && !v.BareBaseline.Passed {
+		mismatches = append(mismatches, "浏览器基础指纹基线自检未通过（bare_baseline）")
+	}
+	if v.WebRTCICELeak != nil && v.WebRTCICELeak.Checked && v.WebRTCICELeak.Leaked {
+		mismatches = append(mismatches, "浏览器 WebRTC ICE 候选地址实测存在本地 IP 泄露")
+	}
+	if v.RuntimeHardening != nil && !v.RuntimeHardening.ProxyPortMatched {
+		mismatches = append(mismatches, "宿主浏览器实际代理端口与受控代理端口不匹配")
+	}
 	return strings.Join(mismatches, "；")
 }
 
@@ -352,6 +361,9 @@ func (s *Service) checkExitPolicy(ctx context.Context, cfg cage.Config, ip strin
 	if ip == "" {
 		return cage.CheckUnknown, "出口 IP 未知"
 	}
+	if ledger, ok := s.deps.Accounts.(core.DedicatedExitLedger); ok && ledger.IsBannedExitIP(ip) {
+		return cage.CheckFailed, fmt.Sprintf("当前出口 IP（%s）曾关联已封禁账号（180 天黑名单隔离），外网已拒绝放行", ip)
+	}
 	s.mu.Lock()
 	cached, ok := s.getLocationLocked(ip)
 	s.mu.Unlock()
@@ -372,11 +384,27 @@ func (s *Service) checkExitPolicy(ctx context.Context, cfg cage.Config, ip strin
 		locPtr = &loc
 	}
 	state, reason := cfg.ExitPolicy.Evaluate(ip, locPtr)
-	if state == cage.CheckPassed && ok && cached.ASN != "" {
-		if s.deps.Prefs != nil && s.deps.Prefs.GetPreferences().BlockHostingASN {
-			if provider, hosting := exitpolicy.ClassifyHostingASN(cached.ASN); hosting {
-				return cage.CheckFailed, fmt.Sprintf("出口属于数据中心或云厂商 ASN（%s · %s），已按「拦截机房 / VPN 出口」规则拦截", cached.ASN, provider)
+	if state == cage.CheckPassed && ok {
+		blockHosting := s.deps.Prefs != nil && s.deps.Prefs.GetPreferences().BlockHostingASN
+		intel := exitpolicy.IPIntel{
+			IP:           cached.IP,
+			CountryCode:  cached.CountryCode,
+			RIRCountry:   cached.RIRCountry,
+			NativeIP:     cached.NativeIP,
+			ASN:          cached.ASN,
+			IsDatacenter: cached.IsDatacenter,
+			IsProxy:      cached.IsProxy,
+			IsVPN:        cached.IsVPN,
+			IsTor:        strings.EqualFold(strings.TrimSpace(cached.CountryCode), "T1"),
+			IsMobile:     cached.IsMobile,
+			RiskScore:    cached.RiskScore,
+			Source:       cached.IntelSource,
+		}
+		if repState, repReason := exitpolicy.EvaluateReputation(intel, cached.ASN, blockHosting); repState != exitpolicy.Passed {
+			if asn := strings.TrimSpace(cached.ASN); asn != "" && !strings.Contains(strings.ToUpper(repReason), "ASN") {
+				repReason = fmt.Sprintf("%s（ASN: %s）", repReason, asn)
 			}
+			return repState, repReason
 		}
 	}
 	return state, reason

@@ -1,8 +1,11 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { apiClient, unwrapApi } from "../../api";
 import { queryKeys } from "../../api/query-client";
 import type { components } from "../../api/schema";
+import { getNativeBrowserBridge } from "../../native-browser";
 import { useActiveQueryClient } from "../../panel-helpers";
+import { useWorkbenchStore } from "../../stores";
 
 export type ArmorModule = components["schemas"]["ArmorModule"];
 export type ArmorReport = components["schemas"]["ArmorReport"];
@@ -19,13 +22,37 @@ export interface UseArmorReportOptions {
 
 export function useArmorReport(enabled: boolean, options?: UseArmorReportOptions) {
   const queryClient = useActiveQueryClient();
+  const windowVisible = useWorkbenchStore((s) => s.windowVisible);
   const poll = options?.poll ?? true;
+
+  // Immediately refresh armor & status telemetry when macOS wakes from sleep
+  // instead of waiting up to 30s for the next background poll.
+  useEffect(() => {
+    if (!enabled || typeof window === "undefined") return undefined;
+    const refreshOnWake = () => {
+      void queryClient.invalidateQueries({ queryKey: armorQueryKey });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.status() });
+    };
+    window.addEventListener("cage-system-wake", refreshOnWake);
+    const bridge = getNativeBrowserBridge();
+    const unsubBridge = bridge?.onStateChange?.((event) => {
+      if (event.type === "host-resume-recheck") {
+        refreshOnWake();
+      }
+    });
+    return () => {
+      window.removeEventListener("cage-system-wake", refreshOnWake);
+      unsubBridge?.();
+    };
+  }, [enabled, queryClient]);
+
   return useQuery<ArmorReport | null>(
     {
       queryKey: armorQueryKey,
       enabled,
       staleTime: 15_000,
-      refetchInterval: enabled && poll ? 30_000 : false,
+      refetchInterval: enabled && poll && windowVisible ? 30_000 : false,
+      refetchIntervalInBackground: false,
       retry: false,
       queryFn: async ({ signal }) => {
         try {

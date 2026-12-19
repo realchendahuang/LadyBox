@@ -36,6 +36,7 @@ export function ToneTabPanel({
     <BaseTabs.Panel
       value={value}
       keepMounted={keepMounted}
+      data-slot="tabs-panel"
       className={toneCn("tone-focus min-w-0 flex-1 outline-none", className)}
     >
       {children}
@@ -114,6 +115,7 @@ export function ToneTabs<T extends string>({
       <LayoutGroup id={tabId}>
         <BaseTabs.Root
           ref={ref}
+          data-slot="tabs"
           value={value}
           orientation={orientation}
           onValueChange={(next) => {
@@ -122,6 +124,7 @@ export function ToneTabs<T extends string>({
           className={rootLayoutClass || undefined}
         >
           <BaseTabs.List
+            data-slot="tabs-list"
             aria-label={resolvedAriaLabel}
             onMouseLeave={() => setHoveredVal(null)}
             className={toneCn(
@@ -140,6 +143,8 @@ export function ToneTabs<T extends string>({
                   key={item.value}
                   value={item.value}
                   disabled={item.disabled}
+                  data-slot="tabs-trigger"
+                  data-state={active ? "active" : "inactive"}
                   onMouseEnter={() => {
                     if (!item.disabled) setHoveredVal(item.value);
                   }}
@@ -193,7 +198,7 @@ export function ToneTabs<T extends string>({
                       layoutDependency={value}
                       transition={springTx}
                       className={toneCn(
-                        "pointer-events-none absolute rounded-full bg-[var(--tone-primary)] shadow-[0_0_8px_color-mix(in_srgb,var(--tone-primary)_35%,transparent)]",
+                        "pointer-events-none absolute rounded-full bg-[var(--tone-accent)]",
                         isVertical
                           ? "top-1.5 right-[-5px] bottom-1.5 w-[2px]"
                           : "right-1 bottom-0 left-1 h-[2px]",
@@ -227,6 +232,7 @@ export function ToneTabs<T extends string>({
     <LayoutGroup id={tabId}>
       <BaseTabs.Root
         ref={ref}
+        data-slot="tabs"
         value={value}
         orientation={orientation}
         onValueChange={(next) => {
@@ -237,6 +243,7 @@ export function ToneTabs<T extends string>({
         className={rootLayoutClass || undefined}
       >
         <BaseTabs.List
+          data-slot="tabs-list"
           aria-label={resolvedAriaLabel}
           onMouseLeave={() => setHoveredVal(null)}
           style={{ fontFamily: "var(--tone-font-sans)" }}
@@ -255,6 +262,8 @@ export function ToneTabs<T extends string>({
                 key={item.value}
                 value={item.value}
                 disabled={item.disabled}
+                data-slot="tabs-trigger"
+                data-state={active ? "active" : "inactive"}
                 onMouseEnter={() => {
                   if (!item.disabled) setHoveredVal(item.value);
                 }}
@@ -266,7 +275,7 @@ export function ToneTabs<T extends string>({
                     ? isSolid
                       ? "text-[var(--tone-ink-on-primary)]"
                       : "text-[var(--tone-ink)]"
-                    : "text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]",
+                    : "text-[var(--tone-ink-secondary)] hover:text-[var(--tone-ink)]",
                   item.disabled ? "cursor-not-allowed opacity-45" : "cursor-pointer",
                   padClass,
                 )}
@@ -301,7 +310,14 @@ export function ToneTabs<T extends string>({
                   {item.icon}
                   <span>{item.label}</span>
                   {item.badge !== undefined && (
-                    <span className="tone-tabular text-[length:var(--tone-text-sm)] opacity-65">
+                    <span
+                      className={toneCn(
+                        "tone-tabular text-[length:var(--tone-text-sm)]",
+                        active && isSolid
+                          ? "text-[var(--tone-ink-on-primary)]/80"
+                          : "text-[var(--tone-ink-muted)]",
+                      )}
+                    >
                       {item.badge}
                     </span>
                   )}

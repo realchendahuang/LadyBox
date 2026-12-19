@@ -1,11 +1,21 @@
+import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
-import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   TONE_ICON_STROKE,
+  ToneButton,
   ToneGlassSurfaceContext,
   ToneGlassTierContext,
-  TonePortal,
   useModalStack,
+  useToneBasePortal,
 } from "./components/tone";
 import { isKeyboardModality, setFocusModality } from "./focus-modality";
 import {
@@ -15,7 +25,6 @@ import {
   TONE_EXIT_TRANSITION,
   TONE_SPRING_FLUID,
 } from "./motion";
-import { BTN_ICON, GLASS_FOOTER, MODAL_SCRIM } from "./panel-ui";
 import { useNativeOverlayMask } from "./stores/native-overlay";
 
 export type ModalSize = "default" | "wide" | "lg" | "xl";
@@ -100,16 +109,24 @@ export function Modal({
   footer,
   anchor,
 }: ModalProps) {
-  const panel = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDivElement | null>(null);
+  const [panelRev, setPanelRev] = useState(0);
+  const setPanelRef = useCallback((node: HTMLDivElement | null) => {
+    const changed = panel.current !== node;
+    panel.current = node;
+    if (changed) setPanelRev((rev) => rev + 1);
+  }, []);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
   useNativeOverlayMask(true);
+  const portal = useToneBasePortal();
   const { isTop, zIndex } = useModalStack(true);
   const isTopRef = useRef(isTop);
   isTopRef.current = isTop;
 
   useLayoutEffect(() => {
+    void panelRev;
     if (!anchor) return undefined;
     const node = panel.current;
     if (!node) return undefined;
@@ -142,15 +159,14 @@ export function Modal({
       window.removeEventListener("resize", position);
       document.removeEventListener("scroll", position, true);
     };
-  }, [anchor]);
+  }, [anchor, panelRev]);
+
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const closedByKeyboardRef = useRef(false);
 
   useEffect(() => {
-    const previous = anchor || (document.activeElement as HTMLElement | null);
-    let closedByKeyboard = false;
-    const panelNode = panel.current;
-    if (panelNode) {
-      findInitialFocusTarget(panelNode, isKeyboardModality()).focus();
-    }
+    previousFocusRef.current = anchor || (document.activeElement as HTMLElement | null);
+    closedByKeyboardRef.current = false;
 
     const isTopModal = () => {
       if (!isTopRef.current) return false;
@@ -175,7 +191,7 @@ export function Modal({
         }
         e.preventDefault();
         e.stopPropagation();
-        closedByKeyboard = true;
+        closedByKeyboardRef.current = true;
         setFocusModality("keyboard");
         closeRef.current?.();
       }
@@ -209,15 +225,23 @@ export function Modal({
     return () => {
       document.removeEventListener("keydown", key, true);
       document.removeEventListener("cage-close-modal", closeEvent);
-      if ((closedByKeyboard || isKeyboardModality()) && previous?.isConnected) {
+      const previous = previousFocusRef.current;
+      if ((closedByKeyboardRef.current || isKeyboardModality()) && previous?.isConnected) {
         previous.focus?.();
       }
     };
   }, [anchor]);
 
+  useEffect(() => {
+    void panelRev;
+    const node = panel.current;
+    if (!node) return;
+    findInitialFocusTarget(node, isKeyboardModality()).focus();
+  }, [panelRev]);
+
   const scrimClasses = anchor
-    ? "modal-scrim anchored-modal-scrim macos-titlebar-no-drag overscroll-contain select-auto fixed inset-0 z-50 flex items-center justify-center p-4 max-[520px]:p-2.5 bg-transparent"
-    : `modal-scrim ${MODAL_SCRIM} macos-titlebar-no-drag overscroll-contain select-auto fixed inset-0 z-50 flex items-center justify-center p-4 max-[520px]:p-2.5`;
+    ? "modal-scrim anchored-modal-scrim macos-titlebar-no-drag overscroll-contain select-auto fixed inset-0 z-[var(--tone-z-modal)] flex items-center justify-center p-4 max-[520px]:p-2.5 bg-transparent"
+    : "modal-scrim tone-modal-scrim bg-[var(--tone-scrim)] macos-titlebar-no-drag overscroll-contain select-auto fixed inset-0 z-[var(--tone-z-modal)] flex items-center justify-center p-4 max-[520px]:p-2.5";
 
   const resolvedSize: ModalSize = size ?? (wide ? "wide" : "default");
   const isLargeModal = resolvedSize === "lg" || resolvedSize === "xl";
@@ -234,14 +258,13 @@ export function Modal({
 
   const panelClasses = [
     "modal tn-prose-cjk tone-glass-floating tone-focus relative flex flex-col border text-[var(--tone-ink)] overflow-visible focus:outline-none focus-visible:shadow-[var(--tone-shadow-focus)]",
-    anchor ? "tone-chrome-glass" : "tone-chrome-glass-elevated",
     sizeClass,
     compact ? "compact" : "",
     anchor
-      ? "fixed w-[min(296px,calc(100vw-16px))] max-h-[calc(100dvh-16px)] rounded-[22px]"
+      ? "fixed w-[min(296px,calc(100vw-16px))] max-h-[calc(100dvh-16px)] rounded-[var(--tone-radius-xl)]"
       : isLargeModal
-        ? "max-h-[calc(100dvh-36px)] rounded-[32px]"
-        : "max-h-[calc(100dvh-32px)] rounded-[32px]",
+        ? "max-h-[calc(100dvh-36px)] rounded-[var(--tone-radius-xl)]"
+        : "max-h-[calc(100dvh-32px)] rounded-[var(--tone-radius-xl)]",
     seamless
       ? "[&_.modal-body]:flex-1 [&_.modal-body]:min-h-0 [&_.modal-body]:px-6 [&_.modal-body]:pt-2 [&_.modal-body]:pb-3 [&_.modal-body]:overflow-auto [&_.modal-body>p]:leading-[1.6] [&_.modal-body>p]:text-[length:var(--tone-text-base)] [&_.modal-body>p]:text-[var(--tone-ink)] [&_.modal-body>p]:m-0"
       : isLargeModal
@@ -258,14 +281,14 @@ export function Modal({
     anchor
       ? {
           position: "fixed",
-          "--tone-parent-radius": "22px",
+          "--tone-parent-radius": "var(--tone-radius-xl)",
           "--tone-parent-pad": "8px",
-          "--tone-radius-concentric": "14px",
+          "--tone-radius-concentric": "calc(var(--tone-radius-xl) - 8px)",
         }
       : {
-          "--tone-parent-radius": "32px",
-          "--tone-parent-pad": "12px",
-          "--tone-radius-concentric": "20px",
+          "--tone-parent-radius": "var(--tone-radius-xl)",
+          "--tone-parent-pad": "8px",
+          "--tone-radius-concentric": "calc(var(--tone-radius-xl) - 8px)",
         }
   ) as CSSProperties & Record<string, string>;
 
@@ -275,106 +298,144 @@ export function Modal({
       ? "modal-content flex-1 min-h-0 flex flex-col overflow-hidden [&:not(:has(.modal-body))]:overflow-auto [&:not(:has(.modal-body))]:px-6 [&:not(:has(.modal-body))]:pt-2 [&:not(:has(.modal-body))]:pb-3"
       : "modal-content flex-1 min-h-0 flex flex-col overflow-hidden [&:not(:has(.modal-body))]:overflow-auto [&:not(:has(.modal-body))]:px-5 [&:not(:has(.modal-body))]:py-[18px]";
 
-  const modalContent = (
-    <m.div
-      className={scrimClasses}
-      style={zIndex > 50 ? { zIndex } : undefined}
-      data-macos-no-drag="true"
-      initial={anchor ? false : { opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0, transition: TONE_EXIT_TRANSITION }}
-      transition={{ duration: 0.16, ease: TONE_EASE_OUT }}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose?.();
-      }}
-    >
-      <m.section
-        ref={panel}
-        tabIndex={-1}
-        style={panelRadiusStyle}
-        data-tone-modal-stack="true"
-        data-tone-glass-surface="true"
-        data-tone-glass-tier="floating"
-        className={panelClasses}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        initial={anchor ? false : { opacity: 0, scale: 0.965, y: 8 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={
-          anchor
-            ? { opacity: 0, scale: 0.97, y: -4, transition: TONE_EXIT_TRANSITION }
-            : { opacity: 0, scale: 0.97, y: 6, transition: TONE_EXIT_TRANSITION }
-        }
-        transition={TONE_SPRING_FLUID}
+  return (
+    <>
+      <span ref={portal.probeRef} style={{ display: "none" }} aria-hidden="true" />
+      <BaseDialog.Root
+        open
+        modal={false}
+        disablePointerDismissal
+        onOpenChange={(_next, details) => {
+          details.cancel();
+        }}
       >
-        <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[inherit]">
-          <ToneGlassSurfaceContext.Provider value={true}>
-            <ToneGlassTierContext.Provider value="floating">
-              <header
-                className={
-                  anchor
-                    ? "modal-head flex min-h-[36px] flex-none items-center justify-between px-3 pt-2 pb-1"
-                    : seamless
-                      ? "modal-head flex flex-none items-center justify-between px-6 pt-5 pb-2"
-                      : isLargeModal
-                        ? "modal-head flex h-[56px] flex-none items-center justify-between border-b border-[var(--tone-border)] px-6"
-                        : "modal-head flex h-[52px] flex-none items-center justify-between border-b border-[var(--tone-border)] px-5"
-                }
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <h2
-                    className={
+        <BaseDialog.Portal container={portal.container}>
+          <div
+            data-tone-portal-layer="true"
+            {...portal.attrs}
+            className={portal.className || undefined}
+            style={{
+              display: "contents",
+              ...(portal.inlineVars as CSSProperties),
+            }}
+          >
+            <BaseDialog.Viewport
+              render={
+                <m.div
+                  initial={anchor ? false : { opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0, transition: TONE_EXIT_TRANSITION }}
+                  transition={{ duration: 0.16, ease: TONE_EASE_OUT }}
+                />
+              }
+              className={scrimClasses}
+              style={zIndex > 50 ? { zIndex } : undefined}
+              data-macos-no-drag="true"
+              onMouseDown={(e) => {
+                if (e.target === e.currentTarget) onClose?.();
+              }}
+            >
+              <BaseDialog.Popup
+                ref={setPanelRef}
+                initialFocus={false}
+                finalFocus={false}
+                render={
+                  <m.section
+                    initial={anchor ? false : { opacity: 0, scale: 0.965, y: 8 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={
                       anchor
-                        ? "m-0 truncate text-[length:var(--tone-text-caption)] leading-[1.3] font-semibold text-[var(--tone-ink)]"
-                        : seamless
-                          ? "m-0 truncate font-sans text-[length:var(--tone-text-xl)] leading-[1.3] font-semibold tracking-[-0.025em] text-[var(--tone-ink)]"
-                          : "m-0 truncate font-sans text-[length:var(--tone-text-lg)] leading-[1.3] font-semibold tracking-[-0.02em] text-[var(--tone-ink)]"
+                        ? { opacity: 0, scale: 0.97, y: -4, transition: TONE_EXIT_TRANSITION }
+                        : { opacity: 0, scale: 0.97, y: 6, transition: TONE_EXIT_TRANSITION }
                     }
-                  >
-                    {title}
-                  </h2>
-                  {headerExtra && (
-                    <div className="flex shrink-0 items-center gap-2">{headerExtra}</div>
-                  )}
+                    transition={TONE_SPRING_FLUID}
+                  />
+                }
+                tabIndex={-1}
+                style={panelRadiusStyle}
+                data-slot="dialog"
+                data-tone-modal-stack="true"
+                data-tone-glass-surface="true"
+                data-tone-glass-tier="floating"
+                className={panelClasses}
+                aria-modal="true"
+                aria-label={title}
+              >
+                <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[inherit]">
+                  <ToneGlassSurfaceContext.Provider value={true}>
+                    <ToneGlassTierContext.Provider value="floating">
+                      <header
+                        className={
+                          anchor
+                            ? "modal-head flex min-h-[36px] flex-none items-center justify-between px-3 pt-2 pb-1"
+                            : seamless
+                              ? "modal-head flex flex-none items-center justify-between px-6 pt-5 pb-2"
+                              : isLargeModal
+                                ? "modal-head flex h-[56px] flex-none items-center justify-between border-b border-[var(--tone-border)] px-6"
+                                : "modal-head flex h-[52px] flex-none items-center justify-between border-b border-[var(--tone-border)] px-5"
+                        }
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <BaseDialog.Title
+                            className={
+                              anchor
+                                ? "m-0 truncate text-[length:var(--tone-text-caption)] leading-[1.3] font-semibold text-[var(--tone-ink)]"
+                                : seamless
+                                  ? "m-0 truncate font-sans text-[length:var(--tone-text-xl)] leading-[1.3] font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)]"
+                                  : "m-0 truncate font-sans text-[length:var(--tone-text-lg)] leading-[1.3] font-semibold tracking-[var(--tone-tracking-heading)] text-[var(--tone-ink)]"
+                            }
+                          >
+                            {title}
+                          </BaseDialog.Title>
+                          {headerExtra && (
+                            <div className="flex shrink-0 items-center gap-2">{headerExtra}</div>
+                          )}
+                        </div>
+                        {onClose && (
+                          <BaseDialog.Close
+                            render={
+                              <ToneButton
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                data-modal-close="true"
+                                className="close-modal rounded-full text-[var(--tone-ink-secondary)] hover:enabled:text-[var(--tone-ink)]"
+                                aria-label="关闭面板"
+                                onClick={onClose}
+                              />
+                            }
+                          >
+                            <X
+                              size={seamless ? 16 : 15}
+                              strokeWidth={TONE_ICON_STROKE}
+                              absoluteStrokeWidth
+                              aria-hidden="true"
+                            />
+                          </BaseDialog.Close>
+                        )}
+                      </header>
+                      <div className={contentWrapperClasses}>{children}</div>
+                      {footer && (
+                        <footer
+                          className={
+                            anchor
+                              ? "modal-footer flex flex-none items-center justify-end gap-2 border-t border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-3 py-2 [&_button]:text-sm"
+                              : seamless
+                                ? "modal-footer flex flex-none items-center justify-end gap-2.5 bg-transparent px-6 pt-2 pb-5 max-[520px]:flex-wrap max-[520px]:px-4 max-[520px]:pb-4 [&_.save-note]:max-w-[58%] [&_.save-note]:flex-1 [&_.save-note]:text-xs [&_.save-note]:text-[var(--tone-ink-muted)] max-[520px]:[&_.save-note]:max-w-full max-[520px]:[&_.save-note]:basis-full"
+                                : "modal-footer flex flex-none items-center justify-end gap-2 border-t border-[var(--tone-border)] bg-[var(--tone-bg-subtle)] px-5 py-3.5 max-[520px]:flex-wrap max-[520px]:px-3 max-[520px]:py-2 [&_.save-note]:max-w-[58%] [&_.save-note]:flex-1 [&_.save-note]:text-xs [&_.save-note]:text-[var(--tone-ink-muted)] max-[520px]:[&_.save-note]:max-w-full max-[520px]:[&_.save-note]:basis-full [&_button]:text-sm"
+                          }
+                        >
+                          {footer}
+                        </footer>
+                      )}
+                    </ToneGlassTierContext.Provider>
+                  </ToneGlassSurfaceContext.Provider>
                 </div>
-                {onClose && (
-                  <button
-                    type="button"
-                    data-modal-close="true"
-                    className={`${BTN_ICON} close-modal text-[var(--tone-ink-muted)] hover:enabled:text-[var(--tone-ink)]`}
-                    aria-label="关闭面板"
-                    onClick={onClose}
-                  >
-                    <X
-                      size={seamless ? 16 : 15}
-                      strokeWidth={TONE_ICON_STROKE}
-                      absoluteStrokeWidth
-                      aria-hidden="true"
-                    />
-                  </button>
-                )}
-              </header>
-              <div className={contentWrapperClasses}>{children}</div>
-              {footer && (
-                <footer
-                  className={
-                    anchor
-                      ? `modal-footer ${GLASS_FOOTER} flex flex-none items-center justify-end gap-2 px-3 py-2 [&_button]:text-sm`
-                      : seamless
-                        ? "modal-footer flex flex-none items-center justify-end gap-2.5 bg-transparent px-6 pt-2 pb-5 max-[520px]:flex-wrap max-[520px]:px-4 max-[520px]:pb-4 [&_.save-note]:max-w-[58%] [&_.save-note]:flex-1 [&_.save-note]:text-xs [&_.save-note]:text-[var(--tone-ink-muted)] max-[520px]:[&_.save-note]:max-w-full max-[520px]:[&_.save-note]:basis-full"
-                        : `modal-footer ${GLASS_FOOTER} flex flex-none items-center justify-end gap-2 px-5 py-3.5 max-[520px]:flex-wrap max-[520px]:px-3 max-[520px]:py-2 [&_.save-note]:max-w-[58%] [&_.save-note]:flex-1 [&_.save-note]:text-xs [&_.save-note]:text-[var(--tone-ink-muted)] max-[520px]:[&_.save-note]:max-w-full max-[520px]:[&_.save-note]:basis-full [&_button]:text-sm`
-                  }
-                >
-                  {footer}
-                </footer>
-              )}
-            </ToneGlassTierContext.Provider>
-          </ToneGlassSurfaceContext.Provider>
-        </div>
-      </m.section>
-    </m.div>
+              </BaseDialog.Popup>
+            </BaseDialog.Viewport>
+          </div>
+        </BaseDialog.Portal>
+      </BaseDialog.Root>
+    </>
   );
-
-  return <TonePortal>{modalContent}</TonePortal>;
 }

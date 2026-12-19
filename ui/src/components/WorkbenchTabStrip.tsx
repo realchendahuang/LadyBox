@@ -1,10 +1,9 @@
 import { Columns2, Copy, EyeOff, Maximize2, Plus, RefreshCw, X, XCircle } from "lucide-react";
 import { type WheelEvent as ReactWheelEvent, useRef } from "react";
 import { BrowserTabFavicon } from "../features/browser/BrowserTabFavicon";
-import { BTN_ICON } from "../panel-ui";
 import type { BrowserDisplayMode } from "../stores/ide";
 import type { WorkspaceTab } from "../stores/workspace";
-import { TONE_ICON_STROKE, ToneContextMenu, type ToneDropdownMenuItem } from "./tone";
+import { TONE_ICON_STROKE, ToneButton, ToneContextMenu, type ToneDropdownMenuItem } from "./tone";
 import { WarmRayMark } from "./WarmRayMark";
 
 export interface WorkbenchTabStripProps {
@@ -166,18 +165,21 @@ export function WorkbenchTabStrip({
   return (
     <div className="workbench-tab-strip flex h-full min-w-0 flex-1 items-center gap-1 pr-2 pl-1">
       {/* Pinned Workspace Tab */}
-      <button
-        type="button"
+      <ToneButton
+        variant="ghost"
+        size="xs"
         role="tab"
+        data-slot="tabs-trigger"
+        data-state={workspaceActive ? "active" : "inactive"}
         aria-selected={workspaceActive}
         aria-label={`工作区 ${projectLabel || "Claude"}`}
         title={isFullBrowser ? "切回工作区" : `当前工作区：${projectLabel || "Claude"}`}
         data-macos-no-drag="true"
         onClick={onSelectWorkspace}
-        className={`macos-titlebar-no-drag tone-press tone-focus group inline-flex h-[26px] max-w-[144px] shrink-0 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 rounded-[var(--tone-radius-sm)] border-0 px-2 text-xs whitespace-nowrap transition-[background-color,color] duration-[var(--tone-dur-instant)] focus-visible:shadow-[var(--tone-shadow-focus)] focus-visible:outline-none ${
+        className={`macos-titlebar-no-drag tone-tabs-trigger group relative h-[26px] min-h-[26px] max-w-[144px] shrink-0 justify-start gap-1.5 rounded-[var(--tone-radius-sm)] border-0 px-2 text-xs whitespace-nowrap transition-[transform,background-color,color] duration-[120ms] ease-[var(--tone-ease-out)] ${
           workspaceActive
-            ? "bg-[var(--tone-bg-active)] font-medium text-[var(--tone-ink)]"
-            : "bg-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
+            ? "bg-[var(--tone-bg-active)] font-medium text-[var(--tone-ink)] after:pointer-events-none after:absolute after:inset-x-2 after:bottom-0 after:h-[1.5px] after:rounded-[var(--tone-radius-pill)] after:bg-[var(--tone-accent)]"
+            : "bg-transparent font-normal text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
         }`}
       >
         <WarmRayMark
@@ -185,18 +187,20 @@ export function WorkbenchTabStrip({
           className={
             workspaceActive
               ? "shrink-0 text-[var(--tone-accent)]"
-              : "shrink-0 text-[var(--tone-ink-muted)] transition-colors group-hover:text-[var(--tone-accent)]"
+              : "shrink-0 text-[var(--tone-ink-muted)] transition-colors duration-[120ms] group-hover:text-[var(--tone-accent)]"
           }
         />
         <span className="truncate">{projectLabel || "工作区"}</span>
         {isSplitMode && (
-          <span
-            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--tone-accent)]/80"
-            title="与浏览器分屏并排"
+          <Columns2
+            size={12}
+            strokeWidth={TONE_ICON_STROKE}
+            absoluteStrokeWidth
+            className="shrink-0 text-[var(--tone-accent)]"
             aria-hidden="true"
           />
         )}
-      </button>
+      </ToneButton>
 
       {browserTabs.length > 0 && (
         <span
@@ -215,7 +219,6 @@ export function WorkbenchTabStrip({
       >
         {browserTabs.map((tab) => {
           const isCurrentTab = browserActive && tab.id === resolvedActiveBrowserId;
-          const isLastSelected = !browserActive && tab.id === resolvedActiveBrowserId;
           const tabLabel = formatTabTitle(tab);
           const tabTooltip = tab.login
             ? `隔离登录会话 · ${tabLabel}`
@@ -230,15 +233,19 @@ export function WorkbenchTabStrip({
               <div
                 role="presentation"
                 data-macos-no-drag="true"
+                data-state={isCurrentTab ? "active" : "inactive"}
                 className={`macos-titlebar-no-drag group relative inline-flex h-[26px] max-w-[168px] min-w-[68px] shrink-0 items-center overflow-hidden rounded-[var(--tone-radius-sm)] border-0 transition-[background-color,color] duration-[var(--tone-dur-instant)] ${
                   isCurrentTab
                     ? "bg-[var(--tone-bg-active)] font-medium text-[var(--tone-ink)]"
                     : "bg-transparent text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
                 }`}
               >
-                <button
-                  type="button"
+                <ToneButton
+                  variant="ghost"
+                  size="xs"
                   role="tab"
+                  data-slot="tabs-trigger"
+                  data-state={isCurrentTab ? "active" : "inactive"}
                   aria-selected={isCurrentTab}
                   title={tabTooltip}
                   onClick={() => onSelectBrowserTab(tab.id)}
@@ -249,38 +256,41 @@ export function WorkbenchTabStrip({
                       onCloseBrowserTab(tab);
                     }
                   }}
-                  className="tone-focus inline-flex h-full min-w-0 flex-1 cursor-[var(--control-cursor,pointer)] items-center gap-1.5 border-0 bg-transparent pr-1 pl-2 text-left text-xs text-inherit focus-visible:outline-none"
+                  className={`tone-tabs-trigger h-full min-h-0 min-w-0 flex-1 justify-start gap-1.5 rounded-none border-0 bg-transparent pr-1 pl-2 text-left text-xs text-inherit transition-[transform,color] duration-[120ms] ease-[var(--tone-ease-out)] hover:bg-transparent ${
+                    isCurrentTab ? "font-medium" : "font-normal"
+                  }`}
                 >
                   <BrowserTabFavicon tab={tab} size={13} />
                   <span className="truncate">{tabLabel}</span>
-                  {isLastSelected && (
-                    <span
-                      className="h-1 w-1 shrink-0 rounded-full bg-[var(--tone-ink-faint)]"
-                      aria-hidden="true"
-                    />
-                  )}
-                </button>
-                <button
-                  type="button"
+                </ToneButton>
+                <ToneButton
+                  variant="ghost"
+                  size="icon-sm"
                   aria-label={`关闭标签页 ${tabLabel}`}
                   title="关闭标签页"
                   onClick={(event) => {
                     event.stopPropagation();
                     onCloseBrowserTab(tab);
                   }}
-                  className={`tone-focus mr-1 inline-flex h-[18px] w-[18px] shrink-0 cursor-[var(--control-cursor,pointer)] items-center justify-center rounded-[4px] border-0 bg-transparent text-[var(--tone-ink-muted)] transition-opacity duration-[60ms] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)] ${
+                  className={`mr-1 h-[18px] min-h-[18px] w-[18px] shrink-0 rounded-[var(--tone-radius-sm)] border-0 bg-transparent text-[var(--tone-ink-muted)] transition-[transform,opacity,background-color,color] duration-[120ms] ease-[var(--tone-ease-out)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)] ${
                     isCurrentTab
-                      ? "opacity-70 hover:opacity-100"
-                      : "opacity-0 group-hover:opacity-75 hover:opacity-100 focus-visible:opacity-100"
+                      ? "opacity-100"
+                      : "opacity-0 group-hover:opacity-100 hover:opacity-100 focus-visible:opacity-100"
                   }`}
                 >
                   <X
-                    size={10.5}
+                    size={12}
                     strokeWidth={TONE_ICON_STROKE}
                     absoluteStrokeWidth
                     aria-hidden="true"
                   />
-                </button>
+                </ToneButton>
+                {isCurrentTab && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-2 bottom-0 h-[1.5px] rounded-[var(--tone-radius-pill)] bg-[var(--tone-accent)]"
+                  />
+                )}
               </div>
             </ToneContextMenu>
           );
@@ -288,16 +298,17 @@ export function WorkbenchTabStrip({
       </div>
 
       {/* New Browser Tab (+) button right next to tabs */}
-      <button
-        type="button"
+      <ToneButton
+        variant="ghost"
+        size="icon-sm"
         data-macos-no-drag="true"
         onClick={onNewBrowserTab}
         aria-label="新建浏览器标签页"
         title="新建标签页 ⌘T"
-        className={`${BTN_ICON} macos-titlebar-no-drag h-[26px] min-h-[26px] w-[26px] shrink-0 rounded-[var(--tone-radius-sm)] border-0 text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]`}
+        className="macos-titlebar-no-drag h-[26px] min-h-[26px] w-[26px] shrink-0 rounded-[var(--tone-radius-sm)] text-[var(--tone-ink-muted)] hover:text-[var(--tone-ink)]"
       >
         <Plus size={13.5} strokeWidth={TONE_ICON_STROKE} absoluteStrokeWidth aria-hidden="true" />
-      </button>
+      </ToneButton>
 
       {/* Remaining flexible spacer stays natively draggable for macOS titlebar window movement */}
       <div className="h-full min-w-[16px] flex-1" aria-hidden="true" />

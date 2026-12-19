@@ -1,6 +1,6 @@
 import { Globe2 } from "lucide-react";
-import { type KeyboardEvent as ReactKeyboardEvent, useId } from "react";
-import { ToneButton, ToneInput, ToneSwitch } from "./components/tone";
+import { memo, type KeyboardEvent as ReactKeyboardEvent, useId } from "react";
+import { ToneButton, ToneInput, ToneSelect, ToneSwitch } from "./components/tone";
 import { SettingsRow } from "./features/settings/SettingsPrimitives";
 import { InlineSelect } from "./inline-select";
 import { isImeComposing, SECTION_HEADING, SECTION_TITLE } from "./panel-helpers";
@@ -44,7 +44,7 @@ export interface ExitPolicyFieldsProps {
 }
 
 /** Form fields for configuring static vs. geographic dynamic exit-IP safety rules. */
-export function ExitPolicyFields({
+export const ExitPolicyFields = memo(function ExitPolicyFields({
   value,
   onChange,
   observation,
@@ -95,14 +95,12 @@ export function ExitPolicyFields({
               <span className="inline-flex flex-wrap items-center gap-1.5">
                 {locationSummary && <span>{locationSummary}</span>}
                 {shown.ip && (
-                  <code className="tone-tabular rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-subtle)] px-1.5 py-px font-mono text-xs text-[var(--tone-ink)] tabular-nums select-text">
+                  <code className="tone-tabular rounded-[var(--tone-radius-sm)] bg-[var(--tone-bg-subtle)] px-1.5 py-px font-mono text-xs text-[var(--tone-ink)] tabular-nums select-text">
                     {shown.ip}
                   </code>
                 )}
               </span>
-            ) : (
-              "检测当前代理的真实出口 IP 与地理位置，用于校验或自动填入下方规则"
-            )
+            ) : undefined
           }
         >
           <div className="flex flex-wrap items-center gap-1">
@@ -157,20 +155,28 @@ export function ExitPolicyFields({
           <>
             <SettingsRow
               label="允许范围"
-              meta="出口 IP 超出所选地理范围时自动暂停隔离环境外网，防止账号地区飘移"
+              meta={
+                policy.scope === "any"
+                  ? "已关闭跨国飘移拦截，出口切至他国不会自动暂停外网"
+                  : "出口 IP 超出所选地理范围时自动暂停隔离环境外网，防止账号地区飘移"
+              }
               responsiveStack
             >
-              <InlineSelect
-                aria-label="动态 IP 的允许范围"
+              <ToneSelect
+                size="sm"
+                mobileSheet={false}
+                ariaLabel="动态 IP 的允许范围"
                 value={policy.scope}
-                className="w-full text-sm @[640px]:w-[196px]"
+                className="w-full @[640px]:w-[196px]"
+                triggerClassName="text-sm"
+                options={[
+                  { value: "city", label: "同一城市" },
+                  { value: "region", label: "同一州 / 省" },
+                  { value: "country", label: "同一国家 / 地区" },
+                  { value: "any", label: "不限地区" },
+                ]}
                 onValueChange={(next) => update("scope", next)}
-              >
-                <option value="city">同一城市</option>
-                <option value="region">同一州 / 省</option>
-                <option value="country">同一国家 / 地区</option>
-                <option value="any">不限地区</option>
-              </InlineSelect>
+              />
             </SettingsRow>
 
             {policy.scope !== "any" && (
@@ -231,7 +237,7 @@ export function ExitPolicyFields({
   return (
     <>
       <div className={`${SECTION_TITLE} mb-3 pb-2`}>
-        <h3 className={`${SECTION_HEADING} text-md font-medium`}>IP 变化规则</h3>
+        <h3 className={`${SECTION_HEADING} text-sm font-medium`}>IP 变化规则</h3>
       </div>
       <div className="probe-line mt-1.5 mb-2.5 flex flex-wrap items-center gap-1.5">
         <ToneButton
@@ -256,7 +262,7 @@ export function ExitPolicyFields({
           <strong className="font-medium text-[var(--tone-ink)]">
             {[shown.country, shown.region, shown.city].filter(Boolean).join(" · ")}
           </strong>
-          <code className="tone-tabular rounded-[var(--tone-radius-xs)] bg-[var(--tone-bg-surface)] px-[5px] py-px font-mono text-xs tabular-nums select-text">
+          <code className="tone-tabular rounded-[var(--tone-radius-sm)] bg-[var(--tone-bg-surface)] px-[5px] py-px font-mono text-xs tabular-nums select-text">
             {shown.ip}
           </code>
           <small className="tone-tabular ml-auto font-sans text-xs text-[var(--tone-ink-muted)] tabular-nums">
@@ -301,16 +307,24 @@ export function ExitPolicyFields({
           <div className="field-row grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <div className="mb-3 flex flex-col gap-[5px] text-sm font-medium text-[var(--tone-ink)]">
               <span>动态 IP 的允许范围</span>
-              <InlineSelect
-                aria-label="动态 IP 的允许范围"
+              <ToneSelect
+                size="sm"
+                mobileSheet={false}
+                ariaLabel="动态 IP 的允许范围"
                 value={policy.scope}
+                options={[
+                  { value: "city", label: "同一城市" },
+                  { value: "region", label: "同一州 / 省" },
+                  { value: "country", label: "同一国家 / 地区" },
+                  { value: "any", label: "不限地区（受限国家 / 地区除外）" },
+                ]}
                 onValueChange={(next) => update("scope", next)}
-              >
-                <option value="city">同一城市</option>
-                <option value="region">同一州 / 省</option>
-                <option value="country">同一国家 / 地区</option>
-                <option value="any">不限地区（受限国家 / 地区除外）</option>
-              </InlineSelect>
+              />
+              {policy.scope === "any" && (
+                <small className="font-normal text-[var(--tone-warning-ink)]">
+                  已关闭跨国飘移拦截，存在异地切换风险
+                </small>
+              )}
             </div>
             {policy.scope !== "any" && (
               <div className="mb-3 flex flex-col gap-[5px] text-sm font-medium text-[var(--tone-ink)]">
@@ -364,4 +378,4 @@ export function ExitPolicyFields({
       )}
     </>
   );
-}
+});

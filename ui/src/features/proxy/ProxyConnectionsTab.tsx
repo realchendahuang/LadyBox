@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowUp, ShieldAlert, ShieldCheck, ShieldOff } from "lucide-react";
+import { memo } from "react";
 import {
   ToneBadge,
   type ToneBadgeTone,
@@ -107,7 +108,11 @@ const CLUSTER_META: Record<
 };
 
 /** Displays live anti-leak domain radar, EgressGate block counters, throughput rates, and active proxied connections. */
-export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnectionsTabProps) {
+export const ProxyConnectionsTab = memo(function ProxyConnectionsTab({
+  connections,
+  rates,
+  status,
+}: ProxyConnectionsTabProps) {
   const gate = (
     status as
       | {
@@ -180,7 +185,7 @@ export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnect
           decimals={0}
           icon={<ShieldOff size={14} strokeWidth={1.5} aria-hidden="true" />}
           status={
-            <ToneBadge tone={gate?.mode === "open" ? "success" : "warning"} dot>
+            <ToneBadge tone={gate?.mode === "open" ? "success" : "warning"}>
               {gate?.mode === "open" ? "已放行" : "已保护"}
             </ToneBadge>
           }
@@ -225,7 +230,7 @@ export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnect
                   <span className="truncate text-xs text-[var(--tone-ink-muted)]">
                     {meta.label}
                   </span>
-                  <ToneBadge tone={meta.badgeTone} dot>
+                  <ToneBadge tone={meta.badgeTone}>
                     <ToneRollingNumber value={stat.count} decimals={0} />
                   </ToneBadge>
                 </div>
@@ -259,9 +264,7 @@ export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnect
               return (
                 <ToneTableRow key={conn.id} className="proxy-connection">
                   <ToneTableCell>
-                    <ToneBadge tone={meta.badgeTone} dot>
-                      {meta.badge}
-                    </ToneBadge>
+                    <ToneBadge tone={meta.badgeTone}>{meta.badge}</ToneBadge>
                   </ToneTableCell>
                   <ToneTableCell className="max-w-[260px] truncate font-mono text-xs text-[var(--tone-ink)]">
                     {conn.host}:{conn.port}
@@ -286,4 +289,4 @@ export function ProxyConnectionsTab({ connections, rates, status }: ProxyConnect
       )}
     </>
   );
-}
+});

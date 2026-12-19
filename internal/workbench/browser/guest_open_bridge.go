@@ -52,7 +52,7 @@ func StartGuestOpenBridge(s *Service, logger *slog.Logger) (*GuestOpenBridge, er
 		Handler:           b,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      20 * time.Second,
+		WriteTimeout:      35 * time.Second,
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    8192,
 	}
@@ -160,7 +160,7 @@ func (b *GuestOpenBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 
 	switch r.URL.Path {
@@ -179,9 +179,29 @@ func (b *GuestOpenBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"error":"invalid account_id"}`)
 			return
 		}
+		loginTrimmed := strings.TrimSpace(payload.Login)
+		resolvedAcct := acctID
+		if resolvedAcct == "" && core.ValidClaudeID(loginTrimmed) && loginTrimmed != defaultDesktopLoginSentinel {
+			resolvedAcct = loginTrimmed
+		}
+		// Prefer closing Claude CLI OAuth completely inside the VM's clean zero-CDP
+		// Firefox Secure Login Pod within the exact same account netns so
+		// http://localhost:<port>/callback hits claude auth login over VM loopback.
+		if b.service.CanUseSecureLogin() {
+			if st, handled, err := b.service.OpenSecureLoginForOAuth(ctx, resolvedAcct, strings.TrimSpace(payload.URL), loginTrimmed); handled && err == nil {
+				w.WriteHeader(http.StatusOK)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"ok":         true,
+					"mode":       "secure-login",
+					"phase":      st.Phase,
+					"account_id": st.AccountID,
+				})
+				return
+			}
+		}
 		fwdMap := map[string]string{
 			"url":   strings.TrimSpace(payload.URL),
-			"login": strings.TrimSpace(payload.Login),
+			"login": loginTrimmed,
 		}
 		if acctID != "" {
 			fwdMap["account_id"] = acctID
@@ -197,11 +217,24 @@ func (b *GuestOpenBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(data)
 		return
 	case "/login-finish":
+		loginTrimmed := strings.TrimSpace(payload.Login)
+		acctID := strings.TrimSpace(payload.AccountID)
+		if acctID != "" && acctID != "default" && !core.ValidClaudeID(acctID) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"invalid account_id"}`)
+			return
+		}
+		secureCompleted := b.service.MarkSecureLoginOAuthCompleted(acctID, loginTrimmed)
 		fwdBody, _ := json.Marshal(map[string]string{
-			"login": strings.TrimSpace(payload.Login),
+			"login": loginTrimmed,
 		})
 		data, err := b.service.GuestAPI(ctx, http.MethodPost, "/login-finish", fwdBody)
 		if err != nil {
+			if secureCompleted {
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, `{"ok":true,"oauth_completed":true}`)
+				return
+			}
 			w.WriteHeader(http.StatusBadGateway)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 			return
@@ -215,9 +248,19 @@ func (b *GuestOpenBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"error":"Only HTTP(S) URLs without credentials are accepted"}`)
 			return
 		}
-		fwdBody, _ := json.Marshal(map[string]any{
+		acctID := strings.TrimSpace(payload.AccountID)
+		if acctID != "" && acctID != "default" && !core.ValidClaudeID(acctID) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"invalid account_id"}`)
+			return
+		}
+		fwdMap := map[string]any{
 			"url": strings.TrimSpace(payload.URL),
-		})
+		}
+		if acctID != "" {
+			fwdMap["account_id"] = acctID
+		}
+		fwdBody, _ := json.Marshal(fwdMap)
 		data, err := b.service.GuestAPI(ctx, http.MethodPost, "/new", fwdBody)
 		if err != nil {
 			w.WriteHeader(http.StatusBadGateway)

@@ -33,6 +33,7 @@ export function useBoxResources(
           "GET",
         )) as EnvironmentResources,
       refetchInterval: pollLive ? (wsConnected ? 10_000 : 5000) : false,
+      refetchIntervalInBackground: false,
       retry: false,
     },
     activeQueryClient,

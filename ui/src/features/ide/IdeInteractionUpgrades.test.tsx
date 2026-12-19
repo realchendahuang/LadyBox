@@ -216,37 +216,48 @@ describe("7-Feature Claude Interaction Upgrades", () => {
     expect(screen.getByRole("status", { name: "运行中" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "已完成" })).toBeInTheDocument();
 
-    // Gate pulsing animation off when windowVisible becomes false,
+    // Gate running spinner animation off when windowVisible becomes false,
     // or when occluded by Settings or Status (managementPage); duplicate sidebar companion card is removed
     expect(screen.queryByRole("button", { name: "LadyBox 迷你伴侣" })).toBeNull();
-    expect(screen.getByRole("status", { name: "运行中" }).className).toContain("animate-pulse");
+    const expectRunningAnimated = (active: boolean) => {
+      const status = screen.getByRole("status", { name: "运行中" });
+      expect(status).toHaveAttribute("data-pulse", active ? "true" : "false");
+      const spinner = status.querySelector("[data-slot='spinner']");
+      expect(spinner).not.toBeNull();
+      if (active) {
+        expect(spinner?.getAttribute("class") ?? "").toContain("tone-spinner");
+      } else {
+        expect(spinner?.getAttribute("class") ?? "").not.toContain("tone-spinner");
+      }
+    };
+    expectRunningAnimated(true);
 
     act(() => {
       useWorkbenchStore.getState().setWindowVisible(false);
     });
-    expect(screen.getByRole("status", { name: "运行中" }).className).not.toContain("animate-pulse");
+    expectRunningAnimated(false);
     act(() => {
       useWorkbenchStore.getState().setWindowVisible(true);
     });
-    expect(screen.getByRole("status", { name: "运行中" }).className).toContain("animate-pulse");
+    expectRunningAnimated(true);
 
     act(() => {
       useWorkbenchStore.getState().openSettings("network");
     });
-    expect(screen.getByRole("status", { name: "运行中" }).className).not.toContain("animate-pulse");
+    expectRunningAnimated(false);
     act(() => {
       useWorkbenchStore.getState().closeSettings();
     });
-    expect(screen.getByRole("status", { name: "运行中" }).className).toContain("animate-pulse");
+    expectRunningAnimated(true);
 
     act(() => {
       useWorkbenchStore.getState().setManagementPage("box-status");
     });
-    expect(screen.getByRole("status", { name: "运行中" }).className).not.toContain("animate-pulse");
+    expectRunningAnimated(false);
     act(() => {
       useWorkbenchStore.getState().setManagementPage("");
     });
-    expect(screen.getByRole("status", { name: "运行中" }).className).toContain("animate-pulse");
+    expectRunningAnimated(true);
 
     // 2. Expand all (> 6 sessions)
     expect(screen.queryByText("Deep Seventh Session")).toBeNull();

@@ -920,15 +920,14 @@ export function useDialogA11y(
 
 /* Shared singleton observer for `<html data-tone-motion="instant">` */
 let toneInstantMotionObserver: MutationObserver | null = null;
-const toneInstantMotionListeners = new Set<(instant: boolean) => void>();
+const toneInstantMotionListeners = new Set<() => void>();
 
-function subscribeToneInstantMotion(listener: (instant: boolean) => void): () => void {
+function subscribeToneInstantMotion(listener: () => void): () => void {
   if (typeof document === "undefined") return () => {};
   toneInstantMotionListeners.add(listener);
   if (!toneInstantMotionObserver && typeof MutationObserver !== "undefined") {
     toneInstantMotionObserver = new MutationObserver(() => {
-      const next = isToneInstantMotion();
-      for (const fn of toneInstantMotionListeners) fn(next);
+      for (const fn of toneInstantMotionListeners) fn();
     });
     toneInstantMotionObserver.observe(document.documentElement, {
       attributes: true,
@@ -944,16 +943,9 @@ function subscribeToneInstantMotion(listener: (instant: boolean) => void): () =>
   };
 }
 
-/** SSR-safe observer for `<html data-tone-motion="instant">`. */
+/** SSR-safe synchronous observer for `<html data-tone-motion="instant">`. */
 export function useToneInstantMotion(): boolean {
-  const [instant, setInstant] = React.useState(false);
-
-  React.useEffect(() => {
-    setInstant(isToneInstantMotion());
-    return subscribeToneInstantMotion(setInstant);
-  }, []);
-
-  return instant;
+  return React.useSyncExternalStore(subscribeToneInstantMotion, isToneInstantMotion, () => false);
 }
 
 /**

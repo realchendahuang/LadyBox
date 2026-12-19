@@ -141,6 +141,7 @@ func runHostAgent(homeDir, instName string) error {
 	var stopGateControl func()
 	var stopJobWatch func()
 	var stopResources func()
+	var egressGate *cage.EgressGate
 	var shutdownOnce sync.Once
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
@@ -193,6 +194,7 @@ func runHostAgent(homeDir, instName string) error {
 			if err != nil {
 				return fmt.Errorf("init egress gate: %w", err)
 			}
+			egressGate = gate
 			if !hasManagedProxy {
 				gate.Close(offlineGateInitialReason)
 			}
@@ -279,14 +281,23 @@ func runHostAgent(homeDir, instName string) error {
 		}
 	}()
 
-	// Watch macOS IOKit system sleep/wake notifications so laptop lid wake
-	// immediately resynchronizes guest wall-clock time (works for both CLI & GUI).
-	if stopWakeWatch, wakeErr := StartSystemWakeWatcher(func() {
-		go syncClockAfterResume(ctx, machine.RPC(), logger)
-	}); wakeErr != nil {
-		logger.Warn("macOS system wake watcher unavailable", "err", wakeErr)
+	// Watch macOS IOKit system sleep/wake notifications so both lid sleep and
+	// lid wake immediately close EgressGate + drain active account tunnels/DNS,
+	// and wake resynchronizes guest wall-clock immediately + after 15s NTP settle.
+	onPowerSleep, onPowerWake := newDaemonPowerHandlers(
+		ctx,
+		egressGate,
+		netstack.AccountRouter(),
+		func(syncCtx context.Context) {
+			syncClockAfterResume(syncCtx, machine.RPC(), logger)
+		},
+		daemonWakeClockFollowUpDelay,
+		logger,
+	)
+	if stopPowerWatch, powerErr := StartSystemPowerWatcher(onPowerSleep, onPowerWake); powerErr != nil {
+		logger.Warn("macOS system power watcher unavailable", "err", powerErr)
 	} else {
-		defer stopWakeWatch()
+		defer stopPowerWatch()
 	}
 
 	// Serve ha.sock HTTP API (VirtioFS hotplug, vsock connect/reverse, suspend/stop, clock-sync, account routes).
@@ -531,6 +542,62 @@ func registerDaemonRoutesWithGates(
 		}
 	})
 
+	// 3a. Per-account isolation circuit breaker status & control.
+	mux.HandleFunc("/v1/egress/account-health", func(w http.ResponseWriter, r *http.Request) {
+		router := netstack.AccountRouter()
+		if router == nil {
+			writeErr(w, http.StatusServiceUnavailable, "account egress router unavailable")
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			writeJSON(w, http.StatusOK, map[string]any{"accounts": router.AccountHealth()})
+		case http.MethodPost:
+			var req struct {
+				Action    string `json:"action"`
+				AccountID string `json:"account_id"`
+				Reason    string `json:"reason,omitempty"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
+				writeErr(w, http.StatusBadRequest, "invalid request JSON")
+				return
+			}
+			acctID := strings.TrimSpace(req.AccountID)
+			if acctID == "" {
+				writeErr(w, http.StatusBadRequest, "missing account_id")
+				return
+			}
+			switch strings.ToLower(strings.TrimSpace(req.Action)) {
+			case "revoke":
+				closedConns, found := router.RevokeAccount(acctID, req.Reason)
+				if !found {
+					writeErr(w, http.StatusNotFound, "account route not found")
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{
+					"ok":           true,
+					"account_id":   acctID,
+					"closed_conns": closedConns,
+					"accounts":     router.AccountHealth(),
+				})
+			case "clear":
+				if !router.ClearAccountRevoke(acctID) {
+					writeErr(w, http.StatusNotFound, "account route not found")
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{
+					"ok":         true,
+					"account_id": acctID,
+					"accounts":   router.AccountHealth(),
+				})
+			default:
+				writeErr(w, http.StatusBadRequest, "unsupported action")
+			}
+		default:
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		}
+	})
+
 	// 3b. Fail-closed host embedded browser outbound tunnel via AccountEgressRouter / EgressGate.
 	mux.HandleFunc("/v1/egress/dial", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -552,7 +619,7 @@ func registerDaemonRoutesWithGates(
 		upstreamConn, err := router.DialAccountHostContext(dialCtx, accountID, "tcp", target)
 		cancel()
 		if err != nil {
-			if errors.Is(err, cage.ErrGateClosed) || errors.Is(err, cage.ErrAccountRouteNotFound) {
+			if errors.Is(err, cage.ErrGateClosed) || errors.Is(err, cage.ErrAccountRouteNotFound) || errors.Is(err, cage.ErrAccountQuarantined) {
 				writeErr(w, http.StatusServiceUnavailable, err.Error())
 				return
 			}
@@ -677,6 +744,89 @@ func baseBuildingOfflinePolicy(base *netguard.Policy) *netguard.Policy {
 	p := base.Clone()
 	p.Allow = append(p.Allow, baseBuildingFakeIPRules...)
 	return p
+}
+
+const daemonWakeClockFollowUpDelay = 15 * time.Second
+
+func newDaemonPowerHandlers(
+	ctx context.Context,
+	gate *cage.EgressGate,
+	router *cage.AccountEgressRouter,
+	syncClock func(context.Context),
+	followUpDelay time.Duration,
+	logger *slog.Logger,
+) (onSleep func(), onWake func()) {
+	if followUpDelay <= 0 {
+		followUpDelay = daemonWakeClockFollowUpDelay
+	}
+	var wakeMu sync.Mutex
+	var wakeCancel context.CancelFunc
+
+	cancelPendingWake := func() {
+		wakeMu.Lock()
+		prev := wakeCancel
+		wakeCancel = nil
+		wakeMu.Unlock()
+		if prev != nil {
+			prev()
+		}
+	}
+
+	drainAll := func(gateReason, routerReason string) {
+		if gate != nil {
+			gate.Close(gateReason)
+		}
+		if router != nil {
+			closed := router.DrainAll(routerReason)
+			_ = router.GlobalRevoked()
+			if logger != nil && closed > 0 {
+				logger.Info("drained account egress connections on host power transition",
+					"reason", routerReason,
+					"closed_conns", closed,
+				)
+			}
+		}
+	}
+
+	onSleep = func() {
+		cancelPendingWake()
+		if logger != nil {
+			logger.Info("macOS system will sleep; closing egress gate and draining tunnels")
+		}
+		drainAll("检测到系统即将休眠，外网已主动关闭", "system_will_sleep")
+	}
+
+	onWake = func() {
+		if logger != nil {
+			logger.Info("macOS system powered on; closing egress gate and resynchronizing guest clock")
+		}
+		drainAll("检测到系统休眠唤醒，外网已关闭，等待重新检查", "system_powered_on")
+		if syncClock == nil || ctx.Err() != nil {
+			return
+		}
+		wakeCtx, cancel := context.WithCancel(ctx)
+		wakeMu.Lock()
+		prev := wakeCancel
+		wakeCancel = cancel
+		wakeMu.Unlock()
+		if prev != nil {
+			prev()
+		}
+		go func() {
+			defer cancel()
+			syncClock(wakeCtx)
+			timer := time.NewTimer(followUpDelay)
+			defer timer.Stop()
+			select {
+			case <-wakeCtx.Done():
+				return
+			case <-timer.C:
+			}
+			syncClock(wakeCtx)
+		}()
+	}
+
+	return onSleep, onWake
 }
 
 func syncClockAfterResume(ctx context.Context, rpc *persistentVsockRPC, logger *slog.Logger) {

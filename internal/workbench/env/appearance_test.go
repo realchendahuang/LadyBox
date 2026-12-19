@@ -273,3 +273,189 @@ func TestSaveAppearanceSystemModeSyncsIDEThemeForEffectiveVariant(t *testing.T) 
 		t.Fatalf("expected valid font stacks to pass, got %v", err)
 	}
 }
+
+func TestDefaultAppearanceMatchesToneUIv12RadixSand(t *testing.T) {
+	a := DefaultAppearance()
+	if a.Mode != "system" ||
+		a.DhAccent != "terracotta" ||
+		a.DhRadius != "balanced" ||
+		a.DhDensity != "compact" ||
+		a.DhSurface != "glass" ||
+		a.DhMotion != "crisp" ||
+		a.GlassClarity != "regular" {
+		t.Fatalf("unexpected Tone UI v1.2.1 default knobs: %+v", a)
+	}
+	if a.Light.Preset != "codex" || a.Light.Accent != "#ba5b3c" || a.Light.Surface != "#fdfdfc" || a.Light.Ink != "#171615" || a.Light.Contrast != 45 {
+		t.Fatalf("unexpected Tone UI v1.2.1 light defaults: %+v", a.Light)
+	}
+	if a.Dark.Preset != "codex" || a.Dark.Accent != "#d27f65" || a.Dark.Surface != "#101010" || a.Dark.Ink != "#f5f4f2" || a.Dark.Contrast != 60 {
+		t.Fatalf("unexpected Tone UI v1.2.1 dark defaults: %+v", a.Dark)
+	}
+	if err := a.validate(); err != nil {
+		t.Fatalf("DefaultAppearance failed validation: %v", err)
+	}
+	// Tone UI 12px typography floor rejects ClaudeFontSize < 12 on save.
+	a.ClaudeFontSize = 11
+	if err := a.validate(); err == nil {
+		t.Fatal("expected ClaudeFontSize=11 to be rejected by 12px floor")
+	}
+}
+
+func TestSaveAppearanceAcceptsToneUIv12AndLegacyEnums(t *testing.T) {
+	h := newTestHarness(t)
+	post := func(a Appearance) *httptest.ResponseRecorder {
+		b, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.req(http.MethodPost, "/api/appearance", h.svc.origin, string(b), true, false)
+	}
+
+	// All Tone UI v12 accents, densities, surfaces, radii, motions, glass clarities, and common presets.
+	toneAccents := []string{"terracotta", "cobalt", "forest", "indigo", "crimson", "obsidian"}
+	toneDensities := []string{"compact", "default", "spacious"}
+	toneSurfaces := []string{"glass", "solid"}
+	radii := []string{"sharp", "balanced", "soft"}
+	motions := []string{"instant", "crisp", "fluid"}
+	clarities := []string{"clear", "regular", "frosted", "tinted"}
+	presets := []string{"codex", "zinc-studio", "claude-warm", "vscode-modern", "high-contrast"}
+
+	for _, accent := range toneAccents {
+		for _, density := range toneDensities {
+			for _, surface := range toneSurfaces {
+				a := DefaultAppearance()
+				a.DhAccent = accent
+				a.DhDensity = density
+				a.DhSurface = surface
+				w := post(a)
+				if w.Code != http.StatusOK {
+					t.Fatalf("Tone UI v12 combo (%s, %s, %s) rejected: %d %s", accent, density, surface, w.Code, w.Body.String())
+				}
+			}
+		}
+	}
+	for i, radius := range radii {
+		a := DefaultAppearance()
+		a.DhRadius = radius
+		a.DhMotion = motions[i%len(motions)]
+		a.GlassClarity = clarities[i%len(clarities)]
+		a.Light.Preset = presets[i%len(presets)]
+		a.Dark.Preset = presets[(i+1)%len(presets)]
+		if w := post(a); w.Code != http.StatusOK {
+			t.Fatalf("Tone UI v12 radius/motion/clarity combo failed: %d %s", w.Code, w.Body.String())
+		}
+	}
+	for _, clarity := range clarities {
+		a := DefaultAppearance()
+		a.GlassClarity = clarity
+		if w := post(a); w.Code != http.StatusOK {
+			t.Fatalf("glassClarity %q rejected: %d %s", clarity, w.Code, w.Body.String())
+		}
+	}
+
+	// Legacy persisted values remain accepted on both GET and POST without quarantine.
+	legacyAccents := []string{"blue", "emerald", "violet", "amber", "rose", "mono"}
+	legacyDensities := []string{"micro", "comfortable", "dense"}
+	legacySurfaces := []string{"liquid-glass", "crisp", "soft-canvas", "hairline-shadow"}
+
+	for i, accent := range legacyAccents {
+		a := DefaultAppearance()
+		a.Light = AppearanceTheme{Preset: "codex", Accent: "#0b7fff", Surface: "#ffffff", Ink: "#09090b", Contrast: 45}
+		a.Dark = AppearanceTheme{Preset: "codex", Accent: "#4099ff", Surface: "#09090b", Ink: "#fafafa", Contrast: 60}
+		a.DhAccent = accent
+		a.DhDensity = legacyDensities[i%len(legacyDensities)]
+		a.DhSurface = legacySurfaces[i%len(legacySurfaces)]
+		w := post(a)
+		if w.Code != http.StatusOK {
+			t.Fatalf("legacy combo (%s, %s, %s) rejected: %d %s", a.DhAccent, a.DhDensity, a.DhSurface, w.Code, w.Body.String())
+		}
+		getW := h.req(http.MethodGet, "/api/appearance", "", "", true, false)
+		if getW.Code != http.StatusOK {
+			t.Fatalf("GET legacy appearance failed: %d %s", getW.Code, getW.Body.String())
+		}
+		var loaded Appearance
+		if err := json.Unmarshal(getW.Body.Bytes(), &loaded); err != nil || loaded.DhAccent != accent || loaded.DhDensity != a.DhDensity || loaded.DhSurface != a.DhSurface {
+			t.Fatalf("legacy appearance did not round-trip intact: got %s (err=%v)", getW.Body.String(), err)
+		}
+	}
+
+	// Invalid enum values are still rejected with HTTP 400.
+	invalidCases := []struct {
+		name   string
+		mutate func(*Appearance)
+	}{
+		{"invalid_accent", func(a *Appearance) { a.DhAccent = "neon-pink" }},
+		{"invalid_radius", func(a *Appearance) { a.DhRadius = "pill" }},
+		{"invalid_density", func(a *Appearance) { a.DhDensity = "ultra-dense" }},
+		{"invalid_surface", func(a *Appearance) { a.DhSurface = "metallic" }},
+		{"invalid_motion", func(a *Appearance) { a.DhMotion = "bouncy" }},
+		{"invalid_clarity", func(a *Appearance) { a.GlassClarity = "opaque" }},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := DefaultAppearance()
+			tc.mutate(&a)
+			w := post(a)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("expected 400 for %s, got %d %s", tc.name, w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestResolveIDEAccentToneUIv12AndLegacy(t *testing.T) {
+	cases := []struct {
+		accent    string
+		wantLight string
+		wantDark  string
+	}{
+		// Tone UI v1.2.1 accents (Claude Orange default)
+		{"terracotta", "#ba5b3c", "#d27f65"},
+		{"cobalt", "#006fca", "#0068c0"},
+		{"forest", "#1a7e64", "#17785e"},
+		{"indigo", "#5b5bd6", "#5858d2"},
+		{"crimson", "#ce2d32", "#c6292e"},
+		{"obsidian", "#171615", "#f5f4f2"},
+		// Legacy persisted accents
+		{"blue", "#0b7fff", "#4099ff"},
+		{"emerald", "#10b981", "#34d399"},
+		{"violet", "#7c3aed", "#a78bfa"},
+		{"amber", "#d97706", "#fbbf24"},
+		{"rose", "#e11d48", "#fb7185"},
+		{"mono", "#09090b", "#fafafa"},
+	}
+
+	for _, tc := range cases {
+		// Resolves against Tone UI v1.2.1 Claude Orange default fallback, legacy default fallbacks, and empty fallback.
+		for _, lightFallback := range []string{"#ba5b3c", "#1a1a17", "#cc3a1d", "#0b7fff", ""} {
+			if got := resolveIDEAccent("codex", tc.accent, "light", lightFallback); got != tc.wantLight {
+				t.Fatalf("resolveIDEAccent(codex, %q, light, %q) = %q, want %q", tc.accent, lightFallback, got, tc.wantLight)
+			}
+		}
+		for _, darkFallback := range []string{"#d27f65", "#eeeeec", "#c43519", "#4099ff", ""} {
+			if got := resolveIDEAccent("codex", tc.accent, "dark", darkFallback); got != tc.wantDark {
+				t.Fatalf("resolveIDEAccent(codex, %q, dark, %q) = %q, want %q", tc.accent, darkFallback, got, tc.wantDark)
+			}
+		}
+	}
+
+	// Custom accent override on codex preset is preserved.
+	if got := resolveIDEAccent("codex", "cobalt", "light", "#112233"); got != "#112233" {
+		t.Fatalf("expected custom accent to be preserved, got %q", got)
+	}
+	if got := resolveIDEAccent("codex", "forest", "dark", "#aa5522"); got != "#aa5522" {
+		t.Fatalf("expected custom dark accent to be preserved, got %q", got)
+	}
+	// Non-codex preset keeps its own accent.
+	if got := resolveIDEAccent("vscode-modern", "cobalt", "dark", "#0078d4"); got != "#0078d4" {
+		t.Fatalf("expected non-codex preset accent to be preserved, got %q", got)
+	}
+	// ideThemeForMode propagates Tone UI v1.2.1 dhAccent on default codex appearance.
+	a := DefaultAppearance()
+	a.Mode = "dark"
+	a.DhAccent = "forest"
+	variant, colorTheme, colors, ok := a.ideThemeForMode()
+	if !ok || variant != "dark" || colorTheme != "Default Dark Modern" || colors["surface"] != "#101010" || colors["accent"] != "#17785e" {
+		t.Fatalf("unexpected ideThemeForMode for Tone UI v1.2.1 forest dark: ok=%v variant=%q theme=%q colors=%+v", ok, variant, colorTheme, colors)
+	}
+}

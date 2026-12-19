@@ -1,4 +1,14 @@
-import { Plus, Power, RefreshCw, RotateCcw, Search, Server } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  CircleDashed,
+  Plus,
+  Power,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Server,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ToneAlert,
@@ -8,7 +18,6 @@ import {
   ToneInput,
   ToneSkeleton,
 } from "../../components/tone";
-import { AnimatePresence } from "../../motion";
 import { isImeComposing } from "../../panel-helpers";
 import type { ConfirmDialogOptions, ConfirmDialogResult } from "../../stores";
 import { SettingsPageHeader, useSettingsSearchTarget } from "../settings/SettingsPrimitives";
@@ -470,7 +479,7 @@ export function ProviderStudioSection({
         } ${
           usingCustomProvider
             ? activeProxyOffline
-              ? "!border-[var(--tone-warning-border)] !bg-[var(--tone-warning-soft)]"
+              ? "!border-[var(--tone-warning-border)]"
               : "!border-[var(--tone-border-strong)]"
             : ""
         }`}
@@ -494,18 +503,37 @@ export function ProviderStudioSection({
 
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                  usingCustomProvider
-                    ? activeProxyOffline
-                      ? "bg-[var(--tone-warning)]"
-                      : "bg-[var(--tone-success)]"
-                    : officialSignedOut || officialLoading
-                      ? "bg-[var(--tone-ink-faint)]/75"
-                      : "bg-[var(--tone-success)]"
-                }`}
-                aria-hidden="true"
-              />
+              {usingCustomProvider ? (
+                activeProxyOffline ? (
+                  <AlertTriangle
+                    size={13}
+                    strokeWidth={1.5}
+                    className="shrink-0 text-[var(--tone-warning)]"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <CheckCircle2
+                    size={13}
+                    strokeWidth={1.5}
+                    className="shrink-0 text-[var(--tone-success)]"
+                    aria-hidden="true"
+                  />
+                )
+              ) : officialSignedOut || officialLoading ? (
+                <CircleDashed
+                  size={13}
+                  strokeWidth={1.5}
+                  className="shrink-0 text-[var(--tone-ink-faint)]"
+                  aria-hidden="true"
+                />
+              ) : (
+                <CheckCircle2
+                  size={13}
+                  strokeWidth={1.5}
+                  className="shrink-0 text-[var(--tone-success)]"
+                  aria-hidden="true"
+                />
+              )}
               <span className="truncate text-[13.5px] font-medium text-[var(--tone-ink)]">
                 {usingCustomProvider && activeProvider
                   ? `自定义供应商 · ${activeProvider.name}`
@@ -523,7 +551,7 @@ export function ProviderStudioSection({
             {usingCustomProvider &&
               activeProvider &&
               (activeProvider.default_model || bridgeError) && (
-                <p className="tone-wrap-phrase m-0 mt-0.5 text-xs leading-[1.5] text-[var(--tone-ink-muted)]">
+                <p className="tone-wrap-phrase m-0 mt-0.5 text-[length:var(--tone-text-caption)] leading-[1.5] text-[var(--tone-ink-muted)]">
                   {[
                     activeProvider.default_model ? `${activeProvider.default_model}` : "",
                     bridgeError ? `桥接异常：${bridgeError}` : "",
@@ -540,11 +568,11 @@ export function ProviderStudioSection({
           (setupProxy ? onConfigureProxy : onOpenAccounts) && (
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               {setupProxy && onConfigureProxy ? (
-                <ToneButton variant="soft" size="xs" onClick={onConfigureProxy}>
+                <ToneButton variant="secondary" size="xs" onClick={onConfigureProxy}>
                   去配置代理
                 </ToneButton>
               ) : onOpenAccounts ? (
-                <ToneButton variant="soft" size="xs" onClick={onOpenAccounts}>
+                <ToneButton variant="secondary" size="xs" onClick={onOpenAccounts}>
                   前往登录账号
                 </ToneButton>
               ) : null}
@@ -584,7 +612,7 @@ export function ProviderStudioSection({
           className="text-xs"
           action={
             onConfigureProxy ? (
-              <ToneButton variant="soft" size="xs" onClick={onConfigureProxy}>
+              <ToneButton variant="secondary" size="xs" onClick={onConfigureProxy}>
                 去配置代理
               </ToneButton>
             ) : undefined
@@ -603,7 +631,7 @@ export function ProviderStudioSection({
         ref={customSearch.ref}
         data-settings-search-id="providers.custom"
         data-settings-search-highlighted={customSearch.highlighted ? "true" : undefined}
-        className={`settings-group rounded-[var(--tone-radius-xl)] ${
+        className={`tone-settings-section rounded-[var(--tone-radius-xl)] ${
           customSearch.highlighted ? "-m-2 p-2 ring-2 ring-[var(--tone-accent)]/45 ring-inset" : ""
         }`}
         aria-label="已配置供应商"
@@ -653,13 +681,13 @@ export function ProviderStudioSection({
                 className="tone-card space-y-3 rounded-[var(--tone-radius-xl)] border border-[var(--tone-border)] bg-[var(--tone-bg-surface)] p-4"
               >
                 <div className="flex items-center gap-2.5">
-                  <ToneSkeleton className="h-[30px] w-[30px] rounded-md" />
+                  <ToneSkeleton className="h-[30px] w-[30px] rounded-[var(--tone-radius-sm)]" />
                   <div className="flex-1 space-y-1.5">
-                    <ToneSkeleton className="h-3.5 w-1/2 rounded-sm" />
-                    <ToneSkeleton className="h-3 w-2/3 rounded-sm" />
+                    <ToneSkeleton className="h-3.5 w-1/2 rounded-[var(--tone-radius-sm)]" />
+                    <ToneSkeleton className="h-3 w-2/3 rounded-[var(--tone-radius-sm)]" />
                   </div>
                 </div>
-                <ToneSkeleton className="h-6 w-3/4 rounded-sm" />
+                <ToneSkeleton className="h-6 w-3/4 rounded-[var(--tone-radius-sm)]" />
               </div>
             ))}
           </div>
@@ -714,25 +742,23 @@ export function ProviderStudioSection({
       />
 
       {/* Create / Edit modal */}
-      <AnimatePresence>
-        {editor.open && (
-          <ProviderEditorModal
-            key={
-              editor.mode === "edit"
-                ? `edit-${editor.editing.id}`
-                : `create-${editor.preset?.id ?? "blank"}`
-            }
-            mode={editor.mode}
-            editing={editor.editing}
-            initialPreset={editor.preset}
-            presets={presets}
-            saving={saving}
-            onClose={() => setEditor({ open: false })}
-            onSave={handleSave}
-            onTestDraft={handleTestDraft}
-          />
-        )}
-      </AnimatePresence>
+      {editor.open && (
+        <ProviderEditorModal
+          key={
+            editor.mode === "edit"
+              ? `edit-${editor.editing.id}`
+              : `create-${editor.preset?.id ?? "blank"}`
+          }
+          mode={editor.mode}
+          editing={editor.editing}
+          initialPreset={editor.preset}
+          presets={presets}
+          saving={saving}
+          onClose={() => setEditor({ open: false })}
+          onSave={handleSave}
+          onTestDraft={handleTestDraft}
+        />
+      )}
     </div>
   );
 }

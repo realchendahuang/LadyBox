@@ -1,6 +1,6 @@
-import { ImagePlus, LoaderCircle } from "lucide-react";
+import { ImagePlus } from "lucide-react";
 import type { DragEvent } from "react";
-import { ToneGlass } from "../../components/tone";
+import { ToneGlass, ToneSpinner } from "../../components/tone";
 
 export interface IdeDropOverlayProps {
   visible: boolean;
@@ -25,21 +25,15 @@ export function IdeDropOverlay({
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
-      className="ide-drop-overlay absolute inset-0 z-40 flex items-center justify-center bg-[color-mix(in_srgb,var(--tone-bg)_72%,transparent)] select-none"
+      className="ide-drop-overlay absolute inset-0 z-[var(--tone-z-modal)] flex items-center justify-center bg-[color-mix(in_srgb,var(--tone-bg)_72%,transparent)] select-none"
     >
       <ToneGlass
         tier="floating"
         rounded="xl"
-        className="pointer-events-none flex items-center gap-2.5 !border-dashed !border-[var(--tone-accent)] px-5 py-3.5"
+        className="pointer-events-none flex items-center gap-2.5 !border-[var(--tone-accent)] px-5 py-3.5"
       >
         {uploading ? (
-          <LoaderCircle
-            size={18}
-            strokeWidth={1.5}
-            absoluteStrokeWidth
-            className="spin shrink-0 text-[var(--tone-accent)]"
-            aria-hidden="true"
-          />
+          <ToneSpinner size={18} className="text-[var(--tone-accent)]" />
         ) : (
           <ImagePlus
             size={18}

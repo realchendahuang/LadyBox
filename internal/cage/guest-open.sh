@@ -86,6 +86,7 @@ resolved_account=""
 case "${1:-}" in
   --finish-login)
     [ -n "$login" ] || exit 2
+    resolved_account="$(resolve_caller_account_id)"
     set -- /login-finish "" "$login"
     ;;
   claude://*)
@@ -112,6 +113,7 @@ case "${1:-}" in
           set -- /login-open "$1" "$desktop_sentinel"
           ;;
         *)
+          resolved_account="$(resolve_caller_account_id)"
           set -- /new "$1"
           ;;
       esac
@@ -145,7 +147,7 @@ const {token}=JSON.parse(readFileSync("/etc/workbench/browser-control.json","utf
 const port=process.argv[3]||"18500";
 const acct=process.argv[4]||"";
 const payload={url:readFileSync(0,"utf8"),login:process.argv[2]};
-if(process.argv[1]==="/login-open"&&acct)payload.account_id=acct;
+if((process.argv[1]==="/login-open"||process.argv[1]==="/login-finish"||process.argv[1]==="/new")&&acct)payload.account_id=acct;
 const response=await fetch("http://127.0.0.1:"+port+process.argv[1],{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(payload)});
 if(!response.ok)process.exit(1);
 ' "$1" "${3:-}" "$browser_port" "$resolved_account"

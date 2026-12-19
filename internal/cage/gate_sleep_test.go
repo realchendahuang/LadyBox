@@ -179,3 +179,78 @@ func TestGateRevokesOnLongSleepAndBackwardClockJump(t *testing.T) {
 		})
 	}
 }
+
+type closeIdleTrackingTransport struct {
+	base   http.RoundTripper
+	closed atomic.Int32
+}
+
+func (tr *closeIdleTrackingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return tr.base.RoundTrip(req)
+}
+
+func (tr *closeIdleTrackingTransport) CloseIdleConnections() {
+	tr.closed.Add(1)
+}
+
+func TestGateDrainConnectionsOnDriftFlushesActiveConnsAndIdleDoH(t *testing.T) {
+	proxy := startFakeConnectProxy(t)
+	cfg := DefaultConfig()
+	cfg.ProxyURL = proxy.URL("tok")
+	g, err := NewEgressGate(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close("test complete")
+	fixtureGrant(t, g)
+
+	tracker := &closeIdleTrackingTransport{base: g.raw.client.Transport}
+	g.raw.client.Transport = tracker
+
+	// Populate DNS cache entries to confirm ClearDNSCache flushes them.
+	q := new(dns.Msg).SetQuestion("example.com.", dns.TypeA)
+	ans := new(dns.Msg)
+	ans.SetReply(q)
+	rr, err := dns.NewRR("example.com. 120 IN A 93.184.216.34")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ans.Answer = append(ans.Answer, rr)
+	g.raw.recordDNSHost("example.com", ans.Answer)
+	g.raw.storeDNSCache(q, ans)
+
+	// Open a live tunnel through the open gate.
+	conn, err := g.DialContext(context.Background(), "tcp", "8.8.8.8:443")
+	if err != nil {
+		t.Fatalf("initial dial failed: %v", err)
+	}
+	defer conn.Close()
+	assertConnEcho(t, conn, "before-drift")
+
+	closed := g.DrainConnectionsOnDrift("exit_ip_drifted")
+	if closed != 1 {
+		t.Fatalf("DrainConnectionsOnDrift closed=%d, want 1", closed)
+	}
+	if tracker.closed.Load() < 1 {
+		t.Fatalf("expected ClearDNSCache to call CloseIdleConnections on DoH client, got %d", tracker.closed.Load())
+	}
+	if _, cached := g.raw.lookupDNSCache(q); cached {
+		t.Fatal("forward DNS cache was not cleared on drift drain")
+	}
+
+	// Old connection must fail closed immediately with ErrGateClosed.
+	if _, err := conn.Write([]byte("stale-session")); !errors.Is(err, ErrGateClosed) {
+		t.Fatalf("write on drained conn = %v, want ErrGateClosed", err)
+	}
+
+	// Gate stays GateOpen so fresh connections dial over the updated path.
+	if st := g.Status(); st.Mode != GateOpen {
+		t.Fatalf("expected gate to stay GateOpen after drift drain, got %+v", st)
+	}
+	fresh, err := g.DialContext(context.Background(), "tcp", "8.8.8.8:443")
+	if err != nil {
+		t.Fatalf("fresh dial after drift drain failed: %v", err)
+	}
+	defer fresh.Close()
+	assertConnEcho(t, fresh, "after-drift")
+}

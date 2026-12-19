@@ -1,29 +1,32 @@
 import { Minus, Plus } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { validateFontName } from "../../appearance-state";
+import { ToneButton, ToneInput } from "../../components/tone";
 import { InlineSelect } from "../../inline-select";
-import { BTN_ICON, INPUT_BASE, isImeComposing } from "../../panel-helpers";
+import { isImeComposing } from "../../panel-helpers";
 
 export const UI_FONT_SUGGESTIONS = [
-  "Geist",
+  "Inter",
+  "MiSans VF",
+  "Instrument Sans",
+  "HarmonyOS Sans",
+  "OPPO Sans 4.0",
   "PingFang SC",
-  "HarmonyOS Sans SC",
-  "MiSans",
   "SF Pro Text",
   "system-ui",
 ];
 
 export const CLAUDE_FONT_SUGGESTIONS = [
-  "Geist",
+  "Inter",
+  "MiSans VF",
+  "HarmonyOS Sans",
+  "OPPO Sans 4.0",
   "PingFang SC",
   "SF Pro Text",
-  "HarmonyOS Sans SC",
-  "MiSans",
-  "Noto Sans SC",
 ];
 
 export const CODE_FONT_SUGGESTIONS = [
-  "Geist Mono",
+  "IBM Plex Mono",
   "SF Mono",
   "Menlo",
   "Maple Mono",
@@ -77,24 +80,28 @@ export function FontSizeInput({ label, value, min, max = 22, onChange }: FontSiz
 
   return (
     <div className="font-size-control inline-flex items-center gap-1">
-      <button
+      <ToneButton
         type="button"
+        variant="ghost"
+        size="icon-sm"
         aria-label={`减小${label}`}
         disabled={value <= min}
         onClick={() => stepBy(-1)}
-        className={`${BTN_ICON} tone-focus tone-pressable tone-press-icon h-7 min-h-7 w-7 rounded-[var(--tone-radius-md)] p-0 text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]`}
+        className="h-7 min-h-7 w-7 rounded-[var(--tone-radius-md)] p-0 text-[var(--tone-ink-secondary)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
       >
         <Minus size={12} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
-      </button>
+      </ToneButton>
       <div className="relative w-[74px]">
-        <input
+        <ToneInput
+          size="sm"
           aria-label={label}
           type="number"
           inputMode="numeric"
           min={min}
           max={max}
           step={1}
-          className={`${INPUT_BASE} tone-tabular h-7 w-full [appearance:textfield] pr-6 pl-2 text-right font-sans text-sm tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
+          wrapperClassName="w-full"
+          className="tone-tabular h-7 w-full [appearance:textfield] pr-6 pl-2 text-right font-sans text-sm tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
           value={text}
           onChange={(event) => {
             setText(event.target.value);
@@ -119,15 +126,17 @@ export function FontSizeInput({ label, value, min, max = 22, onChange }: FontSiz
           px
         </span>
       </div>
-      <button
+      <ToneButton
         type="button"
+        variant="ghost"
+        size="icon-sm"
         aria-label={`增大${label}`}
         disabled={value >= max}
         onClick={() => stepBy(1)}
-        className={`${BTN_ICON} tone-focus tone-pressable tone-press-icon h-7 min-h-7 w-7 rounded-[var(--tone-radius-md)] p-0 text-[var(--tone-ink-muted)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]`}
+        className="h-7 min-h-7 w-7 rounded-[var(--tone-radius-md)] p-0 text-[var(--tone-ink-secondary)] hover:bg-[var(--tone-bg-hover)] hover:text-[var(--tone-ink)]"
       >
         <Plus size={12} strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
-      </button>
+      </ToneButton>
     </div>
   );
 }
@@ -147,7 +156,7 @@ export function FontFamilySelect({
   value,
   placeholder,
   suggestions,
-  className = "w-full @[640px]:w-[228px] text-sm",
+  className = "w-full @[640px]:w-[272px] text-sm",
   onChange,
 }: FontFamilySelectProps) {
   const [text, setText] = useState(value);
@@ -189,7 +198,10 @@ export function FontFamilySelect({
         ))}
       </InlineSelect>
       {error && (
-        <small role="alert" className="theme-font-error text-xs font-normal text-danger">
+        <small
+          role="alert"
+          className="theme-font-error text-xs font-normal text-[var(--tone-danger-ink)]"
+        >
           {error}
         </small>
       )}
